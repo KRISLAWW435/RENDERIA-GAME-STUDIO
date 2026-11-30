@@ -19,7 +19,6 @@ import { ALL_MISSIONS } from '../../data/missionsCatalog';
 import { isMissionUnlocked } from '../../storage/projectFactory';
 import type { MissionConfig, Project, SaveStatus } from '../../types/project';
 import { soundFx } from '../../utils/soundFx';
-import { GENERATED_IMAGES } from '../../utils/spriteAssets';
 import { SpriteImage } from '../common/SpriteImage';
 import { StudioBadgeCard } from '../common/StudioBadgeCard';
 import { AchievementMedalIcon } from '../rewards/AchievementMedalIcon';
@@ -181,71 +180,77 @@ export function StudioDashboard({
         </div>
       </section>
 
-      {/* Single Central Hero Card: "Текущий заказ от Марка" with ONE Primary CTA */}
-      <section className="relative rounded-3xl overflow-hidden border border-[#DFE9E7] bg-white shadow-[0_14px_38px_rgba(38,61,69,0.08)]">
-        <div className="relative min-h-[280px] grid grid-cols-1 xl:grid-cols-12 items-center p-6 sm:p-8 gap-6">
-          <img
-            src={GENERATED_IMAGES.studioBackground}
-            alt="Рабочая студия RENDERIA"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#183037]/92 via-[#1D3941]/80 to-[#1A3138]/55" />
+      {/* Single Compact "Текущий заказ" Status Bar (Zero duplicate Mark visual) */}
+      {(() => {
+        const mentorStep = activeMission.steps.find((s) => s.requiresMentorApproval);
+        const mentorStepStatus = mentorStep
+          ? activeMissionProgress?.steps?.[mentorStep.id]?.status
+          : undefined;
+        const waitingMentor =
+          mentorStepStatus === 'awaiting_mentor' ||
+          mentorStepStatus === 'ready_for_check' ||
+          (mentorStep && project.activeStepId === mentorStep.id && mentorStepStatus !== 'approved');
 
-          {/* Left: Unified 3D Mark + Order Info */}
-          <div className="relative z-10 xl:col-span-8 flex flex-col sm:flex-row items-center sm:items-end gap-5">
-            <div className="w-32 sm:w-36 shrink-0 flex items-end justify-center drop-shadow-[0_12px_22px_rgba(0,0,0,0.45)]">
-              <SpriteImage
-                spriteKey="mark-welcome"
-                alt="Марк — директор студии"
-                className="w-full h-40 sm:h-44 object-contain object-bottom select-none"
-              />
+        const ctaLabel =
+          activeMissionProgress?.status === 'completed'
+            ? 'Урок завершён · Открыть'
+            : waitingMentor
+              ? 'Показать работу наставнику'
+              : completedSteps === 0
+                ? 'Начать'
+                : 'Продолжить';
+
+        return (
+          <section className="rounded-3xl border-2 border-[#20B5A7]/35 bg-white shadow-[0_8px_24px_rgba(38,61,69,0.05)] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="space-y-2.5 flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-xl bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/30">
+                  Текущий заказ · {activeMission.numberLabel}
+                </span>
+                <span className="text-xs font-bold text-[#667D82] tabular-nums">
+                  {completedSteps} из {totalSteps} шагов ({progressPercent}%)
+                </span>
+              </div>
+
+              <div>
+                <h1 className="font-display font-extrabold text-xl sm:text-2xl text-[#263D45] leading-tight">
+                  {activeMission.childTitle}
+                </h1>
+                <p className="text-xs sm:text-sm text-[#667D82] mt-1 leading-relaxed">
+                  {activeMission.subtitle}
+                </p>
+              </div>
+
+              <div className="w-full max-w-xl h-2.5 rounded-full bg-[#EDF3F2] overflow-hidden">
+                <div
+                  className="h-full bg-[#20B5A7] transition-all duration-300 rounded-full"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
             </div>
 
-            <div className="text-white space-y-2.5 text-center sm:text-left">
-              <div className="text-xs font-extrabold uppercase tracking-wider text-[#7AE4D9]">
-                Текущий заказ от Марка · {activeMission.numberLabel}
-              </div>
-              <h1 className="font-display font-extrabold text-2xl sm:text-3xl leading-tight">
-                {activeMission.childTitle}
-              </h1>
-              <p className="text-sm text-[#E2F3F1] max-w-xl leading-relaxed">
-                «{activeMission.subtitle}»
-              </p>
-
-              <div className="pt-1 max-w-md mx-auto sm:mx-0 space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-[#CBEBE7] tabular-nums">
-                  <span>Прогресс заказа</span>
-                  <span>
-                    {completedSteps} из {totalSteps} шагов ({progressPercent}%)
-                  </span>
-                </div>
-                <div className="w-full h-3 rounded-full bg-white/20 overflow-hidden border border-white/15">
-                  <div
-                    className="h-full bg-[#20B5A7] transition-all duration-300 rounded-full"
-                    style={{ width: `${progressPercent}%` }}
-                  />
-                </div>
-              </div>
+            <div className="shrink-0 flex justify-start lg:justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  onOpenMission(activeMission.id);
+                }}
+                className={`btn-game w-full sm:w-auto min-h-[54px] px-7 py-3 text-base whitespace-nowrap ${
+                  waitingMentor
+                    ? 'btn-game-lavender'
+                    : activeMissionProgress?.status === 'completed'
+                      ? 'btn-game-ghost'
+                      : 'btn-game-primary'
+                }`}
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>{ctaLabel}</span>
+              </button>
             </div>
-          </div>
-
-          {/* Right: Single Primary Action */}
-          <div className="relative z-10 xl:col-span-4 flex justify-center xl:justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                onOpenMission(activeMission.id);
-              }}
-              className="btn-game btn-game-primary w-full sm:w-auto min-h-[58px] px-7 py-3.5 text-base whitespace-nowrap"
-            >
-              <Play className="w-5 h-5 fill-current" />
-              <span>Продолжить задание</span>
-            </button>
-          </div>
-        </div>
-      </section>
+          </section>
+        );
+      })()}
 
       {/* 4-Lesson Map with Sequential Unlocking */}
       <section className="space-y-3">

@@ -60,45 +60,51 @@ export function RegistrationScreen({
   const handleTakeBadge = () => {
     if (!issuedBadge) return;
     soundFx.playSuccess();
+    if (
+      typeof document !== 'undefined' &&
+      document.documentElement.requestFullscreen &&
+      !document.fullscreenElement
+    ) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
     onCreateProject(issuedBadge.firstName, issuedBadge.lastName);
   };
 
   return (
     <div className="min-h-screen w-full bg-[#F4F8F7] flex flex-col justify-center items-center p-4 md:p-8 relative overflow-hidden">
       <div className="w-full max-w-[1160px] bg-white rounded-3xl border border-[#DFE9E7] shadow-[0_20px_50px_rgba(38,61,69,0.08)] overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
-        {/* Left: Studio visual + Unified 3D Mark invite */}
-        <div className="lg:col-span-6 relative min-h-[340px] lg:min-h-[620px] bg-[#E8F4F2] overflow-hidden flex flex-col justify-between p-6 md:p-8">
+        {/* Left: Bright Studio visual + Full-body Unified 3D Mark */}
+        <div className="lg:col-span-6 relative min-h-[380px] lg:min-h-[620px] bg-[#E8F4F2] overflow-hidden flex flex-col justify-between p-5 md:p-7">
           <img
             src={GENERATED_IMAGES.studioBackground}
             alt="Интерьер игровой дизайн-студии RENDERIA"
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#193239]/90 via-[#193239]/40 to-[#193239]/20" />
 
-          <div className="relative z-10 flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-[#20B5A7] text-white flex items-center justify-center shadow-md font-display font-extrabold text-xl">
+          <div className="relative z-10 inline-flex items-center gap-3 self-start rounded-2xl bg-white/92 backdrop-blur-sm border border-[#DFE9E7] px-3.5 py-2.5 shadow-sm">
+            <div className="w-10 h-10 rounded-xl bg-[#20B5A7] text-white flex items-center justify-center shadow-sm font-display font-extrabold text-lg">
               R
             </div>
             <div>
-              <div className="font-display font-extrabold text-white text-lg tracking-tight leading-none">
+              <div className="font-display font-extrabold text-[#263D45] text-base tracking-tight leading-none">
                 RENDERIA GAME STUDIO
               </div>
-              <div className="text-xs text-[#CBEBE7] mt-1">
+              <div className="text-[11px] font-semibold text-[#168E86] mt-1">
                 Твоя игровая дизайн-студия
               </div>
             </div>
           </div>
 
-          <div className="relative z-10 mt-auto pt-8 flex flex-col sm:flex-row items-center sm:items-end gap-4">
-            <div className="w-36 sm:w-44 shrink-0 flex items-end justify-center drop-shadow-[0_14px_24px_rgba(12,28,33,0.45)]">
+          <div className="relative z-10 mt-auto pt-6 flex flex-col sm:flex-row items-center sm:items-end gap-3.5">
+            <div className="w-40 sm:w-48 shrink-0 flex items-end justify-center drop-shadow-[0_12px_20px_rgba(20,42,48,0.28)]">
               <SpriteImage
-                spriteKey={issuedBadge ? 'mark-approved' : 'mark-welcome'}
+                spriteKey={issuedBadge ? 'mark-approved' : 'mark-fullbody'}
                 alt="Марк — директор студии"
-                className="w-full h-44 sm:h-52 object-contain object-bottom select-none"
+                className="w-full h-56 sm:h-64 object-contain object-bottom select-none"
               />
             </div>
-            <div className="bg-white/95 rounded-2xl p-4 shadow-lg border border-[#DFE9E7] flex-1">
+            <div className="bg-white/95 backdrop-blur-sm rounded-2xl p-4 shadow-lg border border-[#DFE9E7] flex-1">
               <div className="text-xs font-bold text-[#168E86] mb-1">
                 Марк · Директор студии
               </div>

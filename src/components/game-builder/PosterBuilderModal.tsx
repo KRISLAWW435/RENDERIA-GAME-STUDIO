@@ -126,12 +126,12 @@ export function PosterBuilderModal({
       ctx.fillStyle = poster.accentColor;
       ctx.fillRect(54, 58, 250, 42);
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 18px Manrope, sans-serif';
+      ctx.font = '800 18px Onest, sans-serif';
       ctx.fillText('RENDERIA GAME STUDIO', 72, 85);
 
       // Title
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 56px Nunito, Manrope, sans-serif';
+      ctx.font = '800 56px Rubik, Onest, sans-serif';
       ctx.textAlign = poster.templateId === 'arcade' ? 'left' : 'center';
       const titleX = poster.templateId === 'arcade' ? 56 : W / 2;
       const titleY = poster.templateId === 'cinema' ? 185 : 175;
@@ -140,7 +140,7 @@ export function PosterBuilderModal({
       // Slogan + author at bottom
       ctx.textAlign = 'center';
       ctx.fillStyle = '#F3C54A';
-      ctx.font = '700 26px Manrope, sans-serif';
+      ctx.font = '700 26px Onest, sans-serif';
       ctx.fillText(
         poster.slogan || 'Беги, прыгай и побеждай!',
         W / 2,
@@ -149,7 +149,7 @@ export function PosterBuilderModal({
       );
 
       ctx.fillStyle = '#E4F4F2';
-      ctx.font = '600 20px Manrope, sans-serif';
+      ctx.font = '600 20px Onest, sans-serif';
       ctx.fillText(
         `Автор игры: ${project.studentDisplayName} · ${project.runnerGame.levels.length} уровня`,
         W / 2,

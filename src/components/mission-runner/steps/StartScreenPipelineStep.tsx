@@ -37,7 +37,9 @@ import type {
 } from '../../../types/project';
 import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import { soundFx } from '../../../utils/soundFx';
+import { AssetBlobImage } from '../../common/SpriteImage';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
+import { StartScreenStaticPreview } from '../../game-builder/StartScreenStaticPreview';
 
 interface StartScreenPipelineStepProps {
   project: Project;
@@ -55,25 +57,29 @@ const LAYOUT_CARDS: Array<{
     id: 'hero-right',
     title: 'Герой справа',
     hint: 'Заголовок и кнопка слева',
-    bgPromptNote: 'Leave clean open sky/space on the LEFT side for title & Play button, and clear ground on the RIGHT side for the hero.',
+    bgPromptNote:
+      'оставь спокойное свободное небо или пространство слева для названия и кнопки старта, а справа — ровную площадку на земле для главного героя',
   },
   {
     id: 'hero-left',
     title: 'Герой слева',
     hint: 'Заголовок и кнопка справа',
-    bgPromptNote: 'Leave clean open sky/space on the RIGHT side for title & Play button, and clear ground on the LEFT side for the hero.',
+    bgPromptNote:
+      'оставь спокойное свободное небо или пространство справа для названия и кнопки старта, а слева — ровную площадку на земле для главного героя',
   },
   {
     id: 'hero-center',
     title: 'Герой в центре',
     hint: 'Заголовок сверху, кнопка внизу',
-    bgPromptNote: 'Leave clean calm sky at the TOP for the title and open balanced center-bottom space for hero & button.',
+    bgPromptNote:
+      'оставь чистое светлое небо вверху для крупного заголовка и открытую сбалансированную площадку по центру внизу для героя и кнопки',
   },
   {
     id: 'hero-bottom',
     title: 'Герой внизу',
     hint: 'Крупный заголовок вверху, кнопка справа внизу',
-    bgPromptNote: 'Leave wide clean sky in the TOP third for a bold title and flat clear foreground at the BOTTOM center for the hero.',
+    bgPromptNote:
+      'оставь широкое чистое небо в верхней трети кадра под крупный заголовок и ровный передний план внизу по центру для героя',
   },
 ];
 
@@ -159,13 +165,30 @@ export function StartScreenPipelineStep({
   const [checkingBg, setCheckingBg] = useState(false);
   const [checkingHero, setCheckingHero] = useState(false);
   const [rewardFlash, setRewardFlash] = useState<string | null>(null);
+  const [promptHelpOpen, setPromptHelpOpen] = useState(false);
+  const [photoroomOpen, setPhotoroomOpen] = useState(false);
+
+  const [heroKind, setHeroKind] = useState<'Человек' | 'Животное' | 'Робот' | 'Существо' | 'Свой вариант'>('Человек');
+  const [heroKindCustom, setHeroKindCustom] = useState('');
+  const [heroFeature, setHeroFeature] = useState<'Шлем' | 'Очки' | 'Крылья' | 'Рюкзак' | 'Свой вариант'>('Рюкзак');
+  const [heroFeatureCustom, setHeroFeatureCustom] = useState('');
+  const [heroColorNote, setHeroColorNote] = useState('');
 
   const selectedLayoutMeta =
     LAYOUT_CARDS.find((c) => c.id === sc.layoutPreset) || LAYOUT_CARDS[0];
 
-  const bgPromptText = `16:9 casual game start screen background in "${brief.visualStyle || 'Stylized 3D'}" style. World: ${brief.world || 'magical adventure world'}. Mood: ${brief.moodPalette || 'bright adventure'}. Composition: ${selectedLayoutMeta.bgPromptNote} NO characters, NO text, NO logos, NO UI buttons.`;
+  const bgPromptText = `Создай яркий фон 16:9 для стартового экрана казуальной игры в стиле «${brief.visualStyle || 'Стилизованная 3D-графика'}». Игровой мир: ${brief.world || 'волшебный приключенческий мир'}. Настроение и цвета: ${brief.moodPalette || 'яркая приключенческая атмосфера'}. Композиция: ${selectedLayoutMeta.bgPromptNote}. Важно: БЕЗ персонажей, БЕЗ текста, БЕЗ логотипов и БЕЗ кнопок интерфейса.`;
 
-  const heroPromptText = `Full-body single game hero character facing right, casual "${brief.visualStyle || 'Stylized 3D'}" style: ${brief.hero || 'friendly young explorer'}. Clear readable silhouette, hands and feet completely inside frame (not cropped), plain solid white background for PhotoRoom transparency removal. NO background scenery, NO text.`;
+  const resolvedHeroType =
+    heroKind === 'Свой вариант'
+      ? heroKindCustom.trim() || brief.hero || 'сказочный герой'
+      : `${heroKind.toLowerCase()} (${brief.hero || 'дружелюбный исследователь'})`;
+  const resolvedFeature =
+    heroFeature === 'Свой вариант'
+      ? heroFeatureCustom.trim()
+      : heroFeature.toLowerCase();
+
+  const heroPromptText = `Создай ОДНОГО главного героя игры в полный рост с головы до ног, развёрнут вправо, в казуальном стиле «${brief.visualStyle || 'Стилизованная 3D-графика'}»: ${resolvedHeroType}${resolvedFeature ? `, отличительная деталь — ${resolvedFeature}` : ''}${heroColorNote.trim() ? `, цвета и аксессуары — ${heroColorNote.trim()}` : ''}. Чёткий читаемый силуэт, руки и ботинки полностью помещаются в кадр (не обрезаны по краям), на чистом однотонном белом фоне для удаления фона в PhotoRoom. Без декораций, без других персонажей и без текста.`;
 
   const patchPipeline = (
     patch: Partial<StartScreenPipelineState>,
@@ -535,11 +558,36 @@ export function StartScreenPipelineStep({
               </p>
             </div>
 
+            {/* Kid-friendly prompt helper */}
+            <div className="rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#168E86]">
+                  Что такое промпт? Формула из 5 частей
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPromptHelpOpen((v) => !v)}
+                  className="text-[11px] font-bold text-[#168E86] underline cursor-pointer"
+                >
+                  {promptHelpOpen ? 'Скрыть подсказку' : 'Показать формулу'}
+                </button>
+              </div>
+              {promptHelpOpen && (
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-1.5 text-[11px] text-[#263D45]">
+                  <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]"><strong>1. Что:</strong> фон 16:9</div>
+                  <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]"><strong>2. Мир:</strong> локация и свет</div>
+                  <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]"><strong>3. Стиль:</strong> 2.5D / 3D</div>
+                  <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]"><strong>4. Зоны:</strong> место под текст</div>
+                  <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]"><strong>5. Запрет:</strong> без текста и героев</div>
+                </div>
+              )}
+            </div>
+
             {/* Prompt Box */}
             <div className="p-3.5 rounded-2xl bg-white border border-[#DFE9E7] space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-[#263D45]">
-                  Персональный промпт для фона:
+                  Персональный русский промпт для фона:
                 </span>
                 <button
                   type="button"
@@ -570,12 +618,12 @@ export function StartScreenPipelineStep({
                   <ExternalLink className="w-3 h-3" />
                 </a>
                 <a
-                  href="https://create.qwen.com/"
+                  href="https://chat.qwen.ai/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="px-3 py-1.5 rounded-lg bg-white border border-[#DFE9E7] text-[#263D45] font-bold inline-flex items-center gap-1"
                 >
-                  <span>Qwen Create</span>
+                  <span>Qwen Chat</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
                 <a
@@ -724,10 +772,11 @@ export function StartScreenPipelineStep({
               </p>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white border border-[#DFE9E7] space-y-2.5">
+            {/* Hero Mini-Constructor + Russian Prompt */}
+            <div className="p-3.5 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-[#263D45]">
-                  Промпт для базового героя (из твоего паспорта):
+                  Мини-конструктор промпта героя (на русском)
                 </span>
                 <button
                   type="button"
@@ -744,18 +793,147 @@ export function StartScreenPipelineStep({
                   <span>{heroCopied ? 'Скопировано!' : 'Скопировать промпт'}</span>
                 </button>
               </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                <div>
+                  <div className="font-bold text-[#667D82] mb-1">Кто герой</div>
+                  <div className="flex flex-wrap gap-1">
+                    {(['Человек', 'Животное', 'Робот', 'Существо', 'Свой вариант'] as const).map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setHeroKind(k)}
+                        className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${
+                          heroKind === k
+                            ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                            : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                        }`}
+                      >
+                        {k}
+                      </button>
+                    ))}
+                  </div>
+                  {heroKind === 'Свой вариант' && (
+                    <input
+                      type="text"
+                      value={heroKindCustom}
+                      onChange={(e) => setHeroKindCustom(e.target.value)}
+                      placeholder="Например: кот-космонавт"
+                      className="mt-1.5 w-full px-2.5 py-1.5 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] text-xs"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <div className="font-bold text-[#667D82] mb-1">Особенность</div>
+                  <div className="flex flex-wrap gap-1">
+                    {(['Шлем', 'Очки', 'Крылья', 'Рюкзак', 'Свой вариант'] as const).map((ft) => (
+                      <button
+                        key={ft}
+                        type="button"
+                        onClick={() => setHeroFeature(ft)}
+                        className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${
+                          heroFeature === ft
+                            ? 'bg-[#9679DD] border-[#9679DD] text-white'
+                            : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                        }`}
+                      >
+                        {ft}
+                      </button>
+                    ))}
+                  </div>
+                  {heroFeature === 'Свой вариант' && (
+                    <input
+                      type="text"
+                      value={heroFeatureCustom}
+                      onChange={(e) => setHeroFeatureCustom(e.target.value)}
+                      placeholder="Например: светящийся плащ"
+                      className="mt-1.5 w-full px-2.5 py-1.5 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] text-xs"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#667D82] mb-1">
+                    Цвет или аксессуар (свой текст)
+                  </label>
+                  <input
+                    type="text"
+                    value={heroColorNote}
+                    onChange={(e) => setHeroColorNote(e.target.value)}
+                    placeholder="Например: бирюзовая куртка и жёлтые кеды"
+                    className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45]"
+                  />
+                </div>
+              </div>
+
               <p className="text-xs text-[#263D45] bg-[#F4F8F7] p-2.5 rounded-xl border border-[#DFE9E7] leading-relaxed select-all">
                 {heroPromptText}
               </p>
-              <a
-                href="https://www.photoroom.com/tools/background-remover"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F2FC] border border-[#9679DD]/40 text-xs font-bold text-[#6E52B8]"
-              >
-                <span>Удалить фон в PhotoRoom перед загрузкой</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <a
+                  href="https://labs.google/fx/tools/flow"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-lg bg-[#EAF8F6] text-[#168E86] font-bold inline-flex items-center gap-1"
+                >
+                  <span>Google Flow</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href="https://chat.qwen.ai/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-lg bg-white border border-[#DFE9E7] text-[#263D45] font-bold inline-flex items-center gap-1"
+                >
+                  <span>Qwen Chat</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href="https://www.dola.com/chat/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-lg bg-white border border-[#DFE9E7] text-[#263D45] font-bold inline-flex items-center gap-1"
+                >
+                  <span>Dola Chat</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href="https://www.photoroom.com/tools/background-remover"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-lg bg-[#F5F2FC] border border-[#9679DD]/40 text-[#6E52B8] font-bold inline-flex items-center gap-1"
+                >
+                  <span>Удалить фон в PhotoRoom</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPhotoroomOpen((v) => !v)}
+                  className="px-3 py-1.5 rounded-lg bg-[#FFFDF4] border border-[#F3C54A] text-[#6E5109] font-bold cursor-pointer"
+                >
+                  {photoroomOpen ? 'Скрыть 8 шагов PhotoRoom' : 'Как убрать фон (8 шагов)'}
+                </button>
+              </div>
+
+              {photoroomOpen && (
+                <div className="p-3 rounded-xl bg-[#F8F5FD] border border-[#9679DD]/35 text-xs text-[#263D45] space-y-1.5">
+                  <div className="font-extrabold text-[#6E52B8]">
+                    Пошаговая инструкция по очистке фона в PhotoRoom:
+                  </div>
+                  <ol className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 list-decimal pl-5">
+                    <li>Открой сайт PhotoRoom по фиолетовой кнопке выше.</li>
+                    <li>Нажми «Start from a photo» (Загрузить фото).</li>
+                    <li>Выбери картинку героя с белым фоном.</li>
+                    <li>Подожди 2 секунды — фон станет прозрачным в клеточку.</li>
+                    <li>Проверь, не исчезли ли ботинки, глаза или антенна героя.</li>
+                    <li>Нажми «Download» (Скачать) в формате PNG без фона.</li>
+                    <li>Вернись на этот экран и нажми «Загрузить героя».</li>
+                    <li>Убедись, что ниже горит «Прозрачный фон (Alpha PNG)».</li>
+                  </ol>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -842,21 +1020,49 @@ export function StartScreenPipelineStep({
 
             {pipeline.heroCheck && (
               <div
-                className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                className={`p-3 rounded-xl border text-xs flex flex-wrap items-center gap-3 ${
                   pipeline.heroCheck.passed
                     ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
                     : 'bg-[#FFF3EF] border-[#F28C69] text-[#9A3412]'
                 }`}
               >
-                {pipeline.heroCheck.passed ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                {pipeline.heroReady && project.runnerGame.character.poses.idle && (
+                  <div
+                    className="w-16 h-16 rounded-xl border border-[#DFE9E7] flex items-center justify-center p-1 shrink-0"
+                    style={{
+                      backgroundImage:
+                        'linear-gradient(45deg, #eef3f2 25%, transparent 25%), linear-gradient(-45deg, #eef3f2 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #eef3f2 75%), linear-gradient(-45deg, transparent 75%, #eef3f2 75%)',
+                      backgroundSize: '12px 12px',
+                      backgroundPosition: '0 0, 0 6px, 6px -6px, -6px 0px',
+                    }}
+                  >
+                    {project.runnerGame.character.poses.idle.startsWith('blob:') ? (
+                      <AssetBlobImage
+                        projectId={project.projectId}
+                        assetId={project.runnerGame.character.poses.idle.slice(5)}
+                        alt="Предпросмотр героя"
+                        className="max-h-14 w-auto object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={resolvePresetAssetDataUrl(project.runnerGame.character.poses.idle)}
+                        alt="Предпросмотр героя"
+                        className="max-h-14 w-auto object-contain"
+                      />
+                    )}
+                  </div>
                 )}
-                <div className="space-y-0.5">
-                  <div className="font-bold">
-                    Техническая проверка героя: {pipeline.heroCheck.width}×{pipeline.heroCheck.height} px ·{' '}
-                    {pipeline.heroCheck.hasAlpha ? 'прозрачный фон (Alpha PNG)' : 'фон непрозрачный'}
+                <div className="space-y-0.5 flex-1 min-w-[200px]">
+                  <div className="font-bold flex items-center gap-1.5">
+                    {pipeline.heroCheck.passed ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      Техническая проверка героя: {pipeline.heroCheck.width}×{pipeline.heroCheck.height} px ·{' '}
+                      {pipeline.heroCheck.hasAlpha ? 'прозрачный фон (Alpha PNG)' : 'фон непрозрачный'}
+                    </span>
                   </div>
                   {pipeline.heroCheck.warnings.map((w) => (
                     <div key={w}>{w}</div>
@@ -1178,34 +1384,49 @@ export function StartScreenPipelineStep({
         )}
       </div>
 
-      {/* Persistent Live 16:9 Stage (never unmounts when switching stages) */}
+      {/* Persistent 16:9 Stage: Static Composition on Stages 1–5, Interactive Play Preview on Stage 6 */}
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-4 space-y-2 shadow-sm">
         <div className="flex items-center justify-between text-xs">
           <span className="font-extrabold text-[#263D45]">
-            Живой предпросмотр стартового экрана (16:9)
+            {stage < 6
+              ? 'Макет стартового экрана (16:9)'
+              : 'Живой Play Preview стартового экрана (16:9)'}
           </span>
           <span className="text-[#667D82]">
-            Изменения появляются мгновенно
+            {stage < 6
+              ? 'Этап оформления — кнопка Play заработает на Этапе 6'
+              : 'Нажми Play, чтобы протестировать запуск игры'}
           </span>
         </div>
-        <PlayPreviewStage
-          project={project}
-          activeLevelIndex={0}
-          previewTarget="menu"
-          allowDebugToggles={false}
-          defaultShowSafeZones={stage !== 6}
-          onPlayTested={() => {
-            if (!pipeline.previewTested) {
-              patchPipeline(
-                { previewTested: true },
-                undefined,
-                undefined,
-                'Протестирован стартовый экран',
-                'Запуск Play Preview из встроенного конструктора Урока 1.',
-              );
-            }
-          }}
-        />
+
+        {stage < 6 ? (
+          <StartScreenStaticPreview
+            project={project}
+            allowPlaceholderZeroLeakage={true}
+            backgroundReady={pipeline.backgroundReady}
+            heroReady={pipeline.heroReady}
+            showSafeZones={true}
+          />
+        ) : (
+          <PlayPreviewStage
+            project={project}
+            activeLevelIndex={0}
+            previewTarget="menu"
+            allowDebugToggles={false}
+            defaultShowSafeZones={false}
+            onPlayTested={() => {
+              if (!pipeline.previewTested) {
+                patchPipeline(
+                  { previewTested: true },
+                  undefined,
+                  undefined,
+                  'Протестирован стартовый экран',
+                  'Запуск Play Preview из встроенного конструктора Урока 1.',
+                );
+              }
+            }}
+          />
+        )}
       </div>
     </div>
   );

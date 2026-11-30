@@ -30,6 +30,7 @@ interface DirectorPanelProps {
   hintText?: string;
   fastFinisherTask?: string;
   contextLabel?: string;
+  revisionFeedback?: string;
 }
 
 export function DirectorPanel({
@@ -41,6 +42,7 @@ export function DirectorPanel({
   hintText,
   fastFinisherTask,
   contextLabel = 'Директор студии',
+  revisionFeedback,
 }: DirectorPanelProps) {
   const [hintOpen, setHintOpen] = useState(false);
 
@@ -78,16 +80,15 @@ export function DirectorPanel({
         )}
       </div>
 
-      {/* Mark 3D Visual: Separate Studio Backdrop + Non-cropped object-contain Mark */}
-      <div className="relative rounded-2xl border border-[#DFE9E7] overflow-hidden pt-4 px-3 h-[232px] flex items-end justify-center bg-[#E7F3F2]">
+      {/* Mark 3D Visual: Bright Studio Backdrop + Non-cropped object-contain Mark */}
+      <div className="relative rounded-2xl border border-[#DFE9E7] overflow-hidden pt-3 px-3 h-[248px] flex items-end justify-center bg-gradient-to-b from-[#EAF6F5] to-[#FFFFFF]">
         <img
           src={GENERATED_IMAGES.studioBackground}
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-25 pointer-events-none select-none"
+          className="absolute inset-0 w-full h-full object-cover opacity-40 pointer-events-none select-none"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#EFF7F6]/90 via-[#EFF7F6]/50 to-transparent pointer-events-none" />
         <div
           key={emotion}
           className="relative z-10 animate-mark-pose h-full w-full flex items-end justify-center"
@@ -95,7 +96,7 @@ export function DirectorPanel({
           <SpriteImage
             spriteKey={getMarkSpriteKey(emotion)}
             alt={`Марк — ${emotion}`}
-            className="max-h-[214px] max-w-full w-auto h-auto object-contain object-bottom select-none"
+            className="max-h-[232px] max-w-full w-auto h-auto object-contain object-bottom drop-shadow-[0_8px_16px_rgba(38,61,69,0.18)] select-none"
           />
         </div>
       </div>
@@ -112,6 +113,12 @@ export function DirectorPanel({
           </div>
         )}
         <p className="text-xs sm:text-sm text-[#263D45] leading-relaxed">{message}</p>
+        {revisionFeedback && (
+          <div className="rounded-xl bg-[#FFF3EF] border border-[#F28C69] p-2.5 text-xs text-[#9D371B] space-y-0.5">
+            <div className="font-extrabold">Комментарий наставника (нужно доработать):</div>
+            <div>{revisionFeedback}</div>
+          </div>
+        )}
       </div>
 
       {/* Live Interactive + Automatic Checklist inside Mark's Card */}

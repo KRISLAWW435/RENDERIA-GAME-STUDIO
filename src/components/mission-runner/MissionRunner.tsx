@@ -44,7 +44,7 @@ import { PosterBuilderModal } from '../game-builder/PosterBuilderModal';
 import { SoundLabPanel } from '../game-builder/SoundLabPanel';
 import { SpriteSheetCutterModal } from '../game-builder/SpriteSheetCutterModal';
 import { MentorApprovalPanel } from '../mentor-approval/MentorApprovalPanel';
-import { MoodboardModal } from '../studio/MoodboardPanel';
+import { MoodboardModal, MoodboardSidebar } from '../studio/MoodboardPanel';
 import { AssetLibraryStep } from './steps/AssetLibraryStep';
 import { DesignDetectiveStep } from './steps/DesignDetectiveStep';
 import { GameBriefBuilder } from './steps/GameBriefBuilder';
@@ -86,6 +86,7 @@ export function MissionRunner({
   const [codeLabOpen, setCodeLabOpen] = useState(false);
   const [htmlExportOpen, setHtmlExportOpen] = useState(false);
   const [moodboardOpen, setMoodboardOpen] = useState(false);
+  const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
   const [playtesterNote, setPlaytesterNote] = useState('');
   const [playtestSaved, setPlaytestSaved] = useState(false);
   const [introSlideIdx, setIntroSlideIdx] = useState(0);
@@ -385,7 +386,34 @@ export function MissionRunner({
   const pct = Math.round(((activeIndex + 1) / steps.length) * 100);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      <div className="xl:hidden flex justify-end">
+        <button
+          type="button"
+          onClick={() => {
+            soundFx.playClick();
+            setSidebarOpenMobile((v) => !v);
+          }}
+          className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <LayoutGrid className="w-3.5 h-3.5" />
+          <span>{sidebarOpenMobile ? 'Скрыть живой мудборд' : 'Показать живой мудборд (10 ячеек)'}</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div
+          className={`${
+            sidebarOpenMobile ? 'block' : 'hidden'
+          } xl:block xl:col-span-3 xl:sticky xl:top-20`}
+        >
+          <MoodboardSidebar
+            project={project}
+            onOpenFull={() => setMoodboardOpen(true)}
+          />
+        </div>
+
+        <div className="xl:col-span-9 space-y-5">
       {/* Top Step Header & Progress */}
       <div className="bg-white rounded-3xl border border-[#DFE9E7] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1184,6 +1212,8 @@ export function MissionRunner({
               На главную студии
             </button>
           )}
+        </div>
+      </div>
         </div>
       </div>
 

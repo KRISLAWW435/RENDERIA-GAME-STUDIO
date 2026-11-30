@@ -38,7 +38,10 @@ function getAssetFolder(purpose: string): string {
     case 'background':
       return 'backgrounds';
     case 'obstacle':
+    case 'hazard':
       return 'obstacles';
+    case 'enemy':
+      return 'enemies';
     case 'collectible':
       return 'collectibles';
     case 'audio':

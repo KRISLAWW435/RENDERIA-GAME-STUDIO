@@ -58,6 +58,9 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
   const bgs = BACKGROUND_PRESETS.filter((b) => b.themeId === themeId);
   const obs = OBJECT_PRESETS.filter((o) => o.themeId === themeId && o.kind === 'obstacle');
   const cols = OBJECT_PRESETS.filter((o) => o.themeId === themeId && o.kind === 'collectible');
+  const themedEnemies = OBJECT_PRESETS.filter((o) => o.themeId === themeId && o.kind === 'enemy');
+  const allEnemies = OBJECT_PRESETS.filter((o) => o.kind === 'enemy');
+  const defaultEnemy = themedEnemies[0] || allEnemies[0];
 
   return [
     {
@@ -69,6 +72,10 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
       groundAccentColor: bgs[0]?.groundAccentColor || '#66B05E',
       obstacleRefs: obs.slice(0, 1).map((o) => o.ref),
       collectibleRefs: cols.slice(0, 1).map((c) => c.ref),
+      enemyRefs: [],
+      enemyBehavior: 'patrol',
+      collectibleEffect: 'points',
+      hazardEffect: 'lose_life',
       collectiblePoints: 1,
       speedPreset: 'calm',
       jumpPreset: 'standard',
@@ -86,6 +93,10 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
       groundAccentColor: bgs[1]?.groundAccentColor || '#56A36B',
       obstacleRefs: obs.map((o) => o.ref),
       collectibleRefs: cols.map((c) => c.ref),
+      enemyRefs: defaultEnemy ? [defaultEnemy.ref] : [],
+      enemyBehavior: defaultEnemy?.behavior || 'patrol',
+      collectibleEffect: 'points',
+      hazardEffect: 'lose_life',
       collectiblePoints: 5,
       speedPreset: 'normal',
       jumpPreset: 'standard',
@@ -103,6 +114,10 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
       groundAccentColor: bgs[2]?.groundAccentColor || '#38B2AC',
       obstacleRefs: obs.map((o) => o.ref),
       collectibleRefs: cols.map((c) => c.ref),
+      enemyRefs: defaultEnemy ? [defaultEnemy.ref] : [],
+      enemyBehavior: 'fly',
+      collectibleEffect: 'bonus',
+      hazardEffect: 'lose_life',
       collectiblePoints: 10,
       speedPreset: 'fast',
       jumpPreset: 'high',
@@ -440,14 +455,19 @@ export function unlockAchievementOnce(
 }
 
 export function normalizeLoadedProject(project: Project): Project {
-  const needsRules = !project.runnerGame?.gameRules;
-  const needsPipeline = !project.startScreenPipeline;
-  if (!needsRules && !needsPipeline) return project;
+  const levels = (project.runnerGame?.levels || []).map((lvl) => ({
+    ...lvl,
+    enemyRefs: Array.isArray(lvl.enemyRefs) ? lvl.enemyRefs : [],
+    enemyBehavior: lvl.enemyBehavior || 'patrol',
+    collectibleEffect: lvl.collectibleEffect || 'points',
+    hazardEffect: lvl.hazardEffect || 'lose_life',
+  }));
   return {
     ...project,
     runnerGame: {
       ...project.runnerGame,
-      gameRules: project.runnerGame.gameRules || createDefaultGameRules(),
+      levels,
+      gameRules: project.runnerGame?.gameRules || createDefaultGameRules(),
     },
     startScreenPipeline: project.startScreenPipeline || createDefaultStartScreenPipeline(),
   };

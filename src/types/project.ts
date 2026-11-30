@@ -44,6 +44,8 @@ export type AssetPurpose =
   | 'character'
   | 'background'
   | 'obstacle'
+  | 'hazard'
+  | 'enemy'
   | 'collectible'
   | 'audio'
   | 'poster'
@@ -178,6 +180,10 @@ export interface RunnerLevelConfig {
   groundAccentColor: string;
   obstacleRefs: string[];
   collectibleRefs: string[];
+  enemyRefs?: string[];
+  enemyBehavior?: 'patrol' | 'fly' | 'guard';
+  collectibleEffect?: 'points' | 'bonus' | 'life';
+  hazardEffect?: 'lose_life' | 'lose_points';
   collectiblePoints: 1 | 5 | 10;
   speedPreset: SpeedPreset;
   jumpPreset: JumpPreset;

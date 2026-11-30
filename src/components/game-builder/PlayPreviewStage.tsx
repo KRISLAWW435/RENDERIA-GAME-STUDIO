@@ -92,6 +92,7 @@ export function PlayPreviewStage({
         l.backgroundRef,
         ...l.obstacleRefs,
         ...l.collectibleRefs,
+        ...(l.enemyRefs || []),
       ]),
     ];
     for (const ref of refs) {

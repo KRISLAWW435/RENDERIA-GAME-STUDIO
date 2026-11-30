@@ -117,6 +117,38 @@ export function PromptBuilder({
 
   return (
     <div className="space-y-5">
+      {/* Kid-friendly 5-part prompt formula */}
+      <div className="p-4 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 space-y-2">
+        <div className="text-xs font-extrabold text-[#168E86]">
+          Что такое промпт и как собрать идеальный запрос (формула из 5 частей)
+        </div>
+        <p className="text-xs text-[#263D45] leading-relaxed">
+          <strong>Промпт</strong> — это понятное задание для нейросети. Чем точнее описание, тем чище и красивее получится картинка для игры:
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-[11px] text-[#263D45]">
+          <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]">
+            <strong className="text-[#168E86]">1. Что создаём</strong>
+            <div>Фон, герой или предмет</div>
+          </div>
+          <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]">
+            <strong className="text-[#168E86]">2. Как выглядит</strong>
+            <div>Цвет, детали, одежда</div>
+          </div>
+          <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]">
+            <strong className="text-[#168E86]">3. Стиль</strong>
+            <div>Казуальная 2.5D / мультяшная</div>
+          </div>
+          <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]">
+            <strong className="text-[#168E86]">4. Расположение</strong>
+            <div>Сбоку / по центру / 16:9</div>
+          </div>
+          <div className="p-2 rounded-xl bg-white border border-[#DFE9E7]">
+            <strong className="text-[#168E86]">5. Что убрать</strong>
+            <div>Без текста, кнопок и рамок</div>
+          </div>
+        </div>
+      </div>
+
       {/* Target selector */}
       <div className="flex flex-wrap gap-2">
         {availableTargets.map((t) => (
@@ -309,14 +341,14 @@ export function PromptBuilder({
           </a>
 
           <a
-            href="https://create.qwen.com/"
+            href="https://chat.qwen.ai/"
             target="_blank"
             rel="noopener noreferrer"
             className="p-3.5 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] transition-colors flex flex-col justify-between gap-2"
           >
             <div>
               <div className="text-sm font-bold text-[#263D45] flex items-center justify-between gap-2">
-                <span>Qwen Create</span>
+                <span>Qwen Chat</span>
                 <ExternalLink className="w-4 h-4 shrink-0 text-[#667D82]" />
               </div>
               <p className="text-[11px] text-[#667D82] mt-1">

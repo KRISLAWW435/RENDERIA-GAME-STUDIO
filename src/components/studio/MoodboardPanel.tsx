@@ -278,3 +278,222 @@ export function MoodboardModal({ project, onClose }: MoodboardModalProps) {
     </div>
   );
 }
+
+type CellStatus = 'empty' | 'draft' | 'ready' | 'error';
+
+interface MoodboardSidebarProps {
+  project: Project;
+  onOpenFull: () => void;
+}
+
+const STATUS_DOT: Record<CellStatus, string> = {
+  ready: 'bg-[#20B5A7]',
+  draft: 'bg-[#F3C54A]',
+  error: 'bg-[#F28C69]',
+  empty: 'bg-[#CBD5E1]',
+};
+
+const STATUS_TEXT: Record<CellStatus, string> = {
+  ready: 'Готово',
+  draft: 'Черновик',
+  error: 'Проверить',
+  empty: 'Не задано',
+};
+
+export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps) {
+  const brief = project.gameBrief;
+  const sc = project.runnerGame.startScreen;
+  const pipeline = project.startScreenPipeline;
+  const lvl1 = project.runnerGame.levels[0];
+
+  const bgStatus: CellStatus = pipeline?.backgroundCheck
+    ? pipeline.backgroundCheck.passed
+      ? 'ready'
+      : 'error'
+    : sc.backgroundRef
+      ? pipeline?.backgroundReady
+        ? 'ready'
+        : 'draft'
+      : 'empty';
+
+  const heroStatus: CellStatus = pipeline?.heroCheck
+    ? pipeline.heroCheck.passed && pipeline.heroCheck.hasAlpha
+      ? 'ready'
+      : 'error'
+    : project.runnerGame.character.poses.idle
+      ? pipeline?.heroReady
+        ? 'ready'
+        : 'draft'
+      : 'empty';
+
+  const obstacleCount = (lvl1?.obstacleRefs.length ?? 0) + (lvl1?.enemyRefs?.length ?? 0);
+
+  const cells: Array<{
+    num: number;
+    label: string;
+    value: string;
+    status: CellStatus;
+    thumbRef?: string;
+    checker?: boolean;
+  }> = [
+    {
+      num: 1,
+      label: 'Идея / сюжет',
+      value: brief.goal.trim() || 'Придумай главную задачу героя',
+      status: brief.goal.trim().length >= 2 ? 'ready' : 'empty',
+    },
+    {
+      num: 2,
+      label: 'Жанр и настроение',
+      value: `${brief.genre || 'Раннер'} · ${brief.moodPalette || 'Не выбрано'}`,
+      status: brief.genre.trim().length >= 2 ? 'ready' : 'draft',
+    },
+    {
+      num: 3,
+      label: 'Игровой мир',
+      value: brief.world.trim() || 'Мир ещё не выбран',
+      status: brief.world.trim().length >= 2 ? 'ready' : 'empty',
+    },
+    {
+      num: 4,
+      label: 'Визуальный стиль',
+      value: brief.visualStyle.trim() || 'Выбери художественный стиль',
+      status: brief.visualStyle.trim().length >= 2 ? 'ready' : 'empty',
+    },
+    {
+      num: 5,
+      label: 'Композиция экрана',
+      value: LAYOUT_LABELS[sc.layoutPreset],
+      status: pipeline?.compositionChosen ? 'ready' : 'draft',
+    },
+    {
+      num: 6,
+      label: 'Фон',
+      value: pipeline?.backgroundCheck?.fileName || (sc.backgroundRef ? 'Фон подключён' : 'Пока нет фона'),
+      status: bgStatus,
+      thumbRef: sc.backgroundRef,
+    },
+    {
+      num: 7,
+      label: 'Главный герой',
+      value: brief.hero.trim() || project.runnerGame.character.name || 'Герой не задан',
+      status: heroStatus,
+      thumbRef: project.runnerGame.character.poses.idle,
+      checker: true,
+    },
+    {
+      num: 8,
+      label: 'Собираемые предметы',
+      value: brief.item.trim() || `${lvl1?.collectibleRefs.length ?? 0} предмет(а)`,
+      status: (lvl1?.collectibleRefs.length ?? 0) > 0 && brief.item.trim().length >= 2
+        ? 'ready'
+        : (lvl1?.collectibleRefs.length ?? 0) > 0
+          ? 'draft'
+          : 'empty',
+    },
+    {
+      num: 9,
+      label: 'Препятствия и враги',
+      value: brief.obstacle.trim()
+        ? `${brief.obstacle.trim()}${lvl1?.enemyRefs?.length ? ` · враги (${lvl1.enemyRefs.length})` : ''}`
+        : obstacleCount > 0
+          ? `Объектов на уровне: ${obstacleCount}`
+          : 'Пока не выбраны',
+      status: obstacleCount > 0 && brief.obstacle.trim().length >= 2
+        ? 'ready'
+        : obstacleCount > 0
+          ? 'draft'
+          : 'empty',
+    },
+    {
+      num: 10,
+      label: 'Название игры',
+      value: sc.title.trim() || brief.title.trim() || 'Без названия',
+      status: (sc.title.trim() || brief.title.trim()).length >= 2 ? 'ready' : 'empty',
+    },
+  ];
+
+  const readyCount = cells.filter((c) => c.status === 'ready').length;
+
+  return (
+    <aside className="bg-white rounded-3xl border border-[#DFE9E7] p-3.5 space-y-3 shadow-[0_8px_24px_rgba(38,61,69,0.04)]">
+      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#EDF3F2]">
+        <div>
+          <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#168E86]">
+            Живой мудборд
+          </div>
+          <div className="font-display font-extrabold text-sm text-[#263D45]">
+            {readyCount} из 10 заполнено
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            soundFx.playClick();
+            onOpenFull();
+          }}
+          className="px-2.5 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#20B5A7] text-[#168E86] hover:text-white text-[11px] font-bold transition-colors cursor-pointer"
+        >
+          Крупнее
+        </button>
+      </div>
+
+      <div className="space-y-1.5">
+        {cells.map((cell) => (
+          <button
+            key={cell.num}
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              onOpenFull();
+            }}
+            className="w-full p-2 rounded-xl border border-[#E7EFEF] bg-[#F9FCFB] hover:bg-[#EAF8F6]/60 hover:border-[#20B5A7]/50 text-left transition-colors cursor-pointer flex items-center gap-2.5"
+          >
+            {cell.thumbRef ? (
+              <div
+                className="w-10 h-8 rounded-lg overflow-hidden border border-[#DFE9E7] shrink-0 flex items-center justify-center bg-[#EAF3F2]"
+                style={
+                  cell.checker
+                    ? {
+                        backgroundImage:
+                          'linear-gradient(45deg, #eef3f2 25%, transparent 25%), linear-gradient(-45deg, #eef3f2 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #eef3f2 75%), linear-gradient(-45deg, transparent 75%, #eef3f2 75%)',
+                        backgroundSize: '10px 10px',
+                        backgroundPosition: '0 0, 0 5px, 5px -5px, -5px 0px',
+                      }
+                    : undefined
+                }
+              >
+                <PreviewFromRef
+                  projectId={project.projectId}
+                  assetRef={cell.thumbRef}
+                  alt={cell.label}
+                  className={cell.checker ? 'h-full w-auto object-contain' : 'w-full h-full object-cover'}
+                />
+              </div>
+            ) : (
+              <div className="w-6 h-6 rounded-lg bg-white border border-[#DFE9E7] text-[11px] font-extrabold text-[#263D45] flex items-center justify-center shrink-0 tabular-nums">
+                {cell.num}
+              </div>
+            )}
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-bold text-[#667D82] truncate">
+                  {cell.label}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#263D45] shrink-0">
+                  <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[cell.status]}`} />
+                  <span>{STATUS_TEXT[cell.status]}</span>
+                </span>
+              </div>
+              <div className="text-xs font-bold text-[#263D45] truncate mt-0.5">
+                {cell.value}
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+    </aside>
+  );
+}
+

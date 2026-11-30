@@ -166,6 +166,7 @@ export const STANDALONE_RUNNER_JS = `
       collectFlash: 0,
       items: [],
       obstacles: [],
+      enemies: [],
       levelLength: 3600,
       jumpHeld: false,
       collectedCount: 0,
@@ -194,6 +195,19 @@ export const STANDALONE_RUNNER_JS = `
       };
     }
 
+    function inferCollectibleEffect(ref, lvlEffect) {
+      if (ref && ref.indexOf('heart') !== -1) return 'life';
+      if (ref && (ref.indexOf('chest') !== -1 || ref.indexOf('crystal') !== -1 || ref.indexOf('star') !== -1 || ref.indexOf('relic') !== -1)) {
+        return lvlEffect === 'life' ? 'life' : 'bonus';
+      }
+      return lvlEffect || 'points';
+    }
+
+    function inferHazardEffect(ref, lvlEffect) {
+      if (ref && ref.indexOf('trap') !== -1) return lvlEffect || 'lose_points';
+      return lvlEffect || 'lose_life';
+    }
+
     function buildLevelEntities(lvl) {
       var speed = SPEED_MAP[lvl.speedPreset] || 340;
       var duration = lvl.durationSeconds || 26;
@@ -217,12 +231,14 @@ export const STANDALONE_RUNNER_JS = `
 
       var obsRefs = (lvl.obstacleRefs && lvl.obstacleRefs.length) ? lvl.obstacleRefs : ['preset:obs:forest-roots'];
       var colRefs = (lvl.collectibleRefs && lvl.collectibleRefs.length) ? lvl.collectibleRefs : ['preset:col:forest-berry'];
+      var enemyRefs = (lvl.enemyRefs && lvl.enemyRefs.length) ? lvl.enemyRefs : [];
 
       // Guaranteed safe spacing based on jump air time and speed
       var minSafeGap = lvl.density === 'high' ? Math.max(330, speed * 0.98) : lvl.density === 'low' ? Math.max(520, speed * 1.45) : Math.max(410, speed * 1.18);
 
       var obstacles = [];
       var items = [];
+      var enemies = [];
       var cursor = 680;
       var patternStep = 0;
 
@@ -240,6 +256,7 @@ export const STANDALONE_RUNNER_JS = `
               h: 44,
               ref: colRef,
               collected: false,
+              effect: inferCollectibleEffect(colRef, lvl.collectibleEffect),
               points: lvl.collectiblePoints || 1
             });
           }
@@ -251,6 +268,7 @@ export const STANDALONE_RUNNER_JS = `
             w: 58,
             h: 58,
             ref: obsRef,
+            effect: inferHazardEffect(obsRef, lvl.hazardEffect),
             hit: false
           });
           if (patternStep % 2 === 0) {
@@ -261,6 +279,7 @@ export const STANDALONE_RUNNER_JS = `
               h: 44,
               ref: colRef,
               collected: false,
+              effect: inferCollectibleEffect(colRef, lvl.collectibleEffect),
               points: lvl.collectiblePoints || 1
             });
           } else {
@@ -271,6 +290,7 @@ export const STANDALONE_RUNNER_JS = `
               h: 44,
               ref: colRef,
               collected: false,
+              effect: inferCollectibleEffect(colRef, lvl.collectibleEffect),
               points: lvl.collectiblePoints || 1
             });
           }
@@ -283,20 +303,42 @@ export const STANDALONE_RUNNER_JS = `
       var minNeeded = Math.max(5, Number(rules.goalTargetCount) || 5);
       var extraCursor = 420;
       while (items.length < minNeeded && extraCursor < state.levelLength - 320) {
+        var extraCol = colRefs[items.length % colRefs.length];
         items.push({
           x: extraCursor,
           y: GROUND_Y - 96,
           w: 44,
           h: 44,
-          ref: colRefs[items.length % colRefs.length],
+          ref: extraCol,
           collected: false,
+          effect: inferCollectibleEffect(extraCol, lvl.collectibleEffect),
           points: lvl.collectiblePoints || 1
         });
         extraCursor += 280;
       }
 
+      // Spawn 1-2 animated enemies if configured for level
+      if (enemyRefs.length > 0) {
+        var enemyCount = lvl.density === 'low' ? 1 : Math.min(2, Math.max(1, enemyRefs.length));
+        for (var eIdx = 0; eIdx < enemyCount; eIdx++) {
+          var eRef = enemyRefs[eIdx % enemyRefs.length];
+          var eX = Math.round(state.levelLength * (enemyCount === 1 ? 0.54 : (0.36 + eIdx * 0.34)));
+          var behavior = lvl.enemyBehavior || (eRef.indexOf('drone') !== -1 || eRef.indexOf('ghost') !== -1 ? 'fly' : eRef.indexOf('crab') !== -1 ? 'guard' : 'patrol');
+          enemies.push({
+            baseX: eX,
+            x: eX,
+            y: behavior === 'fly' ? GROUND_Y - 120 : GROUND_Y - 62,
+            w: 60,
+            h: 60,
+            ref: eRef,
+            behavior: behavior
+          });
+        }
+      }
+
       state.obstacles = obstacles;
       state.items = items;
+      state.enemies = enemies;
     }
 
     function currentLevel() {
@@ -501,7 +543,14 @@ export const STANDALONE_RUNNER_JS = `
         ) {
           it.collected = true;
           state.collectedCount += 1;
-          state.score += it.points;
+          if (it.effect === 'life') {
+            state.lives = Math.min((state.maxLives || 3) + 1, state.lives + 1);
+            state.score += it.points;
+          } else if (it.effect === 'bonus') {
+            state.score += it.points * 2;
+          } else {
+            state.score += it.points;
+          }
           state.collectFlash = 0.25;
           audio.playSfx('collect');
           if (rules.goalTemplateId === 'collect_n' && state.collectedCount >= (rules.goalTargetCount || 5)) {
@@ -521,7 +570,7 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Obstacles
+      // Obstacles & Hazards
       if (state.invulnTimer <= 0) {
         for (var j = 0; j < state.obstacles.length; j++) {
           var ob = state.obstacles[j];
@@ -534,18 +583,63 @@ export const STANDALONE_RUNNER_JS = `
             playerBox.y < hitBox.y + hitBox.h &&
             playerBox.y + playerBox.h > hitBox.y
           ) {
-            state.lives -= 1;
             state.damageTaken += 1;
             state.invulnTimer = 1.1;
             audio.playSfx('obstacle_hit');
-            if (state.lives <= 0) {
-              state.lives = 0;
-              state.mode = 'gameOver';
-              audio.stopMusic();
-              audio.playSfx('game_over');
+            if (ob.effect === 'lose_points') {
+              state.score = Math.max(0, state.score - 5);
+            } else {
+              state.lives -= 1;
+              if (state.lives <= 0) {
+                state.lives = 0;
+                state.mode = 'gameOver';
+                audio.stopMusic();
+                audio.playSfx('game_over');
+              }
             }
             notifyState();
             break;
+          }
+        }
+      }
+
+      // Enemies (patrol / fly / guard)
+      for (var k = 0; k < state.enemies.length; k++) {
+        var en = state.enemies[k];
+        if (en.behavior === 'patrol') {
+          en.x = en.baseX + Math.sin(state.runTimer * 2.4 + k) * 48;
+          en.y = GROUND_Y - 62;
+        } else if (en.behavior === 'fly') {
+          en.x = en.baseX + Math.cos(state.runTimer * 1.8 + k) * 30;
+          en.y = GROUND_Y - 122 + Math.sin(state.runTimer * 3.2 + k) * 26;
+        } else {
+          en.x = en.baseX;
+          en.y = GROUND_Y - 62 - Math.abs(Math.sin(state.runTimer * 3.4 + k)) * 24;
+        }
+
+        if (state.invulnTimer <= 0) {
+          var ex = PLAYER_X + (en.x - state.scrollX);
+          if (ex >= -100 && ex <= W + 100) {
+            var eBox = { x: ex + 8, y: en.y + 8, w: en.w - 16, h: en.h - 12 };
+            if (
+              playerBox.x < eBox.x + eBox.w &&
+              playerBox.x + playerBox.w > eBox.x &&
+              playerBox.y < eBox.y + eBox.h &&
+              playerBox.y + playerBox.h > eBox.y
+            ) {
+              state.lives -= 1;
+              state.damageTaken += 1;
+              state.invulnTimer = 1.1;
+              audio.playSfx('obstacle_hit');
+              if (state.lives <= 0) {
+                state.lives = 0;
+                state.mode = 'gameOver';
+                audio.stopMusic();
+                audio.playSfx('game_over');
+              }
+              notifyState();
+              break;
+            }
           }
         }
       }
@@ -583,8 +677,6 @@ export const STANDALONE_RUNNER_JS = `
     function drawStartMenu() {
       var sc = projectConfig.startScreen;
       drawBackground(sc.backgroundRef || currentLevel().backgroundRef);
-      ctx.fillStyle = 'rgba(20, 36, 44, 0.34)';
-      ctx.fillRect(0, 0, W, H);
 
       var idlePose = getImg(projectConfig.character.poses.idle);
       var hScale = sc.heroScale || 1;
@@ -612,24 +704,25 @@ export const STANDALONE_RUNNER_JS = `
       var ty = sc.layoutPreset === 'hero-bottom' ? 86 : sc.layoutPreset === 'hero-center' ? 96 : 185;
       var tSize = Math.round(42 * (sc.titleScale || 1));
       var tStyle = sc.titleStyle || 'playful';
-      var fontFamily = tStyle === 'clean' ? 'Manrope, sans-serif' : tStyle === 'bold' ? 'Impact, Nunito, sans-serif' : 'Nunito, Manrope, sans-serif';
-      var fontWeight = tStyle === 'clean' ? '700 ' : '900 ';
+      var fontFamily = tStyle === 'clean' ? 'Onest, sans-serif' : 'Rubik, Onest, sans-serif';
+      var fontWeight = tStyle === 'clean' ? '700 ' : '800 ';
 
       ctx.fillStyle = sc.titleColor || '#FFFFFF';
-      ctx.shadowColor = 'rgba(0,0,0,0.48)';
+      ctx.shadowColor = 'rgba(15, 28, 34, 0.72)';
       ctx.shadowBlur = tStyle === 'bold' ? 0 : 12;
       ctx.font = fontWeight + tSize + 'px ' + fontFamily;
       if (tStyle === 'bold') {
         ctx.lineWidth = 6;
-        ctx.strokeStyle = 'rgba(20, 36, 44, 0.85)';
+        ctx.strokeStyle = 'rgba(20, 36, 44, 0.88)';
         ctx.strokeText(sc.title || 'Моя игра', tx, ty);
       }
       ctx.fillText(sc.title || 'Моя игра', tx, ty);
 
       if (sc.subtitle) {
-        ctx.shadowBlur = 6;
-        ctx.font = '600 18px Manrope, sans-serif';
-        ctx.fillStyle = '#E8F7F5';
+        ctx.shadowBlur = 8;
+        ctx.shadowColor = 'rgba(15, 28, 34, 0.78)';
+        ctx.font = '600 18px Onest, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
         ctx.fillText(sc.subtitle, tx, ty + 36);
       }
       ctx.restore();
@@ -704,6 +797,27 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
+      // Enemies
+      for (var k = 0; k < state.enemies.length; k++) {
+        var en = state.enemies[k];
+        var ex = PLAYER_X + (en.x - state.scrollX);
+        if (ex < -90 || ex > W + 90) continue;
+        var eImg = getImg(en.ref);
+        if (eImg && eImg.complete && eImg.naturalWidth > 0) {
+          ctx.drawImage(eImg, ex, en.y, en.w, en.h);
+        } else {
+          ctx.fillStyle = '#9679DD';
+          ctx.beginPath();
+          ctx.arc(ex + en.w / 2, en.y + en.h / 2, en.w / 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (showHitboxes) {
+          ctx.strokeStyle = 'rgba(150, 121, 221, 0.95)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(ex + 8, en.y + 8, en.w - 16, en.h - 12);
+        }
+      }
+
       // Character pose selection
       var poseKey = 'runA';
       if (!state.isGrounded) {
@@ -742,7 +856,7 @@ export const STANDALONE_RUNNER_JS = `
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
       ctx.fillRect(16, 14, 240, 40);
       ctx.fillStyle = '#263D45';
-      ctx.font = '800 16px Manrope, sans-serif';
+      ctx.font = '800 16px Onest, sans-serif';
       ctx.fillText('Очки: ' + state.score + '  |  Жизни: ' + state.lives, 28, 40);
 
       if (state.timeRemaining !== null) {
@@ -751,7 +865,7 @@ export const STANDALONE_RUNNER_JS = `
         ctx.fillRect(W / 2 - 58, 14, 116, 40);
         ctx.fillStyle = secs <= 10 ? '#FFFFFF' : '#263D45';
         ctx.textAlign = 'center';
-        ctx.font = '800 16px Manrope, sans-serif';
+        ctx.font = '800 16px Onest, sans-serif';
         ctx.fillText('Время: ' + secs + 'с', W / 2, 40);
         ctx.textAlign = 'left';
       }
@@ -763,7 +877,7 @@ export const STANDALONE_RUNNER_JS = `
       ctx.fillStyle = '#20B5A7';
       ctx.fillRect(W - 246, 22, Math.round(224 * pct), 22);
       ctx.fillStyle = '#263D45';
-      ctx.font = '700 12px Manrope, sans-serif';
+      ctx.font = '700 12px Onest, sans-serif';
       ctx.fillText(lvl.name + ' (' + (state.levelIndex + 1) + '/' + projectConfig.levels.length + ')', W - 240, 38);
       ctx.restore();
     }

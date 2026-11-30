@@ -4,13 +4,19 @@ import {
   CheckCircle2,
   Download,
   Lock,
+  Maximize2,
+  Play,
   RotateCcw,
   ShieldCheck,
+  X,
 } from 'lucide-react';
+import { resolvePresetAssetDataUrl } from '../../assets/starterLibrary';
 import { awardCoinsIdempotent, unlockAchievementOnce } from '../../storage/projectFactory';
 import type { MissionStepConfig, Project } from '../../types/project';
 import { soundFx } from '../../utils/soundFx';
-import { SpriteImage } from '../common/SpriteImage';
+import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
+import { PlayPreviewStage } from '../game-builder/PlayPreviewStage';
+import { StartScreenStaticPreview } from '../game-builder/StartScreenStaticPreview';
 
 const MENTOR_ACCESS_CODE = '17';
 
@@ -20,6 +26,40 @@ interface MentorApprovalPanelProps {
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   onExportZip: () => void;
   onMissionCompleted?: () => void;
+}
+
+const LESSON_LABELS: Record<string, string> = {
+  'mission-01': 'Урок 1 · Идея и стартовый экран',
+  'mission-02': 'Урок 2 · Герой, враги и правила',
+  'mission-03': 'Урок 3 · Кампания из 3 уровней',
+  'mission-04': 'Урок 4 · Афиша, тест и релиз',
+};
+
+function RefThumb({
+  projectId,
+  assetRef,
+  alt,
+  className,
+}: {
+  projectId: string;
+  assetRef?: string;
+  alt: string;
+  className: string;
+}) {
+  if (!assetRef) {
+    return (
+      <div className={`bg-[#EAF3F2] flex items-center justify-center text-[10px] text-[#667D82] ${className}`}>
+        Нет
+      </div>
+    );
+  }
+  if (assetRef.startsWith('blob:')) {
+    return <AssetBlobImage projectId={projectId} assetId={assetRef.slice(5)} alt={alt} className={className} />;
+  }
+  if (assetRef.startsWith('preset:')) {
+    return <img src={resolvePresetAssetDataUrl(assetRef)} alt={alt} className={className} />;
+  }
+  return <img src={assetRef} alt={alt} className={className} />;
 }
 
 export function MentorApprovalPanel({
@@ -34,35 +74,113 @@ export function MentorApprovalPanel({
   const [mentorUnlocked, setMentorUnlocked] = useState(false);
   const [checkedCriteria, setCheckedCriteria] = useState<string[]>([]);
   const [comment, setComment] = useState('');
+  const [revisionError, setRevisionError] = useState('');
   const [bonusCoins, setBonusCoins] = useState(0);
+  const [livePlayMode, setLivePlayMode] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   const missionProgress = project.missions[step.missionId];
   const stepState = missionProgress?.steps?.[step.id];
   const currentStatus = stepState?.status ?? 'not_started';
 
   const criteria = (step.content.criteria as string[]) ?? [];
+  const brief = project.gameBrief;
+  const pipe = project.startScreenPipeline;
+  const lvl1 = project.runnerGame.levels[0];
 
-  // Automated factual checks for v3.0 Auto-Runner
-  const autoChecks = [
-    {
-      label: 'Заполнено название и настроен стартовый экран',
-      ok:
-        project.runnerGame.startScreen.title.trim().length >= 2 &&
-        project.runnerGame.startScreen.buttonText.trim().length > 0,
-    },
-    {
-      label: 'Подключены 5 поз персонажа (idle/run/jump/fall)',
-      ok: Object.values(project.runnerGame.character.poses).every((p) => p.length > 0),
-    },
-    {
-      label: `Собрано уровней в игре: ${project.runnerGame.levels.length} (база — 3)`,
-      ok: project.runnerGame.levels.length >= 3,
-    },
-    {
-      label: 'Звуковая система настроена (Sound Lab)',
-      ok: Boolean(project.runnerGame.audio.gameplayMusicId),
-    },
-  ];
+  // Lesson-scoped factual checks
+  const getScopedAutoChecks = (): Array<{ label: string; ok: boolean }> => {
+    if (step.missionId === 'mission-01') {
+      return [
+        {
+          label: 'Заполнен паспорт идеи (название, герой, мир, цель)',
+          ok:
+            brief.title.trim().length >= 2 &&
+            brief.hero.trim().length >= 2 &&
+            brief.world.trim().length >= 2 &&
+            brief.goal.trim().length >= 2,
+        },
+        {
+          label: 'Выбраны мир и композиция стартового экрана',
+          ok: Boolean(pipe?.compositionChosen) && brief.world.trim().length >= 2,
+        },
+        {
+          label: 'Фон и базовый герой проверены (16:9 + Alpha PNG)',
+          ok: Boolean(pipe?.backgroundReady) && Boolean(pipe?.heroReady),
+        },
+        {
+          label: 'Настроены заголовок, кнопка и протестирован старт',
+          ok:
+            project.runnerGame.startScreen.title.trim().length >= 2 &&
+            project.runnerGame.startScreen.buttonText.trim().length > 0 &&
+            Boolean(pipe?.previewTested),
+        },
+      ];
+    }
+
+    if (step.missionId === 'mission-02') {
+      const hasObjects =
+        (lvl1?.collectibleRefs.length ?? 0) > 0 &&
+        ((lvl1?.obstacleRefs.length ?? 0) > 0 || (lvl1?.enemyRefs?.length ?? 0) > 0);
+      return [
+        {
+          label: 'Подключены все 5 поз героя (idle/runA/runB/jump/fall)',
+          ok: Object.values(project.runnerGame.character.poses).every((p) => p.length > 0),
+        },
+        {
+          label: 'Настроены предметы, преграды или враг на Уровне 1',
+          ok: hasObjects,
+        },
+        {
+          label: 'Выбраны правила и цель уровня',
+          ok: Boolean(project.runnerGame.gameRules?.goalTemplateId),
+        },
+        {
+          label: 'Подключена звуковая система (Sound Lab)',
+          ok: Boolean(project.runnerGame.audio.gameplayMusicId),
+        },
+      ];
+    }
+
+    if (step.missionId === 'mission-03') {
+      const distinctBgs = new Set(project.runnerGame.levels.map((l) => l.backgroundRef));
+      return [
+        {
+          label: `Собрано уровней в игре: ${project.runnerGame.levels.length} (нужно от 3)`,
+          ok: project.runnerGame.levels.length >= 3,
+        },
+        {
+          label: `Разные фоны по уровням: ${distinctBgs.size}`,
+          ok: distinctBgs.size >= 2,
+        },
+        {
+          label: 'Уровни настроены по скорости и длительности',
+          ok: project.runnerGame.levels.every((l) => l.durationSeconds >= 15),
+        },
+      ];
+    }
+
+    return [
+      {
+        label: 'Создана и сохранена афиша игры (PNG)',
+        ok: Boolean(project.runnerGame.poster.savedAssetId),
+      },
+      {
+        label: 'Записан отзыв друга после тестирования (Playtest)',
+        ok: project.reflections.some((r) => Boolean(r.playtesterNote?.trim())),
+      },
+      {
+        label: 'Скачан автономный HTML-файл игры',
+        ok: Boolean(project.lastHtmlExportAt),
+      },
+      {
+        label: 'Скачан резервный ZIP-архив проекта',
+        ok: Boolean(project.lastZipExportAt),
+      },
+    ];
+  };
+
+  const autoChecks = getScopedAutoChecks();
 
   const handleCallMentor = () => {
     soundFx.playClick();
@@ -112,6 +230,15 @@ export function MentorApprovalPanel({
   };
 
   const handleDecision = (decision: 'approved' | 'needs_revision') => {
+    if (decision === 'needs_revision' && comment.trim().length < 3) {
+      setRevisionError(
+        'Напиши конкретный комментарий для ученика (минимум пару слов), что именно нужно доработать.',
+      );
+      soundFx.playError();
+      return;
+    }
+    setRevisionError('');
+
     const now = new Date().toISOString();
     const baseCoins = step.coinReward ?? 10;
     const totalBonus = decision === 'approved' ? Math.max(0, Math.min(20, bonusCoins)) : 0;
@@ -179,10 +306,7 @@ export function MentorApprovalPanel({
         checkpointId: step.checkpointId,
         decision,
         comment:
-          comment.trim() ||
-          (decision === 'approved'
-            ? 'Отличная работа! Этап принят.'
-            : 'Нужно немного доработать макет и показать снова.'),
+          comment.trim() || 'Отличная работа! Этап принят.',
         checkedCriteria,
         bonusCoins: totalBonus,
         createdAt: now,
@@ -292,7 +416,7 @@ export function MentorApprovalPanel({
                 Передать работу на проверку наставнику
               </h3>
               <p className="text-xs text-[#667D82] mt-1">
-                Наставник посмотрит твою игру в Play Preview, проверит уровни и начислит ReCoins.
+                Наставник посмотрит презентацию проекта, запустит Play Preview и начислит ReCoins.
               </p>
             </div>
             {currentStatus !== 'awaiting_mentor' && (
@@ -341,7 +465,7 @@ export function MentorApprovalPanel({
         </div>
       )}
 
-      {/* Step 2: Unlocked Mentor Review Console */}
+      {/* Step 2: Unlocked Mentor Review Console + Presentation Showcase */}
       {mentorUnlocked && (
         <div className="p-5 rounded-3xl bg-white border-2 border-[#9679DD] space-y-5 shadow-md">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EDF3F2]">
@@ -351,16 +475,137 @@ export function MentorApprovalPanel({
                 Панель приёмки наставника
               </span>
             </div>
-            <div className="text-xs text-[#667D82]">
-              Ученик: <strong>{project.studentDisplayName}</strong> ({project.badgeId}) ·{' '}
-              <strong>{project.gameBrief.title || 'Без названия'}</strong>
+            <div className="text-xs font-bold text-[#6E52B8] bg-[#F5F2FC] px-3 py-1 rounded-xl">
+              {LESSON_LABELS[step.missionId] || step.missionId}
             </div>
           </div>
 
-          {/* Automated fact checks */}
+          {/* Presentation Showcase */}
+          <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold text-[#667D82]">
+                  {project.studentDisplayName} · {project.badgeId}
+                </div>
+                <h4 className="font-game-title font-extrabold text-xl text-[#263D45]">
+                  {project.runnerGame.startScreen.title || brief.title || 'Проект без названия'}
+                </h4>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setLivePlayMode((v) => !v);
+                  }}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                    livePlayMode
+                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                      : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                  }`}
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{livePlayMode ? 'Показать макет заставки' : 'Запустить Play Preview'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setLightboxOpen(true);
+                  }}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#9679DD] text-xs font-bold text-[#6E52B8] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Открыть крупно</span>
+                </button>
+              </div>
+            </div>
+
+            {livePlayMode ? (
+              <PlayPreviewStage
+                project={project}
+                activeLevelIndex={0}
+                previewTarget={step.missionId === 'mission-01' ? 'menu' : 'level'}
+                allowDebugToggles={false}
+              />
+            ) : (
+              <StartScreenStaticPreview
+                project={project}
+                allowPlaceholderZeroLeakage={false}
+                backgroundReady={Boolean(project.runnerGame.startScreen.backgroundRef)}
+                heroReady={Boolean(project.runnerGame.character.poses.idle)}
+                showSafeZones={false}
+              />
+            )}
+
+            {/* Assets + Brief Summary */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-2.5 rounded-xl bg-white border border-[#DFE9E7] flex items-center gap-2.5">
+                <div className="w-16 aspect-video rounded-lg overflow-hidden border border-[#DFE9E7] shrink-0">
+                  <RefThumb
+                    projectId={project.projectId}
+                    assetRef={project.runnerGame.startScreen.backgroundRef}
+                    alt="Фон"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="min-w-0 text-[11px]">
+                  <div className="font-bold text-[#263D45]">Фон старта</div>
+                  <div className="text-[#168E86] truncate">
+                    {pipe?.backgroundCheck
+                      ? `${pipe.backgroundCheck.width}×${pipe.backgroundCheck.height} px`
+                      : 'Готовый фон'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-white border border-[#DFE9E7] flex items-center gap-2.5">
+                <div
+                  className="w-12 h-12 rounded-lg overflow-hidden border border-[#DFE9E7] shrink-0 flex items-center justify-center p-1"
+                  style={{
+                    backgroundImage:
+                      'linear-gradient(45deg, #eef3f2 25%, transparent 25%), linear-gradient(-45deg, #eef3f2 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #eef3f2 75%), linear-gradient(-45deg, transparent 75%, #eef3f2 75%)',
+                    backgroundSize: '10px 10px',
+                    backgroundPosition: '0 0, 0 5px, 5px -5px, -5px 0px',
+                  }}
+                >
+                  <RefThumb
+                    projectId={project.projectId}
+                    assetRef={project.runnerGame.character.poses.idle}
+                    alt="Герой"
+                    className="h-full w-auto object-contain"
+                  />
+                </div>
+                <div className="min-w-0 text-[11px]">
+                  <div className="font-bold text-[#263D45]">Герой</div>
+                  <div className="text-[#168E86] truncate">
+                    {pipe?.heroCheck
+                      ? pipe.heroCheck.hasAlpha
+                        ? 'Alpha PNG ✓'
+                        : 'Без прозрачности'
+                      : project.runnerGame.character.name}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-white border border-[#DFE9E7] text-[11px] space-y-0.5">
+                <div className="font-bold text-[#263D45] truncate">
+                  Мир: {brief.world || '—'}
+                </div>
+                <div className="text-[#667D82] truncate">
+                  Стиль: {brief.visualStyle || '—'}
+                </div>
+                <div className="text-[#667D82] truncate">
+                  Цель: {brief.goal || '—'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Automated fact checks scoped to lesson */}
           <div className="space-y-2">
             <div className="text-xs font-bold text-[#263D45]">
-              Автоматическая проверка заполнения:
+              Автоматическая проверка по текущему уроку:
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {autoChecks.map((chk) => (
@@ -386,7 +631,7 @@ export function MentorApprovalPanel({
           {/* Mentor Visual Check Criteria */}
           <div className="space-y-2">
             <div className="text-xs font-bold text-[#263D45]">
-              Визуальная и игровая проверка наставником (Play Preview):
+              Визуальная и игровая проверка наставником:
             </div>
             <div className="space-y-1.5">
               {criteria.map((item) => {
@@ -419,15 +664,21 @@ export function MentorApprovalPanel({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-[#263D45] mb-1">
-                Комментарий наставника
+                Комментарий наставника (обязателен при возврате на доработку)
               </label>
               <input
                 type="text"
                 value={comment}
-                onChange={(e) => setComment(e.target.value)}
+                onChange={(e) => {
+                  setComment(e.target.value);
+                  if (revisionError) setRevisionError('');
+                }}
                 placeholder="Отличный герой и понятная кнопка старта!"
                 className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm"
               />
+              {revisionError && (
+                <p className="text-xs font-bold text-[#C64528] mt-1">{revisionError}</p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-bold text-[#263D45] mb-1">
@@ -457,11 +708,49 @@ export function MentorApprovalPanel({
               onClick={() => handleDecision('approved')}
               className="min-h-[44px] px-6 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-display font-bold text-sm cursor-pointer shadow-sm"
             >
-              Принять этап и выдать { (step.coinReward ?? 10) + bonusCoins } ReCoins
+              Принять этап и выдать {(step.coinReward ?? 10) + bonusCoins} ReCoins
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Large Preview Modal */}
+      {lightboxOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#1B2C32]/70 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Крупный просмотр работы"
+        >
+          <div className="bg-white rounded-3xl border border-[#DFE9E7] shadow-2xl max-w-5xl w-full p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display font-extrabold text-lg text-[#263D45]">
+                  {project.runnerGame.startScreen.title || brief.title || 'Макет игры'}
+                </h3>
+                <p className="text-xs text-[#667D82]">
+                  {project.studentDisplayName} · {LESSON_LABELS[step.missionId]}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(false)}
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-[#F4F8F7] hover:bg-[#EAF3F2] flex items-center justify-center text-[#263D45] cursor-pointer"
+                aria-label="Закрыть просмотр"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <PlayPreviewStage
+              project={project}
+              activeLevelIndex={0}
+              previewTarget={step.missionId === 'mission-01' ? 'menu' : 'level'}
+              allowDebugToggles={true}
+            />
           </div>
         </div>
       )}
     </div>
   );
 }
+

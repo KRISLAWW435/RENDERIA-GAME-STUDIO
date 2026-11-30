@@ -38,6 +38,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     refs.add(lvl.backgroundRef);
     lvl.obstacleRefs.forEach((r) => refs.add(r));
     lvl.collectibleRefs.forEach((r) => refs.add(r));
+    (lvl.enemyRefs || []).forEach((r) => refs.add(r));
   });
 
   const assetUrls: Record<string, string> = {};
@@ -83,7 +84,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%;
       background: #F4F8F7; color: #263D45;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: "Onest", "Rubik", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       overflow: hidden;
     }

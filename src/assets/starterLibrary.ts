@@ -31,7 +31,10 @@ export interface BackgroundPresetMeta {
 export interface ObjectPresetMeta {
   ref: string;
   themeId: ThemeId;
-  kind: 'obstacle' | 'collectible';
+  kind: 'obstacle' | 'collectible' | 'enemy';
+  subtype?: 'hazard' | 'bomb' | 'trap' | 'points' | 'bonus' | 'life' | 'patrol' | 'fly' | 'guard';
+  behavior?: 'patrol' | 'fly' | 'guard';
+  effect?: 'points' | 'bonus' | 'life' | 'lose_life' | 'lose_points';
   title: string;
 }
 
@@ -234,28 +237,39 @@ export const BACKGROUND_PRESETS: BackgroundPresetMeta[] = [
 ];
 
 export const OBJECT_PRESETS: ObjectPresetMeta[] = [
-  // Obstacles
-  { ref: 'preset:obs:forest-roots', themeId: 'forest', kind: 'obstacle', title: 'Корни дерева' },
-  { ref: 'preset:obs:forest-thorns', themeId: 'forest', kind: 'obstacle', title: 'Шипастый куст' },
-  { ref: 'preset:obs:space-laser', themeId: 'space', kind: 'obstacle', title: 'Лазерный барьер' },
-  { ref: 'preset:obs:space-meteor', themeId: 'space', kind: 'obstacle', title: 'Метеорит' },
-  { ref: 'preset:obs:desert-cactus', themeId: 'desert', kind: 'obstacle', title: 'Колючий кактус' },
-  { ref: 'preset:obs:desert-rock', themeId: 'desert', kind: 'obstacle', title: 'Древний валун' },
-  { ref: 'preset:obs:underwater-coral', themeId: 'underwater', kind: 'obstacle', title: 'Острый коралл' },
-  { ref: 'preset:obs:cyber-barrier', themeId: 'cyber', kind: 'obstacle', title: 'Энерго-барьер' },
-  { ref: 'preset:obs:ice-spike', themeId: 'ice', kind: 'obstacle', title: 'Ледяной шип' },
-  { ref: 'preset:obs:clouds-storm', themeId: 'clouds', kind: 'obstacle', title: 'Грозовая туча' },
-  // Collectibles
-  { ref: 'preset:col:forest-berry', themeId: 'forest', kind: 'collectible', title: 'Волшебная ягода' },
-  { ref: 'preset:col:forest-crystal', themeId: 'forest', kind: 'collectible', title: 'Лесной кристалл' },
-  { ref: 'preset:col:space-orb', themeId: 'space', kind: 'collectible', title: 'Энергоорб' },
-  { ref: 'preset:col:space-star', themeId: 'space', kind: 'collectible', title: 'Космическая звезда' },
-  { ref: 'preset:col:desert-coin', themeId: 'desert', kind: 'collectible', title: 'Золотая монета' },
-  { ref: 'preset:col:desert-relic', themeId: 'desert', kind: 'collectible', title: 'Древняя реликвия' },
-  { ref: 'preset:col:underwater-pearl', themeId: 'underwater', kind: 'collectible', title: 'Морская жемчужина' },
-  { ref: 'preset:col:cyber-chip', themeId: 'cyber', kind: 'collectible', title: 'Неоновый чип' },
-  { ref: 'preset:col:ice-gem', themeId: 'ice', kind: 'collectible', title: 'Ледяной самоцвет' },
-  { ref: 'preset:col:clouds-feather', themeId: 'clouds', kind: 'collectible', title: 'Золотое крыло' },
+  // Obstacles & Hazards / Bombs
+  { ref: 'preset:obs:forest-roots', themeId: 'forest', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Корни дерева' },
+  { ref: 'preset:obs:forest-thorns', themeId: 'forest', kind: 'obstacle', subtype: 'trap', effect: 'lose_life', title: 'Шипастый куст' },
+  { ref: 'preset:obs:forest-bomb', themeId: 'forest', kind: 'obstacle', subtype: 'bomb', effect: 'lose_life', title: 'Лесная бомба' },
+  { ref: 'preset:obs:space-laser', themeId: 'space', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Лазерный барьер' },
+  { ref: 'preset:obs:space-meteor', themeId: 'space', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Метеорит' },
+  { ref: 'preset:obs:space-mine', themeId: 'space', kind: 'obstacle', subtype: 'bomb', effect: 'lose_life', title: 'Космическая мина' },
+  { ref: 'preset:obs:desert-cactus', themeId: 'desert', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Колючий кактус' },
+  { ref: 'preset:obs:desert-rock', themeId: 'desert', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Древний валун' },
+  { ref: 'preset:obs:desert-trap', themeId: 'desert', kind: 'obstacle', subtype: 'trap', effect: 'lose_points', title: 'Песчаная ловушка' },
+  { ref: 'preset:obs:underwater-coral', themeId: 'underwater', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Острый коралл' },
+  { ref: 'preset:obs:cyber-barrier', themeId: 'cyber', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Энерго-барьер' },
+  { ref: 'preset:obs:ice-spike', themeId: 'ice', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Ледяной шип' },
+  { ref: 'preset:obs:clouds-storm', themeId: 'clouds', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Грозовая туча' },
+  // Collectibles (points, bonus, life)
+  { ref: 'preset:col:forest-berry', themeId: 'forest', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Волшебная ягода' },
+  { ref: 'preset:col:forest-crystal', themeId: 'forest', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Лесной кристалл' },
+  { ref: 'preset:col:space-orb', themeId: 'space', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Энергоорб' },
+  { ref: 'preset:col:space-star', themeId: 'space', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Космическая звезда' },
+  { ref: 'preset:col:desert-coin', themeId: 'desert', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Золотая монета' },
+  { ref: 'preset:col:desert-relic', themeId: 'desert', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Древняя реликвия' },
+  { ref: 'preset:col:underwater-pearl', themeId: 'underwater', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Морская жемчужина' },
+  { ref: 'preset:col:cyber-chip', themeId: 'cyber', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Неоновый чип' },
+  { ref: 'preset:col:ice-gem', themeId: 'ice', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Ледяной самоцвет' },
+  { ref: 'preset:col:clouds-feather', themeId: 'clouds', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Золотое крыло' },
+  { ref: 'preset:col:bonus-heart', themeId: 'forest', kind: 'collectible', subtype: 'life', effect: 'life', title: 'Сердечко (+1 жизнь)' },
+  { ref: 'preset:col:bonus-chest', themeId: 'desert', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Сундук бонусов' },
+  // Enemies (simple arcade behaviors)
+  { ref: 'preset:enemy:slime', themeId: 'forest', kind: 'enemy', subtype: 'patrol', behavior: 'patrol', title: 'Лесной слизень' },
+  { ref: 'preset:enemy:drone', themeId: 'space', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Патрульный дрон' },
+  { ref: 'preset:enemy:crab', themeId: 'underwater', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Коралловый краб' },
+  { ref: 'preset:enemy:ghost', themeId: 'ice', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Ледяной дух' },
+  { ref: 'preset:enemy:spark', themeId: 'cyber', kind: 'enemy', subtype: 'patrol', behavior: 'patrol', title: 'Кибер-искра' },
 ];
 
 const presetDataUrlCache = new Map<string, string>();
@@ -942,6 +956,140 @@ function renderObjectPreset(key: string): string {
     }
     ctx.closePath();
     ctx.fill();
+  } else if (id === 'forest-bomb' || id === 'space-mine') {
+    ctx.fillStyle = id === 'space-mine' ? '#334155' : '#2D3748';
+    ctx.beginPath();
+    ctx.arc(64, 72, 34, 0, Math.PI * 2);
+    ctx.fill();
+    if (id === 'space-mine') {
+      ctx.fillStyle = '#F25C54';
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        ctx.beginPath();
+        ctx.arc(64 + Math.cos(a) * 34, 72 + Math.sin(a) * 34, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.fillStyle = '#4A5568';
+    roundRectPath(ctx, 52, 32, 24, 12, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#F3C54A';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(64, 32);
+    ctx.quadraticCurveTo(72, 16, 86, 18);
+    ctx.stroke();
+    ctx.fillStyle = '#F25C54';
+    ctx.beginPath();
+    ctx.arc(88, 18, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F3C54A';
+    ctx.beginPath();
+    ctx.arc(88, 18, 4, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'desert-trap') {
+    ctx.fillStyle = '#B45309';
+    roundRectPath(ctx, 18, 92, 92, 22, 8);
+    ctx.fill();
+    ctx.fillStyle = '#E2E8F0';
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(24 + i * 22, 92);
+      ctx.lineTo(35 + i * 22, 48);
+      ctx.lineTo(46 + i * 22, 92);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (id === 'bonus-heart') {
+    ctx.fillStyle = '#F25C54';
+    ctx.beginPath();
+    ctx.moveTo(64, 102);
+    ctx.bezierCurveTo(18, 74, 18, 30, 44, 30);
+    ctx.bezierCurveTo(56, 30, 64, 42, 64, 46);
+    ctx.bezierCurveTo(64, 42, 72, 30, 84, 30);
+    ctx.bezierCurveTo(110, 30, 110, 74, 64, 102);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.arc(44, 48, 8, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'bonus-chest') {
+    ctx.fillStyle = '#92400E';
+    roundRectPath(ctx, 22, 46, 84, 62, 12);
+    ctx.fill();
+    ctx.fillStyle = '#F3C54A';
+    roundRectPath(ctx, 22, 66, 84, 12, 4);
+    ctx.fill();
+    roundRectPath(ctx, 56, 58, 16, 26, 6);
+    ctx.fill();
+  } else if (id === 'slime') {
+    ctx.fillStyle = '#38B2AC';
+    ctx.beginPath();
+    ctx.moveTo(22, 106);
+    ctx.quadraticCurveTo(22, 36, 64, 34);
+    ctx.quadraticCurveTo(106, 36, 106, 106);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(48, 70, 9, 0, Math.PI * 2);
+    ctx.arc(76, 70, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath();
+    ctx.arc(45, 70, 4.5, 0, Math.PI * 2);
+    ctx.arc(73, 70, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'drone' || id === 'spark') {
+    ctx.fillStyle = id === 'spark' ? '#7C3AED' : '#334155';
+    roundRectPath(ctx, 24, 42, 80, 44, 20);
+    ctx.fill();
+    ctx.fillStyle = '#F25C54';
+    ctx.beginPath();
+    ctx.arc(46, 64, 8, 0, Math.PI * 2);
+    ctx.arc(82, 64, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#56CFE1';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(34, 34);
+    ctx.lineTo(94, 34);
+    ctx.stroke();
+  } else if (id === 'crab') {
+    ctx.fillStyle = '#F97316';
+    roundRectPath(ctx, 28, 56, 72, 44, 20);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(24, 48, 14, 0, Math.PI * 2);
+    ctx.arc(104, 48, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(50, 52, 7, 0, Math.PI * 2);
+    ctx.arc(78, 52, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath();
+    ctx.arc(50, 52, 3.5, 0, Math.PI * 2);
+    ctx.arc(78, 52, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'ghost') {
+    ctx.fillStyle = '#A5F3FC';
+    ctx.beginPath();
+    ctx.arc(64, 56, 34, Math.PI, 0);
+    ctx.lineTo(98, 108);
+    ctx.lineTo(80, 96);
+    ctx.lineTo(64, 108);
+    ctx.lineTo(48, 96);
+    ctx.lineTo(30, 108);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#1E3A8A';
+    ctx.beginPath();
+    ctx.arc(52, 58, 6, 0, Math.PI * 2);
+    ctx.arc(76, 58, 6, 0, Math.PI * 2);
+    ctx.fill();
   } else {
     ctx.fillStyle = '#F3C54A';
     ctx.beginPath();
@@ -969,7 +1117,11 @@ export function resolvePresetAssetDataUrl(ref: string): string {
     dataUrl = renderBackgroundPreset(ref);
   } else if (ref.startsWith('preset:char:')) {
     dataUrl = renderCharacterPosePreset(ref);
-  } else if (ref.startsWith('preset:obs:') || ref.startsWith('preset:col:')) {
+  } else if (
+    ref.startsWith('preset:obs:') ||
+    ref.startsWith('preset:col:') ||
+    ref.startsWith('preset:enemy:')
+  ) {
     dataUrl = renderObjectPreset(ref);
   }
 

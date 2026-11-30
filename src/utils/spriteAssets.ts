@@ -3,6 +3,7 @@ import type { AssetPurpose, MarkEmotion } from '../types/project';
 export const GENERATED_IMAGES = {
   studioBackground: '/src/assets/images/studio_background_1796050065217.jpg',
   markPortrait: '/src/assets/images/mark_art_director_1796050066488.jpg',
+  markFullbody: '/src/assets/images/mark_director_fullbody_1796063903244.jpg',
   markExpressionsPrimary: '/src/assets/images/mark_3d_expressions_primary_1796057912492.jpg',
   markExpressionsExtra: '/src/assets/images/mark_3d_expressions_extra_1796057912068.jpg',
   rewardsSheet: '/src/assets/images/casual_rewards_pack_1796050067671.jpg',
@@ -19,14 +20,23 @@ interface QuadrantSpec {
   col: 0 | 1;
   row: 0 | 1;
   removeWhiteBg: boolean;
+  fullImage?: boolean;
 }
 
 const SPRITE_SPECS: Record<string, QuadrantSpec> = {
-  // Unified 3D Mark (8 studio director emotions)
-  'mark-welcome': {
-    src: GENERATED_IMAGES.markExpressionsPrimary,
+  // Unified 3D Mark (full-body standing + studio director emotions)
+  'mark-fullbody': {
+    src: GENERATED_IMAGES.markFullbody,
     col: 0,
     row: 0,
+    fullImage: true,
+    removeWhiteBg: true,
+  },
+  'mark-welcome': {
+    src: GENERATED_IMAGES.markFullbody,
+    col: 0,
+    row: 0,
+    fullImage: true,
     removeWhiteBg: true,
   },
   'mark-speaking': {
@@ -297,11 +307,24 @@ function keyOuterWhiteBackground(ctx: CanvasRenderingContext2D, width: number, h
 
 async function sliceSpriteCanvas(spec: QuadrantSpec): Promise<HTMLCanvasElement> {
   const img = await loadHtmlImage(spec.src);
+  const canvas = document.createElement('canvas');
+
+  if (spec.fullImage) {
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D недоступен');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    if (spec.removeWhiteBg) {
+      keyOuterWhiteBackground(ctx, canvas.width, canvas.height);
+    }
+    return canvas;
+  }
+
   const quadW = Math.floor(img.naturalWidth / 2);
   const quadH = Math.floor(img.naturalHeight / 2);
   const pad = spec.removeWhiteBg ? Math.floor(Math.min(quadW, quadH) * 0.02) : 2;
 
-  const canvas = document.createElement('canvas');
   canvas.width = quadW - pad * 2;
   canvas.height = quadH - pad * 2;
 
@@ -342,7 +365,7 @@ export function getExtractedSpriteUrl(spriteKey: string): Promise<string> {
 
   const spec = SPRITE_SPECS[spriteKey];
   if (!spec) {
-    return Promise.resolve(GENERATED_IMAGES.markPortrait);
+    return Promise.resolve(GENERATED_IMAGES.markFullbody);
   }
 
   const promise = sliceSpriteCanvas(spec)
@@ -356,7 +379,7 @@ export function getExtractedSpriteUrl(spriteKey: string): Promise<string> {
 export function getMarkSpriteKey(emotion: MarkEmotion): string {
   switch (emotion) {
     case 'portrait':
-      return 'mark-portrait';
+      return 'mark-fullbody';
     case 'welcome':
       return 'mark-welcome';
     case 'speaking':

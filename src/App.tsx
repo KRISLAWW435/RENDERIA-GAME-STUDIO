@@ -8,8 +8,12 @@ import {
   Gamepad2,
   Home,
   LogOut,
+  Maximize2,
+  Menu,
+  Minimize2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { studioAudio } from './audio/audioEngine';
 import { SpriteImage } from './components/common/SpriteImage';
@@ -72,8 +76,18 @@ export default function App() {
   const [zipModalOpen, setZipModalOpen] = useState(false);
   const [muted, setMuted] = useState(() => soundFx.isMuted());
   const [exportToast, setExportToast] = useState<string | null>(null);
+  const [navDrawerOpen, setNavDrawerOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pendingExitSection, setPendingExitSection] = useState<AppSection | null>(null);
 
   const saveTimerRef = useRef<number | null>(null);
+  const autoFullscreenTriedRef = useRef(false);
+
+  useEffect(() => {
+    const syncFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', syncFs);
+    return () => document.removeEventListener('fullscreenchange', syncFs);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -225,7 +239,30 @@ export default function App() {
     }
   };
 
+  const tryFullscreenOnce = () => {
+    if (autoFullscreenTriedRef.current) return;
+    autoFullscreenTriedRef.current = true;
+    if (
+      typeof document !== 'undefined' &&
+      document.documentElement.requestFullscreen &&
+      !document.fullscreenElement
+    ) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  };
+
+  const toggleFullscreen = () => {
+    soundFx.playClick();
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  };
+
   const handleOpenMission = (missionId: string) => {
+    tryFullscreenOnce();
     const mission = getMissionById(missionId);
     if (mission.steps.length === 0) return;
 
@@ -258,6 +295,7 @@ export default function App() {
       };
     });
     setSection('mission');
+    setNavDrawerOpen(false);
   };
 
   const handleOpenBuilderSection = (
@@ -459,14 +497,69 @@ export default function App() {
   ];
 
   const isBuilder = section === 'builder';
+  const latestRevisionFeedback =
+    section === 'mission' && activeStep && activeStepState?.status === 'needs_revision'
+      ? project.mentorFeedback.find(
+          (fb) => fb.missionId === activeMission.id && fb.stepId === activeStep.id,
+        )?.text
+      : undefined;
+
+  const requestNavigateSection = (target: AppSection) => {
+    setNavDrawerOpen(false);
+    if (target === section) return;
+    if (target === 'builder') {
+      setBuilderReturnContext(null);
+    }
+    const leavingUnfinishedStep =
+      section === 'mission' &&
+      target !== 'mission' &&
+      target !== 'builder' &&
+      activeStep &&
+      activeStep.interactionType !== 'intro' &&
+      !activeStepDone;
+
+    if (leavingUnfinishedStep) {
+      setPendingExitSection(target);
+      return;
+    }
+    setSection(target);
+  };
+
+  const confirmSaveAndExit = async () => {
+    if (!project || !pendingExitSection) return;
+    const nextTarget = pendingExitSection;
+    setPendingExitSection(null);
+    try {
+      setSaveStatus('saving');
+      await saveProjectRecord(project);
+      setSaveStatus('saved');
+    } catch {
+      setSaveStatus('error');
+    }
+    setSection(nextTarget);
+  };
 
   return (
     <div className="min-h-screen bg-[#F4F8F7] text-[#263D45] flex flex-col">
       {/* Top Studio Bar */}
       <header className="sticky top-0 z-30 bg-white/95 border-b border-[#DFE9E7] px-4 lg:px-6 py-3">
         <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#20B5A7] text-white font-display font-extrabold text-lg flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setNavDrawerOpen((v) => !v);
+              }}
+              aria-label="Меню навигации"
+              aria-expanded={navDrawerOpen}
+              className="min-w-[40px] min-h-[40px] px-2.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EAF8F6] hover:border-[#20B5A7] flex items-center justify-center gap-1.5 text-[#263D45] font-bold text-xs cursor-pointer shrink-0"
+            >
+              {navDrawerOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+              <span className="hidden sm:inline">Меню</span>
+            </button>
+
+            <div className="w-9 h-9 rounded-xl bg-[#20B5A7] text-white font-display font-extrabold text-base flex items-center justify-center shrink-0">
               R
             </div>
             <div className="font-display font-extrabold text-base sm:text-lg tracking-tight text-[#263D45] whitespace-nowrap truncate">
@@ -474,7 +567,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <div className="hidden md:flex items-center gap-2 text-xs text-[#667D82] pr-2 border-r border-[#DFE9E7]">
               <span className="font-bold text-[#263D45]">{project.studentDisplayName}</span>
               <span aria-hidden="true">·</span>
@@ -517,6 +610,19 @@ export default function App() {
 
             <button
               type="button"
+              onClick={toggleFullscreen}
+              title={isFullscreen ? 'Обычный экран' : 'На весь экран'}
+              aria-label={isFullscreen ? 'Обычный экран' : 'На весь экран'}
+              className="min-w-[40px] min-h-[40px] px-2.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EAF8F6] flex items-center justify-center gap-1.5 text-[#263D45] text-xs font-bold cursor-pointer"
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              <span className="hidden xl:inline">
+                {isFullscreen ? 'Обычный экран' : 'На весь экран'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={toggleMute}
               title={muted ? 'Включить звук' : 'Выключить звук'}
               aria-label={muted ? 'Включить звук' : 'Выключить звук'}
@@ -538,6 +644,86 @@ export default function App() {
         </div>
       </header>
 
+      {/* Collapsible Navigation Drawer (closed by default to free workspace width) */}
+      {navDrawerOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-[#182E34]/45 backdrop-blur-[2px] flex"
+          onClick={() => setNavDrawerOpen(false)}
+        >
+          <nav
+            aria-label="Навигация студии"
+            onClick={(e) => e.stopPropagation()}
+            className="w-72 max-w-[85vw] bg-white h-full border-r border-[#DFE9E7] shadow-2xl p-5 flex flex-col justify-between gap-4"
+          >
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#DFE9E7]">
+                <div className="font-display font-extrabold text-base text-[#263D45]">
+                  Разделы студии
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNavDrawerOpen(false)}
+                  aria-label="Закрыть меню"
+                  className="w-9 h-9 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F3F1] flex items-center justify-center text-[#263D45] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = section === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        requestNavigateSection(item.id);
+                      }}
+                      className={`w-full min-h-[48px] px-4 py-2.5 rounded-2xl border flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-sm'
+                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                      }`}
+                    >
+                      <Icon className="w-5 h-5 shrink-0" />
+                      <span className="text-sm font-bold">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[#DFE9E7] space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setNavDrawerOpen(false);
+                  void handleExportZip();
+                }}
+                className="btn-game btn-game-primary w-full min-h-[44px] px-4 py-2 text-xs"
+              >
+                <Download className="w-4 h-4" />
+                <span>Скачать проект ZIP</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNavDrawerOpen(false);
+                  void handleSwitchProfile();
+                }}
+                className="btn-game btn-game-ghost w-full min-h-[42px] px-4 py-2 text-xs"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Сменить сотрудника</span>
+              </button>
+            </div>
+          </nav>
+        </div>
+      )}
+
       {exportToast && (
         <div className="fixed bottom-5 right-5 z-50 bg-[#263D45] text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-[#20B5A7]" />
@@ -545,40 +731,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Studio Grid */}
+      {/* Main Studio Grid (full 12 columns freed by collapsible nav) */}
       <div className="flex-1 max-w-[1440px] w-full mx-auto p-4 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <nav
-          aria-label="Навигация студии"
-          className="lg:col-span-1 flex lg:flex-col gap-2 overflow-x-auto pb-1 lg:pb-0 lg:sticky lg:top-20"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  if (item.id === 'builder') {
-                    setBuilderReturnContext(null);
-                  }
-                  setSection(item.id);
-                }}
-                className={`min-h-[48px] lg:min-h-[68px] px-3 py-2 rounded-2xl border flex lg:flex-col items-center justify-center gap-1.5 text-center transition-colors cursor-pointer shrink-0 ${
-                  active
-                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-sm'
-                    : 'bg-white border-[#DFE9E7] text-[#667D82] hover:text-[#263D45] hover:border-[#20B5A7]'
-                }`}
-              >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span className="text-[11px] font-bold whitespace-nowrap">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <main className={isBuilder ? 'lg:col-span-11 min-w-0' : 'lg:col-span-8 min-w-0'}>
+        <main className={isBuilder ? 'lg:col-span-12 min-w-0' : 'lg:col-span-9 min-w-0'}>
           {section === 'studio' && (
             <StudioDashboard
               project={project}
@@ -587,7 +742,7 @@ export default function App() {
               onUnlockMissionEarly={handleUnlockMissionEarly}
               onExportZip={() => void handleExportZip()}
               onOpenZipImport={() => setZipModalOpen(true)}
-              onOpenAchievements={() => setSection('achievements')}
+              onOpenAchievements={() => requestNavigateSection('achievements')}
             />
           )}
 
@@ -598,7 +753,7 @@ export default function App() {
               onUpdateProject={handleUpdateProject}
               onOpenBuilder={handleOpenBuilderSection}
               onExportZip={() => void handleExportZip()}
-              onBackToDashboard={() => setSection('studio')}
+              onBackToDashboard={() => requestNavigateSection('studio')}
             />
           )}
 
@@ -642,10 +797,47 @@ export default function App() {
               }
               hintText={markHint}
               fastFinisherTask={markBonus}
+              revisionFeedback={latestRevisionFeedback}
             />
           </div>
         )}
       </div>
+
+      {/* Confirmation dialog when leaving an unfinished active mission step */}
+      {pendingExitSection && (
+        <div
+          className="fixed inset-0 z-50 bg-[#182E34]/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPendingExitSection(null)}
+        >
+          <div
+            className="bg-white rounded-3xl border border-[#DFE9E7] max-w-md w-full p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-display font-extrabold text-xl text-[#263D45]">
+              Сохранить и выйти?
+            </h3>
+            <p className="text-sm text-[#667D82] leading-relaxed">
+              Ты ещё не закончил это задание. Прогресс автоматически сохранится, и ты сможешь вернуться с этого же места.
+            </p>
+            <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingExitSection(null)}
+                className="btn-game btn-game-ghost min-h-[44px] px-4 py-2 text-xs"
+              >
+                Продолжить задание
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmSaveAndExit()}
+                className="btn-game btn-game-primary min-h-[44px] px-5 py-2 text-xs"
+              >
+                Сохранить и выйти
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ZipImportModal
         isOpen={zipModalOpen}

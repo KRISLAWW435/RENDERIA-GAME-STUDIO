@@ -25,6 +25,8 @@ const PURPOSE_LABELS: Record<AssetPurpose, string> = {
   background: 'Фон уровня',
   character: 'Персонаж',
   obstacle: 'Препятствие',
+  hazard: 'Опасность / бомба',
+  enemy: 'Враг',
   collectible: 'Предмет',
   audio: 'Аудио',
   poster: 'Афиша',

@@ -1,0 +1,661 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Award,
+  Briefcase,
+  CheckCircle2,
+  Compass,
+  Download,
+  Gamepad2,
+  Home,
+  LogOut,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { studioAudio } from './audio/audioEngine';
+import { SpriteImage } from './components/common/SpriteImage';
+import { DirectorPanel } from './components/director/DirectorPanel';
+import { GameBuilderView } from './components/game-builder/GameBuilderView';
+import { MissionRunner } from './components/mission-runner/MissionRunner';
+import { ZipImportModal } from './components/project-transfer/ZipImportModal';
+import { RegistrationScreen } from './components/registration/RegistrationScreen';
+import { AchievementWallView } from './components/rewards/AchievementWallView';
+import { PortfolioView } from './components/studio/PortfolioView';
+import { StudioDashboard } from './components/studio/StudioDashboard';
+import { getMissionById } from './data/missionsCatalog';
+import {
+  getActiveProjectId,
+  getAllProjectBlobs,
+  getProjectRecord,
+  listProjectRecords,
+  saveProjectRecord,
+  setActiveProjectId,
+} from './storage/indexeddb';
+import {
+  CURRENT_SCHEMA_VERSION,
+  createNewProject,
+  migrateProjectV2ToV3,
+  normalizeLoadedProject,
+} from './storage/projectFactory';
+import { buildProjectZipBlob, triggerBlobDownload } from './storage/zipExport';
+import type {
+  AppSection,
+  BuilderSection,
+  MarkEmotion,
+  Project,
+  SaveStatus,
+} from './types/project';
+import { soundFx } from './utils/soundFx';
+import { evaluateStepRequirements } from './utils/stepGating';
+
+async function ensureProjectV3(raw: Project): Promise<Project> {
+  if (raw.runnerGame && (raw.schemaVersion ?? 1) >= CURRENT_SCHEMA_VERSION) {
+    return normalizeLoadedProject(raw);
+  }
+  const migrated = normalizeLoadedProject(
+    migrateProjectV2ToV3(raw as unknown as Record<string, unknown>),
+  );
+  await saveProjectRecord(migrated);
+  return migrated;
+}
+
+export default function App() {
+  const [booting, setBooting] = useState(true);
+  const [project, setProject] = useState<Project | null>(null);
+  const [existingProjects, setExistingProjects] = useState<Project[]>([]);
+  const [section, setSection] = useState<AppSection>('studio');
+  const [builderSection, setBuilderSection] = useState<BuilderSection>('start-screen');
+  const [builderReturnContext, setBuilderReturnContext] = useState<{
+    missionId: string;
+    stepId: string;
+  } | null>(null);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
+  const [zipModalOpen, setZipModalOpen] = useState(false);
+  const [muted, setMuted] = useState(() => soundFx.isMuted());
+  const [exportToast, setExportToast] = useState<string | null>(null);
+
+  const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [activeId, all] = await Promise.all([
+          getActiveProjectId(),
+          listProjectRecords(),
+        ]);
+        if (!active) return;
+        setExistingProjects(all);
+        if (activeId) {
+          const found = await getProjectRecord(activeId);
+          if (found && active) {
+            const normalized = await ensureProjectV3(found);
+            if (active) setProject(normalized);
+          }
+        }
+      } catch {
+        // fallback cleanly to registration screen
+      } finally {
+        if (active) setBooting(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Keep studioAudio synced with active project's audio config and custom audio blobs
+  useEffect(() => {
+    if (!project) return;
+    let active = true;
+    const urls: string[] = [];
+    getAllProjectBlobs(project.projectId)
+      .then((records) => {
+        if (!active) return;
+        const map: Record<string, string> = {};
+        for (const r of records) {
+          if (r.mimeType.startsWith('audio/') || r.assetId.startsWith('audio-')) {
+            const url = URL.createObjectURL(r.blob);
+            urls.push(url);
+            map[`blob:${r.assetId}`] = url;
+          }
+        }
+        studioAudio.updateConfig(
+          {
+            ...project.runnerGame.audio,
+            enabled: muted ? false : project.runnerGame.audio.enabled,
+          },
+          map,
+        );
+      })
+      .catch(() => {
+        studioAudio.updateConfig({
+          ...project.runnerGame.audio,
+          enabled: muted ? false : project.runnerGame.audio.enabled,
+        });
+      });
+
+    return () => {
+      active = false;
+      urls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [project?.projectId, project?.runnerGame.audio, project?.assets.length, muted]);
+
+  const persistProjectDebounced = useCallback((nextProject: Project) => {
+    setSaveStatus('saving');
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(async () => {
+      try {
+        await saveProjectRecord(nextProject);
+        setSaveStatus('saved');
+      } catch {
+        setSaveStatus('error');
+      }
+    }, 450);
+  }, []);
+
+  const handleUpdateProject = useCallback(
+    (updater: (prev: Project) => Project) => {
+      setProject((prev) => {
+        if (!prev) return prev;
+        const updated: Project = {
+          ...updater(prev),
+          updatedAt: new Date().toISOString(),
+        };
+        persistProjectDebounced(updated);
+        return updated;
+      });
+    },
+    [persistProjectDebounced],
+  );
+
+  const handleCreateProject = async (firstName: string, lastName: string) => {
+    const fresh = createNewProject(firstName, lastName);
+    await saveProjectRecord(fresh);
+    setProject(fresh);
+    setExistingProjects((prev) => [fresh, ...prev]);
+    setSection('studio');
+    setSaveStatus('saved');
+  };
+
+  const handleSelectExisting = async (projectId: string) => {
+    const found = await getProjectRecord(projectId);
+    if (!found) return;
+    const normalized = await ensureProjectV3(found);
+    await setActiveProjectId(normalized.projectId);
+    setProject(normalized);
+    setSection('studio');
+    setSaveStatus('saved');
+  };
+
+  const handleSwitchProfile = async () => {
+    soundFx.playClick();
+    studioAudio.stopMusic();
+    await setActiveProjectId(null);
+    const all = await listProjectRecords();
+    setExistingProjects(all);
+    setProject(null);
+  };
+
+  const handleStartNewProjectSameStudent = async () => {
+    if (!project) return;
+    await handleCreateProject(project.studentFirstName, project.studentLastName);
+  };
+
+  const handleExportZip = async () => {
+    if (!project) return;
+    try {
+      const { blob, fileName, exportedAt } = await buildProjectZipBlob(project);
+      triggerBlobDownload(blob, fileName);
+      const updated = {
+        ...project,
+        lastZipExportAt: exportedAt,
+        updatedAt: exportedAt,
+      };
+      setProject(updated);
+      await saveProjectRecord(updated);
+      soundFx.playSuccess();
+      setExportToast(`Архив ${fileName} скачан!`);
+      setTimeout(() => setExportToast(null), 3500);
+    } catch {
+      soundFx.playError();
+      setExportToast('Не удалось сформировать ZIP-архив.');
+      setTimeout(() => setExportToast(null), 3500);
+    }
+  };
+
+  const handleOpenMission = (missionId: string) => {
+    const mission = getMissionById(missionId);
+    if (mission.steps.length === 0) return;
+
+    handleUpdateProject((prev) => {
+      const existingProgress = prev.missions[missionId];
+      const firstUnfinished =
+        mission.steps.find((s) => {
+          const st = existingProgress?.steps?.[s.id]?.status;
+          return st !== 'approved' && st !== 'self_checked';
+        }) ?? mission.steps[0];
+
+      const targetStepId =
+        prev.activeMissionId === missionId &&
+        mission.steps.some((s) => s.id === prev.activeStepId)
+          ? prev.activeStepId
+          : firstUnfinished.id;
+
+      return {
+        ...prev,
+        activeMissionId: missionId,
+        activeStepId: targetStepId,
+        missions: {
+          ...prev.missions,
+          [missionId]: existingProgress ?? {
+            missionId,
+            status: 'in_progress',
+            steps: {},
+          },
+        },
+      };
+    });
+    setSection('mission');
+  };
+
+  const handleOpenBuilderSection = (
+    target?: BuilderSection,
+    returnContext?: { missionId: string; stepId: string },
+  ) => {
+    if (target) setBuilderSection(target);
+    setBuilderReturnContext(returnContext ?? null);
+    setSection('builder');
+  };
+
+  const handleUnlockMissionEarly = (missionId: string) => {
+    const mission = getMissionById(missionId);
+    const firstStep = mission.steps[0];
+    if (!firstStep) return;
+
+    handleUpdateProject((prev) => {
+      const existingProgress = prev.missions[missionId];
+      return {
+        ...prev,
+        activeMissionId: missionId,
+        activeStepId: firstStep.id,
+        missions: {
+          ...prev.missions,
+          [missionId]: {
+            missionId,
+            status: existingProgress?.status === 'completed' ? 'completed' : 'in_progress',
+            startedWithStarterKit: true,
+            steps: existingProgress?.steps ?? {},
+          },
+        },
+        buildEvents: [
+          {
+            id: `evt-unlock-${Date.now()}`,
+            label: `Досрочно открыт ${mission.numberLabel}`,
+            detail: 'Наставник открыл доступ со стартовым набором материалов.',
+            createdAt: new Date().toISOString(),
+          },
+          ...prev.buildEvents,
+        ].slice(0, 25),
+      };
+    });
+    setSection('mission');
+  };
+
+  const handleReturnFromBuilderToLesson = () => {
+    if (!builderReturnContext) {
+      setSection('mission');
+      return;
+    }
+    const { missionId, stepId } = builderReturnContext;
+    handleUpdateProject((prev) => ({
+      ...prev,
+      activeMissionId: missionId,
+      activeStepId: stepId,
+    }));
+    setBuilderReturnContext(null);
+    setSection('mission');
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    soundFx.setMuted(next);
+    setMuted(next);
+    if (next) studioAudio.stopMusic();
+    else soundFx.playClick();
+  };
+
+  if (booting) {
+    return (
+      <div className="min-h-screen bg-[#F4F8F7] flex items-center justify-center p-6">
+        <div className="bg-white rounded-3xl border border-[#DFE9E7] px-8 py-6 text-center space-y-2 shadow-sm">
+          <div className="font-display font-extrabold text-xl text-[#263D45]">
+            RENDERIA GAME STUDIO
+          </div>
+          <div className="text-sm text-[#667D82]">Открываем рабочее место студии...</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!project) {
+    return (
+      <>
+        <RegistrationScreen
+          existingProjects={existingProjects}
+          onCreateProject={(first, last) => void handleCreateProject(first, last)}
+          onSelectExisting={(id) => void handleSelectExisting(id)}
+          onOpenZipImport={() => setZipModalOpen(true)}
+        />
+        <ZipImportModal
+          isOpen={zipModalOpen}
+          currentProject={null}
+          onClose={() => setZipModalOpen(false)}
+          onImported={(restored) => {
+            setProject(restored);
+            setSection('studio');
+          }}
+        />
+      </>
+    );
+  }
+
+  // Contextual Mark state
+  const activeMission = getMissionById(project.activeMissionId);
+  const activeStep =
+    activeMission.steps.find((s) => s.id === project.activeStepId) ??
+    activeMission.steps[0];
+
+  const activeStepState = activeStep
+    ? project.missions[activeMission.id]?.steps?.[activeStep.id]
+    : undefined;
+  const activeStepDone =
+    activeStepState?.status === 'self_checked' || activeStepState?.status === 'approved';
+
+  const stepEval =
+    section === 'mission' && activeStep
+      ? evaluateStepRequirements(project, activeMission, activeStep)
+      : null;
+
+  const handleToggleMarkChecklistItem = (itemId: string) => {
+    if (!activeStep) return;
+    const checklist = activeStep.checklist ?? (activeStep.content.checklist as string[] | undefined) ?? [];
+    handleUpdateProject((prev) => {
+      const mId = activeMission.id;
+      const prevM = prev.missions[mId] ?? {
+        missionId: mId,
+        status: 'in_progress' as const,
+        steps: {},
+      };
+      const prevS = prevM.steps[activeStep.id] ?? {
+        stepId: activeStep.id,
+        status: 'in_progress' as const,
+        completedChecklist: [],
+        updatedAt: new Date().toISOString(),
+      };
+      const exists = prevS.completedChecklist.includes(itemId);
+      const nextList = exists
+        ? prevS.completedChecklist.filter((x) => x !== itemId)
+        : [...prevS.completedChecklist, itemId];
+      const allDone =
+        checklist.length > 0 && checklist.every((c) => nextList.includes(c));
+      return {
+        ...prev,
+        missions: {
+          ...prev.missions,
+          [mId]: {
+            ...prevM,
+            steps: {
+              ...prevM.steps,
+              [activeStep.id]: {
+                ...prevS,
+                completedChecklist: nextList,
+                status:
+                  prevS.status === 'approved'
+                    ? 'approved'
+                    : allDone
+                      ? 'self_checked'
+                      : 'in_progress',
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          },
+        },
+      };
+    });
+  };
+
+  let markEmotion: MarkEmotion = 'welcome';
+  let markMessage = `Привет, ${project.studentDisplayName}! Выбери текущий заказ или проверь свой прогресс в студии.`;
+  let markTaskTitle: string | undefined = activeMission.childTitle;
+  let markHint: string | undefined;
+  let markBonus: string | undefined;
+
+  if (section === 'mission' && activeStep) {
+    markEmotion = activeStep.mentorEmotion;
+    markMessage = activeStep.mentorText;
+    markTaskTitle = activeStep.title;
+    markHint = activeStep.hintText;
+    markBonus = activeStepDone ? activeStep.fastFinisherTask : undefined;
+  } else if (section === 'achievements') {
+    markEmotion = 'celebrating';
+    markTaskTitle = 'Стена достижений';
+    markMessage =
+      'Отличная коллекция! Всего в студии 10 значков — открывай их за шаги в конструкторе и приёмки наставника.';
+  } else if (section === 'portfolio') {
+    markEmotion = 'explaining';
+    markTaskTitle = 'Релиз и портфолио';
+    markMessage =
+      'Здесь хранится твой релиз: афиша, уровни, автономный HTML-файл для запуска на любом устройстве и резервный ZIP!';
+  }
+
+  const navItems: Array<{ id: AppSection; label: string; icon: typeof Home }> = [
+    { id: 'studio', label: 'Студия', icon: Home },
+    { id: 'mission', label: 'Уроки', icon: Compass },
+    { id: 'builder', label: 'Конструктор', icon: Gamepad2 },
+    { id: 'achievements', label: 'Награды', icon: Award },
+    { id: 'portfolio', label: 'Портфолио', icon: Briefcase },
+  ];
+
+  const isBuilder = section === 'builder';
+
+  return (
+    <div className="min-h-screen bg-[#F4F8F7] text-[#263D45] flex flex-col">
+      {/* Top Studio Bar */}
+      <header className="sticky top-0 z-30 bg-white/95 border-b border-[#DFE9E7] px-4 lg:px-6 py-3">
+        <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#20B5A7] text-white font-display font-extrabold text-lg flex items-center justify-center shrink-0">
+              R
+            </div>
+            <div className="font-display font-extrabold text-base sm:text-lg tracking-tight text-[#263D45] whitespace-nowrap truncate">
+              RENDERIA GAME STUDIO
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <div className="hidden md:flex items-center gap-2 text-xs text-[#667D82] pr-2 border-r border-[#DFE9E7]">
+              <span className="font-bold text-[#263D45]">{project.studentDisplayName}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-code">{project.badgeId}</span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={
+                  saveStatus === 'error'
+                    ? 'text-[#C64528] font-bold'
+                    : 'text-[#168E86] font-semibold'
+                }
+              >
+                {saveStatus === 'saving'
+                  ? 'Сохраняем…'
+                  : saveStatus === 'error'
+                    ? 'Ошибка сохранения'
+                    : 'Сохранено локально'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FFF9E8] border border-[#F3C54A]/60">
+              <SpriteImage
+                spriteKey="recoin"
+                alt="ReCoins"
+                className="w-6 h-6 object-contain"
+              />
+              <span className="font-display font-extrabold text-sm text-[#263D45] tabular-nums whitespace-nowrap">
+                {project.coins.balance} ReCoins
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleExportZip()}
+              className="hidden sm:inline-flex min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-bold text-xs items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              <span>Скачать ZIP</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              title={muted ? 'Включить звук' : 'Выключить звук'}
+              aria-label={muted ? 'Включить звук' : 'Выключить звук'}
+              className="min-w-[40px] min-h-[40px] rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EAF3F2] flex items-center justify-center text-[#263D45] cursor-pointer"
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSwitchProfile()}
+              title="Сменить сотрудника"
+              aria-label="Сменить сотрудника"
+              className="min-w-[40px] min-h-[40px] rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#FFF0EC] flex items-center justify-center text-[#667D82] hover:text-[#C64528] cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {exportToast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-[#263D45] text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-[#20B5A7]" />
+          <span>{exportToast}</span>
+        </div>
+      )}
+
+      {/* Main Studio Grid */}
+      <div className="flex-1 max-w-[1440px] w-full mx-auto p-4 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <nav
+          aria-label="Навигация студии"
+          className="lg:col-span-1 flex lg:flex-col gap-2 overflow-x-auto pb-1 lg:pb-0 lg:sticky lg:top-20"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  if (item.id === 'builder') {
+                    setBuilderReturnContext(null);
+                  }
+                  setSection(item.id);
+                }}
+                className={`min-h-[48px] lg:min-h-[68px] px-3 py-2 rounded-2xl border flex lg:flex-col items-center justify-center gap-1.5 text-center transition-colors cursor-pointer shrink-0 ${
+                  active
+                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-sm'
+                    : 'bg-white border-[#DFE9E7] text-[#667D82] hover:text-[#263D45] hover:border-[#20B5A7]'
+                }`}
+              >
+                <Icon className="w-5 h-5 shrink-0" />
+                <span className="text-[11px] font-bold whitespace-nowrap">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <main className={isBuilder ? 'lg:col-span-11 min-w-0' : 'lg:col-span-8 min-w-0'}>
+          {section === 'studio' && (
+            <StudioDashboard
+              project={project}
+              saveStatus={saveStatus}
+              onOpenMission={handleOpenMission}
+              onUnlockMissionEarly={handleUnlockMissionEarly}
+              onExportZip={() => void handleExportZip()}
+              onOpenZipImport={() => setZipModalOpen(true)}
+              onOpenAchievements={() => setSection('achievements')}
+            />
+          )}
+
+          {section === 'mission' && (
+            <MissionRunner
+              project={project}
+              saveStatus={saveStatus}
+              onUpdateProject={handleUpdateProject}
+              onOpenBuilder={handleOpenBuilderSection}
+              onExportZip={() => void handleExportZip()}
+              onBackToDashboard={() => setSection('studio')}
+            />
+          )}
+
+          {section === 'builder' && (
+            <GameBuilderView
+              project={project}
+              saveStatus={saveStatus}
+              initialSection={builderSection}
+              onUpdateProject={handleUpdateProject}
+              onExportZip={() => void handleExportZip()}
+              onReturnToLesson={
+                builderReturnContext ? handleReturnFromBuilderToLesson : undefined
+              }
+            />
+          )}
+
+          {section === 'achievements' && <AchievementWallView project={project} />}
+
+          {section === 'portfolio' && (
+            <PortfolioView
+              project={project}
+              saveStatus={saveStatus}
+              onUpdateProject={handleUpdateProject}
+              onOpenBuilder={() => handleOpenBuilderSection('start-screen')}
+              onExportZip={() => void handleExportZip()}
+              onOpenZipImport={() => setZipModalOpen(true)}
+              onStartNewProject={() => void handleStartNewProjectSameStudent()}
+            />
+          )}
+        </main>
+
+        {!isBuilder && (
+          <div className="lg:col-span-3 lg:sticky lg:top-20">
+            <DirectorPanel
+              emotion={markEmotion}
+              message={markMessage}
+              taskTitle={markTaskTitle}
+              checklistItems={stepEval?.checklistItems ?? []}
+              onToggleChecklistItem={
+                section === 'mission' ? handleToggleMarkChecklistItem : undefined
+              }
+              hintText={markHint}
+              fastFinisherTask={markBonus}
+            />
+          </div>
+        )}
+      </div>
+
+      <ZipImportModal
+        isOpen={zipModalOpen}
+        currentProject={project}
+        onClose={() => setZipModalOpen(false)}
+        onImported={(restored) => {
+          setProject(normalizeLoadedProject(restored));
+          setSection('studio');
+        }}
+      />
+    </div>
+  );
+}

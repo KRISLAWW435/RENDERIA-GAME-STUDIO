@@ -1,0 +1,980 @@
+import type { PoseKey, ThemeId } from '../types/project';
+
+export interface ThemeMeta {
+  id: ThemeId;
+  title: string;
+  subtitle: string;
+  markers: string[];
+  worldSpriteKey: string;
+  defaultHeroPresetId: string;
+  groundColor: string;
+  groundAccentColor: string;
+  accentHex: string;
+}
+
+export interface CharacterPresetMeta {
+  id: string;
+  themeId: ThemeId;
+  name: string;
+  description: string;
+  poses: Record<PoseKey, string>;
+}
+
+export interface BackgroundPresetMeta {
+  ref: string;
+  themeId: ThemeId;
+  title: string;
+  groundColor: string;
+  groundAccentColor: string;
+}
+
+export interface ObjectPresetMeta {
+  ref: string;
+  themeId: ThemeId;
+  kind: 'obstacle' | 'collectible';
+  title: string;
+}
+
+export const THEME_PACKS: ThemeMeta[] = [
+  {
+    id: 'forest',
+    title: 'Волшебный лес',
+    subtitle: 'Зелёные тропы, светлячки, древние корни и порталы',
+    markers: ['Светлячки', 'Древние корни', 'Лесной портал'],
+    worldSpriteKey: 'world-forest',
+    defaultHeroPresetId: 'forest-explorer',
+    groundColor: '#3E6B48',
+    groundAccentColor: '#66B05E',
+    accentHex: '#20B5A7',
+  },
+  {
+    id: 'space',
+    title: 'Космическая станция',
+    subtitle: 'Орбитальные платформы, звёзды, астероиды и лазеры',
+    markers: ['Орбитальные мосты', 'Невесомость', 'Астероиды'],
+    worldSpriteKey: 'world-space',
+    defaultHeroPresetId: 'space-robot',
+    groundColor: '#2E3A59',
+    groundAccentColor: '#56CFE1',
+    accentHex: '#9679DD',
+  },
+  {
+    id: 'desert',
+    title: 'Древняя пустыня',
+    subtitle: 'Золотые барханы, каньоны, кактусы и реликвии',
+    markers: ['Золотые барханы', 'Древние руины', 'Солнечный каньон'],
+    worldSpriteKey: 'world-desert',
+    defaultHeroPresetId: 'desert-adventurer',
+    groundColor: '#C57B42',
+    groundAccentColor: '#F3C54A',
+    accentHex: '#F28C69',
+  },
+  {
+    id: 'underwater',
+    title: 'Подводный мир',
+    subtitle: 'Коралловые рифы, светящиеся кристаллы и жемчуг',
+    markers: ['Коралловый риф', 'Затонувшие арки', 'Пузыри и свет'],
+    worldSpriteKey: 'world-underwater',
+    defaultHeroPresetId: 'underwater-diver',
+    groundColor: '#1F5C6E',
+    groundAccentColor: '#48CAE4',
+    accentHex: '#20B5A7',
+  },
+  {
+    id: 'cyber',
+    title: 'Кибергород',
+    subtitle: 'Неоновые мосты будущего, голограммы и энергоядра',
+    markers: ['Неоновые мосты', 'Голограммы', 'Ночной скайлайн'],
+    worldSpriteKey: 'world-cyber',
+    defaultHeroPresetId: 'cyber-courier',
+    groundColor: '#24224A',
+    groundAccentColor: '#38BDF8',
+    accentHex: '#9679DD',
+  },
+  {
+    id: 'ice',
+    title: 'Ледяной остров',
+    subtitle: 'Северное сияние, снежные арки и ледяные самоцветы',
+    markers: ['Северное сияние', 'Снежные арки', 'Ледяные пики'],
+    worldSpriteKey: 'world-ice',
+    defaultHeroPresetId: 'ice-explorer',
+    groundColor: '#3B6E8C',
+    groundAccentColor: '#A5F3FC',
+    accentHex: '#20B5A7',
+  },
+  {
+    id: 'clouds',
+    title: 'Остров облаков',
+    subtitle: 'Воздушные мельницы, радужные мосты и крылатые звёзды',
+    markers: ['Воздушные мельницы', 'Радужные мосты', 'Парящие острова'],
+    worldSpriteKey: 'world-clouds',
+    defaultHeroPresetId: 'cloud-pilot',
+    groundColor: '#568F6B',
+    groundAccentColor: '#F3C54A',
+    accentHex: '#F28C69',
+  },
+];
+
+export const CHARACTER_PRESETS: CharacterPresetMeta[] = [
+  {
+    id: 'forest-explorer',
+    themeId: 'forest',
+    name: 'Исследователь Лиам',
+    description: 'С рюкзаком и компасом — уверенно прыгает через лесные корни.',
+    poses: {
+      idle: 'preset:char:forest-explorer:idle',
+      runA: 'preset:char:forest-explorer:runA',
+      runB: 'preset:char:forest-explorer:runB',
+      jump: 'preset:char:forest-explorer:jump',
+      fall: 'preset:char:forest-explorer:fall',
+    },
+  },
+  {
+    id: 'space-robot',
+    themeId: 'space',
+    name: 'Робот Бип-7',
+    description: 'Быстрый космический бот с реактивными ботинками и антенной.',
+    poses: {
+      idle: 'preset:char:space-robot:idle',
+      runA: 'preset:char:space-robot:runA',
+      runB: 'preset:char:space-robot:runB',
+      jump: 'preset:char:space-robot:jump',
+      fall: 'preset:char:space-robot:fall',
+    },
+  },
+  {
+    id: 'desert-adventurer',
+    themeId: 'desert',
+    name: 'Искательница Амира',
+    description: 'Смелая путешественница в шарфе с фонарём искателя.',
+    poses: {
+      idle: 'preset:char:desert-adventurer:idle',
+      runA: 'preset:char:desert-adventurer:runA',
+      runB: 'preset:char:desert-adventurer:runB',
+      jump: 'preset:char:desert-adventurer:jump',
+      fall: 'preset:char:desert-adventurer:fall',
+    },
+  },
+  {
+    id: 'underwater-diver',
+    themeId: 'underwater',
+    name: 'Акванавт Лео',
+    description: 'Исследователь коралловых глубин в бирюзовом костюме.',
+    poses: {
+      idle: 'preset:char:underwater-diver:idle',
+      runA: 'preset:char:underwater-diver:runA',
+      runB: 'preset:char:underwater-diver:runB',
+      jump: 'preset:char:underwater-diver:jump',
+      fall: 'preset:char:underwater-diver:fall',
+    },
+  },
+  {
+    id: 'cyber-courier',
+    themeId: 'cyber',
+    name: 'Кибер-курьер Нова',
+    description: 'Ловкий бегун по неоновым мостам в светящемся визоре.',
+    poses: {
+      idle: 'preset:char:cyber-courier:idle',
+      runA: 'preset:char:cyber-courier:runA',
+      runB: 'preset:char:cyber-courier:runB',
+      jump: 'preset:char:cyber-courier:jump',
+      fall: 'preset:char:cyber-courier:fall',
+    },
+  },
+  {
+    id: 'ice-explorer',
+    themeId: 'ice',
+    name: 'Полярник Кай',
+    description: 'Отважный покоритель ледяных вершин в тёплом капюшоне.',
+    poses: {
+      idle: 'preset:char:ice-explorer:idle',
+      runA: 'preset:char:ice-explorer:runA',
+      runB: 'preset:char:ice-explorer:runB',
+      jump: 'preset:char:ice-explorer:jump',
+      fall: 'preset:char:ice-explorer:fall',
+    },
+  },
+  {
+    id: 'cloud-pilot',
+    themeId: 'clouds',
+    name: 'Небесная Мила',
+    description: 'Пилот воздушного острова в лётных очках и жёлтом шарфе.',
+    poses: {
+      idle: 'preset:char:cloud-pilot:idle',
+      runA: 'preset:char:cloud-pilot:runA',
+      runB: 'preset:char:cloud-pilot:runB',
+      jump: 'preset:char:cloud-pilot:jump',
+      fall: 'preset:char:cloud-pilot:fall',
+    },
+  },
+];
+
+export const BACKGROUND_PRESETS: BackgroundPresetMeta[] = [
+  { ref: 'preset:bg:forest-1', themeId: 'forest', title: 'Вход в лес', groundColor: '#3E6B48', groundAccentColor: '#66B05E' },
+  { ref: 'preset:bg:forest-2', themeId: 'forest', title: 'Лесная тропа', groundColor: '#365C43', groundAccentColor: '#56A36B' },
+  { ref: 'preset:bg:forest-3', themeId: 'forest', title: 'Древний лесной портал', groundColor: '#2E4944', groundAccentColor: '#38B2AC' },
+  { ref: 'preset:bg:space-1', themeId: 'space', title: 'Орбитальная платформа', groundColor: '#2E3A59', groundAccentColor: '#56CFE1' },
+  { ref: 'preset:bg:space-2', themeId: 'space', title: 'Астероидное поле', groundColor: '#26294A', groundAccentColor: '#9679DD' },
+  { ref: 'preset:bg:space-3', themeId: 'space', title: 'Космический портал', groundColor: '#1E2845', groundAccentColor: '#F3C54A' },
+  { ref: 'preset:bg:desert-1', themeId: 'desert', title: 'Песчаная долина', groundColor: '#C57B42', groundAccentColor: '#F3C54A' },
+  { ref: 'preset:bg:desert-2', themeId: 'desert', title: 'Древние руины', groundColor: '#A9663B', groundAccentColor: '#E9A84C' },
+  { ref: 'preset:bg:desert-3', themeId: 'desert', title: 'Храмовый каньон', groundColor: '#8B4D36', groundAccentColor: '#F28C69' },
+  { ref: 'preset:bg:underwater-1', themeId: 'underwater', title: 'Коралловая лагуна', groundColor: '#1F5C6E', groundAccentColor: '#48CAE4' },
+  { ref: 'preset:bg:underwater-2', themeId: 'underwater', title: 'Затонувший храм', groundColor: '#174859', groundAccentColor: '#20B5A7' },
+  { ref: 'preset:bg:underwater-3', themeId: 'underwater', title: 'Жемчужный грот', groundColor: '#14394B', groundAccentColor: '#90E0EF' },
+  { ref: 'preset:bg:cyber-1', themeId: 'cyber', title: 'Неоновый проспект', groundColor: '#24224A', groundAccentColor: '#38BDF8' },
+  { ref: 'preset:bg:cyber-2', themeId: 'cyber', title: 'Голографический мост', groundColor: '#1F1B3D', groundAccentColor: '#9679DD' },
+  { ref: 'preset:bg:cyber-3', themeId: 'cyber', title: 'Центр данных', groundColor: '#171530', groundAccentColor: '#20B5A7' },
+  { ref: 'preset:bg:ice-1', themeId: 'ice', title: 'Заснеженный берег', groundColor: '#3B6E8C', groundAccentColor: '#A5F3FC' },
+  { ref: 'preset:bg:ice-2', themeId: 'ice', title: 'Арка сияния', groundColor: '#2D5875', groundAccentColor: '#67E8F9' },
+  { ref: 'preset:bg:ice-3', themeId: 'ice', title: 'Хрустальный пик', groundColor: '#23445E', groundAccentColor: '#C4B5FD' },
+  { ref: 'preset:bg:clouds-1', themeId: 'clouds', title: 'Мельница в облаках', groundColor: '#568F6B', groundAccentColor: '#F3C54A' },
+  { ref: 'preset:bg:clouds-2', themeId: 'clouds', title: 'Радужный мост', groundColor: '#4A7F6B', groundAccentColor: '#F28C69' },
+  { ref: 'preset:bg:clouds-3', themeId: 'clouds', title: 'Закатный остров', groundColor: '#516A8A', groundAccentColor: '#FCD34D' },
+];
+
+export const OBJECT_PRESETS: ObjectPresetMeta[] = [
+  // Obstacles
+  { ref: 'preset:obs:forest-roots', themeId: 'forest', kind: 'obstacle', title: 'Корни дерева' },
+  { ref: 'preset:obs:forest-thorns', themeId: 'forest', kind: 'obstacle', title: 'Шипастый куст' },
+  { ref: 'preset:obs:space-laser', themeId: 'space', kind: 'obstacle', title: 'Лазерный барьер' },
+  { ref: 'preset:obs:space-meteor', themeId: 'space', kind: 'obstacle', title: 'Метеорит' },
+  { ref: 'preset:obs:desert-cactus', themeId: 'desert', kind: 'obstacle', title: 'Колючий кактус' },
+  { ref: 'preset:obs:desert-rock', themeId: 'desert', kind: 'obstacle', title: 'Древний валун' },
+  { ref: 'preset:obs:underwater-coral', themeId: 'underwater', kind: 'obstacle', title: 'Острый коралл' },
+  { ref: 'preset:obs:cyber-barrier', themeId: 'cyber', kind: 'obstacle', title: 'Энерго-барьер' },
+  { ref: 'preset:obs:ice-spike', themeId: 'ice', kind: 'obstacle', title: 'Ледяной шип' },
+  { ref: 'preset:obs:clouds-storm', themeId: 'clouds', kind: 'obstacle', title: 'Грозовая туча' },
+  // Collectibles
+  { ref: 'preset:col:forest-berry', themeId: 'forest', kind: 'collectible', title: 'Волшебная ягода' },
+  { ref: 'preset:col:forest-crystal', themeId: 'forest', kind: 'collectible', title: 'Лесной кристалл' },
+  { ref: 'preset:col:space-orb', themeId: 'space', kind: 'collectible', title: 'Энергоорб' },
+  { ref: 'preset:col:space-star', themeId: 'space', kind: 'collectible', title: 'Космическая звезда' },
+  { ref: 'preset:col:desert-coin', themeId: 'desert', kind: 'collectible', title: 'Золотая монета' },
+  { ref: 'preset:col:desert-relic', themeId: 'desert', kind: 'collectible', title: 'Древняя реликвия' },
+  { ref: 'preset:col:underwater-pearl', themeId: 'underwater', kind: 'collectible', title: 'Морская жемчужина' },
+  { ref: 'preset:col:cyber-chip', themeId: 'cyber', kind: 'collectible', title: 'Неоновый чип' },
+  { ref: 'preset:col:ice-gem', themeId: 'ice', kind: 'collectible', title: 'Ледяной самоцвет' },
+  { ref: 'preset:col:clouds-feather', themeId: 'clouds', kind: 'collectible', title: 'Золотое крыло' },
+];
+
+const presetDataUrlCache = new Map<string, string>();
+
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function renderBackgroundPreset(key: string): string {
+  const W = 960;
+  const H = 540;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const parts = key.split(':'); // preset:bg:forest-1
+  const bgId = parts[2] || 'forest-1';
+  const [theme, variantStr] = bgId.split('-');
+  const variant = Number(variantStr || '1');
+
+  if (theme === 'forest') {
+    const skyColors =
+      variant === 1
+        ? ['#B8EEEC', '#E7F9EC']
+        : variant === 2
+          ? ['#9DE0D6', '#DDF3DF']
+          : ['#517693', '#B4E3DA'];
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, skyColors[0]);
+    grad.addColorStop(1, skyColors[1]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = variant === 3 ? 'rgba(243,197,74,0.35)' : 'rgba(255,248,200,0.75)';
+    ctx.beginPath();
+    ctx.arc(variant === 2 ? 730 : 220, 120, 68, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = variant === 3 ? '#5E8A86' : '#8AD0AE';
+    ctx.beginPath();
+    ctx.moveTo(0, 380);
+    for (let x = 0; x <= W; x += 60) {
+      ctx.lineTo(x, 310 + Math.sin(x * 0.008 + variant) * 38);
+    }
+    ctx.lineTo(W, H);
+    ctx.lineTo(0, H);
+    ctx.closePath();
+    ctx.fill();
+
+    const treeColor = variant === 3 ? '#3A6662' : '#4E9F72';
+    for (let i = 0; i < 8; i++) {
+      const tx = i * 135 + (variant * 23) % 45;
+      const th = 140 + ((i * 37) % 60);
+      ctx.fillStyle = '#6D4C3D';
+      ctx.fillRect(tx - 8, 420 - th * 0.55, 16, th * 0.65);
+      ctx.fillStyle = treeColor;
+      ctx.beginPath();
+      ctx.arc(tx, 420 - th * 0.65, 48, 0, Math.PI * 2);
+      ctx.arc(tx - 24, 420 - th * 0.5, 34, 0, Math.PI * 2);
+      ctx.arc(tx + 24, 420 - th * 0.5, 34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (variant === 3) {
+      ctx.strokeStyle = '#F3C54A';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(760, 360, 82, Math.PI, 0);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 12; i++) {
+      ctx.fillStyle = 'rgba(243,197,74,0.75)';
+      ctx.beginPath();
+      ctx.arc((i * 89 + 40) % W, 140 + ((i * 53) % 230), 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (theme === 'space') {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, variant === 2 ? '#1A1C3A' : '#1E2B4D');
+    grad.addColorStop(1, variant === 3 ? '#3B2F63' : '#2D416E');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    for (let i = 0; i < 65; i++) {
+      ctx.fillStyle = i % 5 === 0 ? '#F3C54A' : 'rgba(255,255,255,0.8)';
+      const sx = (i * 173 + variant * 41) % W;
+      const sy = (i * 97 + variant * 19) % 410;
+      ctx.beginPath();
+      ctx.arc(sx, sy, i % 4 === 0 ? 2.5 : 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = variant === 1 ? '#56CFE1' : variant === 2 ? '#F28C69' : '#9679DD';
+    ctx.beginPath();
+    ctx.arc(variant === 2 ? 250 : 720, 145, 72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.ellipse(variant === 2 ? 250 : 720, 145, 115, 22, -0.22, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(20, 28, 52, 0.72)';
+    for (let i = 0; i < 7; i++) {
+      const bx = i * 150 + 10;
+      const bh = 90 + ((i * 47) % 110);
+      roundRectPath(ctx, bx, 435 - bh, 88, bh + 10, 12);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(86, 207, 225, 0.45)';
+      ctx.fillRect(bx + 18, 435 - bh + 20, 52, 8);
+      ctx.fillStyle = 'rgba(20, 28, 52, 0.72)';
+    }
+  } else if (theme === 'underwater') {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, variant === 3 ? '#0E5B73' : '#26B5D4');
+    grad.addColorStop(1, variant === 2 ? '#124659' : '#187B94');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Light rays
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(120 + i * 220, 0);
+      ctx.lineTo(200 + i * 220, 0);
+      ctx.lineTo(310 + i * 210, H);
+      ctx.lineTo(150 + i * 210, H);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Coral silhouettes & temple columns
+    ctx.fillStyle = 'rgba(13, 56, 72, 0.45)';
+    for (let i = 0; i < 4; i++) {
+      const cx = 140 + i * 240;
+      ctx.fillRect(cx, 170 + (i % 2) * 40, 28, 280);
+      ctx.fillRect(cx - 10, 160 + (i % 2) * 40, 48, 16);
+    }
+
+    // Bubbles
+    for (let i = 0; i < 18; i++) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc((i * 73 + variant * 31) % W, 70 + ((i * 59) % 340), 5 + (i % 4) * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (theme === 'cyber') {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, variant === 2 ? '#17153B' : '#1B224B');
+    grad.addColorStop(1, '#2D2763');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    for (let i = 0; i < 10; i++) {
+      const bx = i * 105;
+      const bh = 130 + ((i * 61 + variant * 30) % 210);
+      ctx.fillStyle = '#18183A';
+      roundRectPath(ctx, bx, 445 - bh, 82, bh + 15, 8);
+      ctx.fill();
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(56, 189, 248, 0.65)' : 'rgba(150, 121, 221, 0.65)';
+      for (let wy = 445 - bh + 20; wy < 410; wy += 26) {
+        ctx.fillRect(bx + 14, wy, 54, 7);
+      }
+    }
+    ctx.strokeStyle = 'rgba(32, 181, 167, 0.7)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(0, 340);
+    ctx.lineTo(W, 290);
+    ctx.stroke();
+  } else if (theme === 'ice') {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, variant === 2 ? '#1C3554' : '#31628A');
+    grad.addColorStop(1, '#BBE9FA');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Aurora ribbons
+    ctx.fillStyle = 'rgba(32, 181, 167, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(0, 110);
+    for (let x = 0; x <= W; x += 60) {
+      ctx.lineTo(x, 90 + Math.sin(x * 0.012 + variant) * 35);
+    }
+    ctx.lineTo(W, 180);
+    ctx.lineTo(0, 180);
+    ctx.closePath();
+    ctx.fill();
+
+    // Snowy peaks
+    ctx.fillStyle = '#E0F7FF';
+    for (let i = 0; i < 5; i++) {
+      const px = i * 210 + 40;
+      ctx.beginPath();
+      ctx.moveTo(px - 120, 440);
+      ctx.lineTo(px, 190 + (i % 2) * 50);
+      ctx.lineTo(px + 120, 440);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (theme === 'clouds') {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, variant === 3 ? '#F5A97F' : '#74C7F2');
+    grad.addColorStop(1, '#FFF3D9');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Rainbow arc in variant 2
+    if (variant === 2) {
+      ['#F28C69', '#F3C54A', '#66B05E', '#56CFE1'].forEach((col, idx) => {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.arc(520, 370, 220 - idx * 11, Math.PI, 0);
+        ctx.stroke();
+      });
+    }
+
+    // Fluffy sunlit clouds
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    for (let i = 0; i < 6; i++) {
+      const cx = i * 185 + 60;
+      const cy = 170 + (i % 3) * 65;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 46, 0, Math.PI * 2);
+      ctx.arc(cx - 38, cy + 12, 34, 0, Math.PI * 2);
+      ctx.arc(cx + 38, cy + 12, 34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Desert
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, variant === 3 ? '#F5A47E' : '#FFE1A8');
+    grad.addColorStop(1, variant === 3 ? '#FFD59E' : '#FFF4D4');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = '#F3C54A';
+    ctx.beginPath();
+    ctx.arc(740, 125, 60, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#D99B52';
+    ctx.beginPath();
+    ctx.moveTo(140, 410);
+    ctx.lineTo(270, 235);
+    ctx.lineTo(400, 410);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#C7823F';
+    ctx.beginPath();
+    ctx.moveTo(520, 415);
+    ctx.lineTo(680, 200);
+    ctx.lineTo(840, 415);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#E6A75E';
+    ctx.beginPath();
+    ctx.moveTo(0, 390);
+    for (let x = 0; x <= W; x += 40) {
+      ctx.lineTo(x, 370 + Math.sin(x * 0.01 + variant) * 24);
+    }
+    ctx.lineTo(W, H);
+    ctx.lineTo(0, H);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+function renderCharacterPosePreset(key: string): string {
+  // key: preset:char:forest-explorer:runA
+  const parts = key.split(':');
+  const charId = parts[2] || 'forest-explorer';
+  const pose = (parts[3] || 'idle') as PoseKey;
+
+  const W = 240;
+  const H = 300;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  // Shared ground baseline at y = 276 so runA/runB never bounce vertically in frame
+  const baseY = 276;
+  const cx = 120;
+
+  let legFrontAngle = 0.08;
+  let legBackAngle = -0.08;
+  let armFrontAngle = -0.15;
+  let armBackAngle = 0.15;
+  let torsoShiftY = 0;
+  let torsoTilt = 0.05;
+
+  if (pose === 'runA') {
+    legFrontAngle = 0.58;
+    legBackAngle = -0.52;
+    armFrontAngle = -0.55;
+    armBackAngle = 0.52;
+    torsoShiftY = -4;
+    torsoTilt = 0.12;
+  } else if (pose === 'runB') {
+    legFrontAngle = -0.52;
+    legBackAngle = 0.58;
+    armFrontAngle = 0.52;
+    armBackAngle = -0.55;
+    torsoShiftY = -2;
+    torsoTilt = 0.12;
+  } else if (pose === 'jump') {
+    legFrontAngle = 0.72;
+    legBackAngle = -0.28;
+    armFrontAngle = -0.95;
+    armBackAngle = -0.55;
+    torsoShiftY = -18;
+    torsoTilt = 0.06;
+  } else if (pose === 'fall') {
+    legFrontAngle = 0.25;
+    legBackAngle = -0.35;
+    armFrontAngle = -1.25;
+    armBackAngle = 0.95;
+    torsoShiftY = -10;
+    torsoTilt = -0.08;
+  }
+
+  const palette =
+    charId === 'space-robot'
+      ? {
+          skin: '#DDF6FA',
+          body: '#20B5A7',
+          accent: '#9679DD',
+          pants: '#2B3A55',
+          boots: '#F3C54A',
+          hair: '#56CFE1',
+        }
+      : charId === 'desert-adventurer'
+        ? {
+            skin: '#F3C19D',
+            body: '#F28C69',
+            accent: '#F3C54A',
+            pants: '#4A5D6E',
+            boots: '#6E4730',
+            hair: '#3A2622',
+          }
+        : charId === 'underwater-diver'
+          ? {
+              skin: '#F4C6A8',
+              body: '#0EA5E9',
+              accent: '#48CAE4',
+              pants: '#164E63',
+              boots: '#F3C54A',
+              hair: '#4A3123',
+            }
+          : charId === 'cyber-courier'
+            ? {
+                skin: '#F2C7AE',
+                body: '#6D28D9',
+                accent: '#38BDF8',
+                pants: '#1E1B4B',
+                boots: '#20B5A7',
+                hair: '#22D3EE',
+              }
+            : charId === 'ice-explorer'
+              ? {
+                  skin: '#FAD2BE',
+                  body: '#38BDF8',
+                  accent: '#FFFFFF',
+                  pants: '#1E3A5F',
+                  boots: '#F28C69',
+                  hair: '#5A3A28',
+                }
+              : charId === 'cloud-pilot'
+                ? {
+                    skin: '#F7C9AA',
+                    body: '#F28C69',
+                    accent: '#F3C54A',
+                    pants: '#3B5C7A',
+                    boots: '#7D4E32',
+                    hair: '#6B4228',
+                  }
+                : {
+                    skin: '#F7C9AA',
+                    body: '#20B5A7',
+                    accent: '#F3C54A',
+                    pants: '#35545E',
+                    boots: '#7D4E32',
+                    hair: '#5C3A28',
+                  };
+
+  const hipY = baseY - 68 + torsoShiftY;
+
+  const drawLimb = (
+    ox: number,
+    oy: number,
+    angle: number,
+    len: number,
+    width: number,
+    color: string,
+    shoeColor?: string,
+  ) => {
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(angle);
+    ctx.fillStyle = color;
+    roundRectPath(ctx, -width / 2, 0, width, len, width / 2);
+    ctx.fill();
+    if (shoeColor) {
+      ctx.fillStyle = shoeColor;
+      roundRectPath(ctx, -width / 2 - 2, len - 14, width + 14, 16, 7);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  // Back arm & back leg
+  drawLimb(cx + 8, hipY - 46, armBackAngle, 48, 15, palette.body);
+  drawLimb(cx - 8, hipY, legBackAngle, 64, 18, palette.pants, palette.boots);
+
+  // Backpack / Jetpack
+  ctx.save();
+  ctx.translate(cx - 24, hipY - 52);
+  ctx.rotate(torsoTilt);
+  ctx.fillStyle = palette.accent;
+  roundRectPath(ctx, -18, 0, 26, 48, 10);
+  ctx.fill();
+  ctx.restore();
+
+  // Torso
+  ctx.save();
+  ctx.translate(cx, hipY - 56);
+  ctx.rotate(torsoTilt);
+  ctx.fillStyle = palette.body;
+  roundRectPath(ctx, -22, 0, 44, 60, 16);
+  ctx.fill();
+
+  // Scarf or chest emblem
+  ctx.fillStyle = palette.accent;
+  roundRectPath(ctx, -12, 16, 24, 10, 5);
+  ctx.fill();
+
+  // Head
+  ctx.translate(4, -34);
+  if (charId === 'space-robot') {
+    ctx.fillStyle = '#FFFFFF';
+    roundRectPath(ctx, -28, -28, 56, 50, 18);
+    ctx.fill();
+    ctx.strokeStyle = palette.body;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Antenna
+    ctx.beginPath();
+    ctx.moveTo(0, -28);
+    ctx.lineTo(0, -44);
+    ctx.stroke();
+    ctx.fillStyle = '#F3C54A';
+    ctx.beginPath();
+    ctx.arc(0, -46, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Visor
+    ctx.fillStyle = '#1E2D38';
+    roundRectPath(ctx, -18, -14, 40, 24, 10);
+    ctx.fill();
+    ctx.fillStyle = '#56CFE1';
+    ctx.beginPath();
+    ctx.arc(-4, -2, 4.5, 0, Math.PI * 2);
+    ctx.arc(12, -2, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = palette.skin;
+    ctx.beginPath();
+    ctx.arc(0, 0, 28, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hair / Hood
+    ctx.fillStyle = palette.hair;
+    ctx.beginPath();
+    ctx.arc(-3, -10, 28, Math.PI * 0.9, Math.PI * 2.08);
+    ctx.fill();
+
+    // Eyes facing right
+    ctx.fillStyle = '#263D45';
+    ctx.beginPath();
+    ctx.arc(10, -2, 3.6, 0, Math.PI * 2);
+    ctx.arc(21, -2, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Smile
+    ctx.strokeStyle = '#9D4E3B';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(14, 7, 6, 0.1, Math.PI * 0.8);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Front leg & front arm
+  drawLimb(cx + 6, hipY, legFrontAngle, 64, 18, palette.pants, palette.boots);
+  drawLimb(cx - 4, hipY - 44, armFrontAngle, 48, 15, palette.body);
+
+  return canvas.toDataURL('image/png');
+}
+
+function renderObjectPreset(key: string): string {
+  const W = 128;
+  const H = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const id = key.split(':')[2] || 'forest-berry';
+
+  if (id === 'forest-roots') {
+    ctx.fillStyle = '#6E4730';
+    roundRectPath(ctx, 20, 48, 88, 66, 16);
+    ctx.fill();
+    ctx.fillStyle = '#4E9F72';
+    ctx.beginPath();
+    ctx.arc(42, 46, 22, 0, Math.PI * 2);
+    ctx.arc(78, 42, 26, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'forest-thorns') {
+    ctx.fillStyle = '#336B53';
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(18 + i * 24, 114);
+      ctx.lineTo(30 + i * 24, 24 + (i % 2) * 14);
+      ctx.lineTo(44 + i * 24, 114);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = '#F28C69';
+    ctx.beginPath();
+    ctx.arc(45, 75, 7, 0, Math.PI * 2);
+    ctx.arc(82, 65, 7, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'space-laser' || id === 'cyber-barrier') {
+    ctx.fillStyle = '#3A4A6B';
+    roundRectPath(ctx, 44, 92, 40, 26, 6);
+    ctx.fill();
+    ctx.fillStyle = id === 'cyber-barrier' ? '#38BDF8' : '#F25C54';
+    roundRectPath(ctx, 52, 16, 24, 80, 10);
+    ctx.fill();
+    ctx.fillStyle = id === 'cyber-barrier' ? '#E0F2FE' : '#FFD6D6';
+    roundRectPath(ctx, 59, 22, 10, 68, 5);
+    ctx.fill();
+  } else if (id === 'space-meteor') {
+    ctx.fillStyle = '#6C648B';
+    ctx.beginPath();
+    ctx.arc(64, 68, 44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4B4466';
+    ctx.beginPath();
+    ctx.arc(48, 54, 11, 0, Math.PI * 2);
+    ctx.arc(80, 78, 9, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'desert-cactus') {
+    ctx.fillStyle = '#3D9970';
+    roundRectPath(ctx, 48, 22, 32, 92, 16);
+    ctx.fill();
+    roundRectPath(ctx, 24, 48, 28, 18, 9);
+    ctx.fill();
+    roundRectPath(ctx, 76, 38, 28, 18, 9);
+    ctx.fill();
+    ctx.fillStyle = '#F3C54A';
+    ctx.beginPath();
+    ctx.arc(64, 20, 7, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'desert-rock' || id === 'ice-spike') {
+    ctx.fillStyle = id === 'ice-spike' ? '#67E8F9' : '#A8673C';
+    ctx.beginPath();
+    ctx.moveTo(16, 114);
+    ctx.lineTo(38, 42);
+    ctx.lineTo(86, 36);
+    ctx.lineTo(112, 114);
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === 'underwater-coral') {
+    ctx.fillStyle = '#F472B6';
+    roundRectPath(ctx, 48, 34, 24, 80, 12);
+    ctx.fill();
+    roundRectPath(ctx, 24, 54, 22, 60, 11);
+    ctx.fill();
+    roundRectPath(ctx, 78, 46, 22, 68, 11);
+    ctx.fill();
+  } else if (id === 'clouds-storm') {
+    ctx.fillStyle = '#64748B';
+    ctx.beginPath();
+    ctx.arc(48, 68, 26, 0, Math.PI * 2);
+    ctx.arc(80, 68, 24, 0, Math.PI * 2);
+    ctx.arc(64, 52, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F3C54A';
+    ctx.beginPath();
+    ctx.moveTo(68, 76);
+    ctx.lineTo(52, 98);
+    ctx.lineTo(66, 98);
+    ctx.lineTo(58, 118);
+    ctx.lineTo(80, 92);
+    ctx.lineTo(66, 92);
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === 'forest-berry') {
+    ctx.fillStyle = '#F2647D';
+    ctx.beginPath();
+    ctx.arc(64, 70, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#56B870';
+    ctx.beginPath();
+    ctx.ellipse(64, 34, 22, 10, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.beginPath();
+    ctx.arc(52, 56, 8, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'forest-crystal' || id === 'space-orb' || id === 'ice-gem' || id === 'cyber-chip') {
+    ctx.fillStyle =
+      id === 'forest-crystal'
+        ? '#20B5A7'
+        : id === 'cyber-chip'
+          ? '#9679DD'
+          : id === 'ice-gem'
+            ? '#67E8F9'
+            : '#56CFE1';
+    ctx.beginPath();
+    ctx.moveTo(64, 16);
+    ctx.lineTo(100, 64);
+    ctx.lineTo(64, 112);
+    ctx.lineTo(28, 64);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.moveTo(64, 24);
+    ctx.lineTo(78, 64);
+    ctx.lineTo(64, 92);
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === 'underwater-pearl') {
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.arc(64, 64, 36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#90E0EF';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(50, 50, 10, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'space-star' || id === 'desert-relic' || id === 'clouds-feather') {
+    ctx.fillStyle = '#F3C54A';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 46 : 20;
+      const a = (Math.PI / 5) * i - Math.PI / 2;
+      const x = 64 + Math.cos(a) * r;
+      const y = 64 + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#F3C54A';
+    ctx.beginPath();
+    ctx.arc(64, 64, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#D49A1F';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = '#FFF5C4';
+    ctx.beginPath();
+    ctx.arc(52, 50, 10, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+export function resolvePresetAssetDataUrl(ref: string): string {
+  if (!ref.startsWith('preset:')) return ref;
+  const cached = presetDataUrlCache.get(ref);
+  if (cached) return cached;
+
+  let dataUrl = '';
+  if (ref.startsWith('preset:bg:')) {
+    dataUrl = renderBackgroundPreset(ref);
+  } else if (ref.startsWith('preset:char:')) {
+    dataUrl = renderCharacterPosePreset(ref);
+  } else if (ref.startsWith('preset:obs:') || ref.startsWith('preset:col:')) {
+    dataUrl = renderObjectPreset(ref);
+  }
+
+  if (dataUrl) {
+    presetDataUrlCache.set(ref, dataUrl);
+  }
+  return dataUrl;
+}

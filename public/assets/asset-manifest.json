@@ -1,0 +1,30 @@
+{
+  "manifestVersion": "3.0",
+  "themes": [
+    {
+      "id": "forest",
+      "name": "Волшебный лес",
+      "character": "forest-explorer",
+      "backgrounds": ["forest-1", "forest-2", "forest-3"],
+      "obstacles": ["forest-roots", "forest-thorns"],
+      "collectibles": ["forest-berry", "forest-crystal"]
+    },
+    {
+      "id": "space",
+      "name": "Космическая станция",
+      "character": "space-robot",
+      "backgrounds": ["space-1", "space-2", "space-3"],
+      "obstacles": ["space-laser", "space-meteor"],
+      "collectibles": ["space-orb", "space-star"]
+    },
+    {
+      "id": "desert",
+      "name": "Древняя пустыня",
+      "character": "desert-adventurer",
+      "backgrounds": ["desert-1", "desert-2", "desert-3"],
+      "obstacles": ["desert-cactus", "desert-rock"],
+      "collectibles": ["desert-coin", "desert-relic"]
+    }
+  ],
+  "totalStarterAssets": 36
+}

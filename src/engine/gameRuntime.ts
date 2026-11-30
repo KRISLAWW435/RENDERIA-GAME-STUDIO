@@ -1,0 +1,122 @@
+import { STANDALONE_RUNNER_JS } from './runnerRuntimeScript';
+import type { RunnerGameConfig } from '../types/project';
+
+export interface RunnerEngineSnapshot {
+  mode: 'menu' | 'ready' | 'playing' | 'paused' | 'levelComplete' | 'gameOver' | 'victory';
+  levelIndex: number;
+  totalLevels: number;
+  levelName: string;
+  score: number;
+  lives: number;
+  maxLives: number;
+  progress: number;
+  collectedCount: number;
+  bonusPoints: number;
+  earnedStar: boolean;
+  timeRemaining: number | null;
+  timeElapsed: number;
+  timeUp: boolean;
+  levelCompleteReason?: string;
+}
+
+export interface RunnerEngineInstance {
+  startGame: (fromLevelIdx?: number) => void;
+  nextLevel: () => void;
+  jump: () => void;
+  togglePause: () => void;
+  setShowHitboxes: (val: boolean) => void;
+  updateConfig: (
+    nextCfg: RunnerGameConfig,
+    nextAssetUrls?: Record<string, string>,
+    nextCustomAudio?: Record<string, string>,
+  ) => void;
+  selectLevelPreview: (idx: number) => void;
+  destroy: () => void;
+}
+
+let runtimeBooted = false;
+
+function ensureRuntimeLoaded() {
+  if (runtimeBooted) return;
+  const win = window as unknown as { RenderiaRunnerEngine?: unknown };
+  if (!win.RenderiaRunnerEngine) {
+    // Evaluate the exact same runtime string embedded in standalone HTML export
+    const fn = new Function(STANDALONE_RUNNER_JS);
+    fn();
+  }
+  runtimeBooted = true;
+}
+
+export function createRunnerEngineInstance(options: {
+  canvas: HTMLCanvasElement;
+  config: RunnerGameConfig;
+  assetUrls: Record<string, string>;
+  customAudioData: Record<string, string>;
+  initialState?: 'menu' | 'playing';
+  initialLevelIndex?: number;
+  showHitboxes?: boolean;
+  onStateChange: (snap: RunnerEngineSnapshot) => void;
+}): RunnerEngineInstance {
+  ensureRuntimeLoaded();
+  const win = window as unknown as {
+    RenderiaRunnerEngine: {
+      createRunnerEngine: (opts: typeof options) => RunnerEngineInstance;
+    };
+  };
+  return win.RenderiaRunnerEngine.createRunnerEngine(options);
+}
+
+export const CODE_LAB_SNIPPETS = [
+  {
+    id: 'jump-physics',
+    title: '1. Физика прыжка и гравитация',
+    explanation:
+      'Когда игрок нажимает Пробел или кнопку Прыжок, движок задаёт герою начальную скорость вверх (JUMP_MAP) и каждый кадр притягивает его обратно силой гравитации.',
+    code: `const JUMP_MAP = { low: -610, standard: -710, high: -810 };
+const GRAVITY = 1850;
+
+function triggerJump() {
+  if (!state.isGrounded) return;
+  state.playerVy = JUMP_MAP[level.jumpPreset] || -710;
+  state.isGrounded = false;
+  audio.playSfx('jump');
+}`,
+  },
+  {
+    id: 'pose-animation',
+    title: '2. Переключение поз персонажа',
+    explanation:
+      'Во время бега по земле движок чередует позы runA и runB по таймеру, в полёте вверх показывает jump, а при снижении — fall.',
+    code: `let poseKey = 'runA';
+if (!state.isGrounded) {
+  poseKey = state.playerVy < 0 ? 'jump' : 'fall';
+} else {
+  poseKey = Math.floor(state.runTimer * 7) % 2 === 0 ? 'runA' : 'runB';
+}
+const sprite = character.poses[poseKey] || character.poses.idle;`,
+  },
+  {
+    id: 'safe-patterns',
+    title: '3. Безопасная расстановка препятствий',
+    explanation:
+      'Движок автоматически вычисляет минимальный безопасный интервал (minSafeGap) на основе скорости уровня и высоты прыжка, чтобы преграды всегда можно было перепрыгнуть.',
+    code: `const minSafeGap =
+  level.density === 'high' ? Math.max(330, speed * 0.98) :
+  level.density === 'low'  ? Math.max(520, speed * 1.45) :
+                             Math.max(410, speed * 1.18);`,
+  },
+  {
+    id: 'audio-events',
+    title: '4. Звуковые события игры',
+    explanation:
+      'Каждый сбор предмета, столкновение и финиш вызывает назначенный звук из SOUND LAB с учётом выбранной громкости.',
+    code: `if (collidedWithCollectible) {
+  state.score += item.points;
+  audio.playSfx('collect');
+}
+if (collidedWithObstacle) {
+  state.lives -= 1;
+  audio.playSfx('obstacle_hit');
+}`,
+  },
+];

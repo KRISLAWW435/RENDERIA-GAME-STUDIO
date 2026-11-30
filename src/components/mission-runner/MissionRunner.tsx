@@ -1,0 +1,1218 @@
+import { useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  CheckSquare,
+  ChevronDown,
+  Code2,
+  Download,
+  FileCode2,
+  Gamepad2,
+  HelpCircle,
+  Image as ImageIcon,
+  LayoutGrid,
+  Scissors,
+  Sparkles,
+  Square,
+} from 'lucide-react';
+import {
+  THEME_PACKS,
+  resolvePresetAssetDataUrl,
+} from '../../assets/starterLibrary';
+import { getMissionById } from '../../data/missionsCatalog';
+import {
+  appendBuildEvent,
+  buildDefaultLevelsForTheme,
+  unlockAchievementOnce,
+} from '../../storage/projectFactory';
+import type {
+  BuilderSection,
+  MissionStepConfig,
+  Project,
+  SaveStatus,
+  ThemeId,
+} from '../../types/project';
+import { soundFx } from '../../utils/soundFx';
+import { evaluateStepRequirements } from '../../utils/stepGating';
+import { GENERATED_IMAGES } from '../../utils/spriteAssets';
+import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
+import { CodeLabModal } from '../game-builder/CodeLabModal';
+import { HtmlExportModal } from '../game-builder/HtmlExportModal';
+import { PosterBuilderModal } from '../game-builder/PosterBuilderModal';
+import { SoundLabPanel } from '../game-builder/SoundLabPanel';
+import { SpriteSheetCutterModal } from '../game-builder/SpriteSheetCutterModal';
+import { MentorApprovalPanel } from '../mentor-approval/MentorApprovalPanel';
+import { MoodboardModal } from '../studio/MoodboardPanel';
+import { AssetLibraryStep } from './steps/AssetLibraryStep';
+import { DesignDetectiveStep } from './steps/DesignDetectiveStep';
+import { GameBriefBuilder } from './steps/GameBriefBuilder';
+import { GameRulesStep } from './steps/GameRulesStep';
+import { PromptBuilder } from './steps/PromptBuilder';
+import { RolesSortStep } from './steps/RolesSortStep';
+import { StartScreenPipelineStep } from './steps/StartScreenPipelineStep';
+
+interface MissionRunnerProps {
+  project: Project;
+  saveStatus: SaveStatus;
+  onUpdateProject: (updater: (prev: Project) => Project) => void;
+  onOpenBuilder: (
+    section?: BuilderSection,
+    returnContext?: { missionId: string; stepId: string },
+  ) => void;
+  onExportZip: () => void;
+  onBackToDashboard: () => void;
+}
+
+export function MissionRunner({
+  project,
+  saveStatus,
+  onUpdateProject,
+  onOpenBuilder,
+  onExportZip,
+  onBackToDashboard,
+}: MissionRunnerProps) {
+  const mission = getMissionById(project.activeMissionId);
+  const steps = mission.steps;
+  const activeIndex = Math.max(
+    0,
+    steps.findIndex((s) => s.id === project.activeStepId),
+  );
+  const currentStep: MissionStepConfig | undefined = steps[activeIndex] ?? steps[0];
+
+  const [cutterOpen, setCutterOpen] = useState(false);
+  const [posterOpen, setPosterOpen] = useState(false);
+  const [codeLabOpen, setCodeLabOpen] = useState(false);
+  const [htmlExportOpen, setHtmlExportOpen] = useState(false);
+  const [moodboardOpen, setMoodboardOpen] = useState(false);
+  const [playtesterNote, setPlaytesterNote] = useState('');
+  const [playtestSaved, setPlaytestSaved] = useState(false);
+  const [introSlideIdx, setIntroSlideIdx] = useState(0);
+  const [whyOpen, setWhyOpen] = useState(false);
+
+  if (!currentStep) {
+    return (
+      <div className="bg-white rounded-3xl border border-[#DFE9E7] p-8 text-center space-y-4">
+        <h2 className="font-display font-extrabold text-xl text-[#263D45]">
+          {mission.numberLabel}: {mission.childTitle}
+        </h2>
+        <button
+          type="button"
+          onClick={onBackToDashboard}
+          className="min-h-[44px] px-5 py-2 rounded-xl bg-[#20B5A7] text-white font-bold text-sm cursor-pointer"
+        >
+          Вернуться в студию
+        </button>
+      </div>
+    );
+  }
+
+  const missionProgress = project.missions[mission.id];
+  const stepState = missionProgress?.steps?.[currentStep.id];
+  const gating = evaluateStepRequirements(project, mission, currentStep);
+
+  const goToStep = (targetStep: MissionStepConfig) => {
+    soundFx.playClick();
+    setIntroSlideIdx(0);
+    setWhyOpen(false);
+    onUpdateProject((prev) => {
+      const mId = mission.id;
+      const prevM = prev.missions[mId] ?? {
+        missionId: mId,
+        status: 'in_progress',
+        steps: {},
+      };
+      const existingStep = prevM.steps[targetStep.id];
+      return {
+        ...prev,
+        activeMissionId: mId,
+        activeStepId: targetStep.id,
+        missions: {
+          ...prev.missions,
+          [mId]: {
+            ...prevM,
+            status: prevM.status === 'completed' ? 'completed' : 'in_progress',
+            steps: {
+              ...prevM.steps,
+              [targetStep.id]: existingStep ?? {
+                stepId: targetStep.id,
+                status: 'in_progress',
+                completedChecklist: [],
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          },
+        },
+      };
+    });
+  };
+
+  const handleNext = () => {
+    if (!gating.canAdvance) {
+      soundFx.playError();
+      return;
+    }
+    if (activeIndex < steps.length - 1) {
+      if (!currentStep.requiresMentorApproval) {
+        onUpdateProject((prev) => {
+          const mId = mission.id;
+          const prevM = prev.missions[mId] ?? {
+            missionId: mId,
+            status: 'in_progress',
+            steps: {},
+          };
+          const prevS = prevM.steps[currentStep.id] ?? {
+            stepId: currentStep.id,
+            status: 'in_progress',
+            completedChecklist: [],
+            updatedAt: new Date().toISOString(),
+          };
+          const nextStatus =
+            prevS.status === 'approved' ? 'approved' : 'self_checked';
+          const nextTarget = steps[activeIndex + 1];
+          const nextTargetExisting = prevM.steps[nextTarget.id];
+
+          return {
+            ...prev,
+            activeStepId: nextTarget.id,
+            missions: {
+              ...prev.missions,
+              [mId]: {
+                ...prevM,
+                steps: {
+                  ...prevM.steps,
+                  [currentStep.id]: {
+                    ...prevS,
+                    status: nextStatus,
+                    updatedAt: new Date().toISOString(),
+                  },
+                  [nextTarget.id]: nextTargetExisting ?? {
+                    stepId: nextTarget.id,
+                    status: 'in_progress',
+                    completedChecklist: [],
+                    updatedAt: new Date().toISOString(),
+                  },
+                },
+              },
+            },
+          };
+        });
+        soundFx.playClick();
+      } else {
+        goToStep(steps[activeIndex + 1]);
+      }
+    }
+  };
+
+  const handlePrev = () => {
+    if (activeIndex > 0) {
+      goToStep(steps[activeIndex - 1]);
+    }
+  };
+
+  const toggleSelfChecklist = (item: string) => {
+    const checklist = currentStep.checklist ?? [];
+    soundFx.playClick();
+    onUpdateProject((prev) => {
+      const mId = mission.id;
+      const prevM = prev.missions[mId] ?? {
+        missionId: mId,
+        status: 'in_progress',
+        steps: {},
+      };
+      const prevS = prevM.steps[currentStep.id] ?? {
+        stepId: currentStep.id,
+        status: 'in_progress',
+        completedChecklist: [],
+        updatedAt: new Date().toISOString(),
+      };
+      const exists = prevS.completedChecklist.includes(item);
+      const nextList = exists
+        ? prevS.completedChecklist.filter((x) => x !== item)
+        : [...prevS.completedChecklist, item];
+      const allDone = checklist.every((c) => nextList.includes(c));
+      return {
+        ...prev,
+        missions: {
+          ...prev.missions,
+          [mId]: {
+            ...prevM,
+            steps: {
+              ...prevM.steps,
+              [currentStep.id]: {
+                ...prevS,
+                completedChecklist: nextList,
+                status: allDone ? 'self_checked' : 'in_progress',
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          },
+        },
+      };
+    });
+  };
+
+  const handleSelectThemeInMission = (themeId: ThemeId) => {
+    soundFx.playSuccess();
+    const theme = THEME_PACKS.find((t) => t.id === themeId) ?? THEME_PACKS[0];
+    const newLevels = buildDefaultLevelsForTheme(themeId);
+
+    onUpdateProject((prev) => {
+      const mId = mission.id;
+      const prevM = prev.missions[mId] ?? { missionId: mId, status: 'in_progress', steps: {} };
+      const prevS = prevM.steps[currentStep.id] ?? {
+        stepId: currentStep.id,
+        status: 'in_progress',
+        completedChecklist: [],
+        updatedAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        gameBrief: {
+          ...prev.gameBrief,
+          world: theme.title,
+          isCustomWorld: false,
+        },
+        runnerGame: {
+          ...prev.runnerGame,
+          themeId,
+          startScreen: {
+            ...prev.runnerGame.startScreen,
+            backgroundRef:
+              prev.startScreenPipeline?.backgroundReady
+                ? prev.runnerGame.startScreen.backgroundRef
+                : newLevels[0].backgroundRef,
+          },
+          levels: newLevels,
+          poster: {
+            ...prev.runnerGame.poster,
+            accentColor: theme.accentHex,
+          },
+        },
+        missions: {
+          ...prev.missions,
+          [mId]: {
+            ...prevM,
+            steps: {
+              ...prevM.steps,
+              [currentStep.id]: {
+                ...prevS,
+                status: 'self_checked',
+                interactionData: { ...prevS.interactionData, worldPicked: true },
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          },
+        },
+        buildEvents: appendBuildEvent(
+          prev.buildEvents,
+          `Выбран мир «${theme.title}»`,
+          'Окружение и палитра подключены; героя ты настраиваешь отдельно.',
+        ),
+      };
+    });
+  };
+
+  const handleSelectCustomWorld = (customWorldText: string) => {
+    onUpdateProject((prev) => {
+      const mId = mission.id;
+      const prevM = prev.missions[mId] ?? { missionId: mId, status: 'in_progress', steps: {} };
+      const prevS = prevM.steps[currentStep.id] ?? {
+        stepId: currentStep.id,
+        status: 'in_progress',
+        completedChecklist: [],
+        updatedAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        gameBrief: {
+          ...prev.gameBrief,
+          world: customWorldText,
+          isCustomWorld: true,
+        },
+        missions: {
+          ...prev.missions,
+          [mId]: {
+            ...prevM,
+            steps: {
+              ...prevM.steps,
+              [currentStep.id]: {
+                ...prevS,
+                status: customWorldText.trim().length >= 2 ? 'self_checked' : 'in_progress',
+                interactionData: {
+                  ...prevS.interactionData,
+                  worldPicked: customWorldText.trim().length >= 2,
+                },
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          },
+        },
+      };
+    });
+  };
+
+  const handleSavePlaytestNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!playtesterNote.trim()) return;
+    onUpdateProject((prev) => ({
+      ...prev,
+      reflections: [
+        {
+          id: `refl-test-${Date.now()}`,
+          missionId: 'mission-04',
+          likedMost: 'Отзыв после playtest в паре',
+          hardestPart: '',
+          playtesterNote: playtesterNote.trim(),
+          createdAt: new Date().toISOString(),
+        },
+        ...prev.reflections,
+      ],
+      achievements: unlockAchievementOnce(prev.achievements, 'tester', 'mission-04'),
+      buildEvents: appendBuildEvent(
+        prev.buildEvents,
+        'Записан отзыв тестировщика',
+        playtesterNote.trim(),
+      ),
+    }));
+    setPlaytesterNote('');
+    setPlaytestSaved(true);
+    soundFx.playReward();
+    setTimeout(() => setPlaytestSaved(false), 3000);
+  };
+
+  const pct = Math.round(((activeIndex + 1) / steps.length) * 100);
+
+  return (
+    <div className="space-y-5">
+      {/* Top Step Header & Progress */}
+      <div className="bg-white rounded-3xl border border-[#DFE9E7] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                onBackToDashboard();
+              }}
+              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] hover:bg-[#F4F8F7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>К студии</span>
+            </button>
+            <div>
+              <div className="text-xs font-bold text-[#168E86]">
+                {mission.numberLabel} · {mission.childTitle}
+              </div>
+              <div className="text-xs text-[#667D82] tabular-nums">
+                Шаг {activeIndex + 1} из {steps.length} ·{' '}
+                {saveStatus === 'saving' ? 'Сохраняем...' : 'Сохранено локально'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setMoodboardOpen(true);
+              }}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <LayoutGrid className="w-4 h-4 text-[#20B5A7]" />
+              <span>Мой мудборд</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenBuilder('start-screen', {
+                  missionId: mission.id,
+                  stepId: currentStep.id,
+                })
+              }
+              className="btn-game btn-game-accent min-h-[40px] px-3.5 py-1.5 text-xs"
+            >
+              <Gamepad2 className="w-4 h-4" />
+              <span>Конструктор</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                onExportZip();
+              }}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#20B5A7] text-[#168E86] hover:text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>ZIP</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Progress Bar */}
+        <div className="space-y-2">
+          <div className="w-full h-2 rounded-full bg-[#EAF1F0] overflow-hidden">
+            <div
+              className="h-full bg-[#20B5A7] transition-all duration-300"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {steps.map((s, idx) => {
+              const st = missionProgress?.steps?.[s.id]?.status;
+              const isCurrent = s.id === currentStep.id;
+              const isDone = st === 'approved' || st === 'self_checked';
+              const canJumpToStep =
+                idx <= activeIndex || Boolean(missionProgress?.steps?.[s.id]);
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  disabled={!canJumpToStep}
+                  onClick={() => goToStep(s)}
+                  title={canJumpToStep ? s.title : 'Сначала заверши текущий шаг'}
+                  className={`min-w-[36px] h-9 px-2.5 rounded-lg text-xs font-bold tabular-nums transition-colors shrink-0 ${
+                    isCurrent
+                      ? 'bg-[#20B5A7] text-white cursor-pointer'
+                      : isDone
+                        ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40 cursor-pointer'
+                        : canJumpToStep
+                          ? 'bg-[#F4F8F7] text-[#667D82] hover:bg-[#E7EFEF] cursor-pointer'
+                          : 'bg-[#F4F8F7] text-[#B4C4C7] opacity-70 cursor-not-allowed'
+                  }`}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Active Step Workspace Card — Unified 6-Part Template */}
+      <div className="bg-white rounded-3xl border border-[#DFE9E7] p-6 space-y-5 shadow-[0_8px_24px_rgba(38,61,69,0.04)]">
+        {/* 1. Short Step Header + Collapsible "Почему это важно?" */}
+        <div className="space-y-3 pb-4 border-b border-[#EDF3F2]">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h1 className="font-display font-extrabold text-2xl text-[#263D45]">
+                {currentStep.order}. {currentStep.title}
+              </h1>
+              <p className="text-sm text-[#667D82]">{currentStep.goalSummary}</p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setWhyOpen((v) => !v);
+              }}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>Почему это важно?</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${whyOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+          </div>
+
+          {whyOpen && (
+            <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-xs sm:text-sm text-[#263D45] leading-relaxed">
+              {currentStep.whyNeeded}
+            </div>
+          )}
+        </div>
+
+        {/* 1. INTRO (Multi-Slide Tour OR Deliverables List) */}
+        {currentStep.interactionType === 'intro' && (() => {
+          const slides = currentStep.content.slides as
+            | Array<{ badge: string; title: string; text: string; spriteKey: string }>
+            | undefined;
+
+          if (slides && slides.length > 0) {
+            const safeIdx = Math.min(introSlideIdx, slides.length - 1);
+            const activeSlide = slides[safeIdx];
+            const isLastSlide = safeIdx === slides.length - 1;
+
+            return (
+              <div className="space-y-4">
+                {/* Interactive visual slide */}
+                <div className="relative rounded-3xl overflow-hidden border border-[#DFE9E7] bg-[#1A3138] min-h-[240px] flex flex-col justify-end p-5 sm:p-6">
+                  {activeSlide.spriteKey === 'game-splash-scene' ? (
+                    <img
+                      src={GENERATED_IMAGES.gameSplashScene}
+                      alt={activeSlide.title}
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                  ) : (
+                    <SpriteImage
+                      spriteKey={activeSlide.spriteKey}
+                      alt={activeSlide.title}
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#162B31]/92 via-[#162B31]/45 to-transparent" />
+                  <div className="relative z-10 text-white space-y-1.5 max-w-xl">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#7AE4D9]">
+                      {activeSlide.badge}
+                    </div>
+                    <h2 className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
+                      {activeSlide.title}
+                    </h2>
+                    <p className="text-sm text-[#E2F3F1] leading-relaxed">
+                      {activeSlide.text}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Slide selector pills + single CTA */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    {slides.map((sl, idx) => (
+                      <button
+                        key={sl.title}
+                        type="button"
+                        onClick={() => {
+                          soundFx.playClick();
+                          setIntroSlideIdx(idx);
+                        }}
+                        className={`h-9 px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                          idx === safeIdx
+                            ? 'bg-[#20B5A7] text-white'
+                            : 'bg-[#F4F8F7] text-[#667D82] hover:text-[#263D45]'
+                        }`}
+                      >
+                        {idx + 1}
+                      </button>
+                    ))}
+                  </div>
+
+                  {!isLastSlide ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setIntroSlideIdx((i) => Math.min(slides.length - 1, i + 1));
+                      }}
+                      className="btn-game btn-game-accent min-h-[48px] px-5 py-2.5 text-sm"
+                    >
+                      <span>Дальше по плану</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleNext}
+                      className="btn-game btn-game-primary min-h-[50px] px-6 py-3 text-base"
+                    >
+                      <span>{(currentStep.content.ctaLabel as string) || 'Принять первый заказ'}</span>
+                      <ArrowRight className="w-5 h-5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <div className="space-y-4">
+              <div className="p-5 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] space-y-3">
+                <div className="font-display font-extrabold text-base text-[#263D45]">
+                  Что ты создашь на этом уроке:
+                </div>
+                <ul className="space-y-2 text-sm text-[#263D45]">
+                  {((currentStep.content.deliverables as string[]) ?? []).map((item) => (
+                    <li key={item} className="flex items-center gap-2.5">
+                      <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={handleNext}
+                className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-base"
+              >
+                <span>{(currentStep.content.ctaLabel as string) || 'Начать урок'}</span>
+                <ArrowRight className="w-5 h-5" />
+              </button>
+            </div>
+          );
+        })()}
+
+        {/* 2. SORT */}
+        {currentStep.interactionType === 'sort' && (
+          <RolesSortStep
+            cards={
+              (currentStep.content.cards as Array<{
+                id: string;
+                text: string;
+                correctRole: 'designer' | 'developer' | 'both';
+                explanation: string;
+              }>) ?? []
+            }
+            stepId={currentStep.id}
+            project={project}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {/* 3. QUIZ */}
+        {currentStep.interactionType === 'quiz' && (
+          <DesignDetectiveStep
+            questions={
+              (currentStep.content.questions as Array<{
+                id: string;
+                prompt: string;
+                options: Array<{ id: string; label: string; isCorrect: boolean }>;
+                feedbackCorrect: string;
+                feedbackWrong: string;
+              }>) ?? []
+            }
+            stepId={currentStep.id}
+            project={project}
+            showScreenComparison={mission.id === 'mission-01'}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {/* 4. VISUAL THEME PICKER (7 Clean Worlds WITHOUT Hero Badges + Custom World) */}
+        {currentStep.interactionType === 'visual-theme-pick' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {THEME_PACKS.map((theme) => {
+                const selected = !project.gameBrief.isCustomWorld && project.runnerGame.themeId === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    onClick={() => handleSelectThemeInMission(theme.id)}
+                    className={`rounded-3xl border-2 overflow-hidden text-left transition-all cursor-pointer flex flex-col hover:-translate-y-0.5 ${
+                      selected
+                        ? 'border-[#20B5A7] ring-2 ring-[#20B5A7]/30 bg-[#EAF8F6] shadow-md'
+                        : 'border-[#DFE9E7] bg-white hover:border-[#20B5A7] shadow-sm'
+                    }`}
+                  >
+                    <div className="relative aspect-video bg-[#1E2F36] overflow-hidden">
+                      <SpriteImage
+                        spriteKey={theme.worldSpriteKey}
+                        alt={theme.title}
+                        className="w-full h-full object-cover"
+                      />
+                      {selected && (
+                        <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-xl bg-[#20B5A7] text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Выбран</span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-4 space-y-2 flex-1 flex flex-col justify-between">
+                      <div>
+                        <h3 className="font-display font-extrabold text-base text-[#263D45]">
+                          {theme.title}
+                        </h3>
+                        <p className="text-xs text-[#667D82] leading-relaxed mt-0.5">
+                          {theme.subtitle}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {theme.markers.map((marker) => (
+                          <span
+                            key={marker}
+                            className="px-2 py-0.5 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] text-[10px] font-bold text-[#263D45]"
+                          >
+                            {marker}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {/* 8th Card: Custom World Option */}
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  handleSelectCustomWorld(
+                    project.gameBrief.isCustomWorld ? project.gameBrief.world : '',
+                  );
+                }}
+                className={`rounded-3xl border-2 overflow-hidden text-left transition-all cursor-pointer flex flex-col hover:-translate-y-0.5 ${
+                  project.gameBrief.isCustomWorld
+                    ? 'border-[#9679DD] ring-2 ring-[#9679DD]/30 bg-[#F8F5FD] shadow-md'
+                    : 'border-dashed border-[#9679DD]/60 bg-white hover:border-[#9679DD] shadow-sm'
+                }`}
+              >
+                <div className="aspect-video bg-gradient-to-br from-[#F5F2FC] via-[#EAF8F6] to-[#FFF9E8] flex flex-col items-center justify-center p-4 text-center relative">
+                  <Sparkles className="w-8 h-8 text-[#9679DD] mb-1.5" />
+                  <span className="font-display font-extrabold text-sm text-[#263D45]">
+                    Свой вариант мира
+                  </span>
+                  {project.gameBrief.isCustomWorld && (
+                    <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-xl bg-[#9679DD] text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Выбран</span>
+                    </div>
+                  )}
+                </div>
+                <div className="p-4 space-y-1">
+                  <h3 className="font-display font-extrabold text-base text-[#263D45]">
+                    Придумать свой мир
+                  </h3>
+                  <p className="text-xs text-[#667D82] leading-relaxed">
+                    Впиши любую локацию: например, «Шоколадная планета» или «Город динозавров».
+                  </p>
+                </div>
+              </button>
+            </div>
+
+            {project.gameBrief.isCustomWorld && (
+              <div className="p-4 rounded-2xl bg-[#F8F5FD] border border-[#9679DD]/40 space-y-2">
+                <label className="block text-xs font-extrabold text-[#263D45]">
+                  Опиши свой игровой мир:
+                </label>
+                <input
+                  type="text"
+                  value={project.gameBrief.world}
+                  onChange={(e) => handleSelectCustomWorld(e.target.value)}
+                  placeholder="Например: летающая библиотека среди облаков"
+                  className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-[#9679DD]/50 bg-white text-sm font-semibold text-[#263D45]"
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 5. BRIEF FORM */}
+        {currentStep.interactionType === 'brief-form' && (
+          <GameBriefBuilder project={project} onUpdateProject={onUpdateProject} />
+        )}
+
+        {/* 5B. EMBEDDED START SCREEN PIPELINE */}
+        {currentStep.interactionType === 'start-screen-pipeline' && (
+          <StartScreenPipelineStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+            onOpenMoodboard={() => setMoodboardOpen(true)}
+          />
+        )}
+
+        {/* 5C. GAME RULES & GOAL TEMPLATES */}
+        {currentStep.interactionType === 'game-rules' && (
+          <GameRulesStep project={project} onUpdateProject={onUpdateProject} />
+        )}
+
+        {/* 6. PROMPT BUILDER */}
+        {currentStep.interactionType === 'prompt-builder' && (
+          <PromptBuilder
+            project={project}
+            missionId={mission.id}
+            defaultTarget={
+              (currentStep.content.defaultTarget as 'background' | 'character' | 'object') ??
+              'character'
+            }
+            availableTargets={
+              (currentStep.content.availableTargets as Array<
+                'background' | 'character' | 'object'
+              >) ?? ['character', 'background', 'object']
+            }
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {/* 7. CHARACTER POSE STEP (PhotoRoom + Sprite Cutter + Preset) */}
+        {currentStep.interactionType === 'character-pose-step' && (
+          <div className="space-y-4">
+            <div className="p-4 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="font-display font-extrabold text-sm text-[#263D45]">
+                  Текущий герой: {project.runnerGame.character.name}
+                </div>
+                <p className="text-xs text-[#667D82] mt-0.5">
+                  Выбери готового героя или загрузи свой лист поз 2×2 после PhotoRoom.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCutterOpen(true)}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Scissors className="w-4 h-4" />
+                  <span>Нарезать лист 2×2 / PhotoRoom</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenBuilder('character', {
+                      missionId: mission.id,
+                      stepId: currentStep.id,
+                    })
+                  }
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-[#20B5A7] bg-white text-[#168E86] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Gamepad2 className="w-4 h-4" />
+                  <span>Открыть в конструкторе</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-5 gap-2 p-3 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA]">
+              {(['idle', 'runA', 'runB', 'jump', 'fall'] as const).map((pose) => {
+                const ref = project.runnerGame.character.poses[pose];
+                return (
+                  <div key={pose} className="text-center space-y-1">
+                    <div className="h-20 rounded-xl bg-white border border-[#DFE9E7] border-b-2 border-b-[#20B5A7] flex items-end justify-center p-1">
+                      {ref.startsWith('blob:') ? (
+                        <AssetBlobImage
+                          projectId={project.projectId}
+                          assetId={ref.slice(5)}
+                          alt={pose}
+                          className="max-h-16 w-auto object-contain"
+                        />
+                      ) : (
+                        <img
+                          src={resolvePresetAssetDataUrl(ref)}
+                          alt={pose}
+                          className="max-h-16 w-auto object-contain"
+                        />
+                      )}
+                    </div>
+                    <div className="text-[11px] font-bold text-[#263D45]">{pose}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 8. ASSET UPLOAD */}
+        {currentStep.interactionType === 'asset-upload' && (
+          <AssetLibraryStep project={project} onUpdateProject={onUpdateProject} />
+        )}
+
+        {/* 9. BUILDER ACTION */}
+        {currentStep.interactionType === 'builder-action' && (
+          <div className="space-y-4">
+            <div className="p-5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/50 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1 max-w-xl">
+                <h3 className="font-display font-extrabold text-base text-[#263D45]">
+                  {(currentStep.content.actionTitle as string) || 'Настрой игру в конструкторе'}
+                </h3>
+                <p className="text-xs text-[#263D45] leading-relaxed">
+                  {(currentStep.content.actionDescription as string) || ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenBuilder(
+                    (currentStep.content.builderSection as BuilderSection) || 'start-screen',
+                    {
+                      missionId: mission.id,
+                      stepId: currentStep.id,
+                    },
+                  )
+                }
+                className="btn-game btn-game-primary min-h-[48px] px-5 py-2.5 text-sm shrink-0"
+              >
+                <Gamepad2 className="w-4 h-4" />
+                <span>Открыть Конструктор игры →</span>
+              </button>
+            </div>
+
+            {currentStep.checklist && currentStep.checklist.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-[#667D82]">
+                  Отметь, когда проверишь в конструкторе:
+                </div>
+                {currentStep.checklist.map((item) => {
+                  const checked = stepState?.completedChecklist.includes(item) ?? false;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => toggleSelfChecklist(item)}
+                      className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl border text-left text-xs sm:text-sm font-medium flex items-center gap-3 cursor-pointer ${
+                        checked
+                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
+                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                      }`}
+                    >
+                      {checked ? (
+                        <CheckSquare className="w-5 h-5 shrink-0 text-[#20B5A7]" />
+                      ) : (
+                        <Square className="w-5 h-5 shrink-0 text-[#9AAEB2]" />
+                      )}
+                      <span>{item}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 10. SOUND SETUP */}
+        {currentStep.interactionType === 'sound-setup' && (
+          <SoundLabPanel project={project} onUpdateProject={onUpdateProject} />
+        )}
+
+        {/* 11. POSTER STEP */}
+        {currentStep.interactionType === 'poster-step' && (
+          <div className="p-5 rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/60 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1 max-w-lg">
+              <div className="font-display font-extrabold text-base text-[#263D45]">
+                Конструктор афиши (Poster Builder)
+              </div>
+              <p className="text-xs text-[#667D82] leading-relaxed">
+                Создай яркий постер PNG 720×960 со своим героем, фоном и слоганом — он попадёт в портфолио и ZIP.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPosterOpen(true)}
+              className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#F3C54A] hover:bg-[#F7D166] text-[#263D45] font-display font-extrabold text-sm inline-flex items-center gap-2 cursor-pointer"
+            >
+              <ImageIcon className="w-4 h-4" />
+              <span>Создать афишу PNG</span>
+            </button>
+          </div>
+        )}
+
+        {/* 12. CODE LAB STEP */}
+        {currentStep.interactionType === 'code-lab-step' && (
+          <div className="p-5 rounded-2xl bg-[#F8F5FD] border border-[#9679DD]/50 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1 max-w-lg">
+              <div className="font-display font-extrabold text-base text-[#263D45]">
+                Под капотом: как код запускает твой дизайн
+              </div>
+              <p className="text-xs text-[#43346D] leading-relaxed">
+                Режим только для чтения: посмотри реальные функции игрового цикла и JSON-параметры своей игры.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCodeLabOpen(true)}
+              className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#9679DD] hover:bg-[#7D60C5] text-white font-display font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Code2 className="w-4 h-4" />
+              <span>Открыть Code Lab</span>
+            </button>
+          </div>
+        )}
+
+        {/* 13. SAVE / EXPORT CHECKPOINT (HTML + ZIP) */}
+        {currentStep.interactionType === 'save-checkpoint' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7] space-y-3">
+              <div className="font-display font-extrabold text-base text-[#263D45]">
+                1. Выпустить автономную HTML-игру
+              </div>
+              <p className="text-xs text-[#263D45] leading-relaxed">
+                Один файл .html со всеми картинками, звуками и уровнями — запускается в Chrome/Edge и на телефоне без интернета.
+              </p>
+              <button
+                type="button"
+                onClick={() => setHtmlExportOpen(true)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+              >
+                <FileCode2 className="w-4 h-4" />
+                <span>Скачать HTML и инструкцию</span>
+              </button>
+            </div>
+
+            <div className="p-5 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-3">
+              <div className="font-display font-extrabold text-base text-[#263D45]">
+                2. Скачать исходный проект ZIP
+              </div>
+              <p className="text-xs text-[#667D82] leading-relaxed">
+                Архив содержит весь проект, уровни, ассеты и афишу, чтобы открыть конструктор на другом компьютере.
+              </p>
+              <button
+                type="button"
+                onClick={onExportZip}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-[#20B5A7] bg-white text-[#168E86] font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Скачать финальный ZIP</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 14. SELF-CHECK (with optional Playtest Feedback) */}
+        {currentStep.interactionType === 'self-check' && (
+          <div className="space-y-4">
+            {currentStep.content.mode === 'playtest-feedback' && (
+              <form
+                onSubmit={handleSavePlaytestNote}
+                className="p-4 rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/60 space-y-2.5"
+              >
+                <label className="block text-xs font-bold text-[#263D45]">
+                  Что сказал друг после прохождения твоей игры?
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={playtesterNote}
+                    onChange={(e) => setPlaytesterNote(e.target.value)}
+                    placeholder="Например: Уровень 2 весёлый, но я уменьшил плотность преград"
+                    className="flex-1 min-w-[220px] min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-white text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#F3C54A] hover:bg-[#F7D166] text-[#263D45] font-bold text-xs cursor-pointer"
+                  >
+                    Сохранить отзыв
+                  </button>
+                </div>
+                {playtestSaved && (
+                  <div className="text-xs font-bold text-[#168E86]">
+                    Отзыв сохранён · открыт значок «Тестировщик»!
+                  </div>
+                )}
+              </form>
+            )}
+
+            <div className="space-y-2">
+              {(currentStep.checklist ?? []).map((item) => {
+                const checked = stepState?.completedChecklist.includes(item) ?? false;
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => toggleSelfChecklist(item)}
+                    className={`w-full min-h-[46px] px-4 py-3 rounded-xl border text-left text-sm font-medium flex items-center gap-3 cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                    }`}
+                  >
+                    {checked ? (
+                      <CheckSquare className="w-5 h-5 shrink-0 text-[#20B5A7]" />
+                    ) : (
+                      <Square className="w-5 h-5 shrink-0 text-[#9AAEB2]" />
+                    )}
+                    <span>{item}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 15. MENTOR REVIEW */}
+        {currentStep.interactionType === 'mentor-review' && (
+          <MentorApprovalPanel
+            project={project}
+            step={currentStep}
+            onUpdateProject={onUpdateProject}
+            onExportZip={onExportZip}
+          />
+        )}
+
+        {/* Bonus Challenge (visible ONLY after mandatory step completion) */}
+        {(stepState?.status === 'self_checked' || stepState?.status === 'approved') &&
+          currentStep.fastFinisherTask && (
+            <div className="rounded-2xl bg-[#F5F2FC] border border-[#9679DD]/35 p-4 flex items-start gap-3">
+              <Sparkles className="w-4 h-4 text-[#6E52B8] shrink-0 mt-0.5" />
+              <div className="text-xs text-[#43346D] leading-relaxed">
+                <strong className="text-[#6E52B8]">Бонус для быстрых:</strong>{' '}
+                {currentStep.fastFinisherTask}
+              </div>
+            </div>
+          )}
+
+        {/* Strict Step Gating Feedback */}
+        {!gating.canAdvance &&
+          gating.missingItems.length > 0 &&
+          currentStep.interactionType !== 'intro' && (
+            <div className="rounded-2xl bg-[#FFF9E8] border border-[#F3C54A]/70 p-4 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#6E5109]">
+                <AlertCircle className="w-4 h-4 text-[#D99B16]" />
+                <span>Чтобы перейти дальше, осталось выполнить:</span>
+              </div>
+              <ul className="space-y-1 text-xs text-[#4C3A0D] pl-5 list-disc">
+                {gating.missingItems.map((m) => (
+                  <li key={m}>{m}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+        {/* Footer Back / Next */}
+        <div className="pt-4 border-t border-[#EDF3F2] flex items-center justify-between gap-3">
+          <button
+            type="button"
+            disabled={activeIndex === 0}
+            onClick={handlePrev}
+            className="btn-game btn-game-ghost min-h-[46px] px-4 py-2 text-sm"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Назад</span>
+          </button>
+
+          {currentStep.interactionType === 'intro' ? (
+            <span className="text-xs text-[#667D82]">
+              Используй кнопку выше, чтобы принять заказ
+            </span>
+          ) : activeIndex < steps.length - 1 ? (
+            <button
+              type="button"
+              disabled={!gating.canAdvance}
+              onClick={handleNext}
+              className="btn-game btn-game-primary min-h-[46px] px-5 py-2 text-sm disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <span>Далее</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!gating.canAdvance}
+              onClick={onBackToDashboard}
+              className="btn-game btn-game-ghost min-h-[46px] px-5 py-2 text-sm disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              На главную студии
+            </button>
+          )}
+        </div>
+      </div>
+
+      {moodboardOpen && (
+        <MoodboardModal project={project} onClose={() => setMoodboardOpen(false)} />
+      )}
+      <SpriteSheetCutterModal
+        isOpen={cutterOpen}
+        project={project}
+        onClose={() => setCutterOpen(false)}
+        onUpdateProject={onUpdateProject}
+      />
+      <PosterBuilderModal
+        isOpen={posterOpen}
+        project={project}
+        onClose={() => setPosterOpen(false)}
+        onUpdateProject={onUpdateProject}
+      />
+      <CodeLabModal
+        isOpen={codeLabOpen}
+        project={project}
+        onClose={() => setCodeLabOpen(false)}
+      />
+      <HtmlExportModal
+        isOpen={htmlExportOpen}
+        project={project}
+        onClose={() => setHtmlExportOpen(false)}
+        onUpdateProject={onUpdateProject}
+      />
+    </div>
+  );
+}

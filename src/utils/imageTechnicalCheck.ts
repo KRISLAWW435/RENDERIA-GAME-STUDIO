@@ -1,0 +1,136 @@
+import type { TechnicalImageCheckResult } from '../types/project';
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error ?? new Error('Не удалось прочитать файл'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Файл не распознан как изображение'));
+    img.src = src;
+  });
+}
+
+export async function runTechnicalImageCheck(
+  file: File,
+  kind: 'background' | 'character',
+): Promise<TechnicalImageCheckResult> {
+  const allowedMimes = ['image/png', 'image/jpeg', 'image/webp'];
+  const formatOk = allowedMimes.includes(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name);
+
+  if (!formatOk) {
+    return {
+      passed: false,
+      fileName: file.name,
+      mimeType: file.type,
+      width: 0,
+      height: 0,
+      hasAlpha: false,
+      alphaRatio: 0,
+      aspectOk: false,
+      warnings: ['Поддерживаются только изображения PNG, JPG или WEBP.'],
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  const dataUrl = await readFileAsDataUrl(file);
+  const img = await loadImage(dataUrl);
+  const width = img.naturalWidth;
+  const height = img.naturalHeight;
+
+  const sampleCanvas = document.createElement('canvas');
+  const maxDim = 256;
+  const scale = Math.min(1, maxDim / Math.max(width, height, 1));
+  sampleCanvas.width = Math.max(1, Math.round(width * scale));
+  sampleCanvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = sampleCanvas.getContext('2d');
+
+  let transparentPixels = 0;
+  let edgeOpaquePixels = 0;
+  let edgeTotalPixels = 0;
+  const totalPixels = sampleCanvas.width * sampleCanvas.height;
+
+  if (ctx) {
+    ctx.clearRect(0, 0, sampleCanvas.width, sampleCanvas.height);
+    ctx.drawImage(img, 0, 0, sampleCanvas.width, sampleCanvas.height);
+    const data = ctx.getImageData(0, 0, sampleCanvas.width, sampleCanvas.height).data;
+    const sw = sampleCanvas.width;
+    const sh = sampleCanvas.height;
+
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        const idx = (y * sw + x) * 4;
+        const alpha = data[idx + 3];
+        if (alpha < 200) {
+          transparentPixels += 1;
+        }
+        if (x === 0 || x === sw - 1 || y === 0 || y === sh - 1) {
+          edgeTotalPixels += 1;
+          if (alpha > 220) edgeOpaquePixels += 1;
+        }
+      }
+    }
+  }
+
+  const alphaRatio = totalPixels > 0 ? transparentPixels / totalPixels : 0;
+  const hasAlpha = alphaRatio >= 0.05;
+  const edgeOpaqueRatio = edgeTotalPixels > 0 ? edgeOpaquePixels / edgeTotalPixels : 0;
+  const ratio = width / Math.max(1, height);
+
+  const warnings: string[] = [];
+
+  if (kind === 'background') {
+    const aspectOk = ratio >= 1.25 && width >= 640 && height >= 360;
+    if (width < 640 || height < 360) {
+      warnings.push(`Разрешение ${width}×${height} маловато — лучше минимум 960×540 (16:9).`);
+    }
+    if (ratio < 1.25) {
+      warnings.push('Изображение вертикальное или квадратное — для фона экрана лучше формат 16:9.');
+    }
+    return {
+      passed: width >= 480 && height >= 270,
+      fileName: file.name,
+      mimeType: file.type,
+      width,
+      height,
+      hasAlpha,
+      alphaRatio,
+      aspectOk,
+      warnings,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  // Character technical check
+  const aspectOk = width >= 120 && height >= 120 && ratio >= 0.35 && ratio <= 2.4;
+  if (width < 120 || height < 120) {
+    warnings.push(`Размер спрайта ${width}×${height} слишком маленький — герой будет размытым.`);
+  }
+  if (!hasAlpha) {
+    warnings.push(
+      'Не найден прозрачный фон (alpha-канал). Убери фон в PhotoRoom и скачай PNG с прозрачностью.',
+    );
+  } else if (edgeOpaqueRatio > 0.65) {
+    warnings.push('По краям спрайта много плотных пикселей — проверь, не обрезана ли голова или рука.');
+  }
+
+  return {
+    passed: width >= 120 && height >= 120 && hasAlpha,
+    fileName: file.name,
+    mimeType: file.type,
+    width,
+    height,
+    hasAlpha,
+    alphaRatio,
+    aspectOk,
+    warnings,
+    checkedAt: new Date().toISOString(),
+  };
+}

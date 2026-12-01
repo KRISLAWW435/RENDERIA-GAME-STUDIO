@@ -172,6 +172,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       text-align: center; padding: 24px; gap: 12px;
     }
     .rotate-overlay.hidden { display: none; }
+    .btn-start-scale {
+      transform: scale(${btnMetrics.scale});
+      transform-origin: ${zones.buttonSlotStyle.transformOrigin};
+    }
     .btn-start {
       pointer-events: auto;
       background: ${escapeHtml(btnMetrics.bg)};
@@ -185,11 +189,13 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       border-radius: ${btnMetrics.radiusPx}px;
       border: ${btnMetrics.borderCss};
       box-shadow: ${btnMetrics.boxShadowCss};
-      transform: scale(${btnMetrics.scale});
-      transform-origin: ${zones.buttonSlotStyle.transformOrigin};
       white-space: normal;
       text-align: center;
       overflow-wrap: anywhere;
+    }
+    .btn-start:active {
+      transform: translateY(3px);
+      filter: brightness(0.95);
     }
     .touch-bar {
       width: 100%;
@@ -226,7 +232,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       <canvas id="gameCanvas" width="${LOGICAL_STAGE_WIDTH}" height="${LOGICAL_STAGE_HEIGHT}"></canvas>
       <div id="logicalLayer" class="logical-layer">
         <div id="menuStartSlot" style="${slotPosStyles}">
-          <button id="menuPlayBtn" class="btn-start" type="button">${escapeHtml(cfg.startScreen.buttonText || 'Начать игру')}</button>
+          <div class="btn-start-scale">
+            <button id="menuPlayBtn" class="btn-start" type="button">${escapeHtml(cfg.startScreen.buttonText || 'Начать игру')}</button>
+          </div>
         </div>
       </div>
       <div id="stateOverlay" class="overlay hidden">

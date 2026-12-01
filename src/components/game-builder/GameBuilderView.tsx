@@ -766,8 +766,12 @@ export function GameBuilderView({
   const customCols = project.assets.filter((a) => a.purpose === 'collectible');
   const customEnemies = project.assets.filter((a) => a.purpose === 'enemy');
 
-  const resolveThumb = (ref: string) =>
-    rasterUrls[ref] || (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : '');
+  const resolveThumb = (ref: string): string | undefined => {
+    if (!ref) return undefined;
+    const resolved =
+      rasterUrls[ref] || (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : '');
+    return resolved || undefined;
+  };
 
   const resolveObjectTitle = (ref: string) => {
     const customTitle = cfg.objectSettings?.[ref]?.title;
@@ -3254,13 +3258,18 @@ export function GameBuilderView({
                                 alt={slot.label}
                                 className="max-h-13 w-auto object-contain"
                               />
-                            ) : (
-                              <img
-                                src={resolvePresetAssetDataUrl(ref)}
-                                alt={slot.label}
-                                className="max-h-13 w-auto object-contain"
-                              />
-                            )}
+                            ) : (() => {
+                              const poseSrc = ref ? resolvePresetAssetDataUrl(ref) : '';
+                              return poseSrc ? (
+                                <img
+                                  src={poseSrc}
+                                  alt={slot.label}
+                                  className="max-h-13 w-auto object-contain"
+                                />
+                              ) : (
+                                <span className="text-[10px] text-[#667D82] self-center">—</span>
+                              );
+                            })()}
                           </div>
                           <div className="text-[10px] font-bold text-[#667D82]">{slot.key}</div>
                         </div>

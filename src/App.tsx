@@ -26,6 +26,7 @@ import { AchievementWallView } from './components/rewards/AchievementWallView';
 import { PortfolioView } from './components/studio/PortfolioView';
 import { StudioDashboard } from './components/studio/StudioDashboard';
 import { getMissionById } from './data/missionsCatalog';
+import { getStartScreenStageMeta, resolveDefaultActiveStage } from './data/startScreenStages';
 import {
   getActiveProjectId,
   getAllProjectBlobs,
@@ -503,53 +504,13 @@ export default function App() {
     markBonus = activeStepDone ? activeStep.fastFinisherTask : undefined;
 
     if (activeStep.interactionType === 'start-screen-pipeline') {
-      const stage = project.startScreenPipeline?.activeStage ?? 1;
+      const stageId = resolveDefaultActiveStage(project);
+      const stageMeta = getStartScreenStageMeta(stageId);
       const layout = project.runnerGame.startScreen.layoutPreset;
-      const layoutSpaceHint =
-        layout === 'hero-right'
-          ? 'герой стоит справа, поэтому слева должно оставаться свободное пространство для названия и кнопки'
-          : layout === 'hero-left'
-            ? 'герой стоит слева, поэтому справа должно оставаться свободное пространство для названия и кнопки'
-            : layout === 'hero-center'
-              ? 'герой в центре, поэтому сверху и снизу оставь спокойное место для текста и кнопки'
-              : 'герой внизу, поэтому верхняя и центральная часть фона должна быть открытой и спокойной';
-
-      if (stage === 1) {
-        markEmotion = 'explaining';
-        markTaskTitle = 'Этап 1 · Композиция экрана';
-        markMessage =
-          'Сначала решим, где на стартовом экране будут стоять герой, название и кнопка, чтобы они не мешали друг другу!';
-        markHint = 'Изучи пример «Плохо и Хорошо», пройди мини-проверку и выбери одну из 4 схем.';
-      } else if (stage === 2) {
-        markEmotion = 'speaking';
-        markTaskTitle = 'Этап 2 · Фон для игры';
-        markMessage = `Отличный выбор композиции! Помни: ${layoutSpaceHint}. Формат 16:9 выбери в настройках генератора — в сам промпт цифры не вставляем.`;
-        markHint = 'Скопируй промпт, сгенерируй фон в Flow/Qwen/Dola в формате 16:9, скачай и загрузи сюда (или выбери готовую иллюстрацию).';
-      } else if (stage === 3) {
-        markEmotion = 'interested';
-        markTaskTitle = 'Этап 3 · Герой и PhotoRoom';
-        markMessage =
-          'Время создать главного героя! Собери его из визуальных карточек, сгенерируй на белом фоне в вертикальном формате 3:4 и убери фон через PhotoRoom.';
-        markHint = 'После PhotoRoom нажми Download («Скачать») и загрузи сюда прозрачный PNG без белого квадрата.';
-      } else if (stage === 4) {
-        markEmotion = 'explaining';
-        markTaskTitle = 'Этап 4 · Заголовок игры';
-        markMessage =
-          'Сделай так, чтобы название игры читалось с первой секунды на твоём фоне: подбери шрифт с кириллицей, контрастный цвет и лёгкий контур или подложку.';
-        markHint = 'Если текст сливается с фоном, не затемняй всю картинку — включи аккуратную подложку под самим текстом.';
-      } else if (stage === 5) {
-        markEmotion = 'thinking';
-        markTaskTitle = 'Этап 5 · Кнопка старта';
-        markMessage =
-          'Кнопка старта — главный призыв к игре! Игрок должен сразу её заметить и захотеть нажать.';
-        markHint = 'Подбери яркий цвет, чёткий текст и заметную форму кнопки отдельно от фона.';
-      } else if (stage === 6) {
-        markEmotion = 'approved';
-        markTaskTitle = 'Этап 6 · Сборка с Мишей и запуск';
-        markMessage =
-          '«Отличная работа! Визуальная часть готова. Я отправил твой проект нашему разработчику Мише — он уже собирает игру в коде, чтобы ты мог её запустить!»';
-        markHint = 'Сначала нажми «Собрать игру с Мишей», посмотри конфиг кода и затем нажми «Запустить игру».';
-      }
+      markEmotion = stageMeta.directorEmotion;
+      markTaskTitle = stageMeta.directorTask;
+      markMessage = stageMeta.getDirectorMessage(layout);
+      markHint = stageMeta.directorHint;
     }
   } else if (section === 'achievements') {
     markEmotion = 'celebrating';

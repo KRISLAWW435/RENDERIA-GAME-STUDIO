@@ -14,6 +14,8 @@ import {
   Image as ImageIcon,
   Layers,
   Lock,
+  MousePointerClick,
+  Move,
   Play,
   RotateCcw,
   Sparkles,
@@ -33,6 +35,11 @@ import {
 } from '../../../assets/starterLibrary';
 import { STAGE_REWARDS } from '../../../data/rewardsConfig';
 import {
+  START_SCREEN_STAGES,
+  computeStageCompletionMap,
+  resolveDefaultActiveStage,
+} from '../../../data/startScreenStages';
+import {
   computeMirroredBgTiles,
   resolveBrightnessAlpha,
 } from '../../../engine/startScreenLayout';
@@ -41,27 +48,30 @@ import {
   appendBuildEvent,
   awardCoinsIdempotent,
   createDefaultStartScreenPipeline,
+  unlockAchievementOnce,
 } from '../../../storage/projectFactory';
 import type {
   BackgroundBrightness,
+  ButtonEffectId,
   ButtonSkin,
-  HeroAppearanceConfig,
   LayoutPresetId,
   Project,
+  SceneCardCategoryId,
   StartScreenPipelineState,
   StartScreenSceneConfig,
+  StartScreenStageId,
   TechnicalImageCheckResult,
   TitleEffectId,
   TitleFontId,
 } from '../../../types/project';
 import {
-  appearanceToLegacyHeroDesign,
   buildCleanRussianHeroPrompt,
   buildCleanRussianStartScreenArtworkPrompt,
+  computeHeroBriefSignature,
   createDefaultStartScreenSceneConfig,
-  doesHeroTextConflictWithCreature,
-  getCreatureAwareSceneOptions,
+  getCreatureAwareSceneCardGroups,
   isHumanoidCreatureType,
+  isStudioSplashCompatibleWithHero,
   resolveHeroAppearance,
   summarizeHeroAppearance,
 } from '../../../utils/heroPromptBuilder';
@@ -73,12 +83,14 @@ import { CodeLabModal } from '../../game-builder/CodeLabModal';
 import { MishaCodeReveal } from '../../game-builder/MishaCodeReveal';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { StartScreenStaticPreview } from '../../game-builder/StartScreenStaticPreview';
-import { HeroAppearanceEditor } from './HeroAppearanceEditor';
+import { StartScreenCanvasPlacer } from './StartScreenCanvasPlacer';
+import { StartScreenSceneCards } from './StartScreenSceneCards';
 
 interface StartScreenPipelineStepProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   onOpenMoodboard?: () => void;
+  onOpenGameBriefHero?: () => void;
 }
 
 const LAYOUT_CARDS: Array<{
@@ -108,19 +120,26 @@ const LAYOUT_CARDS: Array<{
   {
     id: 'hero-bottom',
     title: 'Герой внизу',
-    hint: 'Крупный заголовок сверху, кнопка справа внизу',
+    hint: 'Крупный заголовок сверху, кнопка ниже',
     promptSpaceTip: 'Широкая спокойная верхняя область под крупный заголовок.',
   },
 ];
 
-const PIPELINE_STAGES = [
-  { id: 1, shortLabel: 'Композиция', title: 'Выбери расположение элементов', icon: Layers },
-  { id: 2, shortLabel: 'Фон мира', title: 'Создай фон игрового мира', icon: ImageIcon },
-  { id: 3, shortLabel: 'Герой', title: 'Создай своего героя', icon: User },
-  { id: 4, shortLabel: 'Цельная заставка', title: 'Создай общую сцену с героем', icon: Sparkles },
-  { id: 5, shortLabel: 'Название и кнопка', title: 'Добавь название и кнопку', icon: Type },
-  { id: 6, shortLabel: 'Проверка и запуск', title: 'Проверь стартовый экран и запусти игру', icon: Play },
-] as const;
+const STAGE_ICON_MAP: Record<StartScreenStageId, typeof Layers> = {
+  1: Layers,
+  2: ImageIcon,
+  3: User,
+  4: Sparkles,
+  5: Type,
+  6: MousePointerClick,
+  7: Move,
+  8: Play,
+};
+
+const PIPELINE_STAGES = START_SCREEN_STAGES.map((st) => ({
+  ...st,
+  icon: STAGE_ICON_MAP[st.id],
+}));
 
 const BRIGHTNESS_OPTIONS: Array<{
   id: BackgroundBrightness;
@@ -167,6 +186,21 @@ const TITLE_EFFECTS: Array<{ id: TitleEffectId; label: string; desc: string }> =
   { id: 'outline', label: 'С обводкой', desc: 'Комиксный контур' },
   { id: 'soft-shadow', label: 'Мягкая тень', desc: 'Аккуратный контраст' },
   { id: 'pill-backing', label: 'Подложка', desc: 'Мягкая плашка под текст' },
+];
+
+const SUBTITLE_EFFECTS: Array<{ id: TitleEffectId | 'none'; label: string }> = [
+  { id: 'none', label: 'Без эффекта' },
+  { id: 'soft-shadow', label: 'Мягкая тень' },
+  { id: 'outline', label: 'Контур' },
+  { id: 'shadow-3d', label: '3D-тень' },
+  { id: 'pill-backing', label: 'Плашка' },
+];
+
+const BUTTON_EFFECTS: Array<{ id: ButtonEffectId; label: string; desc: string }> = [
+  { id: 'shadow-3d', label: 'Объёмная 3D', desc: 'Рельефная нижняя грань' },
+  { id: 'flat', label: 'Плоская мягкая', desc: 'Чистый современный вид' },
+  { id: 'glow', label: 'Свечение', desc: 'Неоновый ореол вокруг кнопки' },
+  { id: 'outline', label: 'С рамкой', desc: 'Чёткая светлая обводка' },
 ];
 
 function getRelativeLuminance(hex: string): number {
@@ -270,15 +304,15 @@ function SceneCompositionThumb({
       <div
         className={`absolute ${
           id === 'hero-right'
-            ? 'left-[7%] bottom-[14%]'
+            ? 'left-[7%] top-[44%]'
             : id === 'hero-left'
-              ? 'right-[7%] bottom-[14%]'
+              ? 'right-[7%] top-[44%]'
               : id === 'hero-center'
-                ? 'left-1/2 -translate-x-1/2 bottom-[8%]'
-                : 'right-[7%] bottom-[12%]'
+                ? 'left-1/2 -translate-x-1/2 top-[31%]'
+                : 'left-1/2 -translate-x-1/2 top-[32%]'
         }`}
       >
-        <div className="px-2 py-0.5 rounded-full bg-[#F3C54A] border border-white/80 text-[6.5px] font-extrabold text-[#263D45]">
+        <div className="px-2 py-0.5 rounded-full bg-[#F3C54A] border border-white/80 text-[6.5px] font-extrabold text-[#263D45] shadow-xs">
           ИГРАТЬ
         </div>
       </div>
@@ -475,17 +509,20 @@ function StepSummaryThumb({
           alt={alt}
           className={checker ? 'h-full w-auto object-contain' : 'w-full h-full object-cover'}
         />
-      ) : (
-        <img
-          src={
-            assetRef.startsWith('preset:')
-              ? rasterUrls[assetRef] || resolvePresetAssetDataUrl(assetRef)
-              : assetRef
-          }
-          alt={alt}
-          className={checker ? 'h-full w-auto object-contain' : 'w-full h-full object-cover'}
-        />
-      )}
+      ) : (() => {
+        const thumbSrc = assetRef.startsWith('preset:')
+          ? rasterUrls[assetRef] || resolvePresetAssetDataUrl(assetRef)
+          : assetRef;
+        return thumbSrc ? (
+          <img
+            src={thumbSrc}
+            alt={alt}
+            className={checker ? 'h-full w-auto object-contain' : 'w-full h-full object-cover'}
+          />
+        ) : (
+          <span className="text-[10px] text-[#667D82]">—</span>
+        );
+      })()}
     </div>
   );
 }
@@ -494,6 +531,7 @@ export function StartScreenPipelineStep({
   project,
   onUpdateProject,
   onOpenMoodboard,
+  onOpenGameBriefHero,
 }: StartScreenPipelineStepProps) {
   const pipeline: StartScreenPipelineState =
     project.startScreenPipeline || createDefaultStartScreenPipeline();
@@ -501,15 +539,9 @@ export function StartScreenPipelineStep({
   const brief = project.gameBrief;
   const stageTopRef = useRef<HTMLDivElement>(null);
 
-  const [stage, setStageState] = useState<1 | 2 | 3 | 4 | 5 | 6>(() => {
-    if (pipeline.activeStage) return pipeline.activeStage;
-    if (!pipeline.compositionChosen || !pipeline.compositionQuizPassed) return 1;
-    if (!pipeline.backgroundReady) return 2;
-    if (!pipeline.heroReady) return 3;
-    if (!pipeline.artworkReady || !sc.startScreenArtworkRef) return 4;
-    if (!pipeline.titleEdited || !pipeline.buttonEdited) return 5;
-    return 6;
-  });
+  const [stage, setStageState] = useState<StartScreenStageId>(() =>
+    resolveDefaultActiveStage(project),
+  );
 
   const [rasterUrls, setRasterUrls] = useState<Record<string, string>>({});
   const [stageNavNotice, setStageNavNotice] = useState<string>('');
@@ -531,6 +563,7 @@ export function StartScreenPipelineStep({
   const [rewardFlash, setRewardFlash] = useState<string | null>(null);
   const [promptHelpOpen, setPromptHelpOpen] = useState(false);
   const [photoRoomOpen, setPhotoRoomOpen] = useState(false);
+  const [buttonPressedPreview, setButtonPressedPreview] = useState(false);
 
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const [pendingCropUrl, setPendingCropUrl] = useState<string>('');
@@ -564,7 +597,7 @@ export function StartScreenPipelineStep({
   const heroAppearance = resolveHeroAppearance(brief, pipeline.heroDesign);
   const sceneConfig: StartScreenSceneConfig =
     pipeline.sceneConfig || createDefaultStartScreenSceneConfig();
-  const creatureSceneOptions = getCreatureAwareSceneOptions(
+  const creatureCardGroups = getCreatureAwareSceneCardGroups(
     heroAppearance.creatureType || brief.hero,
     brief.world,
   );
@@ -628,6 +661,7 @@ export function StartScreenPipelineStep({
     rewardConfig: { id: string; amount: number; reason: string },
     message?: string,
   ): boolean => {
+    if (!rewardConfig || rewardConfig.amount <= 0) return false;
     const alreadyInWallet = project.coins.transactions.some(
       (tx) => tx.idempotencyKey === rewardConfig.id,
     );
@@ -650,36 +684,42 @@ export function StartScreenPipelineStep({
     rewardConfig?: { id: string; amount: number; reason: string },
     logLabel?: string,
     logDetail?: string,
+    unlockAchievementId?: string,
   ) => {
     onUpdateProject((prev) => {
       const currentP = prev.startScreenPipeline || createDefaultStartScreenPipeline();
-      const nextCoins = rewardConfig
-        ? awardCoinsIdempotent(
-            prev.coins,
-            rewardConfig.amount,
-            rewardConfig.reason,
-            rewardConfig.id,
-            'mission-01',
-            'm1-s6-start-screen',
-          )
-        : prev.coins;
+      const nextCoins =
+        rewardConfig && rewardConfig.amount > 0
+          ? awardCoinsIdempotent(
+              prev.coins,
+              rewardConfig.amount,
+              rewardConfig.reason,
+              rewardConfig.id,
+              'mission-01',
+              'm1-s6-start-screen',
+            )
+          : prev.coins;
+      const nextAchievements = unlockAchievementId
+        ? unlockAchievementOnce(prev.achievements, unlockAchievementId, 'mission-01')
+        : prev.achievements;
       return {
         ...prev,
         startScreenPipeline: { ...currentP, ...patch },
         runnerGame: runnerPatch ? { ...prev.runnerGame, ...runnerPatch } : prev.runnerGame,
         coins: nextCoins,
+        achievements: nextAchievements,
         buildEvents: logLabel
           ? appendBuildEvent(prev.buildEvents, logLabel, logDetail || '')
           : prev.buildEvents,
       };
     });
 
-    if (rewardConfig) {
+    if (rewardConfig && rewardConfig.amount > 0) {
       showRewardFlashIfNew(rewardConfig);
     }
   };
 
-  const goToStage = (nextStage: 1 | 2 | 3 | 4 | 5 | 6) => {
+  const goToStage = (nextStage: StartScreenStageId) => {
     setStageNavNotice('');
     setStageState(nextStage);
     patchPipeline({ activeStage: nextStage });
@@ -708,136 +748,93 @@ export function StartScreenPipelineStep({
     });
   };
 
-  const patchSceneConfig = (patch: Partial<StartScreenSceneConfig>) => {
+  const patchSceneConfig = (
+    patch: Partial<StartScreenSceneConfig>,
+    customInputPatch?: Partial<Record<SceneCardCategoryId, string>>,
+  ) => {
+    const nextSceneConfig = {
+      ...sceneConfig,
+      ...patch,
+    };
+    const nextCustomInputs = customInputPatch
+      ? { ...(pipeline.sceneCustomInputs || {}), ...customInputPatch }
+      : pipeline.sceneCustomInputs;
     patchPipeline({
-      sceneConfig: {
-        ...sceneConfig,
-        ...patch,
-      },
-    });
-  };
-
-  const updateHeroAppearanceSync = (nextAppearance: HeroAppearanceConfig) => {
-    onUpdateProject((prev) => {
-      const currentP = prev.startScreenPipeline || createDefaultStartScreenPipeline();
-      const prevAppearance = resolveHeroAppearance(prev.gameBrief, currentP.heroDesign);
-      const prevAutoSummary = summarizeHeroAppearance('', prevAppearance);
-      const currentHero = prev.gameBrief.hero.trim();
-      const targetCreature =
-        nextAppearance.creatureType === 'Свой вариант'
-          ? nextAppearance.customCreatureType || ''
-          : nextAppearance.creatureType;
-      const shouldRegenerate =
-        currentHero.length < 2 ||
-        currentHero === prevAutoSummary ||
-        doesHeroTextConflictWithCreature(currentHero, targetCreature);
-      const nextHero = shouldRegenerate
-        ? summarizeHeroAppearance('', nextAppearance)
-        : summarizeHeroAppearance(prev.gameBrief.hero, nextAppearance);
-      let nextSceneConfig = currentP.sceneConfig || createDefaultStartScreenSceneConfig();
-      if (prevAppearance.creatureType !== nextAppearance.creatureType) {
-        const prevOpts = getCreatureAwareSceneOptions(
-          prevAppearance.creatureType || prev.gameBrief.hero,
-          prev.gameBrief.world,
-        );
-        const nextOpts = getCreatureAwareSceneOptions(
-          targetCreature || nextAppearance.creatureType,
-          prev.gameBrief.world,
-        );
-        const defScene = createDefaultStartScreenSceneConfig();
-        const pickSynced = (
-          currVal: string,
-          defVal: string,
-          prevList: string[],
-          nextList: string[],
-        ): string => {
-          if (!currVal || currVal === defVal || prevList.includes(currVal)) {
-            return nextList[0] || currVal;
-          }
-          return currVal;
-        };
-        nextSceneConfig = {
-          ...nextSceneConfig,
-          action: pickSynced(nextSceneConfig.action, defScene.action, prevOpts.actions, nextOpts.actions),
-          pose: pickSynced(nextSceneConfig.pose, defScene.pose, prevOpts.poses, nextOpts.poses),
-          gaze: pickSynced(nextSceneConfig.gaze, defScene.gaze, prevOpts.gazes, nextOpts.gazes),
-          emotion: pickSynced(nextSceneConfig.emotion, defScene.emotion, prevOpts.emotions, nextOpts.emotions),
-          interaction: pickSynced(
-            nextSceneConfig.interaction,
-            defScene.interaction,
-            prevOpts.interactions,
-            nextOpts.interactions,
-          ),
-        };
-      }
-
-      return {
-        ...prev,
-        gameBrief: {
-          ...prev.gameBrief,
-          heroAppearance: nextAppearance,
-          hero: nextHero,
-        },
-        startScreenPipeline: {
-          ...currentP,
-          heroDesign: appearanceToLegacyHeroDesign(nextAppearance),
-          sceneConfig: nextSceneConfig,
-        },
-      };
+      sceneConfig: nextSceneConfig,
+      ...(nextCustomInputs !== undefined ? { sceneCustomInputs: nextCustomInputs } : {}),
     });
   };
 
   const selectedLayoutMeta =
     LAYOUT_CARDS.find((c) => c.id === sc.layoutPreset) || LAYOUT_CARDS[0];
 
-  // Step 2 prompt: level background strictly WITHOUT characters, UI, or aspect ratio strings
+  // Stage 2 prompt: level background strictly WITHOUT characters, UI, or aspect ratio strings
   const levelBgPromptText = `Создай живописный горизонтальный фон игрового уровня для 2D-раннера (окружение и дорога/платформа для бега). Мир: ${
     brief.world || 'Волшебный лес'
   }. Стиль: ${brief.visualStyle || 'аккуратная стилизованная 3D-графика'}. Настроение: ${
     brief.moodPalette || 'светлое, приключенческое'
   }. Поверхность земли и линия горизонта должны выглядеть ровно и естественно, без резких контрастных столбов по самым краям кадра, чтобы фон плавно продолжался при движении. Строго без персонажей, животных, людей, надписей, букв, логотипов, кнопок и интерфейса.`;
 
-  // Step 3 prompt: isolated hero on white background (3:4 selected in generator)
-  const heroPromptText = buildCleanRussianHeroPrompt(brief, heroAppearance);
+  // Stage 3 prompt: isolated hero on white background (3:4 selected in generator), editable independently
+  const heroPromptAuto = buildCleanRussianHeroPrompt(brief, heroAppearance);
+  const heroBriefSig = computeHeroBriefSignature(brief, heroAppearance);
+  const hasCustomHeroPrompt = Boolean(
+    pipeline.heroPromptCustom && pipeline.heroPromptCustom.trim().length > 0,
+  );
+  const heroPromptValue = hasCustomHeroPrompt ? pipeline.heroPromptCustom! : heroPromptAuto;
+  const heroPromptDiverged = Boolean(
+    hasCustomHeroPrompt &&
+      pipeline.heroPromptBriefSnapshot &&
+      pipeline.heroPromptBriefSnapshot !== heroBriefSig &&
+      pipeline.heroPromptCustom!.trim() !== heroPromptAuto.trim(),
+  );
 
-  // Step 4 prompt: cohesive start-screen illustration (hero integrated inside world, no UI text)
-  const artworkPromptText = buildCleanRussianStartScreenArtworkPrompt({
+  // Stage 4 prompt: cohesive start-screen illustration (hero integrated inside world, editable independently)
+  const artworkPromptAuto = buildCleanRussianStartScreenArtworkPrompt({
     brief,
     heroAppearance,
     sceneConfig,
     layoutPreset: sc.layoutPreset,
   });
+  const hasCustomArtworkPrompt = Boolean(
+    pipeline.artworkPromptCustom && pipeline.artworkPromptCustom.trim().length > 0,
+  );
+  const artworkPromptValue = hasCustomArtworkPrompt
+    ? pipeline.artworkPromptCustom!
+    : artworkPromptAuto;
+  const artworkPromptDiverged = Boolean(
+    hasCustomArtworkPrompt && pipeline.artworkPromptCustom!.trim() !== artworkPromptAuto.trim(),
+  );
 
   const isTitleValid = sc.title.trim().length >= 2;
   const isButtonValid = sc.buttonText.trim().length >= 1;
-  const isArtworkReady = Boolean(pipeline.artworkReady && sc.startScreenArtworkRef);
+  const studioSplashCompatible = isStudioSplashCompatibleWithHero(project);
+  const isArtworkReady = Boolean(
+    pipeline.artworkReady &&
+      sc.startScreenArtworkRef &&
+      (pipeline.artworkMode !== 'studio-preset' || studioSplashCompatible),
+  );
 
-  const isStageCompleted = (id: number): boolean => {
-    if (id === 1) return pipeline.compositionChosen && Boolean(pipeline.compositionQuizPassed);
-    if (id === 2) return pipeline.backgroundReady;
-    if (id === 3) return pipeline.heroReady;
-    if (id === 4) return isArtworkReady;
-    if (id === 5) return Boolean(pipeline.titleEdited && isTitleValid && pipeline.buttonEdited && isButtonValid);
-    if (id === 6) return Boolean(pipeline.mishaBuildDone && pipeline.previewTested);
-    return false;
-  };
+  const doneMap = computeStageCompletionMap(project);
 
-  const isStageUnlocked = (id: number): boolean => {
+  const isStageCompleted = (id: StartScreenStageId): boolean => doneMap[id];
+
+  const isStageUnlocked = (id: StartScreenStageId): boolean => {
     if (id === 1) return true;
-    if (id === 2) return isStageCompleted(1);
-    if (id === 3) return isStageUnlocked(2) && isStageCompleted(2);
-    if (id === 4) return isStageUnlocked(3) && isStageCompleted(3);
-    if (id === 5) return isStageUnlocked(4) && isStageCompleted(4);
-    if (id === 6) return isStageUnlocked(5) && isStageCompleted(5);
-    return false;
+    for (let i = 1; i < id; i++) {
+      if (!doneMap[i as StartScreenStageId]) return false;
+    }
+    return true;
   };
 
-  const getLockReason = (id: number): string => {
+  const getLockReason = (id: StartScreenStageId): string => {
     if (id === 2) return 'Сначала выбери схему композиции и ответь на оба вопроса на этапе 1.';
     if (id === 3) return 'Сначала загрузи или выбери фон игрового мира на этапе 2.';
     if (id === 4) return 'Сначала подготовь прозрачного героя (Alpha PNG) на этапе 3.';
     if (id === 5) return 'Сначала создай и загрузи цельную стартовую сцену на этапе 4.';
-    if (id === 6) return 'Сначала введи название игры (от 2 букв) и настрой кнопку на этапе 5.';
+    if (id === 6) return 'Сначала оформи название игры (от 2 букв) на этапе 5.';
+    if (id === 7) return 'Сначала настрой и проверь кнопку старта на этапе 6.';
+    if (id === 8) return 'Сначала проверь и подтверди расположение элементов на холсте (этап 7).';
     return '';
   };
 
@@ -848,16 +845,17 @@ export function StartScreenPipelineStep({
 
     onUpdateProject((prev) => {
       const currentP = prev.startScreenPipeline || createDefaultStartScreenPipeline();
-      const nextCoins = check.passed
-        ? awardCoinsIdempotent(
-            prev.coins,
-            STAGE_REWARDS.m1BackgroundChecked.amount,
-            STAGE_REWARDS.m1BackgroundChecked.reason,
-            STAGE_REWARDS.m1BackgroundChecked.id,
-            'mission-01',
-            'm1-s6-start-screen',
-          )
-        : prev.coins;
+      const nextCoins =
+        check.passed && STAGE_REWARDS.m1BackgroundChecked.amount > 0
+          ? awardCoinsIdempotent(
+              prev.coins,
+              STAGE_REWARDS.m1BackgroundChecked.amount,
+              STAGE_REWARDS.m1BackgroundChecked.reason,
+              STAGE_REWARDS.m1BackgroundChecked.id,
+              'mission-01',
+              'm1-s6-start-screen',
+            )
+          : prev.coins;
       const nextLevels = prev.runnerGame.levels.map((lvl, idx) =>
         idx === 0 ? { ...lvl, backgroundRef: blobRef } : lvl,
       );
@@ -902,7 +900,7 @@ export function StartScreenPipelineStep({
       };
     });
 
-    if (check.passed) {
+    if (check.passed && STAGE_REWARDS.m1BackgroundChecked.amount > 0) {
       const flashed = showRewardFlashIfNew(
         STAGE_REWARDS.m1BackgroundChecked,
         `+${STAGE_REWARDS.m1BackgroundChecked.amount} ReCoins · Фон мира прошёл проверку!`,
@@ -920,16 +918,17 @@ export function StartScreenPipelineStep({
 
     onUpdateProject((prev) => {
       const currentP = prev.startScreenPipeline || createDefaultStartScreenPipeline();
-      const nextCoins = check.passed
-        ? awardCoinsIdempotent(
-            prev.coins,
-            STAGE_REWARDS.m1ArtworkChecked.amount,
-            STAGE_REWARDS.m1ArtworkChecked.reason,
-            STAGE_REWARDS.m1ArtworkChecked.id,
-            'mission-01',
-            'm1-s6-start-screen',
-          )
-        : prev.coins;
+      const nextCoins =
+        check.passed && STAGE_REWARDS.m1ArtworkChecked.amount > 0
+          ? awardCoinsIdempotent(
+              prev.coins,
+              STAGE_REWARDS.m1ArtworkChecked.amount,
+              STAGE_REWARDS.m1ArtworkChecked.reason,
+              STAGE_REWARDS.m1ArtworkChecked.id,
+              'mission-01',
+              'm1-s6-start-screen',
+            )
+          : prev.coins;
       return {
         ...prev,
         assets: [
@@ -971,7 +970,7 @@ export function StartScreenPipelineStep({
       };
     });
 
-    if (check.passed) {
+    if (check.passed && STAGE_REWARDS.m1ArtworkChecked.amount > 0) {
       const flashed = showRewardFlashIfNew(
         STAGE_REWARDS.m1ArtworkChecked,
         `+${STAGE_REWARDS.m1ArtworkChecked.amount} ReCoins · Цельная заставка готова!`,
@@ -1113,6 +1112,7 @@ export function StartScreenPipelineStep({
           },
         },
         coins: nextCoins,
+        achievements: unlockAchievementOnce(prev.achievements, 'my-hero', 'mission-01'),
         buildEvents: appendBuildEvent(
           prev.buildEvents,
           'Загружен спрайт героя',
@@ -1123,7 +1123,7 @@ export function StartScreenPipelineStep({
 
     const flashed = showRewardFlashIfNew(
       STAGE_REWARDS.m1HeroChecked,
-      `+${STAGE_REWARDS.m1HeroChecked.amount} ReCoins · Герой прошёл проверку!`,
+      `+${STAGE_REWARDS.m1HeroChecked.amount} ReCoins и значок «Мой герой»!`,
     );
     if (!flashed) soundFx.playSuccess();
   };
@@ -1165,13 +1165,12 @@ export function StartScreenPipelineStep({
     !sc.titleBacking &&
     (titleLum > 0.72 || titleLum < 0.08);
 
-  const stage6Unlocked = isStageUnlocked(6);
-  const usesStudioHeroPreset = NEUTRAL_HERO_PRESETS.some(
-    (p) => p.id === project.runnerGame.character.presetId,
-  );
+  const stage8Unlocked = isStageUnlocked(8);
   const completedStages = PIPELINE_STAGES.filter((st) => st.id < stage);
 
-  const renderCollapsedSummaryValue = (id: number): { text: string; thumb?: string; checker?: boolean } => {
+  const renderCollapsedSummaryValue = (
+    id: StartScreenStageId,
+  ): { text: string; thumb?: string; checker?: boolean } => {
     if (id === 1) return { text: selectedLayoutMeta.title };
     if (id === 2) {
       const presetBg = STUDIO_RASTER_BACKGROUNDS.find((b) => b.ref === sc.backgroundRef);
@@ -1198,7 +1197,20 @@ export function StartScreenPipelineStep({
     }
     if (id === 5) {
       return {
-        text: `«${sc.title || 'Без названия'}» · Кнопка «${sc.buttonText || 'Начать игру'}»`,
+        text: sc.subtitle.trim()
+          ? `«${sc.title || 'Без названия'}» · ${sc.subtitle}`
+          : `«${sc.title || 'Без названия'}»`,
+      };
+    }
+    if (id === 6) {
+      return {
+        text: `Кнопка «${sc.buttonText || 'Начать игру'}»`,
+      };
+    }
+    if (id === 7) {
+      const customCount = [sc.titlePos, sc.subtitlePos, sc.buttonPos].filter(Boolean).length;
+      return {
+        text: customCount > 0 ? `Свои позиции элементов (${customCount})` : 'Расположение по схеме',
       };
     }
     return { text: 'Проверено' };
@@ -1221,17 +1233,19 @@ export function StartScreenPipelineStep({
         </div>
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
           <div className="md:col-span-7 relative aspect-video rounded-xl overflow-hidden border-2 border-[#20B5A7] bg-black/10">
-            <img
-              src={pendingCropUrl}
-              alt="Предпросмотр 16:9"
-              className={`w-full h-full object-cover ${
-                cropFocusY === 'top'
-                  ? 'object-top'
-                  : cropFocusY === 'bottom'
-                    ? 'object-bottom'
-                    : 'object-center'
-              }`}
-            />
+            {pendingCropUrl && (
+              <img
+                src={pendingCropUrl}
+                alt="Предпросмотр 16:9"
+                className={`w-full h-full object-cover ${
+                  cropFocusY === 'top'
+                    ? 'object-top'
+                    : cropFocusY === 'bottom'
+                      ? 'object-bottom'
+                      : 'object-center'
+                }`}
+              />
+            )}
           </div>
           <div className="md:col-span-5 space-y-2">
             <div className="flex flex-wrap gap-1.5">
@@ -1291,11 +1305,11 @@ export function StartScreenPipelineStep({
         </div>
       )}
 
-      {/* Compact Stage Indicator + 6-Step Progress Strip */}
+      {/* Compact Stage Indicator + 8-Step Progress Strip */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/35 text-xs font-extrabold text-[#168E86] whitespace-nowrap shrink-0">
-            Этап {stage} из 6 · {PIPELINE_STAGES[stage - 1].shortLabel}
+          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/35 text-xs font-extrabold text-[#168E86] whitespace-nowrap shrink-0 tabular-nums">
+            Этап {stage} из 8 · {PIPELINE_STAGES[stage - 1].shortLabel}
           </span>
           {onOpenMoodboard && (
             <button
@@ -1308,7 +1322,7 @@ export function StartScreenPipelineStep({
           )}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
           {PIPELINE_STAGES.map((st) => {
             const unlocked = isStageUnlocked(st.id);
             const active = stage === st.id;
@@ -1328,7 +1342,7 @@ export function StartScreenPipelineStep({
                   soundFx.playClick();
                   goToStage(st.id);
                 }}
-                className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                   active
                     ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-sm'
                     : completed
@@ -1432,72 +1446,71 @@ export function StartScreenPipelineStep({
       <div className="rounded-3xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 sm:p-5 space-y-5">
         {/* ================= STAGE 1: COMPOSITION ================= */}
         {stage === 1 && (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <div>
               <h2 className="font-display font-extrabold text-lg text-[#263D45]">
-                Выбери расположение элементов
+                Выбери расположение героя, названия и кнопки
               </h2>
-              <p className="text-xs sm:text-sm text-[#4C656C] mt-1">
-                Композиция помогает игроку сразу увидеть героя, название и кнопку. Выбери, где будет герой, а где останется свободное место для текста.
+              <p className="text-xs sm:text-sm text-[#4C656C] mt-0.5">
+                Выбери одну из 4 схем в верхнем ряду — большой макет ниже сразу перестроится и покажет свободные зоны.
               </p>
             </div>
 
-            {/* Unified Mockup + 4 Cards right beside each other */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start bg-white p-4 rounded-2xl border border-[#DFE9E7]">
-              <div className="lg:col-span-7 space-y-2">
-                <div className="text-xs font-extrabold text-[#263D45]">
-                  Макет выбранной композиции: «{selectedLayoutMeta.title}»
-                </div>
-                <StartScreenStaticPreview
-                  project={project}
-                  mode="composition-mockup"
-                  allowPlaceholderZeroLeakage={true}
-                  backgroundReady={pipeline.backgroundReady}
-                  heroReady={pipeline.heroReady}
-                  showSafeZones={true}
-                />
+            {/* 4 Composition Cards in 1 Horizontal Row ABOVE the Large Live Mockup */}
+            <div className="bg-white p-3.5 rounded-2xl border border-[#DFE9E7] space-y-3">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {LAYOUT_CARDS.map((card) => {
+                  const selected = sc.layoutPreset === card.id && pipeline.compositionChosen;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        patchStartScreen(
+                          { layoutPreset: card.id },
+                          { compositionChosen: true, mishaBuildDone: false },
+                        );
+                      }}
+                      className={`group p-2 rounded-2xl border text-left transition-all cursor-pointer space-y-1.5 ${
+                        selected
+                          ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/25'
+                          : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
+                      }`}
+                    >
+                      <SceneCompositionThumb
+                        id={card.id}
+                        active={selected}
+                        worldSpriteKey={worldSpriteKey}
+                      />
+                      <div className="font-display font-extrabold text-xs text-[#263D45] flex items-center justify-between gap-1">
+                        <span className="truncate">{card.title}</span>
+                        {selected && <CheckCircle2 className="w-3.5 h-3.5 text-[#20B5A7] shrink-0" />}
+                      </div>
+                      <div className="text-[10px] text-[#667D82] leading-tight">{card.hint}</div>
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="lg:col-span-5 space-y-2.5">
-                <div className="text-xs font-extrabold text-[#263D45]">
-                  Четыре схемы — выбери одну:
+              <div className="space-y-2 pt-1 border-t border-[#EDF3F2]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-extrabold text-[#263D45]">
+                    Макет выбранной композиции: «{selectedLayoutMeta.title}»
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#168E86]">
+                    {selectedLayoutMeta.promptSpaceTip}
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {LAYOUT_CARDS.map((card) => {
-                    const selected = sc.layoutPreset === card.id && pipeline.compositionChosen;
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        onClick={() => {
-                          soundFx.playClick();
-                          patchStartScreen(
-                            { layoutPreset: card.id },
-                            { compositionChosen: true, mishaBuildDone: false },
-                          );
-                        }}
-                        className={`group p-2.5 rounded-2xl border text-left transition-all cursor-pointer space-y-1.5 ${
-                          selected
-                            ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/25'
-                            : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
-                        }`}
-                      >
-                        <SceneCompositionThumb
-                          id={card.id}
-                          active={selected}
-                          worldSpriteKey={worldSpriteKey}
-                        />
-                        <div className="font-display font-extrabold text-xs text-[#263D45] flex items-center justify-between gap-1">
-                          <span className="truncate">{card.title}</span>
-                          {selected && <CheckCircle2 className="w-3.5 h-3.5 text-[#20B5A7] shrink-0" />}
-                        </div>
-                        <div className="text-[10px] text-[#667D82] leading-tight">{card.hint}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="p-2.5 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] text-[11px] text-[#168E86] font-semibold">
-                  {selectedLayoutMeta.promptSpaceTip} Эта схема пригодится на этапе 4 при создании заставки.
+                <div className="max-w-3xl mx-auto">
+                  <StartScreenStaticPreview
+                    project={project}
+                    mode="composition-mockup"
+                    allowPlaceholderZeroLeakage={true}
+                    backgroundReady={pipeline.backgroundReady}
+                    heroReady={pipeline.heroReady}
+                    showSafeZones={true}
+                  />
                 </div>
               </div>
             </div>
@@ -1848,7 +1861,11 @@ export function StartScreenPipelineStep({
                             : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]'
                         }`}
                       >
-                        <img src={src} alt={bg.title} className="w-full aspect-video object-cover" />
+                        {src ? (
+                          <img src={src} alt={bg.title} className="w-full aspect-video object-cover" />
+                        ) : (
+                          <div className="w-full aspect-video bg-[#EAF3F2]" />
+                        )}
                         <div className="px-2 py-1.5">
                           <div className="text-[11px] font-bold text-[#263D45] truncate">{bg.title}</div>
                         </div>
@@ -1953,107 +1970,230 @@ export function StartScreenPipelineStep({
           </div>
         )}
 
-        {/* ================= STAGE 3: HERO ================= */}
+        {/* ================= STAGE 3: HERO (READ-ONLY SUMMARY FROM GAME BRIEF + EDITABLE PROMPT) ================= */}
         {stage === 3 && (
           <div className="space-y-4">
             <div>
               <h2 className="font-display font-extrabold text-lg text-[#263D45]">
-                Создай своего героя
+                Подготовь отдельного героя для игры
               </h2>
               <p className="text-xs sm:text-sm text-[#4C656C] mt-1">
-                Сначала создай отдельный образ героя (3:4 на белом фоне, затем прозрачный PNG). Он понадобится для игрового процесса. На следующем шаге мы поместим его в настоящую сцену стартового экрана.
+                Твой герой уже описан в паспорте игры (Game Brief). Сгенерируй его 3:4 на белом фоне, очисти в PhotoRoom и загрузи прозрачный PNG — этот спрайт побежит внутри уровня.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-              <div className="lg:col-span-8">
-                <HeroAppearanceEditor
-                  appearance={heroAppearance}
-                  heroIdeaText={brief.hero}
-                  onChangeHeroIdeaText={(val) =>
-                    onUpdateProject((prev) => ({
-                      ...prev,
-                      gameBrief: { ...prev.gameBrief, hero: val },
-                    }))
-                  }
-                  onChange={updateHeroAppearanceSync}
-                />
+            {/* Read-only Game Brief Hero Card (NO duplicated HeroAppearanceEditor) */}
+            <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="w-14 h-16 rounded-xl border border-[#DFE9E7] flex items-center justify-center p-1 shrink-0"
+                    style={{
+                      backgroundImage:
+                        'linear-gradient(45deg, #eef3f2 25%, transparent 25%), linear-gradient(-45deg, #eef3f2 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #eef3f2 75%), linear-gradient(-45deg, transparent 75%, #eef3f2 75%)',
+                      backgroundSize: '10px 10px',
+                      backgroundPosition: '0 0, 0 5px, 5px -5px, -5px 0px',
+                    }}
+                  >
+                    {(() => {
+                      const idleRef = project.runnerGame.character.poses.idle;
+                      if (idleRef?.startsWith('blob:')) {
+                        return (
+                          <AssetBlobImage
+                            projectId={project.projectId}
+                            assetId={idleRef.slice(5)}
+                            alt="Твой герой"
+                            className="max-h-14 w-auto object-contain"
+                          />
+                        );
+                      }
+                      const idleSrc = idleRef
+                        ? rasterUrls[idleRef] || resolvePresetAssetDataUrl(idleRef)
+                        : '';
+                      if (idleSrc) {
+                        return (
+                          <img
+                            src={idleSrc}
+                            alt="Твой герой"
+                            className="max-h-14 w-auto object-contain"
+                          />
+                        );
+                      }
+                      return <User className="w-6 h-6 text-[#667D82]" aria-label="Герой пока не выбран" />;
+                    })()}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold uppercase tracking-wide text-[#168E86]">
+                      Твой герой (из Game Brief)
+                    </div>
+                    <div className="font-display font-extrabold text-sm sm:text-base text-[#263D45] truncate">
+                      {summarizeHeroAppearance(brief.hero, heroAppearance) ||
+                        brief.hero ||
+                        'Оригинальный герой игры'}
+                    </div>
+                  </div>
+                </div>
+
+                {onOpenGameBriefHero && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      onOpenGameBriefHero();
+                    }}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#20B5A7] bg-[#EAF8F6] hover:bg-[#DDF4F0] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <User className="w-3.5 h-3.5" />
+                    <span>Изменить героя в паспорте игры</span>
+                  </button>
+                )}
               </div>
 
-              <div className="lg:col-span-4 p-4 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 flex flex-col justify-between gap-2.5 text-xs">
-                <div>
-                  <div className="font-display font-extrabold text-sm text-[#168E86]">
-                    Образ твоего героя
-                  </div>
-                  <p className="text-[11px] text-[#4C656C] mt-0.5">
-                    Выбранные параметры сразу собираются в чистый русский промпт:
-                  </p>
-                </div>
-                <ul className="space-y-1 text-[11px] text-[#263D45] bg-white rounded-xl p-3 border border-[#DFE9E7]">
-                  {(brief.hero.trim() || heroAppearance.creatureType) && (
-                    <li>
-                      <strong>Кто:</strong>{' '}
-                      {heroAppearance.creatureType === 'Свой вариант'
-                        ? heroAppearance.customCreatureType || brief.hero || '—'
-                        : heroAppearance.creatureType || brief.hero}
-                    </li>
-                  )}
-                  {isHumanoidCreatureType(heroAppearance.creatureType) && heroAppearance.genderOption && (
-                    <li><strong>Образ:</strong> {heroAppearance.genderOption}</li>
-                  )}
-                  {heroAppearance.roleTrait && (
-                    <li>
-                      <strong>Роль:</strong>{' '}
-                      {heroAppearance.roleTrait === 'Свой вариант'
-                        ? heroAppearance.customRole || '—'
-                        : heroAppearance.roleTrait}
-                    </li>
-                  )}
-                  {heroAppearance.clothing && (
-                    <li>
-                      <strong>Одежда:</strong>{' '}
-                      {heroAppearance.clothing === 'Свой вариант'
-                        ? heroAppearance.customClothing || '—'
-                        : heroAppearance.clothing}
-                    </li>
-                  )}
-                  {heroAppearance.palette && (
-                    <li><strong>Цвета:</strong> {heroAppearance.palette}</li>
-                  )}
-                  {heroAppearance.moodExpression && (
-                    <li><strong>Настроение:</strong> {heroAppearance.moodExpression}</li>
-                  )}
-                </ul>
-                <div className="text-[11px] font-bold text-[#6E500B] bg-[#FFFDF4] border border-[#F3C54A] rounded-xl px-3 py-2">
-                  В настройках генератора выбери вертикальный формат <strong>3:4</strong>.
-                </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {(heroAppearance.creatureType || brief.hero) && (
+                  <span className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] font-bold text-[#263D45]">
+                    Тип:{' '}
+                    {heroAppearance.creatureType === 'Свой вариант'
+                      ? heroAppearance.customCreatureType || brief.hero
+                      : heroAppearance.creatureType || brief.hero}
+                  </span>
+                )}
+                {isHumanoidCreatureType(heroAppearance.creatureType) && heroAppearance.genderOption && (
+                  <span className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] font-bold text-[#263D45]">
+                    {heroAppearance.genderOption}
+                  </span>
+                )}
+                {heroAppearance.roleTrait && (
+                  <span className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] font-bold text-[#263D45]">
+                    Роль:{' '}
+                    {heroAppearance.roleTrait === 'Свой вариант'
+                      ? heroAppearance.customRole || '—'
+                      : heroAppearance.roleTrait}
+                  </span>
+                )}
+                {heroAppearance.clothing && (
+                  <span className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] font-bold text-[#263D45]">
+                    Образ:{' '}
+                    {heroAppearance.clothing === 'Свой вариант'
+                      ? heroAppearance.customClothing || '—'
+                      : heroAppearance.clothing}
+                  </span>
+                )}
+                {heroAppearance.standoutDetail && (
+                  <span className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] font-bold text-[#263D45]">
+                    Деталь:{' '}
+                    {heroAppearance.standoutDetail === 'Свой вариант'
+                      ? heroAppearance.customStandoutDetail || '—'
+                      : heroAppearance.standoutDetail}
+                  </span>
+                )}
+                {(heroAppearance.primaryColor || heroAppearance.secondaryColor) && (
+                  <span className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] font-bold text-[#263D45] inline-flex items-center gap-1.5">
+                    <span>Цвета:</span>
+                    <span
+                      className="w-3 h-3 rounded-full border border-black/20 inline-block"
+                      style={{ backgroundColor: heroAppearance.primaryColor }}
+                    />
+                    <span
+                      className="w-3 h-3 rounded-full border border-black/20 inline-block"
+                      style={{ backgroundColor: heroAppearance.secondaryColor }}
+                    />
+                    <span>{heroAppearance.palette}</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="text-[11px] font-bold text-[#6E500B] bg-[#FFFDF4] border border-[#F3C54A]/70 rounded-xl px-3 py-2">
+                Формат генерации героя в настройках генератора: вертикальный <strong>3:4</strong> на ровном белом фоне (в текст промпта цифры пропорций не вставляются).
               </div>
             </div>
 
-            {/* Prompt + PhotoRoom collapsible guide */}
+            {/* Editable Hero Prompt + Divergence Notice + PhotoRoom guide */}
             <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-[#263D45]">
-                  Промпт героя (в полный рост на белом фоне, 3:4 в настройках генератора):
-                </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(heroPromptText).catch(() => {});
-                    setHeroCopied(true);
-                    soundFx.playSuccess();
-                    patchPipeline({ heroPromptCopied: true });
-                    setTimeout(() => setHeroCopied(false), 2000);
-                  }}
-                  className="min-h-[34px] px-3 py-1 rounded-xl bg-[#20B5A7] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  {heroCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{heroCopied ? 'Скопировано!' : 'Скопировать промпт'}</span>
-                </button>
+                <label htmlFor="hero-prompt-textarea" className="text-xs font-extrabold text-[#263D45]">
+                  Промпт героя (можно свободно редактировать):
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {hasCustomHeroPrompt && heroPromptValue.trim() !== heroPromptAuto.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        patchPipeline({
+                          heroPromptCustom: '',
+                          heroPromptBriefSnapshot: heroBriefSig,
+                        });
+                      }}
+                      className="min-h-[32px] px-2.5 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] cursor-pointer"
+                    >
+                      Сбросить к Game Brief
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(heroPromptValue).catch(() => {});
+                      setHeroCopied(true);
+                      soundFx.playSuccess();
+                      patchPipeline({ heroPromptCopied: true });
+                      setTimeout(() => setHeroCopied(false), 2000);
+                    }}
+                    className="min-h-[34px] px-3 py-1 rounded-xl bg-[#20B5A7] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {heroCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{heroCopied ? 'Скопировано!' : 'Скопировать промпт'}</span>
+                  </button>
+                </div>
               </div>
-              <p className="text-xs text-[#263D45] bg-[#F4F8F7] p-2.5 rounded-xl border border-[#DFE9E7] leading-relaxed select-all">
-                {heroPromptText}
-              </p>
+
+              {heroPromptDiverged && (
+                <div className="p-3 rounded-xl bg-[#FFF9E8] border border-[#F3C54A] text-xs text-[#6E500B] flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold">
+                    Описание героя изменилось в паспорте игры — хочешь обновить текст промпта?
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playSuccess();
+                        patchPipeline({
+                          heroPromptCustom: heroPromptAuto,
+                          heroPromptBriefSnapshot: heroBriefSig,
+                        });
+                      }}
+                      className="px-3 py-1 rounded-lg bg-[#20B5A7] text-white text-[11px] font-extrabold cursor-pointer"
+                    >
+                      Обновить промпт
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        patchPipeline({
+                          heroPromptBriefSnapshot: heroBriefSig,
+                        });
+                      }}
+                      className="px-3 py-1 rounded-lg bg-white border border-[#F3C54A] text-[#5D4408] text-[11px] font-bold cursor-pointer"
+                    >
+                      Оставить мой текст
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <textarea
+                id="hero-prompt-textarea"
+                rows={4}
+                value={heroPromptValue}
+                onChange={(e) =>
+                  patchPipeline({
+                    heroPromptCustom: e.target.value,
+                    heroPromptBriefSnapshot: pipeline.heroPromptBriefSnapshot || heroBriefSig,
+                  })
+                }
+                className="w-full p-3 rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] focus:bg-white text-xs text-[#263D45] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#20B5A7]/30"
+              />
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <div className="flex flex-wrap gap-2">
                   <a
@@ -2173,6 +2313,7 @@ export function StartScreenPipelineStep({
                             STAGE_REWARDS.m1HeroChecked,
                             'Выбран готовый спрайт героя',
                             char.name,
+                            'my-hero',
                           );
                         }}
                         className={`p-2.5 rounded-xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
@@ -2190,7 +2331,11 @@ export function StartScreenPipelineStep({
                             backgroundPosition: '0 0, 0 5px, 5px -5px, -5px 0px',
                           }}
                         >
-                          <img src={src} alt={char.name} className="h-full w-auto object-contain" />
+                          {src ? (
+                            <img src={src} alt={char.name} className="h-full w-auto object-contain" />
+                          ) : (
+                            <User className="w-5 h-5 text-[#667D82]" />
+                          )}
                         </div>
                         <div className="min-w-0">
                           <div className="text-xs font-extrabold text-[#263D45] truncate">{char.name}</div>
@@ -2261,23 +2406,32 @@ export function StartScreenPipelineStep({
                     backgroundPosition: '0 0, 0 6px, 6px -6px, -6px 0px',
                   }}
                 >
-                  {project.runnerGame.character.poses.idle.startsWith('blob:') ? (
-                    <AssetBlobImage
-                      projectId={project.projectId}
-                      assetId={project.runnerGame.character.poses.idle.slice(5)}
-                      alt="Предпросмотр героя"
-                      className="max-h-14 w-auto object-contain"
-                    />
-                  ) : (
-                    <img
-                      src={
-                        rasterUrls[project.runnerGame.character.poses.idle] ||
-                        resolvePresetAssetDataUrl(project.runnerGame.character.poses.idle)
-                      }
-                      alt="Предпросмотр героя"
-                      className="max-h-14 w-auto object-contain"
-                    />
-                  )}
+                  {(() => {
+                    const idleRef = project.runnerGame.character.poses.idle;
+                    if (idleRef?.startsWith('blob:')) {
+                      return (
+                        <AssetBlobImage
+                          projectId={project.projectId}
+                          assetId={idleRef.slice(5)}
+                          alt="Предпросмотр героя"
+                          className="max-h-14 w-auto object-contain"
+                        />
+                      );
+                    }
+                    const idleSrc = idleRef
+                      ? rasterUrls[idleRef] || resolvePresetAssetDataUrl(idleRef)
+                      : '';
+                    if (idleSrc) {
+                      return (
+                        <img
+                          src={idleSrc}
+                          alt="Предпросмотр героя"
+                          className="max-h-14 w-auto object-contain"
+                        />
+                      );
+                    }
+                    return <User className="w-6 h-6 text-[#667D82]" aria-label="Предпросмотр героя" />;
+                  })()}
                 </div>
                 <div className="space-y-0.5 flex-1 min-w-[200px]">
                   <div className="font-bold flex items-center gap-1.5">
@@ -2318,120 +2472,56 @@ export function StartScreenPipelineStep({
           </div>
         )}
 
-        {/* ================= STAGE 4: COHESIVE START SCREEN ARTWORK (NEW MANDATORY) ================= */}
+        {/* ================= STAGE 4: COHESIVE START SCREEN ARTWORK ================= */}
         {stage === 4 && (
           <div className="space-y-4">
             <div>
               <h2 className="font-display font-extrabold text-lg text-[#263D45]">
-                Создай общую сцену с героем
+                Покажи героя внутри его мира (цельная заставка 16:9)
               </h2>
               <p className="text-xs sm:text-sm text-[#4C656C] mt-1">
-                Теперь отдельный портрет нужно превратить в настоящую сцену. Покажи, что делает герой в своём мире: с чем взаимодействует, куда смотрит и что происходит вокруг.
+                Выбери на визуальных карточках, что делает герой в сцене, и создай единую иллюстрацию 16:9, где герой уже вписан в свет и окружение мира.
               </p>
             </div>
 
             {pipeline.backgroundReady && pipeline.heroReady && !isArtworkReady && (
               <div className="p-3 rounded-2xl bg-[#FFF9E8] border border-[#F3C54A] text-xs text-[#6E500B]">
-                <strong>Важный шаг:</strong> фон мира и отдельный спрайт героя готовы для самой игры. Чтобы стартовый экран выглядел как настоящая обложка, создай отдельную цельную 16:9-иллюстрацию, где герой уже вписан в свет, тени и окружение мира (поверх неё мы не будем клеить отдельный PNG).
+                <strong>Важный шаг:</strong> фон мира и отдельный спрайт героя готовы для самой игры. На этом этапе ты создаёшь обложку-сцену 16:9 (поверх неё мы уже не клеим отдельный PNG).
               </div>
             )}
 
-            {/* Scene Designer Controls (action, pose, gaze, emotion, interaction, customDescription) */}
+            {/* Visual SVG Scene Designer Cards (5 groups, creature-aware + custom inputs) */}
             <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-extrabold text-[#263D45]">
-                  Собери сюжет заставки для твоего героя и мира «{brief.world || 'Приключение'}»
+                  Собери сюжет заставки для «{brief.world || 'Приключение'}» ({heroAppearance.creatureType || brief.hero || 'Герой'})
                 </div>
                 <span className="text-[11px] font-bold text-[#168E86] bg-[#EAF8F6] px-2.5 py-0.5 rounded-lg">
                   Композиция: {selectedLayoutMeta.title}
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-                <div>
-                  <label className="block font-bold text-[#263D45] mb-1">Действие героя</label>
-                  <select
-                    value={sceneConfig.action}
-                    onChange={(e) => patchSceneConfig({ action: e.target.value })}
-                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45]"
-                  >
-                    {sceneConfig.action && !creatureSceneOptions.actions.includes(sceneConfig.action) && (
-                      <option value={sceneConfig.action}>{sceneConfig.action}</option>
-                    )}
-                    {creatureSceneOptions.actions.map((opt) => (
-                      <option key={opt} value={opt}>{opt}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-[#263D45] mb-1">Поза тела</label>
-                  <select
-                    value={sceneConfig.pose}
-                    onChange={(e) => patchSceneConfig({ pose: e.target.value })}
-                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45]"
-                  >
-                    {sceneConfig.pose && !creatureSceneOptions.poses.includes(sceneConfig.pose) && (
-                      <option value={sceneConfig.pose}>{sceneConfig.pose}</option>
-                    )}
-                    {creatureSceneOptions.poses.map((opt) => (
-                      <option key={opt} value={opt}>{opt}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-[#263D45] mb-1">Куда смотрит</label>
-                  <select
-                    value={sceneConfig.gaze}
-                    onChange={(e) => patchSceneConfig({ gaze: e.target.value })}
-                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45]"
-                  >
-                    {sceneConfig.gaze && !creatureSceneOptions.gazes.includes(sceneConfig.gaze) && (
-                      <option value={sceneConfig.gaze}>{sceneConfig.gaze}</option>
-                    )}
-                    {creatureSceneOptions.gazes.map((opt) => (
-                      <option key={opt} value={opt}>{opt}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-[#263D45] mb-1">Эмоция и настрой</label>
-                  <select
-                    value={sceneConfig.emotion}
-                    onChange={(e) => patchSceneConfig({ emotion: e.target.value })}
-                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45]"
-                  >
-                    {sceneConfig.emotion && !creatureSceneOptions.emotions.includes(sceneConfig.emotion) && (
-                      <option value={sceneConfig.emotion}>{sceneConfig.emotion}</option>
-                    )}
-                    {creatureSceneOptions.emotions.map((opt) => (
-                      <option key={opt} value={opt}>{opt}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="md:col-span-2">
-                  <label className="block font-bold text-[#263D45] mb-1">С чем взаимодействует в сцене и свет</label>
-                  <select
-                    value={sceneConfig.interaction}
-                    onChange={(e) => patchSceneConfig({ interaction: e.target.value })}
-                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45]"
-                  >
-                    {sceneConfig.interaction && !creatureSceneOptions.interactions.includes(sceneConfig.interaction) && (
-                      <option value={sceneConfig.interaction}>{sceneConfig.interaction}</option>
-                    )}
-                    {creatureSceneOptions.interactions.map((opt) => (
-                      <option key={opt} value={opt}>{opt}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+              <StartScreenSceneCards
+                groups={creatureCardGroups}
+                creatureType={heroAppearance.creatureType || brief.hero}
+                world={brief.world}
+                values={{
+                  action: sceneConfig.action,
+                  pose: sceneConfig.pose,
+                  gaze: sceneConfig.gaze,
+                  emotion: sceneConfig.emotion,
+                  interaction: sceneConfig.interaction,
+                }}
+                customInputs={pipeline.sceneCustomInputs || {}}
+                onSelectValue={(cat, val) => patchSceneConfig({ [cat]: val })}
+                onChangeCustomInput={(cat, txt) =>
+                  patchSceneConfig({ [cat]: txt }, { [cat]: txt })
+                }
+              />
 
               <div>
                 <label className="block text-xs font-bold text-[#263D45] mb-1">
-                  Что происходит на картинке? (добавляется прямо в промпт)
+                  Дополнительная деталь сюжета (попадает прямо в промпт):
                 </label>
                 <input
                   type="text"
@@ -2443,30 +2533,49 @@ export function StartScreenPipelineStep({
               </div>
             </div>
 
-            {/* Artwork Prompt + Reference Workflow */}
+            {/* Editable Artwork Prompt (independent of Stage 3 heroPromptCustom) + Reference Workflow */}
             <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-[#263D45]">
-                  Промпт цельной заставки (16:9 в настройках генератора, без текста на картинке):
-                </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(artworkPromptText).catch(() => {});
-                    setArtworkCopied(true);
-                    soundFx.playSuccess();
-                    patchPipeline({ artworkPromptCopied: true });
-                    setTimeout(() => setArtworkCopied(false), 2000);
-                  }}
-                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#20B5A7] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  {artworkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{artworkCopied ? 'Скопировано!' : 'Скопировать промпт сцены'}</span>
-                </button>
+                <label htmlFor="artwork-prompt-textarea" className="text-xs font-extrabold text-[#263D45]">
+                  Промпт цельной заставки (16:9, можно редактировать независимо от этапа 3):
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {artworkPromptDiverged && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        patchPipeline({ artworkPromptCustom: '' });
+                      }}
+                      className="min-h-[34px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] cursor-pointer"
+                    >
+                      Обновить по карточкам
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(artworkPromptValue).catch(() => {});
+                      setArtworkCopied(true);
+                      soundFx.playSuccess();
+                      patchPipeline({ artworkPromptCopied: true });
+                      setTimeout(() => setArtworkCopied(false), 2000);
+                    }}
+                    className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#20B5A7] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {artworkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{artworkCopied ? 'Скопировано!' : 'Скопировать промпт сцены'}</span>
+                  </button>
+                </div>
               </div>
-              <p className="text-xs text-[#263D45] bg-[#F4F8F7] p-3 rounded-xl border border-[#DFE9E7] leading-relaxed select-all">
-                {artworkPromptText}
-              </p>
+
+              <textarea
+                id="artwork-prompt-textarea"
+                rows={4}
+                value={artworkPromptValue}
+                onChange={(e) => patchPipeline({ artworkPromptCustom: e.target.value })}
+                className="w-full p-3 rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] focus:bg-white text-xs text-[#263D45] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#20B5A7]/30"
+              />
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                 <div className="p-3 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 space-y-1">
@@ -2482,9 +2591,9 @@ export function StartScreenPipelineStep({
                     Если генератор не принимает картинку-референс
                   </div>
                   <p className="text-[11px] text-[#4C656C] leading-snug">
-                    {usesStudioHeroPreset
-                      ? 'Для встроенного героя студии можно выбрать готовую цельную заставку ниже или сгенерировать сцену в сервисе с референсом.'
-                      : 'Чтобы не потерять внешность твоего собственного героя, лучше использовать генератор с загрузкой референса (например, Google Flow или Qwen Chat).'}
+                    {studioSplashCompatible
+                      ? 'Для героя «Исследователь с рюкзаком» можно подключить готовую сцену студии справа или сгенерировать свою 16:9-иллюстрацию.'
+                      : 'У тебя свой герой или особый тип персонажа — обязательно сгенерируй сцену с референсом героя и загрузи её слева.'}
                   </p>
                 </div>
               </div>
@@ -2492,7 +2601,7 @@ export function StartScreenPipelineStep({
 
             {render16by9CropModalBox('artwork')}
 
-            {/* Upload 16:9 Cohesive Artwork OR Studio Built-in Splash (honest preset option) */}
+            {/* Upload 16:9 Cohesive Artwork OR Compatibility-Gated Studio Splash Preset */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
               <label className="lg:col-span-6 p-5 rounded-2xl border-2 border-dashed border-[#20B5A7] bg-white hover:bg-[#EAF8F6]/50 transition-colors cursor-pointer flex flex-col justify-center items-center text-center gap-1.5">
                 <Upload className="w-6 h-6 text-[#20B5A7]" />
@@ -2517,15 +2626,26 @@ export function StartScreenPipelineStep({
               <div className="lg:col-span-6 p-3.5 rounded-2xl border border-[#DFE9E7] bg-white space-y-2.5 flex flex-col justify-between">
                 <div>
                   <div className="text-xs font-extrabold text-[#263D45]">
-                    Готовая цельная сцена студии (для быстрого старта / теста):
+                    Готовая цельная сцена студии:
                   </div>
                   <p className="text-[11px] text-[#667D82] mt-0.5">
-                    Единая 16:9-иллюстрация с героем внутри окружения (работает офлайн).
+                    {studioSplashCompatible
+                      ? 'Подходит к пресету героя «Исследователь с рюкзаком» (работает офлайн).'
+                      : 'Внимание: на этой заставке изображён исследователь-человек — она не заменяет сцену для твоего собственного героя.'}
                   </p>
                 </div>
+
+                {!studioSplashCompatible && (
+                  <div className="p-2.5 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-[11px] font-semibold text-[#9A3412]">
+                    Эта готовая сцена подходит только для стандартного героя-исследователя. Для твоего героя загрузи свою 16:9-сцену слева.
+                  </div>
+                )}
+
                 <button
                   type="button"
+                  disabled={!studioSplashCompatible}
                   onClick={() => {
+                    if (!studioSplashCompatible) return;
                     patchPipeline(
                       {
                         artworkReady: true,
@@ -2553,20 +2673,28 @@ export function StartScreenPipelineStep({
                       STUDIO_SPLASH_ARTWORK_PRESET.title,
                     );
                   }}
-                  className={`rounded-xl border overflow-hidden text-left cursor-pointer transition-all flex items-center gap-3 p-2 ${
-                    sc.startScreenArtworkRef === STUDIO_SPLASH_ARTWORK_PRESET.ref
-                      ? 'border-[#20B5A7] bg-[#EAF8F6] ring-2 ring-[#20B5A7]/30'
-                      : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]'
+                  className={`rounded-xl border overflow-hidden text-left transition-all flex items-center gap-3 p-2 ${
+                    !studioSplashCompatible
+                      ? 'opacity-50 cursor-not-allowed border-[#DFE9E7] bg-[#F4F8F7]'
+                      : sc.startScreenArtworkRef === STUDIO_SPLASH_ARTWORK_PRESET.ref && isArtworkReady
+                        ? 'border-[#20B5A7] bg-[#EAF8F6] ring-2 ring-[#20B5A7]/30 cursor-pointer'
+                        : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] cursor-pointer'
                   }`}
                 >
-                  <img
-                    src={
+                  {(() => {
+                    const studioSplashSrc =
                       rasterUrls[STUDIO_SPLASH_ARTWORK_PRESET.ref] ||
-                      resolvePresetAssetDataUrl(STUDIO_SPLASH_ARTWORK_PRESET.ref)
-                    }
-                    alt={STUDIO_SPLASH_ARTWORK_PRESET.title}
-                    className="w-28 aspect-video rounded-lg object-cover shrink-0"
-                  />
+                      resolvePresetAssetDataUrl(STUDIO_SPLASH_ARTWORK_PRESET.ref);
+                    return studioSplashSrc ? (
+                      <img
+                        src={studioSplashSrc}
+                        alt={STUDIO_SPLASH_ARTWORK_PRESET.title}
+                        className="w-28 aspect-video rounded-lg object-cover shrink-0"
+                      />
+                    ) : (
+                      <div className="w-28 aspect-video rounded-lg bg-[#EAF3F2] shrink-0" />
+                    );
+                  })()}
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-[#263D45]">
                       {STUDIO_SPLASH_ARTWORK_PRESET.title}
@@ -2601,16 +2729,18 @@ export function StartScreenPipelineStep({
                       alt="Цельная стартовая заставка"
                       className="w-full h-full object-cover"
                     />
-                  ) : (
-                    <img
-                      src={
-                        rasterUrls[sc.startScreenArtworkRef] ||
-                        resolvePresetAssetDataUrl(sc.startScreenArtworkRef)
-                      }
-                      alt="Цельная стартовая заставка"
-                      className="w-full h-full object-cover"
-                    />
-                  )}
+                  ) : (() => {
+                    const artworkSrc =
+                      rasterUrls[sc.startScreenArtworkRef] ||
+                      resolvePresetAssetDataUrl(sc.startScreenArtworkRef);
+                    return artworkSrc ? (
+                      <img
+                        src={artworkSrc}
+                        alt="Цельная стартовая заставка"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : null;
+                  })()}
                 </div>
               </div>
             )}
@@ -2633,75 +2763,56 @@ export function StartScreenPipelineStep({
                 }}
                 className="btn-game btn-game-primary min-h-[42px] px-5 py-2 text-xs disabled:opacity-45"
               >
-                <span>Дальше: Название и кнопка</span>
+                <span>Дальше: Название и подзаголовок</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           </div>
         )}
 
-        {/* ================= STAGE 5: COMBINED TITLE + BUTTON EDITOR ================= */}
+        {/* ================= STAGE 5: TITLE & INDEPENDENT SUBTITLE EDITOR ================= */}
         {stage === 5 && (
           <div className="space-y-4">
             <div>
               <h2 className="font-display font-extrabold text-lg text-[#263D45]">
-                Добавь название и кнопку
+                Сделай название и подзаголовок читаемыми
               </h2>
               <p className="text-xs sm:text-sm text-[#4C656C] mt-1">
-                Иллюстрация уже готова. Теперь добавь поверх неё название игры и заметную кнопку, по которой игрок начнёт приключение.
+                Оформи заголовок игры и отдельно настрой подзаголовок: его размер, шрифт, цвет, эффект и отступ меняются независимо от заголовка.
               </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-              {/* Left Controls: Title + Button together */}
+              {/* Left Controls: Title & Subtitle ONLY */}
               <div className="lg:col-span-6 space-y-4">
-                {/* Title Section */}
+                {/* Title Card */}
                 <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
                   <div className="text-xs font-extrabold uppercase tracking-wide text-[#168E86]">
-                    1. Название и подзаголовок
+                    1. Название игры
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-[#263D45] mb-1">
-                        Название игры (от 2 букв)
-                      </label>
-                      <input
-                        type="text"
-                        value={sc.title}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val.trim().length >= 2) setTitleValidationErr('');
-                          patchStartScreen(
-                            { title: val },
-                            { titleEdited: val.trim().length >= 2, mishaBuildDone: false },
-                          );
-                        }}
-                        className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm font-bold text-[#263D45]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[#263D45] mb-1">
-                        Подзаголовок
-                      </label>
-                      <input
-                        type="text"
-                        value={sc.subtitle}
-                        onChange={(e) =>
-                          patchStartScreen(
-                            { subtitle: e.target.value },
-                            { titleEdited: sc.title.trim().length >= 2, mishaBuildDone: false },
-                          )
-                        }
-                        className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-xs text-[#263D45]"
-                      />
-                    </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#263D45] mb-1">
+                      Название игры (от 2 букв)
+                    </label>
+                    <input
+                      type="text"
+                      value={sc.title}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val.trim().length >= 2) setTitleValidationErr('');
+                        patchStartScreen(
+                          { title: val },
+                          { titleEdited: val.trim().length >= 2, mishaBuildDone: false },
+                        );
+                      }}
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm font-bold text-[#263D45]"
+                    />
                   </div>
 
-                  {/* 5 Cyrillic fonts */}
                   <div>
                     <div className="text-xs font-bold text-[#263D45] mb-1.5">
-                      Шрифт (кириллица):
+                      Шрифт заголовка (кириллица):
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                       {TITLE_FONTS.map((tf) => {
@@ -2714,7 +2825,7 @@ export function StartScreenPipelineStep({
                               soundFx.playClick();
                               patchStartScreen(
                                 { titleFont: tf.id, titleStyle: tf.id === 'onest' ? 'clean' : 'playful' },
-                                { titleEdited: true, mishaBuildDone: false },
+                                { titleEdited: isTitleValid, mishaBuildDone: false },
                               );
                             }}
                             className={`p-2 rounded-xl border text-left cursor-pointer transition-all ${
@@ -2733,7 +2844,6 @@ export function StartScreenPipelineStep({
                     </div>
                   </div>
 
-                  {/* Align + Effect */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <div className="text-xs font-bold text-[#263D45] mb-1">Выравнивание</div>
@@ -2760,7 +2870,7 @@ export function StartScreenPipelineStep({
                                 soundFx.playClick();
                                 patchStartScreen(
                                   { titleAlign: al.id },
-                                  { titleEdited: true, mishaBuildDone: false },
+                                  { titleEdited: isTitleValid, mishaBuildDone: false },
                                 );
                               }}
                               className={`min-h-[34px] px-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
@@ -2777,10 +2887,11 @@ export function StartScreenPipelineStep({
                     </div>
 
                     <div>
-                      <div className="text-xs font-bold text-[#263D45] mb-1">
-                        Размер ({Math.round((sc.titleScale || 1) * 100)}%)
-                      </div>
+                      <label htmlFor="title-scale-range" className="block text-xs font-bold text-[#263D45] mb-1">
+                        Размер заголовка ({Math.round((sc.titleScale || 1) * 100)}%)
+                      </label>
                       <input
+                        id="title-scale-range"
                         type="range"
                         min={0.75}
                         max={1.3}
@@ -2789,7 +2900,7 @@ export function StartScreenPipelineStep({
                         onChange={(e) =>
                           patchStartScreen(
                             { titleScale: Number(e.target.value) },
-                            { titleEdited: true, mishaBuildDone: false },
+                            { titleEdited: isTitleValid, mishaBuildDone: false },
                           )
                         }
                         className="w-full accent-[#20B5A7] mt-2"
@@ -2797,7 +2908,6 @@ export function StartScreenPipelineStep({
                     </div>
                   </div>
 
-                  {/* Effects */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                     {TITLE_EFFECTS.map((ef) => {
                       const active = (sc.titleEffect || 'shadow-3d') === ef.id;
@@ -2812,7 +2922,7 @@ export function StartScreenPipelineStep({
                                 titleEffect: ef.id,
                                 titleStyle: ef.id === 'outline' ? 'bold' : sc.titleStyle,
                               },
-                              { titleEdited: true, mishaBuildDone: false },
+                              { titleEdited: isTitleValid, mishaBuildDone: false },
                             );
                           }}
                           className={`p-2 rounded-xl border text-left cursor-pointer ${
@@ -2827,9 +2937,8 @@ export function StartScreenPipelineStep({
                     })}
                   </div>
 
-                  {/* Colors */}
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold text-[#263D45]">Цвет:</span>
+                    <span className="text-xs font-bold text-[#263D45]">Цвет заголовка:</span>
                     {TITLE_COLORS.map((c) => (
                       <button
                         key={c.hex}
@@ -2837,7 +2946,10 @@ export function StartScreenPipelineStep({
                         title={c.label}
                         onClick={() => {
                           soundFx.playClick();
-                          patchStartScreen({ titleColor: c.hex }, { titleEdited: true, mishaBuildDone: false });
+                          patchStartScreen(
+                            { titleColor: c.hex },
+                            { titleEdited: isTitleValid, mishaBuildDone: false },
+                          );
                         }}
                         style={{ backgroundColor: c.hex }}
                         className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
@@ -2853,7 +2965,10 @@ export function StartScreenPipelineStep({
                         type="color"
                         value={sc.titleColor || '#FFFFFF'}
                         onChange={(e) =>
-                          patchStartScreen({ titleColor: e.target.value }, { titleEdited: true, mishaBuildDone: false })
+                          patchStartScreen(
+                            { titleColor: e.target.value },
+                            { titleEdited: isTitleValid, mishaBuildDone: false },
+                          )
                         }
                         className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
                       />
@@ -2866,7 +2981,10 @@ export function StartScreenPipelineStep({
                       <button
                         type="button"
                         onClick={() =>
-                          patchStartScreen({ titleEffect: 'outline' }, { titleEdited: isTitleValid, mishaBuildDone: false })
+                          patchStartScreen(
+                            { titleEffect: 'outline' },
+                            { titleEdited: isTitleValid, mishaBuildDone: false },
+                          )
                         }
                         className="px-2.5 py-1 rounded-lg bg-white border border-[#F3C54A] font-bold cursor-pointer"
                       >
@@ -2876,12 +2994,302 @@ export function StartScreenPipelineStep({
                   )}
                 </div>
 
-                {/* Button Section */}
+                {/* Independent Subtitle Card */}
                 <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
-                  <div className="text-xs font-extrabold uppercase tracking-wide text-[#9679DD]">
-                    2. Кнопка старта
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#9679DD]">
+                      2. Подзаголовок (независимые настройки)
+                    </span>
+                    <span className="text-[10px] font-bold text-[#667D82]">По желанию</span>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-bold text-[#263D45] mb-1">
+                      Текст подзаголовка
+                    </label>
+                    <input
+                      type="text"
+                      value={sc.subtitle}
+                      onChange={(e) =>
+                        patchStartScreen(
+                          { subtitle: e.target.value },
+                          {
+                            titleEdited: isTitleValid,
+                            subtitleEdited: true,
+                            mishaBuildDone: false,
+                          },
+                        )
+                      }
+                      placeholder="Например: Собери кристаллы и найди портал"
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-xs font-semibold text-[#263D45]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="subtitle-size-range" className="block text-xs font-bold text-[#263D45] mb-1">
+                        Размер подзаголовка ({sc.subtitleFontSize ?? 18} px)
+                      </label>
+                      <input
+                        id="subtitle-size-range"
+                        type="range"
+                        min={12}
+                        max={34}
+                        step={1}
+                        value={sc.subtitleFontSize ?? 18}
+                        onChange={(e) =>
+                          patchStartScreen(
+                            { subtitleFontSize: Number(e.target.value) },
+                            { subtitleEdited: true, mishaBuildDone: false },
+                          )
+                        }
+                        className="w-full accent-[#9679DD]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="subtitle-gap-range" className="block text-xs font-bold text-[#263D45] mb-1">
+                        Отступ от заголовка ({sc.subtitleGap ?? 10} px)
+                      </label>
+                      <input
+                        id="subtitle-gap-range"
+                        type="range"
+                        min={0}
+                        max={40}
+                        step={2}
+                        value={sc.subtitleGap ?? 10}
+                        onChange={(e) =>
+                          patchStartScreen(
+                            { subtitleGap: Number(e.target.value) },
+                            { subtitleEdited: true, mishaBuildDone: false },
+                          )
+                        }
+                        className="w-full accent-[#9679DD]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-bold text-[#263D45] mb-1">Шрифт подзаголовка:</div>
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-1">
+                      {TITLE_FONTS.map((tf) => {
+                        const selected = (sc.subtitleFont || 'onest') === tf.id;
+                        return (
+                          <button
+                            key={tf.id}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              patchStartScreen(
+                                { subtitleFont: tf.id },
+                                { subtitleEdited: true, mishaBuildDone: false },
+                              );
+                            }}
+                            className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold truncate cursor-pointer ${
+                              selected
+                                ? 'bg-[#F5F2FC] border-[#9679DD] text-[#6E52B8]'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                            }`}
+                          >
+                            {tf.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                    <div>
+                      <div className="text-xs font-bold text-[#263D45] mb-1">Насыщенность и наклон</div>
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            { id: '600', label: 'Средний' },
+                            { id: '700', label: 'Плотный' },
+                            { id: '800', label: 'Жирный' },
+                          ] as const
+                        ).map((w) => (
+                          <button
+                            key={w.id}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              patchStartScreen(
+                                { subtitleWeight: w.id },
+                                { subtitleEdited: true, mishaBuildDone: false },
+                              );
+                            }}
+                            className={`px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                              (sc.subtitleWeight || '600') === w.id
+                                ? 'bg-[#9679DD] border-[#9679DD] text-white'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                            }`}
+                          >
+                            {w.label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFx.playClick();
+                            patchStartScreen(
+                              { subtitleItalic: !sc.subtitleItalic },
+                              { subtitleEdited: true, mishaBuildDone: false },
+                            );
+                          }}
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-bold italic cursor-pointer ${
+                            sc.subtitleItalic
+                              ? 'bg-[#9679DD] border-[#9679DD] text-white'
+                              : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                          }`}
+                        >
+                          Курсив
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-bold text-[#263D45] mr-1">Цвет:</span>
+                      {TITLE_COLORS.map((c) => (
+                        <button
+                          key={`sub-${c.hex}`}
+                          type="button"
+                          title={c.label}
+                          onClick={() => {
+                            soundFx.playClick();
+                            patchStartScreen(
+                              { subtitleColor: c.hex },
+                              { subtitleEdited: true, mishaBuildDone: false },
+                            );
+                          }}
+                          style={{ backgroundColor: c.hex }}
+                          className={`w-5 h-5 rounded-full border-2 cursor-pointer ${
+                            (sc.subtitleColor || '#FFFFFF').toUpperCase() === c.hex
+                              ? 'border-[#9679DD] scale-110 ring-2 ring-[#9679DD]/30'
+                              : 'border-[#CBD5E1]'
+                          }`}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        aria-label="Свой цвет подзаголовка"
+                        value={sc.subtitleColor || '#FFFFFF'}
+                        onChange={(e) =>
+                          patchStartScreen(
+                            { subtitleColor: e.target.value },
+                            { subtitleEdited: true, mishaBuildDone: false },
+                          )
+                        }
+                        className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-bold text-[#263D45] mb-1">Эффект подзаголовка:</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1">
+                      {SUBTITLE_EFFECTS.map((ef) => {
+                        const active = (sc.subtitleEffect || 'soft-shadow') === ef.id;
+                        return (
+                          <button
+                            key={ef.id}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              patchStartScreen(
+                                { subtitleEffect: ef.id },
+                                { subtitleEdited: true, mishaBuildDone: false },
+                              );
+                            }}
+                            className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                              active
+                                ? 'bg-[#9679DD] border-[#9679DD] text-white'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                            }`}
+                          >
+                            {ef.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Live Preview (Single Shared Renderer 960x540) */}
+              <div className="lg:col-span-6 lg:sticky lg:top-20 rounded-2xl border border-[#DFE9E7] bg-white p-3.5 space-y-2 shadow-sm">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-extrabold text-[#263D45]">
+                    Живой предпросмотр текста (16:9)
+                  </span>
+                  <span className="text-[11px] text-[#667D82]">Совпадает с игрой 1-в-1</span>
+                </div>
+                <StartScreenStaticPreview
+                  project={project}
+                  mode="full"
+                  allowPlaceholderZeroLeakage={false}
+                  backgroundReady={pipeline.backgroundReady}
+                  heroReady={pipeline.heroReady}
+                  artworkReady={isArtworkReady}
+                  showSafeZones={false}
+                />
+                <p className="text-[11px] text-[#667D82]">
+                  Заголовок и подзаголовок настраиваются полностью независимо — изменение размера заголовка не сдвигает стиль подзаголовка.
+                </p>
+              </div>
+            </div>
+
+            {titleValidationErr && (
+              <div className="p-2.5 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-xs font-bold text-[#B54325]">
+                {titleValidationErr}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={() => goToStage(4)}
+                className="min-h-[40px] px-4 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Назад</span>
+              </button>
+              <button
+                type="button"
+                disabled={!isTitleValid}
+                onClick={() => {
+                  if (!isTitleValid) {
+                    soundFx.playError();
+                    setTitleValidationErr('Введи название игры (минимум 2 буквы).');
+                    return;
+                  }
+                  soundFx.playClick();
+                  patchPipeline({ titleEdited: true, subtitleEdited: true });
+                  goToStage(6);
+                }}
+                className="btn-game btn-game-primary min-h-[42px] px-5 py-2 text-xs disabled:opacity-45"
+              >
+                <span>Дальше: Кнопка старта</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ================= STAGE 6: DEDICATED START BUTTON EDITOR ================= */}
+        {stage === 6 && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="font-display font-extrabold text-lg text-[#263D45]">
+                Настрой заметную кнопку старта
+              </h2>
+              <p className="text-xs sm:text-sm text-[#4C656C] mt-1">
+                Настрой надпись, форму, цвет, размер и эффект кнопки. Проверь нажатое состояние прямо здесь — игра от этого ещё не запустится.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              <div className="lg:col-span-6 space-y-4">
+                <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3.5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-bold text-[#263D45] mb-1">
@@ -2918,7 +3326,10 @@ export function StartScreenPipelineStep({
                             type="button"
                             onClick={() => {
                               soundFx.playClick();
-                              patchStartScreen({ buttonSkin: bs.id }, { buttonEdited: true, mishaBuildDone: false });
+                              patchStartScreen(
+                                { buttonSkin: bs.id },
+                                { buttonEdited: isButtonValid, mishaBuildDone: false },
+                              );
                             }}
                             className={`min-h-[38px] px-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
                               sc.buttonSkin === bs.id
@@ -2933,9 +3344,41 @@ export function StartScreenPipelineStep({
                     </div>
                   </div>
 
+                  {/* Button Effect Selector */}
+                  <div>
+                    <div className="text-xs font-bold text-[#263D45] mb-1.5">Эффект кнопки:</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {BUTTON_EFFECTS.map((be) => {
+                        const active = (sc.buttonEffect || 'shadow-3d') === be.id;
+                        return (
+                          <button
+                            key={be.id}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              patchStartScreen(
+                                { buttonEffect: be.id },
+                                { buttonEdited: isButtonValid, mishaBuildDone: false },
+                              );
+                            }}
+                            className={`p-2 rounded-xl border text-left cursor-pointer ${
+                              active
+                                ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86] ring-1 ring-[#20B5A7]/30'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                            }`}
+                          >
+                            <div className="text-[11px] font-extrabold">{be.label}</div>
+                            <div className="text-[10px] text-[#667D82] leading-tight mt-0.5">{be.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Colors */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-bold text-[#263D45]">Цвет:</span>
+                      <span className="text-xs font-bold text-[#263D45]">Цвет кнопки:</span>
                       {BUTTON_COLORS.map((c) => (
                         <button
                           key={c.hex}
@@ -2949,7 +3392,7 @@ export function StartScreenPipelineStep({
                                 buttonTextColor:
                                   c.hex === '#263D45' || c.hex === '#9679DD' ? '#FFFFFF' : '#263D45',
                               },
-                              { buttonEdited: true, mishaBuildDone: false },
+                              { buttonEdited: isButtonValid, mishaBuildDone: false },
                             );
                           }}
                           style={{ backgroundColor: c.hex }}
@@ -2970,7 +3413,7 @@ export function StartScreenPipelineStep({
                             const textCol = getRelativeLuminance(hex) < 0.36 ? '#FFFFFF' : '#263D45';
                             patchStartScreen(
                               { buttonColor: hex, buttonTextColor: textCol },
-                              { buttonEdited: true, mishaBuildDone: false },
+                              { buttonEdited: isButtonValid, mishaBuildDone: false },
                             );
                           }}
                           className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
@@ -2984,9 +3427,13 @@ export function StartScreenPipelineStep({
                         <button
                           key={tc}
                           type="button"
-                          onClick={() =>
-                            patchStartScreen({ buttonTextColor: tc }, { buttonEdited: true, mishaBuildDone: false })
-                          }
+                          onClick={() => {
+                            soundFx.playClick();
+                            patchStartScreen(
+                              { buttonTextColor: tc },
+                              { buttonEdited: isButtonValid, mishaBuildDone: false },
+                            );
+                          }}
                           className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${
                             (sc.buttonTextColor || '#263D45').toUpperCase() === tc
                               ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
@@ -2999,10 +3446,11 @@ export function StartScreenPipelineStep({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 items-center">
+                  {/* Size & Outline */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                     <div>
                       <label className="block text-xs font-bold text-[#263D45] mb-1">
-                        Размер ({Math.round(sc.buttonScale * 100)}%)
+                        Размер кнопки ({Math.round(sc.buttonScale * 100)}%)
                       </label>
                       <input
                         type="range"
@@ -3011,7 +3459,10 @@ export function StartScreenPipelineStep({
                         step={0.05}
                         value={sc.buttonScale}
                         onChange={(e) =>
-                          patchStartScreen({ buttonScale: Number(e.target.value) }, { buttonEdited: true, mishaBuildDone: false })
+                          patchStartScreen(
+                            { buttonScale: Number(e.target.value) },
+                            { buttonEdited: isButtonValid, mishaBuildDone: false },
+                          )
                         }
                         className="w-full accent-[#20B5A7]"
                       />
@@ -3021,23 +3472,67 @@ export function StartScreenPipelineStep({
                         type="checkbox"
                         checked={Boolean(sc.buttonOutline)}
                         onChange={(e) =>
-                          patchStartScreen({ buttonOutline: e.target.checked }, { buttonEdited: true, mishaBuildDone: false })
+                          patchStartScreen(
+                            { buttonOutline: e.target.checked },
+                            { buttonEdited: isButtonValid, mishaBuildDone: false },
+                          )
                         }
                         className="w-4 h-4 accent-[#20B5A7]"
                       />
                       <span>Светлая обводка</span>
                     </label>
                   </div>
+
+                  {/* Interactive Normal vs Pressed Tester */}
+                  <div className="p-3 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-extrabold text-[#263D45]">
+                        Проверка состояния нажатия (без запуска игры):
+                      </span>
+                      <span className="text-[11px] font-bold text-[#168E86]">
+                        {buttonPressedPreview ? 'Состояние: Нажата' : 'Состояние: Обычное'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playClick();
+                          setButtonPressedPreview((v) => !v);
+                        }}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                          buttonPressedPreview
+                            ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                            : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                        }`}
+                      >
+                        {buttonPressedPreview ? 'Показать обычное состояние' : 'Показать нажатое состояние'}
+                      </button>
+                      <button
+                        type="button"
+                        onPointerDown={() => {
+                          soundFx.playClick();
+                          setButtonPressedPreview(true);
+                        }}
+                        onPointerUp={() => setButtonPressedPreview(false)}
+                        onPointerLeave={() => setButtonPressedPreview(false)}
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#FFF9E8] border border-[#F3C54A] text-xs font-bold text-[#5D4408] cursor-pointer select-none"
+                      >
+                        Удерживай для теста клика
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* Right Live Preview (Single Shared Renderer 960x540) */}
               <div className="lg:col-span-6 lg:sticky lg:top-20 rounded-2xl border border-[#DFE9E7] bg-white p-3.5 space-y-2 shadow-sm">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-extrabold text-[#263D45]">
-                    Живой предпросмотр стартового экрана (16:9)
+                    Живой предпросмотр кнопки (16:9)
                   </span>
-                  <span className="text-[11px] text-[#667D82]">Совпадает с игрой 1-в-1</span>
+                  <span className="text-[11px] text-[#667D82]">
+                    {buttonPressedPreview ? 'Показано нажатое состояние' : 'Обычное состояние'}
+                  </span>
                 </div>
                 <StartScreenStaticPreview
                   project={project}
@@ -3046,24 +3541,22 @@ export function StartScreenPipelineStep({
                   backgroundReady={pipeline.backgroundReady}
                   heroReady={pipeline.heroReady}
                   artworkReady={isArtworkReady}
+                  buttonPressedPreview={buttonPressedPreview}
                   showSafeZones={false}
                 />
-                <p className="text-[11px] text-[#667D82]">
-                  Длинное название автоматически переносится и подстраивается по размеру в безопасной зоне.
-                </p>
               </div>
             </div>
 
-            {(titleValidationErr || buttonValidationErr) && (
+            {buttonValidationErr && (
               <div className="p-2.5 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-xs font-bold text-[#B54325]">
-                {titleValidationErr || buttonValidationErr}
+                {buttonValidationErr}
               </div>
             )}
 
             <div className="flex items-center justify-between pt-1">
               <button
                 type="button"
-                onClick={() => goToStage(4)}
+                onClick={() => goToStage(5)}
                 className="min-h-[40px] px-4 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -3071,21 +3564,92 @@ export function StartScreenPipelineStep({
               </button>
               <button
                 type="button"
-                disabled={!isTitleValid || !isButtonValid}
+                disabled={!isButtonValid}
                 onClick={() => {
-                  if (!isTitleValid) {
-                    soundFx.playError();
-                    setTitleValidationErr('Введи название игры (минимум 2 буквы).');
-                    return;
-                  }
                   if (!isButtonValid) {
                     soundFx.playError();
                     setButtonValidationErr('Надпись на кнопке не может быть пустой.');
                     return;
                   }
                   soundFx.playClick();
-                  patchPipeline({ titleEdited: true, buttonEdited: true });
-                  goToStage(6);
+                  patchPipeline({ buttonEdited: true });
+                  goToStage(7);
+                }}
+                className="btn-game btn-game-primary min-h-[42px] px-5 py-2 text-xs disabled:opacity-45"
+              >
+                <span>Дальше: Расстановка на холсте</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ================= STAGE 7: INTERACTIVE ELEMENT PLACEMENT ================= */}
+        {stage === 7 && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="font-display font-extrabold text-lg text-[#263D45]">
+                Расставь элементы на холсте
+              </h2>
+              <p className="text-xs sm:text-sm text-[#4C656C] mt-1">
+                Свободно перемести название, подзаголовок и кнопку по экрану, проверь безопасные границы и сохрани композицию.
+              </p>
+            </div>
+
+            <StartScreenCanvasPlacer
+              project={project}
+              backgroundReady={pipeline.backgroundReady}
+              heroReady={pipeline.heroReady}
+              artworkReady={isArtworkReady}
+              placementReviewed={Boolean(pipeline.placementReviewed)}
+              onUpdatePosition={(el, pos) => {
+                if (el === 'title') {
+                  patchStartScreen({ titlePos: pos }, { mishaBuildDone: false });
+                } else if (el === 'subtitle') {
+                  patchStartScreen({ subtitlePos: pos }, { mishaBuildDone: false });
+                } else {
+                  patchStartScreen({ buttonPos: pos }, { mishaBuildDone: false });
+                }
+              }}
+              onResetPositions={() => {
+                patchStartScreen(
+                  {
+                    titlePos: undefined,
+                    subtitlePos: undefined,
+                    buttonPos: undefined,
+                  },
+                  {
+                    placementReviewed: false,
+                    mishaBuildDone: false,
+                  },
+                );
+              }}
+              onConfirmPlacement={() => {
+                patchPipeline(
+                  { placementReviewed: true },
+                  undefined,
+                  undefined,
+                  'Подтверждено расположение элементов заставки',
+                  'Позиции заголовка, подзаголовка и кнопки зафиксированы в пределах безопасной зоны.',
+                );
+              }}
+            />
+
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={() => goToStage(6)}
+                className="min-h-[40px] px-4 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Назад</span>
+              </button>
+              <button
+                type="button"
+                disabled={!doneMap[7]}
+                onClick={() => {
+                  soundFx.playClick();
+                  goToStage(8);
                 }}
                 className="btn-game btn-game-primary min-h-[42px] px-5 py-2 text-xs disabled:opacity-45"
               >
@@ -3096,26 +3660,103 @@ export function StartScreenPipelineStep({
           </div>
         )}
 
-        {/* ================= STAGE 6: VERIFY & LAUNCH ================= */}
-        {stage === 6 && (
+        {/* ================= STAGE 8: VERIFY & LAUNCH ================= */}
+        {stage === 8 && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display font-extrabold text-lg text-[#263D45]">
-                  Проверь стартовый экран и запусти игру
+                  Проверь заставку и запусти игру
                 </h2>
                 <p className="text-xs sm:text-sm text-[#4C656C] mt-0.5">
-                  Посмотри, как заставка выглядит в настоящем размере. Затем запусти игру и проверь, что всё работает так, как задумано.
+                  Финальная проверка всех компонентов стартового экрана перед передачей Мише и запуском игры.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => goToStage(5)}
+                onClick={() => goToStage(7)}
                 className="min-h-[36px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Подправить текст и кнопку</span>
+                <span>Поправить расположение</span>
               </button>
+            </div>
+
+            {/* Pre-flight Technical Verification Matrix */}
+            <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-2.5">
+              <div className="text-xs font-extrabold text-[#263D45]">
+                Проверка подключённых элементов игры:
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+                {[
+                  {
+                    label: 'Композиция',
+                    ok: doneMap[1],
+                    detail: selectedLayoutMeta.title,
+                    stageTarget: 1 as StartScreenStageId,
+                  },
+                  {
+                    label: 'Фон уровня (levelBackground)',
+                    ok: doneMap[2],
+                    detail: sc.backgroundRef ? 'Подключён' : 'Не выбран',
+                    stageTarget: 2 as StartScreenStageId,
+                  },
+                  {
+                    label: 'Герой (heroSprite PNG)',
+                    ok: doneMap[3],
+                    detail: project.runnerGame.character.poses.idle ? 'Проверен Alpha PNG' : 'Не загружен',
+                    stageTarget: 3 as StartScreenStageId,
+                  },
+                  {
+                    label: 'Цельная заставка 16:9',
+                    ok: doneMap[4],
+                    detail: sc.startScreenArtworkRef
+                      ? studioSplashCompatible || pipeline.artworkMode !== 'studio-preset'
+                        ? 'Подключена к заставке'
+                        : 'Нужна своя сцена'
+                      : 'Не загружена',
+                    stageTarget: 4 as StartScreenStageId,
+                  },
+                  {
+                    label: 'Название и подзаголовок',
+                    ok: doneMap[5],
+                    detail: sc.title.trim() || 'Не задано',
+                    stageTarget: 5 as StartScreenStageId,
+                  },
+                  {
+                    label: 'Кнопка старта',
+                    ok: doneMap[6],
+                    detail: `${sc.buttonText || 'Начать игру'} · ${sc.buttonEffect || 'shadow-3d'}`,
+                    stageTarget: 6 as StartScreenStageId,
+                  },
+                  {
+                    label: 'Позиции на холсте',
+                    ok: doneMap[7],
+                    detail:
+                      sc.titlePos || sc.subtitlePos || sc.buttonPos
+                        ? 'Настроены вручную (0..1)'
+                        : 'Выровнены по схеме',
+                    stageTarget: 7 as StartScreenStageId,
+                  },
+                ].map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => goToStage(item.stageTarget)}
+                    className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                      item.ok
+                        ? 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#168E86]'
+                        : 'bg-[#FFF3EF] border-[#F28C69] text-[#9A3412]'
+                    }`}
+                  >
+                    <div className="font-extrabold flex items-center justify-between gap-1 text-[11px]">
+                      <span className="truncate">{item.label}</span>
+                      {item.ok && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                    </div>
+                    <div className="text-[10px] opacity-85 truncate mt-0.5">{item.detail}</div>
+                  </button>
+                ))}
+              </div>
             </div>
 
             <MishaCodeReveal
@@ -3132,6 +3773,7 @@ export function StartScreenPipelineStep({
               }}
               onOpenCodeLab={() => setCodeLabOpen(true)}
               onLaunchPreview={() => setPlayStageRevealed(true)}
+              onReturnToArtwork={() => goToStage(4)}
             />
 
             {/* Two modes clearly separated: Static Start Screen -> Explicit Launch -> Playable Game */}
@@ -3172,13 +3814,14 @@ export function StartScreenPipelineStep({
                 </div>
               </div>
 
-              {stage6Unlocked && pipeline.mishaBuildDone && playStageRevealed ? (
+              {stage8Unlocked && pipeline.mishaBuildDone && playStageRevealed ? (
                 <PlayPreviewStage
                   project={project}
                   activeLevelIndex={0}
                   previewTarget="menu"
                   allowDebugToggles={false}
                   defaultShowSafeZones={false}
+                  onReturnToArtwork={() => goToStage(4)}
                   onPlayTested={() => {
                     if (!pipeline.previewTested) {
                       patchPipeline(
@@ -3213,7 +3856,7 @@ export function StartScreenPipelineStep({
                 {[
                   { key: 'heroProportions' as const, label: 'Герой в игре отображается без сплющивания' },
                   { key: 'seamlessBg' as const, label: 'Фон уровня прокручивается без заметного шва' },
-                  { key: 'textAndButton' as const, label: 'Название и кнопка читаются и совпадают с редактором' },
+                  { key: 'textAndButton' as const, label: 'Название, подзаголовок и кнопка совпадают с редактором' },
                   { key: 'mobileLandscape' as const, label: 'Экран 16:9 адаптирован для горизонтальной игры' },
                 ].map((item) => (
                   <label

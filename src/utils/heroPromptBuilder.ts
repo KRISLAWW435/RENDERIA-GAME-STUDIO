@@ -6,11 +6,13 @@ import type {
   HeroGenderOption,
   LayoutPresetId,
   StartScreenSceneConfig,
+  Project,
 } from '../types/project';
 
 export const HERO_CREATURE_TYPES = [
   { id: 'Человек', label: 'Человек', glyph: '🧑', humanoid: true },
   { id: 'Животное', label: 'Животное', glyph: '🦊', humanoid: false },
+  { id: 'Птица / крылатое существо', label: 'Птица / крылатое', glyph: '🦅', humanoid: false },
   { id: 'Робот', label: 'Робот', glyph: '🤖', humanoid: false },
   { id: 'Фантастическое существо', label: 'Существо', glyph: '👾', humanoid: false },
   { id: 'Сказочное существо', label: 'Сказочный герой', glyph: '🧙', humanoid: true },
@@ -439,19 +441,118 @@ export interface CreatureAwareSceneOptions {
   interactions: string[];
 }
 
+export interface SceneCardOptionItem {
+  id: string;
+  value: string;
+  shortLabel: string;
+  iconVariant:
+    | 'walk'
+    | 'jump'
+    | 'hover'
+    | 'scan'
+    | 'look-world'
+    | 'ready-pose'
+    | 'dynamic-pose'
+    | 'wings-pose'
+    | 'paws-pose'
+    | 'hero-3q'
+    | 'gaze-player'
+    | 'gaze-horizon'
+    | 'gaze-target'
+    | 'emotion-joy'
+    | 'emotion-brave'
+    | 'emotion-curious'
+    | 'emotion-calm'
+    | 'env-artifact'
+    | 'env-portal'
+    | 'env-arch'
+    | 'env-particles';
+}
+
+export interface CreatureAwareSceneCardGroups {
+  action: SceneCardOptionItem[];
+  pose: SceneCardOptionItem[];
+  gaze: SceneCardOptionItem[];
+  emotion: SceneCardOptionItem[];
+  interaction: SceneCardOptionItem[];
+}
+
 export function getCreatureAwareSceneOptions(
   creatureType = '',
   world = '',
 ): CreatureAwareSceneOptions {
   const norm = (creatureType || '').trim().toLowerCase();
-  const isRobot = norm.includes('робот') || norm.includes('дрон');
-  const isAnimal = norm.includes('животн') || norm.includes('звер') || norm.includes('лис') || norm.includes('кот');
-  const isFantasy = norm.includes('фантастич') || norm.includes('существ');
+  const isWingedBird =
+    norm.includes('птиц') ||
+    norm.includes('крылат') ||
+    norm.includes('сокол') ||
+    norm.includes('орёл') ||
+    norm.includes('орел') ||
+    norm.includes('сова') ||
+    norm.includes('ворон') ||
+    norm.includes('пегас') ||
+    norm.includes('дракон') ||
+    norm.includes('фея') ||
+    norm.includes('летуч');
+  const isRobot = norm.includes('робот') || norm.includes('дрон') || norm.includes('андроид') || norm.includes('киборг');
+  const isAnimal =
+    norm.includes('животн') ||
+    norm.includes('звер') ||
+    norm.includes('лис') ||
+    norm.includes('кот') ||
+    norm.includes('волк') ||
+    norm.includes('соб') ||
+    norm.includes('пёс') ||
+    norm.includes('пес') ||
+    norm.includes('медве') ||
+    norm.includes('заяц') ||
+    norm.includes('кролик');
+  const isFantasy =
+    norm.includes('сказоч') ||
+    norm.includes('волшеб') ||
+    norm.includes('эльф') ||
+    norm.includes('маг') ||
+    norm.includes('фантастич') ||
+    norm.includes('существ') ||
+    norm.includes('единорог');
 
   const worldSnippet = (world || '').trim();
   const worldPlaceAction = worldSnippet
     ? `Осматривает локацию «${worldSnippet}» в начале пути`
     : 'Осматривается в начале маршрута';
+
+  if (isWingedBird) {
+    return {
+      actions: [
+        'Парит низко над тропой перед стартом забега',
+        'Отталкивается от ветки или камня и расправляет крылья',
+        'Готовится к стремительному полёту через мир',
+        worldPlaceAction,
+      ],
+      poses: [
+        'Крылья широко раскрыты, лёгкий наклон корпуса вперёд',
+        'Уверенный баланс перед взлётом, крылья приподняты',
+        'Плавное парение вполоборота к камере, хорошо видны крылья',
+        'Стоит на выступе тропы, готов мгновенно взмыть вверх',
+      ],
+      gazes: [
+        'Смотрит зоркими глазами вперёд на открытую трассу',
+        'Дружелюбно смотрит прямо на игрока вполоборота',
+        'Высматривает сияющий ориентир в глубине неба и мира',
+      ],
+      emotions: [
+        'Воодушевление и свобода полёта',
+        'Смелость и боевой настрой',
+        'Любопытный живой блеск в глазах',
+      ],
+      interactions: [
+        'Светящееся перо, звезда или артефакт парит рядом, ветер шевелит траву внизу',
+        'Сияющий портал вдали, мягкие лучи света подчёркивают контур крыльев',
+        'Древняя арка или ветви на стартовой площадке, лёгкая тень под героем',
+        'Потоки воздуха и светлячки закручиваются вокруг раскрытых крыльев',
+      ],
+    };
+  }
 
   if (isRobot) {
     return {
@@ -486,7 +587,7 @@ export function getCreatureAwareSceneOptions(
     };
   }
 
-  if (isAnimal || isFantasy) {
+  if (isAnimal) {
     return {
       actions: [
         'Стоит на стартовой тропе перед началом забега',
@@ -515,6 +616,39 @@ export function getCreatureAwareSceneOptions(
         'Светящийся портал впереди и мягкий свет мира на контуре силуэта',
         'Каменная арка, корни или мостик у старта, вокруг шевелятся травинки и блики',
         'Маленький светлячок или путеводный огонёк летит рядом с героем',
+      ],
+    };
+  }
+
+  if (isFantasy) {
+    return {
+      actions: [
+        'Стоит на стартовой тропе, собирая магическую искру',
+        'Готовится к волшебному прыжку через преграду',
+        'Делает уверенный шаг навстречу приключению',
+        worldPlaceAction,
+      ],
+      poses: [
+        'Уверенная стойка вполоборота, силуэт читается целиком',
+        'Динамичный наклон вперёд, плащ или детали слегка развеваются',
+        'Лёгкий стартовый импульс, готовность к рывку',
+        'Спокойная выразительная поза хранителя мира',
+      ],
+      gazes: [
+        'Смотрит живыми глазами на игрока с улыбкой',
+        'Смотрит вперёд на открытую дорогу и сияющий портал',
+        'Устремляет взгляд к таинственным ориентирам мира',
+      ],
+      emotions: [
+        'Воодушевление и магия приключения',
+        'Смелость и уверенность',
+        'Тёплое любопытство исследователя',
+      ],
+      interactions: [
+        'Волшебный фонарик, кристалл или талисман светится рядом с героем',
+        'Сияющий портал впереди отбрасывает мягкие блики на контур персонажа',
+        'Древняя каменная арка или мостик у старта, мягкая тень на тропе',
+        'Золотистые искры и светлячки кружат вокруг героя',
       ],
     };
   }
@@ -549,6 +683,100 @@ export function getCreatureAwareSceneOptions(
       'Лёгкий ветер, травинки и светлячки мира окружают героя',
     ],
   };
+}
+
+export function getCreatureAwareSceneCardGroups(
+  creatureType = '',
+  world = '',
+): CreatureAwareSceneCardGroups {
+  const opts = getCreatureAwareSceneOptions(creatureType, world);
+  const shortify = (text: string, fallback: string): string => {
+    const clean = text.replace(/«[^»]+»/g, '').trim();
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length <= 4) return clean || fallback;
+    return `${words.slice(0, 4).join(' ')}…`;
+  };
+
+  const actionIcons: SceneCardOptionItem['iconVariant'][] = ['walk', 'jump', 'hover', 'look-world'];
+  const poseIcons: SceneCardOptionItem['iconVariant'][] = [
+    creatureType.toLowerCase().includes('птиц') || creatureType.toLowerCase().includes('крыл')
+      ? 'wings-pose'
+      : creatureType.toLowerCase().includes('животн')
+        ? 'paws-pose'
+        : 'ready-pose',
+    'dynamic-pose',
+    'hero-3q',
+    'ready-pose',
+  ];
+  const gazeIcons: SceneCardOptionItem['iconVariant'][] = ['gaze-horizon', 'gaze-player', 'gaze-target'];
+  const emotionIcons: SceneCardOptionItem['iconVariant'][] = ['emotion-brave', 'emotion-joy', 'emotion-curious'];
+  const envIcons: SceneCardOptionItem['iconVariant'][] = ['env-artifact', 'env-portal', 'env-arch', 'env-particles'];
+
+  return {
+    action: opts.actions.map((value, i) => ({
+      id: `act-${i}`,
+      value,
+      shortLabel:
+        i === 3
+          ? 'Осматривает мир'
+          : shortify(value, `Действие ${i + 1}`),
+      iconVariant: actionIcons[i % actionIcons.length],
+    })),
+    pose: opts.poses.map((value, i) => ({
+      id: `pose-${i}`,
+      value,
+      shortLabel: shortify(value, `Поза ${i + 1}`),
+      iconVariant: poseIcons[i % poseIcons.length],
+    })),
+    gaze: opts.gazes.map((value, i) => ({
+      id: `gaze-${i}`,
+      value,
+      shortLabel: shortify(value, `Взгляд ${i + 1}`),
+      iconVariant: gazeIcons[i % gazeIcons.length],
+    })),
+    emotion: opts.emotions.map((value, i) => ({
+      id: `emo-${i}`,
+      value,
+      shortLabel: shortify(value, `Настрой ${i + 1}`),
+      iconVariant: emotionIcons[i % emotionIcons.length],
+    })),
+    interaction: opts.interactions.map((value, i) => ({
+      id: `env-${i}`,
+      value,
+      shortLabel: shortify(value, `Сцена ${i + 1}`),
+      iconVariant: envIcons[i % envIcons.length],
+    })),
+  };
+}
+
+export function computeHeroBriefSignature(
+  brief: GameBrief,
+  app: HeroAppearanceConfig,
+): string {
+  return buildCleanRussianHeroPrompt(brief, app);
+}
+
+/**
+ * Built-in studio splash preset ("Исследователь на тропе приключений")
+ * is only valid as Stage 4 completion when the project actually uses
+ * a compatible forest-explorer/neutral hero rather than a custom or robot/animal hero.
+ */
+export function isStudioSplashCompatibleWithHero(project: Project): boolean {
+  const idle = project.runnerGame.character.poses.idle || '';
+  if (idle.startsWith('blob:')) return false;
+
+  const presetId = project.runnerGame.character.presetId || '';
+  const compatiblePresetIds = new Set(['backup-hero', 'forest-explorer']);
+  if (presetId && !compatiblePresetIds.has(presetId)) return false;
+
+  const creature = (project.gameBrief.heroAppearance?.creatureType || '').trim();
+  if (creature && creature !== 'Человек') return false;
+
+  if ((project.gameBrief.heroAppearance?.customNotes || '').trim().length > 0) {
+    return false;
+  }
+
+  return true;
 }
 
 export function buildCleanRussianStartScreenArtworkPrompt(params: {

@@ -94,6 +94,8 @@ export function MissionRunner({
   const [whyOpen, setWhyOpen] = useState(true);
   const [navWarning, setNavWarning] = useState<string | null>(null);
   const [pendingThemeConfirm, setPendingThemeConfirm] = useState<ThemeId | null>(null);
+  const [briefInitialStep, setBriefInitialStep] = useState<0 | 1 | 2>(0);
+  const [briefReturnStepId, setBriefReturnStepId] = useState<string | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const lastScrolledStepRef = useRef<string | null>(null);
 
@@ -676,7 +678,7 @@ export function MissionRunner({
               </h1>
               <p className="text-sm text-[#667D82]">
                 {isStartScreenPipeline
-                  ? 'Выбери композицию, создай игровой мир, впиши в него героя и оформи название с кнопкой.'
+                  ? 'Пройди 8 этапов: композиция, фон, герой PNG, цельная сцена, заголовок и подзаголовок, кнопка, расстановка и запуск.'
                   : currentStep.goalSummary}
               </p>
             </div>
@@ -972,7 +974,39 @@ export function MissionRunner({
 
         {/* 5. BRIEF FORM */}
         {currentStep.interactionType === 'brief-form' && (
-          <GameBriefBuilder project={project} onUpdateProject={onUpdateProject} />
+          <GameBriefBuilder
+            project={project}
+            onUpdateProject={onUpdateProject}
+            initialWizardStep={briefInitialStep}
+            onReturnToStartScreen={
+              briefReturnStepId
+                ? () => {
+                    const target = steps.find((s) => s.id === briefReturnStepId);
+                    setBriefReturnStepId(null);
+                    setBriefInitialStep(0);
+                    if (target) {
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        activeStepId: target.id,
+                        startScreenPipeline: {
+                          ...(prev.startScreenPipeline || {
+                            compositionChosen: true,
+                            backgroundPromptCopied: true,
+                            backgroundReady: true,
+                            heroPromptCopied: false,
+                            heroReady: false,
+                            titleEdited: false,
+                            buttonEdited: false,
+                            previewTested: false,
+                          }),
+                          activeStage: 3,
+                        },
+                      }));
+                    }
+                  }
+                : undefined
+            }
+          />
         )}
 
         {/* 5B. EMBEDDED START SCREEN PIPELINE */}
@@ -981,6 +1015,14 @@ export function MissionRunner({
             project={project}
             onUpdateProject={onUpdateProject}
             onOpenMoodboard={() => setMoodboardOpen(true)}
+            onOpenGameBriefHero={() => {
+              const briefStep = steps.find((s) => s.interactionType === 'brief-form');
+              if (briefStep) {
+                setBriefInitialStep(1);
+                setBriefReturnStepId(currentStep.id);
+                goToStep(briefStep);
+              }
+            }}
           />
         )}
 
@@ -1090,13 +1132,18 @@ export function MissionRunner({
                           alt={pose}
                           className="max-h-16 w-auto object-contain"
                         />
-                      ) : (
-                        <img
-                          src={resolvePresetAssetDataUrl(ref)}
-                          alt={pose}
-                          className="max-h-16 w-auto object-contain"
-                        />
-                      )}
+                      ) : (() => {
+                        const poseSrc = ref ? resolvePresetAssetDataUrl(ref) : '';
+                        return poseSrc ? (
+                          <img
+                            src={poseSrc}
+                            alt={pose}
+                            className="max-h-16 w-auto object-contain"
+                          />
+                        ) : (
+                          <span className="text-[10px] text-[#667D82] self-center">—</span>
+                        );
+                      })()}
                     </div>
                     <div className="text-[11px] font-bold text-[#263D45]">{pose}</div>
                   </div>

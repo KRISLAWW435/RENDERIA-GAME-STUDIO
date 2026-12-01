@@ -228,6 +228,7 @@ export interface StartScreenPipelineState {
   backgroundCheck?: TechnicalImageCheckResult;
   heroPromptCopied: boolean;
   heroPromptCustom?: string;
+  heroPromptBriefSnapshot?: string;
   heroReady: boolean;
   heroCheck?: TechnicalImageCheckResult;
   heroDesign?: HeroDesignState;

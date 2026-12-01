@@ -49,7 +49,7 @@ function RefThumb({
   alt: string;
   className: string;
 }) {
-  if (!assetRef) {
+  if (!assetRef || !assetRef.trim()) {
     return (
       <div className={`bg-[#EAF3F2] flex items-center justify-center text-[10px] text-[#667D82] ${className}`}>
         Нет
@@ -59,10 +59,17 @@ function RefThumb({
   if (assetRef.startsWith('blob:')) {
     return <AssetBlobImage projectId={projectId} assetId={assetRef.slice(5)} alt={alt} className={className} />;
   }
-  if (assetRef.startsWith('preset:')) {
-    return <img src={resolvePresetAssetDataUrl(assetRef)} alt={alt} className={className} />;
+  const resolvedSrc = assetRef.startsWith('preset:')
+    ? resolvePresetAssetDataUrl(assetRef)
+    : assetRef;
+  if (!resolvedSrc) {
+    return (
+      <div className={`bg-[#EAF3F2] flex items-center justify-center text-[10px] text-[#667D82] ${className}`}>
+        Нет
+      </div>
+    );
   }
-  return <img src={assetRef} alt={alt} className={className} />;
+  return <img src={resolvedSrc} alt={alt} className={className} />;
 }
 
 export function MentorApprovalPanel({

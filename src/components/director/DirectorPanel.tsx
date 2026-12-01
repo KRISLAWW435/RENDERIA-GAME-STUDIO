@@ -65,13 +65,14 @@ export function DirectorPanel({
         </div>
         {totalCount > 0 ? (
           <span
-            className={`text-xs font-extrabold px-2.5 py-1 rounded-xl border ${
+            title="Выполнено пунктов в чек-листе шага"
+            className={`text-xs font-extrabold px-2.5 py-1 rounded-xl border tabular-nums ${
               allDone
                 ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
                 : 'bg-[#FFF9E8] border-[#F3C54A] text-[#6E5109]'
             }`}
           >
-            {allDone ? 'Готово ✓' : `${doneCount}/${totalCount}`}
+            {allDone ? 'Чек-лист ✓' : `Чек-лист: ${doneCount}/${totalCount}`}
           </span>
         ) : (
           <span className="text-[11px] font-bold text-[#667D82] bg-[#F4F8F7] border border-[#DFE9E7] px-2.5 py-1 rounded-xl">

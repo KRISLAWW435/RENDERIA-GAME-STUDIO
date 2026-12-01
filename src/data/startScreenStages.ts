@@ -1,4 +1,5 @@
 import type { DirectorChecklistItem } from '../components/director/DirectorPanel';
+import { clampNormalizedPos } from '../engine/startScreenLayout';
 import { createDefaultStartScreenPipeline } from '../storage/projectFactory';
 import type {
   LayoutPresetId,
@@ -7,6 +8,7 @@ import type {
   StartScreenPipelineState,
   StartScreenStageId,
 } from '../types/project';
+import { isStudioSplashCompatibleWithHero } from '../utils/heroPromptBuilder';
 
 export interface StartScreenStageMetadata {
   id: StartScreenStageId;
@@ -42,7 +44,7 @@ export const START_SCREEN_STAGES: readonly StartScreenStageMetadata[] = [
     shortLabel: 'Композиция',
     title: 'Выбери композицию',
     shortDescription: 'Пойми, где будут стоять главный герой, название, подзаголовок и кнопка старта.',
-    directorTask: 'Этап 1 · Выбери композицию',
+    directorTask: 'Этап 1 · Выбери расположение героя, названия и кнопки',
     directorEmotion: 'explaining',
     getDirectorMessage: () =>
       'Сначала выбери схему экрана: так ты сразу увидишь, где будет герой и где удобно разместить название и кнопку старта!',
@@ -56,7 +58,7 @@ export const START_SCREEN_STAGES: readonly StartScreenStageMetadata[] = [
     shortLabel: 'Фон мира',
     title: 'Подготовь фон игрового мира',
     shortDescription: 'Создай или выбери бесшовный фон 16:9 для игрового уровня (без героя и надписей).',
-    directorTask: 'Этап 2 · Фон игрового мира',
+    directorTask: 'Этап 2 · Подготовь фон игрового мира',
     directorEmotion: 'speaking',
     getDirectorMessage: (layout) =>
       `Отличный выбор! Теперь подготовь фон игрового уровня — по нему побежит герой во время игры. Помни про схему: ${getLayoutSpaceHint(layout)}.`,
@@ -68,41 +70,41 @@ export const START_SCREEN_STAGES: readonly StartScreenStageMetadata[] = [
     id: 3,
     order: 3,
     shortLabel: 'Герой PNG',
-    title: 'Подготовь изображение героя',
+    title: 'Подготовь отдельного героя для игры',
     shortDescription: 'Используй образ героя из Game Brief, проверь промпт и загрузи прозрачный PNG.',
-    directorTask: 'Этап 3 · Изображение героя',
+    directorTask: 'Этап 3 · Подготовь отдельного героя для игры',
     directorEmotion: 'interested',
     getDirectorMessage: () =>
-      'Твой герой уже придуман в Game Brief! Используй готовый промпт, создай картинку 3:4 на белом фоне, убери фон через PhotoRoom и загрузи прозрачный PNG.',
-    directorHint: 'Если нужно поменять внешность героя, нажми «Изменить внешность героя» — паспорт игры откроется сразу.',
+      'Твой герой уже описан в Game Brief! Используй готовый промпт, создай картинку 3:4 на белом фоне, убери фон через PhotoRoom и загрузи прозрачный PNG.',
+    directorHint: 'Если нужно поменять внешность героя, нажми «Изменить героя в паспорте игры» — Game Brief откроется на вкладке героя.',
     checklistId: 'pipe-stage-3-hero',
     checklistLabel: '3. Спрайт героя загружен (прозрачный PNG)',
   },
   {
     id: 4,
     order: 4,
-    shortLabel: 'Сцена 16:9',
-    title: 'Создай цельную сцену заставки',
-    shortDescription: 'Визуально выбери действие, позу, взгляд, эмоцию и окружение — создай 16:9 сцену с героем.',
-    directorTask: 'Этап 4 · Цельная сцена заставки',
+    shortLabel: 'Цельная заставка',
+    title: 'Покажи героя внутри его мира',
+    shortDescription: 'Выбери на визуальных карточках действие, позу, взгляд, эмоцию и окружение — создай 16:9 сцену.',
+    directorTask: 'Этап 4 · Покажи героя внутри его мира',
     directorEmotion: 'interested',
     getDirectorMessage: () =>
-      'Создай сцену, в которой твой герой находится внутри игрового мира! Выбери действие, позу и окружение на карточках и прикрепи героя как референс.',
-    directorHint: 'Обязательно выбери или опиши свой вариант сюжета и загрузи горизонтальную иллюстрацию 16:9 без встроенного текста.',
+      'Создай цельную 16:9-сцену, где твой герой находится внутри игрового мира! Выбери действие, позу, взгляд, эмоцию и окружение на карточках.',
+    directorHint: 'Прикрепи прозрачный PNG героя как референс в генераторе и загрузи горизонтальную иллюстрацию 16:9 без встроенного текста.',
     checklistId: 'pipe-stage-4-artwork',
     checklistLabel: '4. Создана и загружена цельная заставка (16:9)',
   },
   {
     id: 5,
     order: 5,
-    shortLabel: 'Заголовок',
-    title: 'Оформи название и подзаголовок',
+    shortLabel: 'Название и подзаголовок',
+    title: 'Сделай название и подзаголовок читаемыми',
     shortDescription: 'Настрой шрифт, цвет, размер, эффект заголовка и независимо подбери вид подзаголовка.',
-    directorTask: 'Этап 5 · Оформи название и подзаголовок',
+    directorTask: 'Этап 5 · Сделай название и подзаголовок читаемыми',
     directorEmotion: 'explaining',
     getDirectorMessage: () =>
-      'Оформи название и подзаголовок! Подбери читаемый кириллический шрифт и отдельно настрой размер, цвет и отступ подзаголовка.',
-    directorHint: 'Размер заголовка и подзаголовка меняются независимо друг от друга — следи за контрастом на фоне твоей сцены.',
+      'Оформи название и подзаголовок! Подбери кириллический шрифт, эффект и отдельно настрой размер, цвет и отступ подзаголовка.',
+    directorHint: 'Размер заголовка и подзаголовка меняются независимо друг от друга — проверь контраст на своей заставке.',
     checklistId: 'pipe-stage-5-typography',
     checklistLabel: '5. Оформлены название (от 2 букв) и подзаголовок',
   },
@@ -110,36 +112,36 @@ export const START_SCREEN_STAGES: readonly StartScreenStageMetadata[] = [
     id: 6,
     order: 6,
     shortLabel: 'Кнопка старта',
-    title: 'Создай кнопку старта',
-    shortDescription: 'Сделай заметную кнопку запуска: надпись, форма, цвет, эффект и проверка нажатия.',
-    directorTask: 'Этап 6 · Создай заметную кнопку старта',
+    title: 'Настрой заметную кнопку старта',
+    shortDescription: 'Настрой надпись, форму, цвет, размер, эффект и проверь нажатие прямо в редакторе.',
+    directorTask: 'Этап 6 · Настрой заметную кнопку старта',
     directorEmotion: 'thinking',
     getDirectorMessage: () =>
-      'Создай заметную кнопку старта! Игрок должен с первой секунды увидеть, куда нажимать, а кнопка не должна закрывать героя.',
-    directorHint: 'Проверь форму, цвет, эффект и попробуй состояние нажатия прямо на превью.',
+      'Настрой заметную кнопку старта! Игрок должен сразу увидеть, куда нажимать. Проверь форму, эффект и состояние при нажатии.',
+    directorHint: 'Нажми кнопку в предпросмотре нажатия прямо здесь — она покажет анимацию клика без запуска игры.',
     checklistId: 'pipe-stage-6-button',
-    checklistLabel: '6. Создана и оформлена кнопка старта',
+    checklistLabel: '6. Настроена и проверена кнопка старта',
   },
   {
     id: 7,
     order: 7,
     shortLabel: 'Расстановка',
-    title: 'Расставь элементы на заставке',
+    title: 'Расставь элементы на холсте',
     shortDescription: 'Свободно перетащи заголовок, подзаголовок и кнопку мышью или пальцем по холсту 16:9.',
-    directorTask: 'Этап 7 · Расположи элементы на заставке',
+    directorTask: 'Этап 7 · Расставь элементы на холсте',
     directorEmotion: 'speaking',
     getDirectorMessage: () =>
-      'Расположи элементы на заставке! Перетаскивай название, подзаголовок и кнопку по холсту, опираясь на линии выравнивания и безопасную зону.',
-    directorHint: 'Когда расположение готово и герой не перекрыт, нажми «Подтвердить расположение» или перейди к Мише.',
+      'Расставь элементы на холсте! Перетаскивай название, подзаголовок и кнопку мышью, пальцем или стрелками с опорой на направляющие выравнивания.',
+    directorHint: 'Когда элементы стоят гармонично и не перекрывают героя, нажми «Подтвердить расположение».',
     checklistId: 'pipe-stage-7-layout',
-    checklistLabel: '7. Проверено расположение заголовка, подзаголовка и кнопки',
+    checklistLabel: '7. Расставлены и подтверждены элементы на холсте',
   },
   {
     id: 8,
     order: 8,
-    shortLabel: 'Сборка Миши',
-    title: 'Передай проект Мише и проверь игру',
-    shortDescription: 'Проверь реальное подключение заставки, собери проект у Миши и запусти игру.',
+    shortLabel: 'Проверка и запуск',
+    title: 'Проверь заставку и запусти игру',
+    shortDescription: 'Проверь реальное подключение всех ассетов, собери проект у Миши и запусти игру.',
     directorTask: 'Этап 8 · Проверь заставку и запусти игру',
     directorEmotion: 'approved',
     getDirectorMessage: () =>
@@ -174,6 +176,13 @@ export function getStartScreenStageMeta(stageId: number): StartScreenStageMetada
   );
 }
 
+function isPosInBounds(pos?: { x: number; y: number }): boolean {
+  if (!pos) return true;
+  if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return false;
+  const clamped = clampNormalizedPos(pos);
+  return Math.abs(pos.x - clamped.x) <= 0.15 && Math.abs(pos.y - clamped.y) <= 0.15;
+}
+
 export function computeStageCompletionMap(
   project: Project,
 ): Record<StartScreenStageId, boolean> {
@@ -184,12 +193,27 @@ export function computeStageCompletionMap(
   const s1 = Boolean(p.compositionChosen && (p.compositionQuizPassed ?? false));
   const s2 = Boolean(p.backgroundReady && sc.backgroundRef);
   const s3 = Boolean(p.heroReady && project.runnerGame.character.poses.idle);
-  const s4 = Boolean(p.artworkReady && sc.startScreenArtworkRef);
+
+  const isStudioSplashValid =
+    p.artworkMode !== 'studio-preset' || isStudioSplashCompatibleWithHero(project);
+  const s4 = Boolean(p.artworkReady && sc.startScreenArtworkRef && isStudioSplashValid);
+
   const s5 = Boolean(p.titleEdited && sc.title.trim().length >= 2);
   const s6 = Boolean(p.buttonEdited && sc.buttonText.trim().length >= 1);
-  const s7 = Boolean(p.placementReviewed);
+  const positionsOk =
+    isPosInBounds(sc.titlePos) && isPosInBounds(sc.subtitlePos) && isPosInBounds(sc.buttonPos);
+  const s7 = Boolean(p.placementReviewed && positionsOk);
   const s8 = Boolean(
-    s4 && p.mishaBuildDone && p.previewTested && sc.startScreenArtworkRef,
+    s1 &&
+      s2 &&
+      s3 &&
+      s4 &&
+      s5 &&
+      s6 &&
+      s7 &&
+      p.mishaBuildDone &&
+      p.previewTested &&
+      sc.startScreenArtworkRef,
   );
 
   return {
@@ -227,7 +251,7 @@ export function evaluateStartScreenPipelineStages(
 
   for (const meta of START_SCREEN_STAGES) {
     const done = doneMap[meta.id];
-    const unlocked = meta.id === 1 ? true : prevChainUnlocked;
+    const unlocked: boolean = meta.id === 1 ? true : prevChainUnlocked;
     const needsReview = migrated && (meta.id === 5 || meta.id === 6 || meta.id === 7) && !done;
     stages.push({ stage: meta, done, unlocked, needsReview });
     prevChainUnlocked = unlocked && done;

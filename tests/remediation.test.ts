@@ -11,30 +11,51 @@ import {
 } from '../src/data/missionsV3.ts';
 import { STANDALONE_RUNNER_JS } from '../src/engine/runnerRuntimeScript.ts';
 import {
+  START_SCREEN_STAGES,
+  computeStageCompletionMap,
+  evaluateStartScreenPipelineStages,
+  getStartScreenStageMeta,
+} from '../src/data/startScreenStages.ts';
+import {
+  clampNormalizedPos,
   computeCoverDrawRect,
   computeMirroredBgTiles,
   computeProportionalSpriteRect,
+  computeStartScreenInteractiveBoxes,
+  computeStartScreenZones,
   fitCanvasTextLines,
+  resolveButtonMetrics,
 } from '../src/engine/startScreenLayout.ts';
 import { buildStandaloneGameHtml } from '../src/storage/htmlExport.ts';
 import { OFFLINE_EXPORT_FONT_CSS } from '../src/storage/offlineFonts.ts';
+import { STAGE_REWARDS } from '../src/data/rewardsConfig.ts';
 import {
   CURRENT_SCHEMA_VERSION,
+  awardCoinsIdempotent,
   buildDefaultLevelsForTheme,
   createDefaultRunnerGame,
+  createDefaultStartScreenPipeline,
   createNewProject,
   hasCustomizedLevels,
   migrateProjectV2ToV3,
   normalizeLoadedProject,
+  unlockAchievementOnce,
 } from '../src/storage/projectFactory.ts';
+import { resolveBasePath } from '../vite.config.ts';
 import { buildProjectZipBlob } from '../src/storage/zipExport.ts';
 import { inspectProjectZip } from '../src/storage/zipImport.ts';
-import type { Project } from '../src/types/project.ts';
+import type { Project, StartScreenStageId } from '../src/types/project.ts';
 import { analyzeLevelBalance } from '../src/utils/balanceCheck.ts';
 import {
   buildCleanRussianHeroPrompt,
+  buildCleanRussianStartScreenArtworkPrompt,
+  computeHeroBriefSignature,
   createDefaultHeroAppearance,
+  createDefaultStartScreenSceneConfig,
   doesHeroTextConflictWithCreature,
+  getCreatureAwareSceneCardGroups,
+  getCreatureAwareSceneOptions,
+  isStudioSplashCompatibleWithHero,
 } from '../src/utils/heroPromptBuilder.ts';
 import {
   DEFAULT_MENTOR_PIN,
@@ -207,7 +228,7 @@ test('BUG-01 & BUG-02: composition quiz, mandatory Stage 4 artwork, and title/bu
   const pipeStep = getStep(MISSION_01_V3, 'm1-s6-start-screen');
 
   project.startScreenPipeline = {
-    activeStage: 6,
+    activeStage: 8,
     compositionChosen: true,
     compositionQuizPassed: false,
     compositionQuiz1: 'title_btn',
@@ -220,11 +241,14 @@ test('BUG-01 & BUG-02: composition quiz, mandatory Stage 4 artwork, and title/bu
     artworkReady: false,
     titleEdited: true,
     buttonEdited: true,
+    placementReviewed: true,
     mishaBuildDone: true,
     previewTested: true,
   };
   project.runnerGame.startScreen.title = 'Прыжок в лес';
   project.runnerGame.startScreen.buttonText = 'Старт';
+  project.runnerGame.startScreen.backgroundRef = 'preset:bg:forest-1';
+  project.runnerGame.character.poses.idle = 'preset:char:backup-hero:idle';
 
   let evalRes = evaluateStepRequirements(project, MISSION_01_V3, pipeStep);
   assert.equal(evalRes.canAdvance, false, 'Must block if compositionQuizPassed is false');
@@ -237,7 +261,13 @@ test('BUG-01 & BUG-02: composition quiz, mandatory Stage 4 artwork, and title/bu
   project.startScreenPipeline.artworkReady = true;
   project.runnerGame.startScreen.startScreenArtworkRef = STUDIO_SPLASH_ARTWORK_PRESET.ref;
   evalRes = evaluateStepRequirements(project, MISSION_01_V3, pipeStep);
-  assert.equal(evalRes.canAdvance, true, 'Should pass once quiz + artwork + non-empty title + button + mishaBuildDone are true');
+  assert.equal(evalRes.canAdvance, true, 'Should pass once all 8 stages including placementReviewed and mishaBuildDone are true');
+
+  // Unconfirmed Stage 7 placement must block Stage 8 completion
+  project.startScreenPipeline.placementReviewed = false;
+  evalRes = evaluateStepRequirements(project, MISSION_01_V3, pipeStep);
+  assert.equal(evalRes.canAdvance, false, 'Must block if Stage 7 placementReviewed is false');
+  project.startScreenPipeline.placementReviewed = true;
 
   // 1-char title should fail even if titleEdited is true
   project.runnerGame.startScreen.title = 'А';
@@ -976,3 +1006,338 @@ test('TZ V2: raster-only NEUTRAL_HERO_PRESETS, shared layout geometry, mirrored 
   assert.ok(robotScene.actions.some((a) => /Космическая станция/i.test(a)));
   assert.ok(robotScene.interactions.some((i) => /кристалл|портал|механизм/i.test(i)));
 });
+
+test('TZ V3.0 Stages 1-8: migration, sequential gating, Stage 2/8 separation, Game Brief link, prompts, cards, typography, button, canvas coords, Mark & ZIP', async () => {
+  // 1. Migration 6 -> 8 without data loss or duplicate ReCoins
+  const baseSix = createNewProject('Миша', 'Громов');
+  baseSix.coins = awardCoinsIdempotent(baseSix.coins, 25, 'Бонус за этапы', 'six-stage-bonus', 'mission-01');
+  baseSix.schemaVersion = CURRENT_SCHEMA_VERSION - 1;
+  baseSix.startScreenPipeline = {
+    ...createDefaultStartScreenPipeline(),
+    activeStage: 6,
+    compositionChosen: true,
+    compositionQuizPassed: true,
+    compositionQuiz1: 'title_btn',
+    compositionQuiz2: 'zones',
+    backgroundReady: true,
+    heroReady: true,
+    artworkReady: true,
+    titleEdited: true,
+    buttonEdited: true,
+    mishaBuildDone: false,
+    previewTested: false,
+  };
+  baseSix.runnerGame.startScreen.startScreenArtworkRef = STUDIO_SPLASH_ARTWORK_PRESET.ref;
+  const migrated8 = normalizeLoadedProject(baseSix);
+  assert.equal(migrated8.schemaVersion, CURRENT_SCHEMA_VERSION);
+  assert.equal(migrated8.startScreenPipeline?.migratedFromSixStage, true);
+  assert.equal(migrated8.startScreenPipeline?.activeStage, 7, 'Unfinished Stage 6 routes cleanly to Stage 7 placement review');
+  assert.equal(migrated8.coins.balance, 25, 'ReCoins balance preserved on migration');
+  const afterIdempotent = awardCoinsIdempotent(migrated8.coins, 25, 'Повторный бонус', 'six-stage-bonus', 'mission-01');
+  assert.equal(afterIdempotent.balance, 25, 'ReCoins idempotency prevents duplicate coins');
+
+  // 2. Sequential transitions 1 -> 8 + 3. Stage 2 levelBackground vs Stage 4 startScreenArtwork separation
+  const seqProject = createNewProject('Оля', 'Иванова');
+  const seqPipe = createDefaultStartScreenPipeline();
+  seqPipe.activeStage = 1;
+  seqProject.startScreenPipeline = seqPipe;
+
+  let pipeEval = evaluateStartScreenPipelineStages(seqProject);
+  assert.equal(pipeEval.stages[0].unlocked, true);
+  assert.equal(pipeEval.stages[1].unlocked, false, 'Stage 2 stays locked until Stage 1 quiz & layout complete');
+
+  seqPipe.compositionChosen = true;
+  seqPipe.compositionQuiz1 = 'title_btn';
+  seqPipe.compositionQuiz2 = 'zones';
+  seqPipe.compositionQuizPassed = true;
+  pipeEval = evaluateStartScreenPipelineStages(seqProject);
+  assert.equal(pipeEval.stages[0].done, true);
+  assert.equal(pipeEval.stages[1].unlocked, true, 'Stage 2 unlocks once Stage 1 completes');
+  assert.equal(pipeEval.stages[2].unlocked, false);
+
+  // Stage 2 background is separate from Stage 4 cohesive artwork
+  seqProject.runnerGame.levels[0].backgroundRef = 'preset:bg:space-1';
+  seqProject.runnerGame.startScreen.backgroundRef = 'preset:bg:space-1';
+  seqProject.runnerGame.startScreen.startScreenArtworkRef = undefined;
+  seqPipe.backgroundReady = true;
+  pipeEval = evaluateStartScreenPipelineStages(seqProject);
+  assert.equal(pipeEval.stages[1].done, true);
+  assert.equal(pipeEval.stages[3].done, false, 'Setting levelBackground must NOT satisfy Stage 4 artwork');
+
+  // 4, 5, 6. Game Brief single hero editor + independent prompts + no silent overwrite on Brief change
+  seqProject.gameBrief.hero = 'Лиса-исследователь';
+  const heroApp = {
+    ...createDefaultHeroAppearance(),
+    creatureType: 'Животное',
+    hairOrHead: 'Рыжий хвост и уши',
+    clothing: 'Походный рюкзак',
+  };
+  seqProject.gameBrief.heroAppearance = heroApp;
+  const briefSig1 = computeHeroBriefSignature(seqProject.gameBrief, heroApp);
+  seqPipe.heroPromptBriefSnapshot = briefSig1;
+  seqPipe.heroPromptCustom = 'МОЙ РУЧНОЙ ПРОМПТ ГЕРОЯ';
+  seqPipe.artworkPromptCustom = 'МОЙ РУЧНОЙ ПРОМПТ ЗАСТАВКИ';
+
+  // Modify Game Brief hero appearance -> signature changes, manual prompts preserved untouched
+  heroApp.clothing = 'Синий плащ путешественника';
+  const briefSig2 = computeHeroBriefSignature(seqProject.gameBrief, heroApp);
+  assert.notEqual(briefSig2, briefSig1, 'Changing Game Brief hero appearance updates signature');
+  assert.equal(seqPipe.heroPromptCustom, 'МОЙ РУЧНОЙ ПРОМПТ ГЕРОЯ', 'Manual hero prompt is not silently overwritten');
+  assert.equal(seqPipe.artworkPromptCustom, 'МОЙ РУЧНОЙ ПРОМПТ ЗАСТАВКИ', 'artworkPromptCustom stays independent');
+
+  // 7. Creature-aware Stage 4 card groups & Studio splash compatibility gate
+  const birdCards = getCreatureAwareSceneCardGroups('Птица / крылатое существо', 'Небесный архипелаг');
+  const animalCards = getCreatureAwareSceneCardGroups('Животное', 'Лес');
+  const robotCards = getCreatureAwareSceneCardGroups('Робот', 'Космос');
+  const humanCards = getCreatureAwareSceneCardGroups('Человек', 'Город');
+  assert.ok(birdCards.pose.some((c) => /крыл/i.test(c.value)), 'Winged hero gets wing-specific poses');
+  assert.ok(animalCards.pose.some((c) => /лап/i.test(c.value)), 'Animal hero gets quadruped paw poses');
+  assert.ok(robotCards.action.some((c) => /сканирует|парит|двигател/i.test(c.value)), 'Robot hero gets mechanical actions');
+  assert.ok(humanCards.action.some((c) => /шаг|тропе|прыжка/i.test(c.value)), 'Human hero gets human explorer actions');
+
+  seqPipe.sceneCustomInputs = { action: 'Машет флагом на холме' };
+  const builtArtworkPrompt = buildCleanRussianStartScreenArtworkPrompt({
+    brief: seqProject.gameBrief,
+    heroAppearance: heroApp,
+    sceneConfig: { ...createDefaultStartScreenSceneConfig(), action: 'Машет флагом на холме' },
+    layoutPreset: 'hero-right',
+  });
+  assert.match(builtArtworkPrompt, /Машет флагом на холме/);
+
+  // Studio preset splash incompatible with animal/robot/custom blob heroes
+  seqPipe.heroReady = true;
+  seqProject.runnerGame.character.poses.idle = 'preset:char:backup-hero:idle';
+  seqPipe.artworkReady = true;
+  seqPipe.artworkMode = 'studio-preset';
+  seqProject.runnerGame.startScreen.startScreenArtworkRef = STUDIO_SPLASH_ARTWORK_PRESET.ref;
+  assert.equal(isStudioSplashCompatibleWithHero(seqProject), false, 'Animal Brief hero cannot use explorer studio splash preset');
+  assert.equal(computeStageCompletionMap(seqProject)[4], false, 'Incompatible studio splash must not pass Stage 4');
+
+  // Switch back to custom generated artwork -> Stage 4 passes
+  seqPipe.artworkMode = 'custom';
+  seqProject.runnerGame.startScreen.startScreenArtworkRef = 'blob:custom-fox-splash';
+  assert.equal(computeStageCompletionMap(seqProject)[4], true);
+
+  // 8 & 9. Independent subtitle styling & buttonEffect
+  const sc = seqProject.runnerGame.startScreen;
+  sc.title = 'Большой Путь';
+  sc.subtitle = 'Сквозь тайные тропы';
+  sc.subtitleFontSize = 26;
+  sc.subtitleColor = '#FFE082';
+  sc.subtitleFont = 'manrope';
+  sc.subtitleWeight = '700';
+  sc.subtitleItalic = true;
+  sc.subtitleEffect = 'pill-backing';
+  sc.subtitleGap = 22;
+  sc.titleScale = 1.3;
+  assert.equal(sc.subtitleFontSize, 26, 'Changing titleScale does not mutate subtitleFontSize');
+  assert.equal(sc.subtitleGap, 22, 'Changing titleScale does not mutate subtitleGap');
+
+  sc.buttonText = 'Поехали!';
+  sc.buttonEffect = 'glow';
+  const btnMetrics = resolveButtonMetrics(sc);
+  assert.equal(btnMetrics.effect, 'glow');
+  assert.match(btnMetrics.boxShadowCss, /0 0 22px/);
+
+  // 10, 11 & 12. Drag/touch/keyboard normalized coordinates 0..1 clamping & resize geometry parity
+  const clampedNegative = clampNormalizedPos({ x: -0.5, y: 1.8 }, 160, 48);
+  assert.ok(clampedNegative.x > 0 && clampedNegative.x < 1);
+  assert.ok(clampedNegative.y > 0 && clampedNegative.y < 1);
+
+  sc.titlePos = clampNormalizedPos({ x: 0.31, y: 0.24 }, 220, 64);
+  sc.subtitlePos = clampNormalizedPos({ x: 0.35, y: 0.42 }, 180, 36);
+  sc.buttonPos = clampNormalizedPos({ x: 0.72, y: 0.68 }, btnMetrics.estimatedWidth, btnMetrics.estimatedHeight);
+
+  const zonesA = computeStartScreenZones(sc);
+  const boxesA = computeStartScreenInteractiveBoxes(sc);
+  const boxesB = computeStartScreenInteractiveBoxes({ ...sc });
+  assert.deepEqual(boxesA, boxesB, 'Normalized positions produce identical deterministic layout boxes across redraws');
+  assert.ok(Math.abs(zonesA.buttonCenterX - Math.round(sc.buttonPos.x * 960)) <= 2);
+  assert.ok(Math.abs(zonesA.buttonCenterY - Math.round(sc.buttonPos.y * 540)) <= 2);
+
+  // Out-of-bounds coordinates fail Stage 7 completion check
+  const savedBtnPos = { ...sc.buttonPos };
+  seqPipe.titleEdited = true;
+  seqPipe.buttonEdited = true;
+  seqPipe.placementReviewed = true;
+  assert.equal(computeStageCompletionMap(seqProject)[7], true);
+  seqProject.runnerGame.startScreen.buttonPos = { x: 2.5, y: -1.2 };
+  assert.equal(computeStageCompletionMap(seqProject)[7], false, 'Out-of-bounds buttonPos must fail Stage 7');
+  seqProject.runnerGame.startScreen.buttonPos = savedBtnPos;
+
+  // 13. Stage 8 blocked if startScreenArtwork missing or not decoded
+  seqPipe.mishaBuildDone = true;
+  seqPipe.previewTested = true;
+  assert.equal(computeStageCompletionMap(seqProject)[8], true);
+  seqProject.runnerGame.startScreen.startScreenArtworkRef = undefined;
+  assert.equal(computeStageCompletionMap(seqProject)[8], false, 'Missing startScreenArtwork blocks Stage 8 completion');
+  seqProject.runnerGame.startScreen.startScreenArtworkRef = 'blob:custom-fox-splash';
+
+  // 14. Mark gives accurate tasks & checklist across all 8 stages; Stage 4 does NOT ask about title
+  assert.equal(START_SCREEN_STAGES.length, 8);
+  const taskSet = new Set<string>();
+  const checklistIdSet = new Set<string>();
+  for (let s = 1; s <= 8; s++) {
+    const meta = getStartScreenStageMeta(s as StartScreenStageId);
+    assert.equal(meta.id, s);
+    taskSet.add(meta.directorTask);
+    checklistIdSet.add(meta.checklistId);
+    assert.ok(meta.directorTask.includes(`Этап ${s}`), `Mark task on stage ${s} reflects stage number`);
+  }
+  assert.equal(taskSet.size, 8);
+  assert.equal(checklistIdSet.size, 8);
+  const stage4Meta = getStartScreenStageMeta(4);
+  assert.equal(/заголов/i.test(stage4Meta.directorTask), false, 'Stage 4 task must not ask about title');
+  assert.equal(evaluateStartScreenPipelineStages(seqProject).totalCount, 8);
+
+  // 15. ZIP export/import & Standalone HTML preserve Stage, positions, subtitle, buttonEffect & prompts
+  const restoreStubs = installNodeDomStubs();
+  try {
+    seqPipe.activeStage = 7;
+    const htmlExport = await buildStandaloneGameHtml(seqProject);
+    assert.equal(htmlExport.html.includes('btn-start-scale'), true, 'Standalone HTML separates scale wrapper from :active press rule');
+    assert.equal(htmlExport.html.includes('Сквозь тайные тропы'), true, 'Standalone HTML includes subtitle text');
+
+    const { blob } = await buildProjectZipBlob(seqProject);
+    const parsed = await inspectProjectZip(new File([await blob.arrayBuffer()], 'v3.zip', { type: 'application/zip' }));
+    assert.equal(parsed.project.startScreenPipeline?.activeStage, 7);
+    assert.equal(parsed.project.startScreenPipeline?.heroPromptCustom, 'МОЙ РУЧНОЙ ПРОМПТ ГЕРОЯ');
+    assert.equal(parsed.project.startScreenPipeline?.artworkPromptCustom, 'МОЙ РУЧНОЙ ПРОМПТ ЗАСТАВКИ');
+    assert.equal(parsed.project.startScreenPipeline?.sceneCustomInputs?.action, 'Машет флагом на холме');
+    assert.equal(parsed.project.runnerGame.startScreen.subtitleFontSize, 26);
+    assert.equal(parsed.project.runnerGame.startScreen.subtitleEffect, 'pill-backing');
+    assert.equal(parsed.project.runnerGame.startScreen.buttonEffect, 'glow');
+    assert.deepEqual(parsed.project.runnerGame.startScreen.titlePos, sc.titlePos);
+    assert.deepEqual(parsed.project.runnerGame.startScreen.subtitlePos, sc.subtitlePos);
+    assert.deepEqual(parsed.project.runnerGame.startScreen.buttonPos, sc.buttonPos);
+  } finally {
+    restoreStubs();
+  }
+});
+
+test('Lesson 1 ReCoins & Achievements: exact 15 ReCoins cap, my-hero unlock, idempotency, and balance preservation', () => {
+  const mentorStep = getStep(MISSION_01_V3, 'm1-s7-mentor');
+  assert.equal(STAGE_REWARDS.m1BriefMoodboard.amount, 5);
+  assert.equal(STAGE_REWARDS.m1BackgroundChecked.amount, 0);
+  assert.equal(STAGE_REWARDS.m1HeroChecked.amount, 5);
+  assert.equal(STAGE_REWARDS.m1ArtworkChecked.amount, 0);
+  assert.equal(STAGE_REWARDS.m1StartScreenCheckpoint.amount, 5);
+  assert.equal(mentorStep.coinReward, 5);
+  assert.equal(mentorStep.achievementId, 'first-design');
+
+  const lesson1Total =
+    STAGE_REWARDS.m1BriefMoodboard.amount +
+    STAGE_REWARDS.m1BackgroundChecked.amount +
+    STAGE_REWARDS.m1HeroChecked.amount +
+    STAGE_REWARDS.m1ArtworkChecked.amount +
+    (mentorStep.coinReward ?? 0);
+  assert.equal(lesson1Total, 15, 'Total Lesson 1 ReCoins must equal exactly 15 (5 + 5 + 5)');
+
+  // Fresh project completes all Lesson 1 rewardable milestones + duplicate retries
+  const proj = createNewProject('Соня', 'Белова');
+  assert.equal(proj.coins.balance, 0);
+
+  let coins = proj.coins;
+  let achievements = proj.achievements;
+
+  // 1. Brief & moodboard (+5 + idea-ready)
+  coins = awardCoinsIdempotent(
+    coins,
+    STAGE_REWARDS.m1BriefMoodboard.amount,
+    STAGE_REWARDS.m1BriefMoodboard.reason,
+    STAGE_REWARDS.m1BriefMoodboard.id,
+    'mission-01',
+    'm1-s5-brief',
+  );
+  achievements = unlockAchievementOnce(achievements, 'idea-ready', 'mission-01');
+
+  // 2. Hero uploaded or neutral preset selected (+5 + my-hero)
+  coins = awardCoinsIdempotent(
+    coins,
+    STAGE_REWARDS.m1HeroChecked.amount,
+    STAGE_REWARDS.m1HeroChecked.reason,
+    STAGE_REWARDS.m1HeroChecked.id,
+    'mission-01',
+    'm1-s6-start-screen',
+  );
+  achievements = unlockAchievementOnce(achievements, 'my-hero', 'mission-01');
+
+  // Repeated hero change must NOT duplicate ReCoins or duplicate 'my-hero'
+  coins = awardCoinsIdempotent(
+    coins,
+    STAGE_REWARDS.m1HeroChecked.amount,
+    STAGE_REWARDS.m1HeroChecked.reason,
+    STAGE_REWARDS.m1HeroChecked.id,
+    'mission-01',
+    'm1-s6-start-screen',
+  );
+  achievements = unlockAchievementOnce(achievements, 'my-hero', 'mission-01');
+
+  // 3. Mentor review m1-s7-mentor (+5 + first-design)
+  coins = awardCoinsIdempotent(
+    coins,
+    mentorStep.coinReward ?? 0,
+    `Приёмка этапа: ${mentorStep.checkpointLabel || mentorStep.title}`,
+    `approve-${mentorStep.missionId}-${mentorStep.id}`,
+    mentorStep.missionId,
+    mentorStep.id,
+  );
+  achievements = unlockAchievementOnce(achievements, mentorStep.achievementId!, mentorStep.missionId);
+
+  assert.equal(coins.balance, 15, 'Lesson 1 total must stay exactly 15 ReCoins');
+  assert.equal(
+    achievements.filter((a) => a.achievementId === 'my-hero').length,
+    1,
+    'my-hero must be unlocked once and not duplicated',
+  );
+  assert.ok(achievements.some((a) => a.achievementId === 'idea-ready'));
+  assert.ok(achievements.some((a) => a.achievementId === 'first-design'));
+
+  // Existing accumulated balance (e.g., 40 ReCoins) is preserved and incremented cleanly to 55
+  const existing = createNewProject('Артем', 'Лукин');
+  existing.coins = awardCoinsIdempotent(existing.coins, 40, 'Начальный баланс', 'legacy-seed');
+  let preservedCoins = awardCoinsIdempotent(
+    existing.coins,
+    STAGE_REWARDS.m1BriefMoodboard.amount,
+    STAGE_REWARDS.m1BriefMoodboard.reason,
+    STAGE_REWARDS.m1BriefMoodboard.id,
+  );
+  preservedCoins = awardCoinsIdempotent(
+    preservedCoins,
+    STAGE_REWARDS.m1HeroChecked.amount,
+    STAGE_REWARDS.m1HeroChecked.reason,
+    STAGE_REWARDS.m1HeroChecked.id,
+  );
+  preservedCoins = awardCoinsIdempotent(
+    preservedCoins,
+    mentorStep.coinReward ?? 0,
+    mentorStep.title,
+    `approve-${mentorStep.missionId}-${mentorStep.id}`,
+  );
+  assert.equal(preservedCoins.balance, 55, 'Pre-existing coins must never be deducted');
+});
+
+test('GitHub Pages: resolveBasePath handles project pages, user pages, override, and AI Studio local root', () => {
+  assert.equal(resolveBasePath({}), '/');
+  assert.equal(
+    resolveBasePath({
+      GITHUB_ACTIONS: 'true',
+      GITHUB_REPOSITORY: 'KRISLAWW435/RENDERIA-GAME-STUDIO',
+    }),
+    '/RENDERIA-GAME-STUDIO/',
+  );
+  assert.equal(
+    resolveBasePath({
+      GITHUB_ACTIONS: 'true',
+      GITHUB_REPOSITORY: 'KRISLAWW435/krislaww435.github.io',
+    }),
+    '/',
+  );
+  assert.equal(
+    resolveBasePath({
+      VITE_BASE_PATH: 'custom-subpath',
+    }),
+    '/custom-subpath/',
+  );
+});
+

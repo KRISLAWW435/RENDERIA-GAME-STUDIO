@@ -25,6 +25,8 @@ import { HeroAppearanceEditor } from './HeroAppearanceEditor';
 interface GameBriefBuilderProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
+  initialWizardStep?: 0 | 1 | 2;
+  onReturnToStartScreen?: () => void;
 }
 
 const VISUAL_STYLE_CARDS: Array<{
@@ -100,8 +102,16 @@ const WIZARD_TABS = [
   { id: 2, label: '3. Цель, предметы и название' },
 ] as const;
 
-export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderProps) {
-  const [wizardStep, setWizardStep] = useState<0 | 1 | 2>(0);
+export function GameBriefBuilder({
+  project,
+  onUpdateProject,
+  initialWizardStep = 0,
+  onReturnToStartScreen,
+}: GameBriefBuilderProps) {
+  const [wizardStep, setWizardStep] = useState<0 | 1 | 2>(initialWizardStep);
+  useEffect(() => {
+    setWizardStep(initialWizardStep);
+  }, [initialWizardStep]);
   const brief = project.gameBrief;
 
   const updateField = (key: keyof GameBrief, value: string, extraPatch?: Partial<GameBrief>) => {
@@ -296,14 +306,14 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
                           alt={card.title}
                           className="w-full h-full object-cover"
                         />
-                      ) : (
+                      ) : card.imageSrc ? (
                         <img
                           src={card.imageSrc}
                           alt={card.title}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
-                      )}
+                      ) : null}
                       {selected && (
                         <CheckCircle2 className="w-4 h-4 text-[#9679DD] bg-white rounded-full absolute top-1.5 right-1.5 shadow" />
                       )}
@@ -638,6 +648,25 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
           </button>
         )}
       </div>
+
+      {onReturnToStartScreen && (
+        <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/50 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-[#168E86]">
+            Закончил править внешность героя? Вернись на стартовый экран — Stage 3 покажет подсказку для обновления промпта.
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              onReturnToStartScreen();
+            }}
+            className="btn-game btn-game-primary min-h-[38px] px-4 py-1.5 text-xs"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Вернуться к стартовому экрану (Этап 3)</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

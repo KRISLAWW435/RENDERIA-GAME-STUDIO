@@ -407,11 +407,13 @@ export function SpriteSheetCutterModal({
                       className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-2.5 text-center space-y-1.5"
                     >
                       <div className="text-[11px] font-bold text-[#168E86]">{c.label}</div>
-                      <img
-                        src={c.dataUrl}
-                        alt={c.label}
-                        className="h-28 w-auto mx-auto object-contain"
-                      />
+                      {c.dataUrl && (
+                        <img
+                          src={c.dataUrl}
+                          alt={c.label}
+                          className="h-28 w-auto mx-auto object-contain"
+                        />
+                      )}
                       {c.clippedEdge && (
                         <div className="text-[10px] font-semibold text-[#C64528]">
                           Край фигуры близко к разрезу — сдвинь ползунок

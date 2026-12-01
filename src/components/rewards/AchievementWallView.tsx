@@ -99,7 +99,7 @@ export function AchievementWallView({ project, onBackToStudio }: AchievementWall
         </h2>
         {project.coins.transactions.length === 0 ? (
           <p className="text-sm text-[#667D82]">
-            Пока начислений нет. Заверши миссию и пройди приёмку наставника, чтобы получить первые 10 ReCoins!
+            Пока начислений нет. Выполняй задания урока и проходи приёмку наставника, чтобы заработать первые ReCoins!
           </p>
         ) : (
           <div className="divide-y divide-[#EDF3F2]">

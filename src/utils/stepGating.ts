@@ -1,4 +1,4 @@
-import { createDefaultStartScreenPipeline } from '../storage/projectFactory';
+import { evaluateStartScreenPipelineStages } from '../data/startScreenStages';
 import type { MissionConfig, MissionStepConfig, Project } from '../types/project';
 import type { DirectorChecklistItem } from '../components/director/DirectorPanel';
 
@@ -116,40 +116,11 @@ export function evaluateStepRequirements(
   }
 
   if (step.interactionType === 'start-screen-pipeline') {
-    const p = project.startScreenPipeline || createDefaultStartScreenPipeline();
-    const sc = project.runnerGame.startScreen;
-    const titleOk = p.titleEdited && sc.title.trim().length >= 2;
-    const buttonOk = p.buttonEdited && sc.buttonText.trim().length >= 1;
-    const artworkOk = Boolean(p.artworkReady && sc.startScreenArtworkRef);
-    const items: DirectorChecklistItem[] = [
-      {
-        id: 'pipe-comp',
-        label: '1. Выбрана композиция и пройден тест',
-        done: Boolean(p.compositionChosen && (p.compositionQuizPassed ?? false)),
-      },
-      { id: 'pipe-bg', label: '2. Фон игрового мира добавлен и проверен', done: p.backgroundReady },
-      { id: 'pipe-hero', label: '3. Герой добавлен (прозрачный PNG)', done: p.heroReady },
-      {
-        id: 'pipe-artwork',
-        label: '4. Создана и загружена цельная заставка с героем (16:9)',
-        done: artworkOk,
-      },
-      {
-        id: 'pipe-text',
-        label: '5. Настроены название (от 2 букв) и кнопка старта',
-        done: titleOk && buttonOk,
-      },
-      {
-        id: 'pipe-play',
-        label: '6. Заставка проверена и игра запущена по кнопке',
-        done: Boolean(p.mishaBuildDone && p.previewTested),
-      },
-    ];
-    const missing = items.filter((i) => !i.done).map((i) => i.label);
+    const evalRes = evaluateStartScreenPipelineStages(project);
     return {
-      canAdvance: missing.length === 0,
-      missingItems: missing,
-      checklistItems: items,
+      canAdvance: evalRes.canAdvance,
+      missingItems: evalRes.missingItems,
+      checklistItems: evalRes.checklistItems,
     };
   }
 

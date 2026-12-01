@@ -22,6 +22,7 @@ interface StartScreenStaticPreviewProps {
   backgroundReady?: boolean;
   heroReady?: boolean;
   artworkReady?: boolean;
+  buttonPressedPreview?: boolean;
   interactiveOverlay?: ReactNode;
 }
 
@@ -54,6 +55,7 @@ export function StartScreenStaticPreview({
   backgroundReady = false,
   heroReady = false,
   artworkReady = false,
+  buttonPressedPreview = false,
   interactiveOverlay,
 }: StartScreenStaticPreviewProps) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -333,25 +335,37 @@ export function StartScreenStaticPreview({
         >
           <div
             style={{
-              backgroundColor: btnMetrics.bg,
-              color: btnMetrics.fg,
-              fontSize: `${btnMetrics.fontSizePx}px`,
-              lineHeight: '1.2',
-              padding: btnMetrics.paddingCss,
-              maxWidth: `${btnMetrics.maxWidthPx}px`,
-              borderRadius: `${btnMetrics.radiusPx}px`,
-              border: btnMetrics.borderCss,
-              boxShadow: btnMetrics.boxShadowCss,
               transform: `scale(${btnMetrics.scale})`,
               transformOrigin: zones.buttonSlotStyle.transformOrigin,
-              fontFamily: 'Rubik, Onest, sans-serif',
-              fontWeight: 800,
-              whiteSpace: 'normal',
-              textAlign: 'center',
-              overflowWrap: 'anywhere',
             }}
           >
-            {sc.buttonText || 'Начать игру'}
+            <div
+              style={{
+                backgroundColor: btnMetrics.bg,
+                color: btnMetrics.fg,
+                fontSize: `${btnMetrics.fontSizePx}px`,
+                lineHeight: '1.2',
+                padding: btnMetrics.paddingCss,
+                maxWidth: `${btnMetrics.maxWidthPx}px`,
+                borderRadius: `${btnMetrics.radiusPx}px`,
+                border: btnMetrics.borderCss,
+                boxShadow: buttonPressedPreview
+                  ? btnMetrics.effect === 'glow'
+                    ? `0 0 14px ${btnMetrics.bg}CC, 0 2px 0 rgba(20, 36, 44, 0.3)`
+                    : '0 2px 0 rgba(20, 36, 44, 0.32)'
+                  : btnMetrics.boxShadowCss,
+                transform: buttonPressedPreview ? 'translateY(3px)' : 'translateY(0)',
+                filter: buttonPressedPreview ? 'brightness(0.95)' : undefined,
+                transition: 'transform 120ms ease, box-shadow 120ms ease, filter 120ms ease',
+                fontFamily: 'Rubik, Onest, sans-serif',
+                fontWeight: 800,
+                whiteSpace: 'normal',
+                textAlign: 'center',
+                overflowWrap: 'anywhere',
+              }}
+            >
+              {sc.buttonText || 'Начать игру'}
+            </div>
           </div>
         </div>
 

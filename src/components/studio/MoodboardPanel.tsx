@@ -84,7 +84,7 @@ function PreviewFromRef({
   className: string;
   rasterUrls?: Record<string, string>;
 }) {
-  if (!assetRef) {
+  if (!assetRef || !assetRef.trim()) {
     return (
       <div className={`bg-[#EAF3F2] flex items-center justify-center text-[11px] text-[#667D82] ${className}`}>
         Пока не выбрано
@@ -94,17 +94,17 @@ function PreviewFromRef({
   if (assetRef.startsWith('blob:')) {
     return <AssetBlobImage projectId={projectId} assetId={assetRef.slice(5)} alt={alt} className={className} />;
   }
-  if (assetRef.startsWith('preset:')) {
+  const resolvedSrc = assetRef.startsWith('preset:')
+    ? rasterUrls?.[assetRef] || resolvePresetAssetDataUrl(assetRef)
+    : assetRef;
+  if (!resolvedSrc) {
     return (
-      <img
-        src={rasterUrls?.[assetRef] || resolvePresetAssetDataUrl(assetRef)}
-        alt={alt}
-        referrerPolicy="no-referrer"
-        className={className}
-      />
+      <div className={`bg-[#EAF3F2] flex items-center justify-center text-[11px] text-[#667D82] ${className}`}>
+        Пока не выбрано
+      </div>
     );
   }
-  return <img src={assetRef} alt={alt} referrerPolicy="no-referrer" className={className} />;
+  return <img src={resolvedSrc} alt={alt} referrerPolicy="no-referrer" className={className} />;
 }
 
 interface MoodboardContentProps {

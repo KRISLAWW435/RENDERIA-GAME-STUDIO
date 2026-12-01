@@ -69,7 +69,7 @@ export function PlayPreviewStage({
   const [presetUrls, setPresetUrls] = useState<Record<string, string>>({});
   const [assetStatus, setAssetStatus] = useState<RunnerAssetStatus>({
     startArtworkRef: project.runnerGame.startScreen.startScreenArtworkRef || '',
-    startArtworkStatus: project.runnerGame.startScreen.startScreenArtworkRef ? 'unresolved' : 'idle',
+    startArtworkStatus: project.runnerGame.startScreen.startScreenArtworkRef ? 'unresolved' : 'none',
   });
   const [snap, setSnap] = useState<RunnerEngineSnapshot>({
     mode: 'menu',
@@ -506,31 +506,36 @@ export function PlayPreviewStage({
                 ...zones.buttonSlotStyle,
               }}
             >
-              <button
-                type="button"
-                onClick={() => handleLaunch(0)}
+              <div
                 style={{
-                  backgroundColor: btnMetrics.bg,
-                  color: btnMetrics.fg,
-                  fontSize: `${btnMetrics.fontSizePx}px`,
-                  lineHeight: '1.2',
-                  padding: btnMetrics.paddingCss,
-                  maxWidth: `${btnMetrics.maxWidthPx}px`,
-                  borderRadius: `${btnMetrics.radiusPx}px`,
-                  border: btnMetrics.borderCss,
-                  boxShadow: btnMetrics.boxShadowCss,
                   transform: `scale(${btnMetrics.scale})`,
                   transformOrigin: zones.buttonSlotStyle.transformOrigin,
-                  fontFamily: 'Rubik, Onest, sans-serif',
-                  fontWeight: 800,
-                  whiteSpace: 'normal',
-                  textAlign: 'center',
-                  overflowWrap: 'anywhere',
                 }}
-                className="cursor-pointer transition-[filter] hover:brightness-105 active:translate-y-0.5"
               >
-                {sc.buttonText || 'Начать игру'}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handleLaunch(0)}
+                  style={{
+                    backgroundColor: btnMetrics.bg,
+                    color: btnMetrics.fg,
+                    fontSize: `${btnMetrics.fontSizePx}px`,
+                    lineHeight: '1.2',
+                    padding: btnMetrics.paddingCss,
+                    maxWidth: `${btnMetrics.maxWidthPx}px`,
+                    borderRadius: `${btnMetrics.radiusPx}px`,
+                    border: btnMetrics.borderCss,
+                    boxShadow: btnMetrics.boxShadowCss,
+                    fontFamily: 'Rubik, Onest, sans-serif',
+                    fontWeight: 800,
+                    whiteSpace: 'normal',
+                    textAlign: 'center',
+                    overflowWrap: 'anywhere',
+                  }}
+                  className="cursor-pointer transition-[filter,transform] hover:brightness-105 active:translate-y-[3px]"
+                >
+                  {sc.buttonText || 'Начать игру'}
+                </button>
+              </div>
             </div>
           </div>
         )}

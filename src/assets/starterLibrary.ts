@@ -40,6 +40,23 @@ export interface ObjectPresetMeta {
   title: string;
 }
 
+export interface GroundPresetMeta {
+  ref: string;
+  themeId: ThemeId;
+  title: string;
+  spriteKey: string;
+  groundColor: string;
+  groundAccentColor: string;
+}
+
+export interface PortalPresetMeta {
+  ref: string;
+  themeId: ThemeId;
+  title: string;
+  spriteKey: string;
+  glowHex: string;
+}
+
 export const THEME_PACKS: ThemeMeta[] = [
   {
     id: 'forest',
@@ -344,6 +361,37 @@ export const OBJECT_PRESETS: ObjectPresetMeta[] = [
   { ref: 'preset:enemy:bat', themeId: 'clouds', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Пещерная летучая мышь' },
   { ref: 'preset:enemy:golem', themeId: 'forest', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Каменный голем' },
 ];
+
+export const GROUND_PRESETS: GroundPresetMeta[] = [
+  { ref: 'preset:ground:forest', themeId: 'forest', title: 'Изумрудная лесная тропа', spriteKey: 'ground-forest', groundColor: '#3E6B48', groundAccentColor: '#66B05E' },
+  { ref: 'preset:ground:space', themeId: 'space', title: 'Космическая платформа', spriteKey: 'ground-space', groundColor: '#2E3A59', groundAccentColor: '#56CFE1' },
+  { ref: 'preset:ground:desert', themeId: 'desert', title: 'Песчаная дорога дюн', spriteKey: 'ground-desert', groundColor: '#C57B42', groundAccentColor: '#F3C54A' },
+  { ref: 'preset:ground:underwater', themeId: 'underwater', title: 'Коралловое дно', spriteKey: 'ground-underwater', groundColor: '#1F5C6E', groundAccentColor: '#48CAE4' },
+  { ref: 'preset:ground:cyber', themeId: 'cyber', title: 'Неоновый кибер-мост', spriteKey: 'ground-cyber', groundColor: '#24224A', groundAccentColor: '#38BDF8' },
+  { ref: 'preset:ground:ice', themeId: 'ice', title: 'Снежно-ледяная тропа', spriteKey: 'ground-ice', groundColor: '#3B6E8C', groundAccentColor: '#A5F3FC' },
+  { ref: 'preset:ground:clouds', themeId: 'clouds', title: 'Небесный облачный мост', spriteKey: 'ground-clouds', groundColor: '#568F6B', groundAccentColor: '#F3C54A' },
+  { ref: 'preset:ground:temple', themeId: 'desert', title: 'Древние каменные плиты', spriteKey: 'ground-temple', groundColor: '#4A5568', groundAccentColor: '#CBD5E1' },
+];
+
+export const PORTAL_PRESETS: PortalPresetMeta[] = [
+  { ref: 'preset:portal:forest', themeId: 'forest', title: 'Лесная арка светлячков', spriteKey: 'portal-forest', glowHex: '#4ADE80' },
+  { ref: 'preset:portal:space', themeId: 'space', title: 'Космический гипер-шлюз', spriteKey: 'portal-space', glowHex: '#38BDF8' },
+  { ref: 'preset:portal:desert', themeId: 'desert', title: 'Солнечный портал оазиса', spriteKey: 'portal-desert', glowHex: '#F3C54A' },
+  { ref: 'preset:portal:underwater', themeId: 'underwater', title: 'Коралловые врата океана', spriteKey: 'portal-underwater', glowHex: '#22D3EE' },
+  { ref: 'preset:portal:cyber', themeId: 'cyber', title: 'Неоновый голо-портал', spriteKey: 'portal-cyber', glowHex: '#A855F7' },
+  { ref: 'preset:portal:ice', themeId: 'ice', title: 'Хрустальная арка льда', spriteKey: 'portal-ice', glowHex: '#67E8F9' },
+  { ref: 'preset:portal:clouds', themeId: 'clouds', title: 'Радужные небесные врата', spriteKey: 'portal-clouds', glowHex: '#FCD34D' },
+  { ref: 'preset:portal:victory', themeId: 'forest', title: 'Золотой финишный портал', spriteKey: 'portal-victory', glowHex: '#F3C54A' },
+  { ref: 'preset:portal:crystal', themeId: 'forest', title: 'Магический кристальный портал', spriteKey: 'portal-crystal', glowHex: '#C084FC' },
+];
+
+export function getDefaultGroundRefForTheme(themeId: ThemeId): string {
+  return GROUND_PRESETS.find((g) => g.themeId === themeId)?.ref ?? GROUND_PRESETS[0].ref;
+}
+
+export function getDefaultPortalRefForTheme(themeId: ThemeId): string {
+  return PORTAL_PRESETS.find((p) => p.themeId === themeId)?.ref ?? PORTAL_PRESETS[0].ref;
+}
 
 const presetDataUrlCache = new Map<string, string>();
 
@@ -1180,8 +1228,59 @@ function renderObjectPreset(key: string): string {
   return canvas.toDataURL('image/png');
 }
 
+function renderGroundPreset(key: string): string {
+  const meta = GROUND_PRESETS.find((g) => g.ref === key) ?? GROUND_PRESETS[0];
+  const W = 256;
+  const H = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = meta.groundColor;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = meta.groundAccentColor;
+  ctx.fillRect(0, 0, W, 16);
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  for (let x = 14; x < W; x += 64) {
+    roundRectPath(ctx, x, 30, 32, 10, 4);
+    ctx.fill();
+  }
+  return canvas.toDataURL('image/png');
+}
+
+function renderPortalPreset(key: string): string {
+  const meta = PORTAL_PRESETS.find((p) => p.ref === key) ?? PORTAL_PRESETS[0];
+  const W = 128;
+  const H = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = meta.glowHex;
+  ctx.beginPath();
+  ctx.ellipse(64, 66, 38, 52, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#20B5A7';
+  ctx.beginPath();
+  ctx.ellipse(64, 66, 24, 38, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.beginPath();
+  ctx.ellipse(64, 66, 11, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+  return canvas.toDataURL('image/png');
+}
+
 const BG_SPRITE_LOOKUP: Record<string, string> = Object.fromEntries(
   BACKGROUND_PRESETS.filter((b) => b.spriteKey).map((b) => [b.ref, b.spriteKey!]),
+);
+
+const GROUND_SPRITE_LOOKUP: Record<string, string> = Object.fromEntries(
+  GROUND_PRESETS.map((g) => [g.ref, g.spriteKey]),
+);
+
+const PORTAL_SPRITE_LOOKUP: Record<string, string> = Object.fromEntries(
+  PORTAL_PRESETS.map((p) => [p.ref, p.spriteKey]),
 );
 
 export const OBJECT_SPRITE_LOOKUP: Record<string, string> = {
@@ -1234,6 +1333,8 @@ const rasterPreloadStarted = new Set<string>();
 function resolveSpriteKeyForRef(ref: string): string | null {
   if (BG_SPRITE_LOOKUP[ref]) return BG_SPRITE_LOOKUP[ref];
   if (OBJECT_SPRITE_LOOKUP[ref]) return OBJECT_SPRITE_LOOKUP[ref];
+  if (GROUND_SPRITE_LOOKUP[ref]) return GROUND_SPRITE_LOOKUP[ref];
+  if (PORTAL_SPRITE_LOOKUP[ref]) return PORTAL_SPRITE_LOOKUP[ref];
   if (ref === STUDIO_SPLASH_ARTWORK_PRESET.ref) return STUDIO_SPLASH_ARTWORK_PRESET.spriteKey;
   if (ref.startsWith('preset:char:backup-hero:')) return 'backup-hero';
   if (ref.startsWith('preset:char:backup-robot:')) return 'backup-robot';
@@ -1244,6 +1345,8 @@ export async function preloadStarterRasterAssets(refs?: string[]): Promise<void>
   const targets = refs ?? [
     ...STUDIO_RASTER_BACKGROUNDS.map((b) => b.ref),
     ...ALL_OBJECT_REFS,
+    ...GROUND_PRESETS.map((g) => g.ref),
+    ...PORTAL_PRESETS.map((p) => p.ref),
     'preset:char:backup-hero:idle',
     'preset:char:backup-robot:idle',
     STUDIO_SPLASH_ARTWORK_PRESET.ref,
@@ -1317,6 +1420,10 @@ export function resolvePresetAssetDataUrl(ref: string): string {
     dataUrl = renderBackgroundPreset(ref);
   } else if (ref.startsWith('preset:char:')) {
     dataUrl = renderCharacterPosePreset(ref);
+  } else if (ref.startsWith('preset:ground:')) {
+    dataUrl = renderGroundPreset(ref);
+  } else if (ref.startsWith('preset:portal:')) {
+    dataUrl = renderPortalPreset(ref);
   } else if (
     ref.startsWith('preset:obs:') ||
     ref.startsWith('preset:col:') ||

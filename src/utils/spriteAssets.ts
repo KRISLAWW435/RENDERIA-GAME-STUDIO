@@ -10,8 +10,14 @@ import markExpressionsPrimaryUrl from '../assets/images/mark_3d_expressions_prim
 import objectsCollectiblesGridUrl from '../assets/images/objects_collectibles_grid_1796094528361.jpg';
 import objectsEnemiesGridUrl from '../assets/images/objects_enemies_grid_1796094527848.jpg';
 import objectsHazardsGridUrl from '../assets/images/objects_hazards_grid_1796094527869.jpg';
+import sceneActionsAnimalRobotUrl from '../assets/images/scene_actions_animal_robot_1796121293768.jpg';
+import sceneActionsHumanFantasyUrl from '../assets/images/scene_actions_human_fantasy_1796121293211.jpg';
+import sceneEnvironmentPropsUrl from '../assets/images/scene_environment_props_sheet_1796121294956.jpg';
 import studioBackgroundUrl from '../assets/images/studio_background_1796050065217.jpg';
 import visualStylesShowcaseUrl from '../assets/images/visual_styles_showcase_1796057916114.jpg';
+import worldGroundsStripAUrl from '../assets/images/world_grounds_strip_a_1796121294897.jpg';
+import worldGroundsStripBUrl from '../assets/images/world_grounds_strip_b_1796121296177.jpg';
+import worldPortalsSheetUrl from '../assets/images/world_portals_sheet_1796121296808.jpg';
 import worldsGalleryAUrl from '../assets/images/worlds_gallery_a_1796057913315.jpg';
 import worldsGalleryBUrl from '../assets/images/worlds_gallery_b_1796057914967.jpg';
 import type { AssetPurpose, MarkEmotion } from '../types/project';
@@ -33,6 +39,12 @@ export const GENERATED_IMAGES = {
   objectsCollectiblesGrid: objectsCollectiblesGridUrl,
   objectsHazardsGrid: objectsHazardsGridUrl,
   objectsEnemiesGrid: objectsEnemiesGridUrl,
+  sceneActionsHumanFantasy: sceneActionsHumanFantasyUrl,
+  sceneActionsAnimalRobot: sceneActionsAnimalRobotUrl,
+  sceneEnvironmentProps: sceneEnvironmentPropsUrl,
+  worldGroundsStripA: worldGroundsStripAUrl,
+  worldGroundsStripB: worldGroundsStripBUrl,
+  worldPortalsSheet: worldPortalsSheetUrl,
 } as const;
 
 interface SpriteSliceSpec {
@@ -46,6 +58,7 @@ interface SpriteSliceSpec {
   squareCrop?: boolean;
   alignBottom?: boolean;
   cropHeightRatio?: number;
+  cropBoxRatio?: { x: number; y: number; w: number; h: number };
   edgePadPx?: number;
   padTopPx?: number;
 }
@@ -310,6 +323,53 @@ const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
   'obj-enemy-bot': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
   'obj-enemy-bat': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
   'obj-enemy-golem': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+
+  // Stage 4 raster scene card illustrations (16:9 panels, edge-to-edge)
+  'scene-human-run': { src: GENERATED_IMAGES.sceneActionsHumanFantasy, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-human-jump': { src: GENERATED_IMAGES.sceneActionsHumanFantasy, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-human-ready': { src: GENERATED_IMAGES.sceneActionsHumanFantasy, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-human-gaze-player': { src: GENERATED_IMAGES.sceneActionsHumanFantasy, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-human-gaze-horizon': { src: GENERATED_IMAGES.sceneActionsHumanFantasy, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-fantasy-hover': { src: GENERATED_IMAGES.sceneActionsHumanFantasy, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-fantasy-wings': { src: GENERATED_IMAGES.sceneActionsHumanFantasy, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-emotion-joy': { src: GENERATED_IMAGES.sceneActionsHumanFantasy, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-emotion-brave': { src: GENERATED_IMAGES.sceneActionsHumanFantasy, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+
+  'scene-animal-run': { src: GENERATED_IMAGES.sceneActionsAnimalRobot, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-animal-jump': { src: GENERATED_IMAGES.sceneActionsAnimalRobot, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-animal-ready': { src: GENERATED_IMAGES.sceneActionsAnimalRobot, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-robot-hover': { src: GENERATED_IMAGES.sceneActionsAnimalRobot, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-robot-scan': { src: GENERATED_IMAGES.sceneActionsAnimalRobot, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-robot-dash': { src: GENERATED_IMAGES.sceneActionsAnimalRobot, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-gaze-target': { src: GENERATED_IMAGES.sceneActionsAnimalRobot, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-emotion-curious': { src: GENERATED_IMAGES.sceneActionsAnimalRobot, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 6 },
+  'scene-emotion-calm': { src: GENERATED_IMAGES.sceneActionsAnimalRobot, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, edgePadPx: 4, cropBoxRatio: { x: 0.52, y: 0.04, w: 0.46, h: 0.92 } },
+
+  'scene-env-artifact': { src: GENERATED_IMAGES.sceneEnvironmentProps, col: 0, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.04, y: 0.06, w: 0.92, h: 0.88 } },
+  'scene-env-portal': { src: GENERATED_IMAGES.sceneEnvironmentProps, col: 1, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.04, y: 0.06, w: 0.92, h: 0.88 } },
+  'scene-env-arch': { src: GENERATED_IMAGES.sceneEnvironmentProps, col: 0, row: 1, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.04, y: 0.06, w: 0.92, h: 0.88 } },
+  'scene-env-particles': { src: GENERATED_IMAGES.sceneEnvironmentProps, col: 1, row: 1, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.04, y: 0.06, w: 0.92, h: 0.88 } },
+
+  // Raster world ground surface strips (seamless side-view floor tiles)
+  'ground-forest': { src: GENERATED_IMAGES.worldGroundsStripA, col: 0, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.02, y: 0.30, w: 0.96, h: 0.68 } },
+  'ground-space': { src: GENERATED_IMAGES.worldGroundsStripA, col: 1, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.02, y: 0.19, w: 0.96, h: 0.79 } },
+  'ground-desert': { src: GENERATED_IMAGES.worldGroundsStripA, col: 0, row: 1, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.02, y: 0.14, w: 0.96, h: 0.84 } },
+  'ground-underwater': { src: GENERATED_IMAGES.worldGroundsStripA, col: 1, row: 1, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.02, y: 0.25, w: 0.96, h: 0.73 } },
+  'ground-cyber': { src: GENERATED_IMAGES.worldGroundsStripB, col: 0, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.02, y: 0.13, w: 0.96, h: 0.84 } },
+  'ground-ice': { src: GENERATED_IMAGES.worldGroundsStripB, col: 1, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.02, y: 0.22, w: 0.96, h: 0.76 } },
+  'ground-clouds': { src: GENERATED_IMAGES.worldGroundsStripB, col: 0, row: 1, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.02, y: 0.20, w: 0.96, h: 0.78 } },
+  'ground-temple': { src: GENERATED_IMAGES.worldGroundsStripB, col: 1, row: 1, gridCols: 2, gridRows: 2, removeWhiteBg: false, cropBoxRatio: { x: 0.02, y: 0.16, w: 0.96, h: 0.82 } },
+
+  // Raster transparent finish portals (3x3 sheet on solid white)
+  'portal-forest': { src: GENERATED_IMAGES.worldPortalsSheet, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
+  'portal-space': { src: GENERATED_IMAGES.worldPortalsSheet, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
+  'portal-desert': { src: GENERATED_IMAGES.worldPortalsSheet, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
+  'portal-underwater': { src: GENERATED_IMAGES.worldPortalsSheet, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
+  'portal-cyber': { src: GENERATED_IMAGES.worldPortalsSheet, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
+  'portal-ice': { src: GENERATED_IMAGES.worldPortalsSheet, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
+  'portal-clouds': { src: GENERATED_IMAGES.worldPortalsSheet, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
+  'portal-victory': { src: GENERATED_IMAGES.worldPortalsSheet, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
+  'portal-crystal': { src: GENERATED_IMAGES.worldPortalsSheet, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
 };
 
 const cachedDataUrls = new Map<string, Promise<string>>();
@@ -446,10 +506,17 @@ async function sliceSpriteCanvas(spec: SpriteSliceSpec): Promise<HTMLCanvasEleme
   const pad = spec.edgePadPx ?? (spec.removeWhiteBg ? Math.floor(Math.min(cellW, cellH) * 0.015) : 2);
   const padTop = spec.padTopPx ?? 0;
 
-  const srcW = Math.max(1, cellW - pad * 2);
-  const srcH = Math.max(1, cellH - pad * 2 - padTop);
-  const srcX = spec.col * cellW + pad;
-  const srcY = spec.row * cellH + pad + padTop;
+  let srcW = Math.max(1, cellW - pad * 2);
+  let srcH = Math.max(1, cellH - pad * 2 - padTop);
+  let srcX = spec.col * cellW + pad;
+  let srcY = spec.row * cellH + pad + padTop;
+
+  if (spec.cropBoxRatio) {
+    srcX = Math.round(spec.col * cellW + cellW * spec.cropBoxRatio.x);
+    srcY = Math.round(spec.row * cellH + cellH * spec.cropBoxRatio.y);
+    srcW = Math.max(1, Math.round(cellW * spec.cropBoxRatio.w));
+    srcH = Math.max(1, Math.round(cellH * spec.cropBoxRatio.h));
+  }
 
   if (spec.squareCrop) {
     const side = Math.max(srcW, srcH);

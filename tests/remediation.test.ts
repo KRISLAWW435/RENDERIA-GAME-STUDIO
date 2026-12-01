@@ -2,7 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import JSZip from 'jszip';
 
-import { NEUTRAL_HERO_PRESETS, CHARACTER_PRESETS, STUDIO_SPLASH_ARTWORK_PRESET } from '../src/assets/starterLibrary.ts';
+import {
+  CHARACTER_PRESETS,
+  GROUND_PRESETS,
+  NEUTRAL_HERO_PRESETS,
+  PORTAL_PRESETS,
+  STUDIO_SPLASH_ARTWORK_PRESET,
+  THEME_PACKS,
+  getDefaultGroundRefForTheme,
+  getDefaultPortalRefForTheme,
+  resolvePresetAssetDataUrl,
+} from '../src/assets/starterLibrary.ts';
 import {
   MISSION_01_V3,
   MISSION_02_V3,
@@ -17,6 +27,7 @@ import {
   getStartScreenStageMeta,
 } from '../src/data/startScreenStages.ts';
 import {
+  DECORATIVE_EFFECT_PRESETS,
   clampNormalizedPos,
   computeCoverDrawRect,
   computeMirroredBgTiles,
@@ -33,6 +44,7 @@ import {
   CURRENT_SCHEMA_VERSION,
   awardCoinsIdempotent,
   buildDefaultLevelsForTheme,
+  buildLesson1TestLevelForTheme,
   createDefaultRunnerGame,
   createDefaultStartScreenPipeline,
   createNewProject,
@@ -1341,3 +1353,106 @@ test('GitHub Pages: resolveBasePath handles project pages, user pages, override,
   );
 });
 
+test('Lesson 1 single test level, ground & portal presets, decorative effects, and creature-aware Stage 4 cards', async () => {
+  // 1. Fresh Lesson 1 project starts with strictly 1 test level, whereas full campaign retains 3 levels
+  const fresh = createNewProject('Милана', 'Орлова');
+  fresh.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+  assert.equal(fresh.runnerGame.levels.length, 1);
+  assert.equal(hasCustomizedLevels(fresh.runnerGame), false);
+
+  const lvl1 = fresh.runnerGame.levels[0];
+  assert.ok(lvl1.groundRef?.startsWith('preset:ground:'));
+  assert.ok(lvl1.portalRef?.startsWith('preset:portal:'));
+  assert.equal(lvl1.obstacleRefs.length, 1);
+
+  const campaignDefault = createDefaultRunnerGame('forest');
+  assert.equal(campaignDefault.levels.length, 3);
+  assert.equal(hasCustomizedLevels(campaignDefault), false);
+  assert.equal(buildDefaultLevelsForTheme('space').length, 3);
+  assert.equal(buildLesson1TestLevelForTheme('space').length, 1);
+
+  // 2. Ground & Portal presets cover all 7 world themes and resolve asset data URLs cleanly
+  for (const theme of THEME_PACKS) {
+    assert.ok(getDefaultGroundRefForTheme(theme.id).startsWith('preset:ground:'));
+    assert.ok(getDefaultPortalRefForTheme(theme.id).startsWith('preset:portal:'));
+  }
+  assert.ok(GROUND_PRESETS.length >= 8);
+  assert.ok(PORTAL_PRESETS.length >= 9);
+
+  // 3. Stage 4 creature-aware options differ by hero type and custom text flows into prompt
+  const humanGroups = getCreatureAwareSceneCardGroups('Человек', 'Волшебный лес');
+  const animalGroups = getCreatureAwareSceneCardGroups('Животное', 'Волшебный лес');
+  const robotGroups = getCreatureAwareSceneCardGroups('Робот', 'Космическая станция');
+  const fantasyGroups = getCreatureAwareSceneCardGroups('Сказочное существо', 'Волшебный лес');
+
+  assert.notEqual(humanGroups.action[0].value, robotGroups.action[0].value);
+  assert.notEqual(animalGroups.pose[0].value, humanGroups.pose[0].value);
+  assert.notEqual(fantasyGroups.action[0].value, animalGroups.action[0].value);
+
+  const customSceneCfg = {
+    ...createDefaultStartScreenSceneConfig(),
+    action: 'Прыгает через светящийся ручей с компасом',
+    pose: 'Лёгкий наклон вперёд, плащ на ветру',
+    customDescription: 'Вдалеке мерцает хрустальный мост',
+  };
+  const customArtworkPrompt = buildCleanRussianStartScreenArtworkPrompt({
+    brief: fresh.gameBrief,
+    heroAppearance: createDefaultHeroAppearance(),
+    sceneConfig: customSceneCfg,
+    layoutPreset: 'hero-right',
+  });
+  assert.ok(customArtworkPrompt.includes('Прыгает через светящийся ручей с компасом'));
+  assert.ok(customArtworkPrompt.includes('Вдалеке мерцает хрустальный мост'));
+
+  // 4. Decorative effects presets + persistence through normalizeLoadedProject, Standalone HTML, & ZIP
+  assert.equal(DECORATIVE_EFFECT_PRESETS.length, 5);
+  assert.ok(STANDALONE_RUNNER_JS.includes('drawStartMenuDecorativeEffects'));
+  assert.ok(STANDALONE_RUNNER_JS.includes('groundRef'));
+  assert.ok(STANDALONE_RUNNER_JS.includes('portalRef'));
+
+  fresh.runnerGame.startScreen.decorativeEffects = {
+    enabledEffects: ['sparks', 'portal-glow', 'light-rays'],
+    intensity: 0.8,
+    speed: 1.4,
+  };
+  fresh.runnerGame.levels[0].groundRef = 'preset:ground:cyber';
+  fresh.runnerGame.levels[0].portalRef = 'preset:portal:cyber';
+  fresh.runnerGame.levels[0].obstacleRefs = ['preset:obs:cyber-barrier'];
+  if (fresh.startScreenPipeline) {
+    fresh.startScreenPipeline.celebrationCompleted = true;
+  }
+
+  const normalized = normalizeLoadedProject(fresh);
+  assert.equal(normalized.runnerGame.levels.length, 1);
+  assert.deepEqual(normalized.runnerGame.startScreen.decorativeEffects?.enabledEffects, [
+    'sparks',
+    'portal-glow',
+    'light-rays',
+  ]);
+  assert.equal(normalized.runnerGame.levels[0].groundRef, 'preset:ground:cyber');
+  assert.equal(normalized.runnerGame.levels[0].portalRef, 'preset:portal:cyber');
+  assert.equal(normalized.startScreenPipeline?.celebrationCompleted, true);
+
+  const restoreStubs = installNodeDomStubs();
+  try {
+    const gUrl = resolvePresetAssetDataUrl('preset:ground:cyber');
+    const pUrl = resolvePresetAssetDataUrl('preset:portal:cyber');
+    assert.ok(gUrl.startsWith('data:image/png'));
+    assert.ok(pUrl.startsWith('data:image/png'));
+
+    const exported = await buildStandaloneGameHtml(normalized);
+    assert.ok(exported.html.includes('preset:ground:cyber'));
+    assert.ok(exported.html.includes('preset:portal:cyber'));
+    assert.ok(exported.html.includes('drawStartMenuDecorativeEffects'));
+
+    const { blob } = await buildProjectZipBlob(normalized);
+    const parsed = await inspectProjectZip(new File([await blob.arrayBuffer()], 'l1-v3.zip', { type: 'application/zip' }));
+    assert.equal(parsed.project.runnerGame.levels.length, 1);
+    assert.equal(parsed.project.runnerGame.levels[0].groundRef, 'preset:ground:cyber');
+    assert.equal(parsed.project.runnerGame.levels[0].portalRef, 'preset:portal:cyber');
+    assert.equal(parsed.project.startScreenPipeline?.celebrationCompleted, true);
+    assert.equal(parsed.project.coins.balance, 0, 'Lesson 1 decorative/celebration updates must not mint extra coins');
+  } finally {
+    restoreStubs();
+  }
+});

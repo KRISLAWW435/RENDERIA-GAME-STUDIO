@@ -239,27 +239,48 @@ export function StartScreenStaticPreview({
     blobUrls,
   ]);
 
-  // Render canvas via the single source of truth layout engine
+  // Render canvas via the single source of truth layout engine (animated when decorative effects are enabled)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    drawStartScreenCanvasFrame(ctx, {
-      startScreen: {
-        ...sc,
-        title:
-          mode === 'composition-mockup'
-            ? sc.title.trim() || 'Название игры'
-            : sc.title || 'Название твоей игры',
-      },
-      artworkImg: mode === 'composition-mockup' ? null : loadedImgs.artworkImg,
-      levelBgImg: mode === 'composition-mockup' ? null : loadedImgs.levelBgImg,
-      heroImg: mode === 'composition-mockup' ? null : loadedImgs.heroImg,
-      drawTitleAndSubtitle: true,
-      wireframe: mode === 'composition-mockup',
-    });
+    const hasActiveEffects =
+      mode !== 'composition-mockup' &&
+      (sc.decorativeEffects?.enabledEffects?.length ?? 0) > 0;
+
+    const renderFrame = (elapsedSec: number) => {
+      drawStartScreenCanvasFrame(ctx, {
+        startScreen: {
+          ...sc,
+          title:
+            mode === 'composition-mockup'
+              ? sc.title.trim() || 'Название игры'
+              : sc.title || 'Название твоей игры',
+        },
+        artworkImg: mode === 'composition-mockup' ? null : loadedImgs.artworkImg,
+        levelBgImg: mode === 'composition-mockup' ? null : loadedImgs.levelBgImg,
+        heroImg: mode === 'composition-mockup' ? null : loadedImgs.heroImg,
+        drawTitleAndSubtitle: true,
+        wireframe: mode === 'composition-mockup',
+        elapsedSeconds: elapsedSec,
+      });
+    };
+
+    if (!hasActiveEffects) {
+      renderFrame(1.2);
+      return;
+    }
+
+    let rafId = 0;
+    const startTs = performance.now();
+    const tick = (now: number) => {
+      renderFrame((now - startTs) / 1000);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, [sc, mode, loadedImgs]);
 
   const zones = useMemo(() => computeStartScreenZones(sc), [sc]);

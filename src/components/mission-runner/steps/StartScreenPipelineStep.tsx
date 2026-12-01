@@ -5,12 +5,10 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
-  ChevronDown,
   Copy,
   Crop,
   Eraser,
   ExternalLink,
-  HelpCircle,
   Image as ImageIcon,
   Layers,
   Lock,
@@ -25,10 +23,15 @@ import {
   User,
 } from 'lucide-react';
 import {
+  GROUND_PRESETS,
   NEUTRAL_HERO_PRESETS,
+  OBJECT_PRESETS,
+  PORTAL_PRESETS,
   STUDIO_RASTER_BACKGROUNDS,
   STUDIO_SPLASH_ARTWORK_PRESET,
   THEME_PACKS,
+  getDefaultGroundRefForTheme,
+  getDefaultPortalRefForTheme,
   preloadStarterRasterAssets,
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
@@ -40,6 +43,7 @@ import {
   resolveDefaultActiveStage,
 } from '../../../data/startScreenStages';
 import {
+  DECORATIVE_EFFECT_PRESETS,
   computeMirroredBgTiles,
   resolveBrightnessAlpha,
 } from '../../../engine/startScreenLayout';
@@ -54,6 +58,7 @@ import type {
   BackgroundBrightness,
   ButtonEffectId,
   ButtonSkin,
+  DecorativeEffectId,
   LayoutPresetId,
   Project,
   SceneCardCategoryId,
@@ -83,6 +88,7 @@ import { CodeLabModal } from '../../game-builder/CodeLabModal';
 import { MishaCodeReveal } from '../../game-builder/MishaCodeReveal';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { StartScreenStaticPreview } from '../../game-builder/StartScreenStaticPreview';
+import { LessonCompletionCelebration } from './LessonCompletionCelebration';
 import { StartScreenCanvasPlacer } from './StartScreenCanvasPlacer';
 import { StartScreenSceneCards } from './StartScreenSceneCards';
 
@@ -561,8 +567,6 @@ export function StartScreenPipelineStep({
   const [checkingHero, setCheckingHero] = useState(false);
   const [checkingArtwork, setCheckingArtwork] = useState(false);
   const [rewardFlash, setRewardFlash] = useState<string | null>(null);
-  const [promptHelpOpen, setPromptHelpOpen] = useState(false);
-  const [photoRoomOpen, setPhotoRoomOpen] = useState(false);
   const [buttonPressedPreview, setButtonPressedPreview] = useState(false);
 
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
@@ -615,6 +619,15 @@ export function StartScreenPipelineStep({
           ),
           ...NEUTRAL_HERO_PRESETS.filter((h) => h.spriteKey).map(
             async (h) => [h.poses.idle, await resolvePresetAssetDataUrlAsync(h.poses.idle)] as const,
+          ),
+          ...OBJECT_PRESETS.filter((o) => o.kind === 'obstacle').map(
+            async (o) => [o.ref, await resolvePresetAssetDataUrlAsync(o.ref)] as const,
+          ),
+          ...GROUND_PRESETS.map(
+            async (g) => [g.ref, await resolvePresetAssetDataUrlAsync(g.ref)] as const,
+          ),
+          ...PORTAL_PRESETS.map(
+            async (p) => [p.ref, await resolvePresetAssetDataUrlAsync(p.ref)] as const,
           ),
           [
             STUDIO_SPLASH_ARTWORK_PRESET.ref,
@@ -1711,81 +1724,88 @@ export function StartScreenPipelineStep({
               Этот фон будет прокручиваться во время забега. Не добавляй на него героя, текст или кнопки — цельную заставку с героем мы создадим на этапе 4.
             </div>
 
-            {/* Clean prompt box + collapsible guide */}
-            <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
+            {/* Clean prompt box + permanently expanded step-by-step instructions */}
+            <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-[#263D45]">
-                  Промпт для фона уровня (в настройках генератора выбери 16:9):
+                <span className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                  Промпт для фона уровня (в настройках выбери формат 16:9):
                 </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPromptHelpOpen((v) => !v)}
-                    className="min-h-[34px] px-2.5 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[11px] font-bold text-[#168E86] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <HelpCircle className="w-3.5 h-3.5" />
-                    <span>Подсказка</span>
-                    <ChevronDown className={`w-3 h-3 transition-transform ${promptHelpOpen ? 'rotate-180' : ''}`} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(levelBgPromptText).catch(() => {});
-                      setBgCopied(true);
-                      soundFx.playSuccess();
-                      patchPipeline({ backgroundPromptCopied: true });
-                      setTimeout(() => setBgCopied(false), 2000);
-                    }}
-                    className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#20B5A7] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {bgCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{bgCopied ? 'Скопировано!' : 'Скопировать промпт'}</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(levelBgPromptText).catch(() => {});
+                    setBgCopied(true);
+                    soundFx.playSuccess();
+                    patchPipeline({ backgroundPromptCopied: true });
+                    setTimeout(() => setBgCopied(false), 2000);
+                  }}
+                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  {bgCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{bgCopied ? 'Промпт скопирован!' : '1. Скопировать промпт'}</span>
+                </button>
               </div>
 
               <p className="text-xs text-[#263D45] bg-[#F4F8F7] p-3 rounded-xl border border-[#DFE9E7] leading-relaxed select-all">
                 {levelBgPromptText}
               </p>
 
-              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              {/* Prominent Google Flow generator button with subtle pulse + backup generators */}
+              <div className="flex flex-wrap items-center gap-2.5">
                 <a
                   href="https://labs.google/fx/tools/flow"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-lg bg-[#EAF8F6] text-[#168E86] font-bold inline-flex items-center gap-1"
+                  className="min-h-[46px] px-5 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-sm ring-4 ring-[#20B5A7]/20 animate-[pulse_2.6s_ease-in-out_infinite] motion-reduce:animate-none"
                 >
-                  <span>Google Flow</span>
-                  <ExternalLink className="w-3 h-3" />
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>Открыть Google Flow · перейти в генератор картинок</span>
+                  <ExternalLink className="w-4 h-4 shrink-0" />
                 </a>
                 <a
                   href="https://chat.qwen.ai/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-lg bg-white border border-[#DFE9E7] text-[#263D45] font-bold inline-flex items-center gap-1"
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5"
                 >
-                  <span>Qwen Chat</span>
-                  <ExternalLink className="w-3 h-3" />
+                  <span>Запасной: Qwen Chat</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
                 </a>
                 <a
                   href="https://www.dola.com/chat/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-lg bg-white border border-[#DFE9E7] text-[#263D45] font-bold inline-flex items-center gap-1"
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5"
                 >
-                  <span>Dola Chat</span>
-                  <ExternalLink className="w-3 h-3" />
+                  <span>Запасной: Dola Chat</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </div>
 
-              {promptHelpOpen && (
-                <ol className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 list-decimal pl-5 text-xs text-[#263D45] bg-[#FFFDF4] border border-[#F3C54A]/60 p-3 rounded-xl">
-                  <li>Нажми «Скопировать промпт» выше.</li>
-                  <li>Открой генератор и вставь текст (Ctrl+V).</li>
-                  <li>Отдельно в настройках выбери горизонтальный формат 16:9.</li>
-                  <li>Скачай готовый фон без персонажей и загрузи его ниже.</li>
+              {/* Always-open 7-step kid-friendly guide for 16:9 background generation */}
+              <div className="p-3.5 rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/70 space-y-2">
+                <div className="text-xs font-extrabold text-[#5D4408]">
+                  Пошаговая инструкция — как сгенерировать фон (всегда открыта):
+                </div>
+                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs text-[#263D45]">
+                  {[
+                    '1. Нажми «Скопировать промпт» выше.',
+                    '2. Нажми зелёную кнопку и открой Google Flow.',
+                    '3. Вставь скопированный текст в поле ввода (Ctrl+V).',
+                    '4. В настройках формата выбери 16:9 (широкий экран).',
+                    '5. Нажми генерацию и дождись готового пейзажа без героев.',
+                    '6. Нажми «Скачать» и выбери качество 1K или 2K.',
+                    '7. Вернись сюда и загрузи картинку в окно ниже.',
+                  ].map((stepText) => (
+                    <li
+                      key={stepText}
+                      className="p-2 rounded-xl bg-white border border-[#F3C54A]/40 font-semibold leading-snug"
+                    >
+                      {stepText}
+                    </li>
+                  ))}
                 </ol>
-              )}
+              </div>
             </div>
 
             {render16by9CropModalBox('background')}
@@ -2194,55 +2214,64 @@ export function StartScreenPipelineStep({
                 }
                 className="w-full p-3 rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] focus:bg-white text-xs text-[#263D45] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#20B5A7]/30"
               />
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex flex-wrap gap-2">
-                  <a
-                    href="https://labs.google/fx/tools/flow"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3 py-1.5 rounded-lg bg-[#EAF8F6] text-[#168E86] font-bold inline-flex items-center gap-1"
-                  >
-                    <span>Google Flow</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a
-                    href="https://chat.qwen.ai/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3 py-1.5 rounded-lg bg-white border border-[#DFE9E7] text-[#263D45] font-bold inline-flex items-center gap-1"
-                  >
-                    <span>Qwen Chat</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <a
-                    href="https://www.photoroom.com/tools/background-remover"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3 py-1.5 rounded-lg bg-[#9679DD] text-white font-bold inline-flex items-center gap-1"
-                  >
-                    <span>Убрать фон в PhotoRoom</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPhotoRoomOpen((v) => !v)}
-                  className="px-2.5 py-1 rounded-lg border border-[#9679DD]/40 bg-[#F8F5FD] text-[#6E52B8] font-bold inline-flex items-center gap-1 cursor-pointer"
+              {/* Prominent Google Flow + PhotoRoom CTAs */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <a
+                  href="https://labs.google/fx/tools/flow"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[46px] px-5 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-sm ring-4 ring-[#20B5A7]/20 animate-[pulse_2.6s_ease-in-out_infinite] motion-reduce:animate-none"
                 >
-                  <HelpCircle className="w-3.5 h-3.5" />
-                  <span>Как убрать белый фон</span>
-                  <ChevronDown className={`w-3 h-3 transition-transform ${photoRoomOpen ? 'rotate-180' : ''}`} />
-                </button>
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>Открыть Google Flow · перейти в генератор героя (3:4)</span>
+                  <ExternalLink className="w-4 h-4 shrink-0" />
+                </a>
+                <a
+                  href="https://www.photoroom.com/tools/background-remover"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#9679DD] hover:bg-[#7D60C5] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs"
+                >
+                  <Eraser className="w-4 h-4 shrink-0" />
+                  <span>Убрать белый фон в PhotoRoom</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                </a>
+                <a
+                  href="https://chat.qwen.ai/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <span>Запасной: Qwen Chat</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
               </div>
 
-              {photoRoomOpen && (
-                <ol className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 list-decimal pl-5 text-xs text-[#263D45] bg-[#F8F5FD] border border-[#9679DD]/35 p-3 rounded-xl">
-                  <li>Скачай сгенерированного героя (3:4, на ровном белом фоне).</li>
-                  <li>Открой PhotoRoom и загрузи картинку.</li>
-                  <li>Дождись клетчатой прозрачности и проверь, что не исчезли глаза/обувь.</li>
-                  <li>Нажми Download (PNG) и загрузи файл ниже — или очисти прямо в студии.</li>
+              {/* Always-open step-by-step Hero 3:4 + PhotoRoom PNG guide */}
+              <div className="p-3.5 rounded-2xl bg-[#F8F5FD] border border-[#9679DD]/35 space-y-2">
+                <div className="text-xs font-extrabold text-[#5B3FA8]">
+                  Пошаговая инструкция — от промпта 3:4 до прозрачного PNG (всегда открыта):
+                </div>
+                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs text-[#263D45]">
+                  {[
+                    '1. Нажми «Скопировать промпт» выше.',
+                    '2. Открой Google Flow (зелёная кнопка) и вставь текст.',
+                    '3. В настройках формата выбери вертикальный 3:4.',
+                    '4. Сгенерируй одного героя целиком на белом фоне и скачай (1K/2K).',
+                    '5. Открой PhotoRoom и загрузи скачанную картинку.',
+                    '6. Проверь, что фон стал в клеточку, а голова, глаза и ноги целы.',
+                    '7. Скачай результат в формате PNG (Download PNG).',
+                    '8. Вернись и загрузи готовый прозрачный PNG в окно ниже.',
+                  ].map((stepText) => (
+                    <li
+                      key={stepText}
+                      className="p-2 rounded-xl bg-white border border-[#9679DD]/25 font-semibold leading-snug"
+                    >
+                      {stepText}
+                    </li>
+                  ))}
                 </ol>
-              )}
+              </div>
             </div>
 
             {/* Upload or Real Raster Heroes ONLY (no vector placeholders) */}
@@ -3584,17 +3613,148 @@ export function StartScreenPipelineStep({
           </div>
         )}
 
-        {/* ================= STAGE 7: INTERACTIVE ELEMENT PLACEMENT ================= */}
+        {/* ================= STAGE 7: INTERACTIVE ELEMENT PLACEMENT + DECORATIVE EFFECTS ================= */}
         {stage === 7 && (
           <div className="space-y-4">
             <div>
               <h2 className="font-display font-extrabold text-lg text-[#263D45]">
-                Расставь элементы на холсте
+                Расставь элементы на холсте и добавь эффекты
               </h2>
               <p className="text-xs sm:text-sm text-[#4C656C] mt-1">
-                Свободно перемести название, подзаголовок и кнопку по экрану, проверь безопасные границы и сохрани композицию.
+                Свободно перемести название, подзаголовок и кнопку по экрану, по желанию включи лёгкие декоративные эффекты позади текста и сохрани композицию.
               </p>
             </div>
+
+            {/* Optional Decorative Effects Panel (rendered strictly BEHIND hero/text/button) */}
+            {(() => {
+              const dec = sc.decorativeEffects || {
+                enabledEffects: [],
+                intensity: 0.55,
+                speed: 1,
+              };
+              const toggleEffect = (effectId: DecorativeEffectId) => {
+                soundFx.playClick();
+                const exists = dec.enabledEffects.includes(effectId);
+                const nextList = exists
+                  ? dec.enabledEffects.filter((e) => e !== effectId)
+                  : [...dec.enabledEffects, effectId];
+                patchStartScreen(
+                  { decorativeEffects: { ...dec, enabledEffects: nextList } },
+                  { mishaBuildDone: false },
+                );
+              };
+
+              return (
+                <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-extrabold text-[#263D45] flex items-center gap-1.5">
+                        <Sparkles className="w-4 h-4 text-[#9679DD]" />
+                        <span>Декоративные эффекты заставки (по желанию)</span>
+                      </div>
+                      <p className="text-[11px] text-[#667D82] mt-0.5">
+                        Рисуются на заднем плане позади героя, заголовка и кнопки старта — не мешают читать.
+                      </p>
+                    </div>
+                    {dec.enabledEffects.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playClick();
+                          patchStartScreen(
+                            {
+                              decorativeEffects: {
+                                enabledEffects: [],
+                                intensity: 0.55,
+                                speed: 1,
+                              },
+                            },
+                            { mishaBuildDone: false },
+                          );
+                        }}
+                        className="min-h-[32px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#F28C69] text-[11px] font-bold text-[#667D82] hover:text-[#B54325] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Сбросить эффекты</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                    {DECORATIVE_EFFECT_PRESETS.map((ef) => {
+                      const active = dec.enabledEffects.includes(ef.id);
+                      return (
+                        <button
+                          key={ef.id}
+                          type="button"
+                          onClick={() => toggleEffect(ef.id)}
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                            active
+                              ? 'bg-[#F5F2FC] border-[#9679DD] text-[#5B3FA8] ring-2 ring-[#9679DD]/20'
+                              : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]/60'
+                          }`}
+                        >
+                          <div className="text-xs font-extrabold flex items-center justify-between gap-1">
+                            <span>{ef.label}</span>
+                            {active && <CheckCircle2 className="w-3.5 h-3.5 text-[#9679DD] shrink-0" />}
+                          </div>
+                          <div className="text-[10px] text-[#667D82] leading-snug mt-0.5">
+                            {ef.description}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {dec.enabledEffects.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-[#EDF3F2]">
+                      <label className="block text-xs">
+                        <div className="flex justify-between font-bold text-[#263D45] tabular-nums mb-1">
+                          <span>Интенсивность сияния</span>
+                          <span>{Math.round(dec.intensity * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={1}
+                          step={0.05}
+                          value={dec.intensity}
+                          onChange={(e) =>
+                            patchStartScreen(
+                              {
+                                decorativeEffects: { ...dec, intensity: Number(e.target.value) },
+                              },
+                              { mishaBuildDone: false },
+                            )
+                          }
+                          className="w-full accent-[#9679DD]"
+                        />
+                      </label>
+                      <label className="block text-xs">
+                        <div className="flex justify-between font-bold text-[#263D45] tabular-nums mb-1">
+                          <span>Скорость движения частиц</span>
+                          <span>{dec.speed.toFixed(1)}×</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2}
+                          step={0.1}
+                          value={dec.speed}
+                          onChange={(e) =>
+                            patchStartScreen(
+                              { decorativeEffects: { ...dec, speed: Number(e.target.value) } },
+                              { mishaBuildDone: false },
+                            )
+                          }
+                          className="w-full accent-[#9679DD]"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <StartScreenCanvasPlacer
               project={project}
@@ -3759,6 +3919,197 @@ export function StartScreenPipelineStep({
               </div>
             </div>
 
+            {/* Lesson 1 Playable Test Level Setup: 1 obstacle + ground surface + finish portal */}
+            {(() => {
+              const level1 = project.runnerGame.levels[0];
+              if (!level1) return null;
+              const currentTheme = project.runnerGame.themeId;
+              const allObstacles = OBJECT_PRESETS.filter((o) => o.kind === 'obstacle');
+              const sortedObstacles = [
+                ...allObstacles.filter((o) => o.themeId === currentTheme),
+                ...allObstacles.filter((o) => o.themeId !== currentTheme),
+              ];
+              const activeObstacleRef = level1.obstacleRefs[0] || sortedObstacles[0]?.ref;
+              const activeGroundRef = level1.groundRef || getDefaultGroundRefForTheme(currentTheme);
+              const activePortalRef = level1.portalRef || getDefaultPortalRefForTheme(currentTheme);
+
+              const updateLevel1 = (
+                patch: Partial<Project['runnerGame']['levels'][number]>,
+                logLabel: string,
+                logDetail: string,
+              ) => {
+                const nextLevels = project.runnerGame.levels.map((lvl, idx) =>
+                  idx === 0 ? { ...lvl, ...patch } : lvl,
+                );
+                patchPipeline(
+                  { mishaBuildDone: false },
+                  { ...project.runnerGame, levels: nextLevels },
+                  undefined,
+                  logLabel,
+                  logDetail,
+                );
+              };
+
+              return (
+                <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-extrabold text-[#263D45]">
+                        Настройка твоего первого тестового уровня (Урок 1 — 1 уровень)
+                      </div>
+                      <p className="text-[11px] text-[#667D82] mt-0.5">
+                        Выбери 1 препятствие под твой мир, покрытие земли под ногами героя и финишные врата-портал в конце трассы.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 1. One Obstacle matching world */}
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-[#263D45]">
+                      1. Препятствие на трассе (выбрано 1):
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                      {sortedObstacles.slice(0, 8).map((obs) => {
+                        const selected = activeObstacleRef === obs.ref;
+                        const isNativeTheme = obs.themeId === currentTheme;
+                        const obsSrc = rasterUrls[obs.ref] || resolvePresetAssetDataUrl(obs.ref);
+                        return (
+                          <button
+                            key={obs.ref}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              updateLevel1(
+                                { obstacleRefs: [obs.ref] },
+                                'Выбрано препятствие тестового уровня',
+                                obs.title,
+                              );
+                            }}
+                            className={`p-2 rounded-xl border text-left flex items-center gap-2 cursor-pointer transition-all ${
+                              selected
+                                ? 'bg-[#FFF3EF] border-[#F28C69] ring-2 ring-[#F28C69]/25'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#F28C69]'
+                            }`}
+                          >
+                            {obsSrc ? (
+                              <img
+                                src={obsSrc}
+                                alt={obs.title}
+                                className="w-10 h-10 object-contain shrink-0"
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-lg bg-[#EDF3F2] shrink-0" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11px] font-bold text-[#263D45] leading-tight">
+                                {obs.title}
+                              </div>
+                              {isNativeTheme && (
+                                <div className="text-[10px] font-semibold text-[#168E86]">
+                                  Под твой мир
+                                </div>
+                              )}
+                            </div>
+                            {selected && <CheckCircle2 className="w-3.5 h-3.5 text-[#F28C69] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Ground surface */}
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-[#263D45]">
+                      2. Поверхность земли / дороги под ногами героя:
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {GROUND_PRESETS.map((g) => {
+                        const selected = activeGroundRef === g.ref;
+                        return (
+                          <button
+                            key={g.ref}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              updateLevel1(
+                                {
+                                  groundRef: g.ref,
+                                  groundColor: g.groundColor,
+                                  groundAccentColor: g.groundAccentColor,
+                                },
+                                'Выбрано покрытие земли',
+                                g.title,
+                              );
+                            }}
+                            className={`p-2 rounded-xl border text-left space-y-1.5 cursor-pointer transition-all ${
+                              selected
+                                ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/25'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
+                            }`}
+                          >
+                            <div className="w-full h-10 rounded-lg overflow-hidden border border-[#DFE9E7] bg-[#1E343B]">
+                              <SpriteImage
+                                spriteKey={g.spriteKey}
+                                alt={g.title}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#263D45]">
+                              <span className="leading-tight">{g.title}</span>
+                              {selected && <CheckCircle2 className="w-3.5 h-3.5 text-[#20B5A7] shrink-0" />}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 3. Finish Portal Gate */}
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-[#263D45]">
+                      3. Финишный портал / врата в конце тестового уровня:
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                      {PORTAL_PRESETS.map((p) => {
+                        const selected = activePortalRef === p.ref;
+                        return (
+                          <button
+                            key={p.ref}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              updateLevel1(
+                                { portalRef: p.ref },
+                                'Выбран финишный портал',
+                                p.title,
+                              );
+                            }}
+                            className={`p-2 rounded-xl border text-left flex items-center gap-2 cursor-pointer transition-all ${
+                              selected
+                                ? 'bg-[#F5F2FC] border-[#9679DD] ring-2 ring-[#9679DD]/25'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#9679DD]'
+                            }`}
+                          >
+                            <div className="w-10 h-10 rounded-lg bg-[#162930] border border-[#DFE9E7] flex items-center justify-center p-0.5 shrink-0">
+                              <SpriteImage
+                                spriteKey={p.spriteKey}
+                                alt={p.title}
+                                className="w-full h-full object-contain"
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1 text-[11px] font-bold text-[#263D45] leading-tight">
+                              {p.title}
+                            </div>
+                            {selected && <CheckCircle2 className="w-3.5 h-3.5 text-[#9679DD] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             <MishaCodeReveal
               project={project}
               mishaBuildDone={Boolean(pipeline.mishaBuildDone)}
@@ -3781,7 +4132,7 @@ export function StartScreenPipelineStep({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-extrabold text-[#263D45]">
                   {pipeline.mishaBuildDone && playStageRevealed
-                    ? 'Режим игры (16:9) — нажми кнопку на заставке для старта'
+                    ? 'Режим игры (16:9) — нажми кнопку на заставке или «Тестировать во весь экран»'
                     : 'Режим 1: Стартовый экран в реальном масштабе (16:9)'}
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -3876,6 +4227,24 @@ export function StartScreenPipelineStep({
                 ))}
               </div>
             </div>
+
+            {/* Celebratory Stage 8 Final Screen: Tasks Checklist, Mark Congrats, Consolidation Quiz, Fireworks, Wallet Coin-Drop & Achievements */}
+            {pipeline.mishaBuildDone && pipeline.previewTested && (
+              <LessonCompletionCelebration
+                project={project}
+                onCompleteCelebration={() => {
+                  if (!pipeline.celebrationCompleted) {
+                    patchPipeline(
+                      { celebrationCompleted: true },
+                      undefined,
+                      undefined,
+                      'Пройден финальный квиз Урока 1',
+                      'Ученик закрепил знания о композиции и запуске первого уровня.',
+                    );
+                  }
+                }}
+              />
+            )}
           </div>
         )}
       </div>

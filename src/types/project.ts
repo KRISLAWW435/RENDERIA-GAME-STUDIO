@@ -217,6 +217,19 @@ export interface StartScreenSceneConfig {
   customDescription: string;
 }
 
+export type DecorativeEffectId =
+  | 'sparks'
+  | 'glow-particles'
+  | 'portal-glow'
+  | 'light-rays'
+  | 'floating-elements';
+
+export interface StartScreenDecorativeEffectsConfig {
+  enabledEffects: DecorativeEffectId[];
+  intensity: number;
+  speed: number;
+}
+
 export interface StartScreenPipelineState {
   activeStage?: StartScreenStageId;
   compositionChosen: boolean;
@@ -246,6 +259,7 @@ export interface StartScreenPipelineState {
   migratedFromSixStage?: boolean;
   mishaBuildDone?: boolean;
   previewTested: boolean;
+  celebrationCompleted?: boolean;
 }
 
 export type SfxEvent =
@@ -314,6 +328,7 @@ export interface RunnerStartScreenConfig {
   backgroundRef: string;
   startScreenArtworkRef?: string;
   backgroundBrightness?: BackgroundBrightness;
+  decorativeEffects?: StartScreenDecorativeEffectsConfig;
 }
 
 export interface RunnerCharacterConfig {
@@ -329,6 +344,8 @@ export interface RunnerLevelConfig {
   name: string;
   themeId: ThemeId;
   backgroundRef: string;
+  groundRef?: string;
+  portalRef?: string;
   groundColor: string;
   groundAccentColor: string;
   obstacleRefs: string[];

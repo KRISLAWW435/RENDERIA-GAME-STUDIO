@@ -1,8 +1,10 @@
 import type {
   BackgroundBrightness,
   ButtonEffectId,
+  DecorativeEffectId,
   LayoutPresetId,
   RunnerStartScreenConfig,
+  StartScreenDecorativeEffectsConfig,
   StartScreenElementPos,
   TitleEffectId,
   TitleFontId,
@@ -726,6 +728,143 @@ export function detectImageOpaqueBounds(img: HTMLImageElement): SpriteContentBou
   }
 }
 
+export interface DecorativeEffectPresetMeta {
+  id: DecorativeEffectId;
+  label: string;
+  description: string;
+}
+
+export const DECORATIVE_EFFECT_PRESETS: DecorativeEffectPresetMeta[] = [
+  { id: 'sparks', label: 'Искры', description: 'Тёплые золотые огоньки плавно взлетают вверх' },
+  { id: 'glow-particles', label: 'Светящиеся частицы', description: 'Мягкие светлячки в воздухе' },
+  { id: 'portal-glow', label: 'Свечение портала', description: 'Мягкое волшебное сияние за героем' },
+  { id: 'light-rays', label: 'Световые лучи', description: 'Тёплые диагональные лучи сверху' },
+  { id: 'floating-elements', label: 'Плавающие элементы', description: 'Лёгкие звёздочки и магические ромбы' },
+];
+
+export function drawStartScreenDecorativeEffects(
+  ctx: CanvasRenderingContext2D,
+  decorativeEffects: StartScreenDecorativeEffectsConfig | undefined,
+  elapsedSeconds: number,
+  zones: StartScreenZoneGeometry,
+): void {
+  const enabled = decorativeEffects?.enabledEffects || [];
+  if (!enabled.length) return;
+
+  const intensity = clamp(decorativeEffects?.intensity ?? 0.55, 0.1, 1);
+  const speed = clamp(decorativeEffects?.speed ?? 1, 0.5, 2);
+  const t = elapsedSeconds * speed;
+  const W = LOGICAL_STAGE_WIDTH;
+  const H = LOGICAL_STAGE_HEIGHT;
+
+  ctx.save();
+
+  if (enabled.includes('light-rays')) {
+    ctx.save();
+    for (let r = 0; r < 4; r++) {
+      const sway = Math.sin(t * 0.45 + r * 1.4) * 32;
+      const xTop = 110 + r * 225 + sway;
+      const topW = 56 + (r % 2) * 26;
+      const botW = 140 + (r % 2) * 40;
+      const grad = ctx.createLinearGradient(xTop, 0, xTop + 70, H * 0.9);
+      grad.addColorStop(0, `rgba(255, 248, 214, ${(0.18 * intensity).toFixed(3)})`);
+      grad.addColorStop(0.65, `rgba(255, 244, 195, ${(0.07 * intensity).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(255, 244, 195, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(xTop, 0);
+      ctx.lineTo(xTop + topW, 0);
+      ctx.lineTo(xTop + botW + 90, H);
+      ctx.lineTo(xTop + 20, H);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  if (enabled.includes('portal-glow')) {
+    const cx = zones.heroCenterX;
+    const cy = Math.max(150, zones.heroGroundY - 120);
+    const pulse = 1 + Math.sin(t * 1.8) * 0.08;
+    const radius = 175 * pulse;
+    const g = ctx.createRadialGradient(cx, cy, 12, cx, cy, radius);
+    g.addColorStop(0, `rgba(122, 228, 217, ${(0.42 * intensity).toFixed(3)})`);
+    g.addColorStop(0.48, `rgba(32, 181, 167, ${(0.22 * intensity).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(32, 181, 167, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (enabled.includes('glow-particles')) {
+    const count = Math.round(10 + intensity * 14);
+    for (let i = 0; i < count; i++) {
+      const seed = i * 73.13;
+      const baseX = ((seed * 19) % (W - 80)) + 40;
+      const baseY = ((seed * 11) % (H - 80)) + 40;
+      const px = baseX + Math.sin(t * 0.7 + i) * 26;
+      const py = baseY + Math.cos(t * 0.55 + i * 1.3) * 18;
+      const r = 4 + (i % 4) * 2.2;
+      const alpha = (0.32 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2 + i))) * intensity;
+      const og = ctx.createRadialGradient(px, py, 0, px, py, r * 3);
+      og.addColorStop(0, `rgba(255, 250, 210, ${alpha.toFixed(3)})`);
+      og.addColorStop(0.5, `rgba(122, 228, 217, ${(alpha * 0.55).toFixed(3)})`);
+      og.addColorStop(1, 'rgba(122, 228, 217, 0)');
+      ctx.fillStyle = og;
+      ctx.beginPath();
+      ctx.arc(px, py, r * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  if (enabled.includes('sparks')) {
+    const count = Math.round(14 + intensity * 18);
+    for (let i = 0; i < count; i++) {
+      const phase = ((t * (0.16 + (i % 5) * 0.03) + i * 0.17) % 1);
+      const px = ((i * 137 + 60) % (W - 60)) + 30 + Math.sin(t * 2.1 + i) * 18;
+      const py = H - 24 - phase * (H - 48);
+      const fade = Math.sin(phase * Math.PI);
+      const r = 2.2 + (i % 3) * 1.1;
+      ctx.fillStyle =
+        i % 3 === 0
+          ? `rgba(255, 224, 110, ${(fade * 0.9 * intensity).toFixed(3)})`
+          : `rgba(243, 197, 74, ${(fade * 0.85 * intensity).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  if (enabled.includes('floating-elements')) {
+    const count = Math.round(8 + intensity * 10);
+    for (let i = 0; i < count; i++) {
+      const phase = ((t * (0.09 + (i % 4) * 0.02) + i * 0.23) % 1);
+      const px = ((i * 163 + 80) % (W - 100)) + 50 + Math.sin(t * 0.9 + i * 1.7) * 22;
+      const py = H - 30 - phase * (H - 60);
+      const fade = Math.sin(phase * Math.PI);
+      const size = 5 + (i % 3) * 2.5;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(t * 0.6 + i);
+      ctx.fillStyle =
+        i % 2 === 0
+          ? `rgba(255, 255, 255, ${(fade * 0.55 * intensity).toFixed(3)})`
+          : `rgba(253, 224, 71, ${(fade * 0.55 * intensity).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(0, -size);
+      ctx.lineTo(size * 0.65, 0);
+      ctx.lineTo(0, size);
+      ctx.lineTo(-size * 0.65, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+
 export interface CanvasStartScreenDrawOptions {
   startScreen: RunnerStartScreenConfig;
   artworkImg: HTMLImageElement | null;
@@ -734,6 +873,7 @@ export interface CanvasStartScreenDrawOptions {
   drawTitleAndSubtitle?: boolean;
   wireframe?: boolean;
   emptyBgMessage?: string;
+  elapsedSeconds?: number;
 }
 
 function isVeryLightColor(hex: string): boolean {
@@ -798,6 +938,10 @@ export function drawStartScreenCanvasFrame(
   }
 
   const zones = computeStartScreenZones(sc);
+
+  if (!opts.wireframe) {
+    drawStartScreenDecorativeEffects(ctx, sc.decorativeEffects, opts.elapsedSeconds ?? 1.2, zones);
+  }
 
   // CRITICAL: Never overlay separate heroSprite PNG on top of cohesive startScreenArtwork!
   if (

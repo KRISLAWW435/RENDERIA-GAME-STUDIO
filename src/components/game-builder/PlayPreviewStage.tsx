@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Eye, Loader2, Pause, Play, RotateCcw, Smartphone } from 'lucide-react';
+import {
+  AlertTriangle,
+  Eye,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  Smartphone,
+} from 'lucide-react';
 import {
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
@@ -53,11 +63,13 @@ export function PlayPreviewStage({
   onPlayTested,
   onReturnToArtwork,
 }: PlayPreviewStageProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<RunnerEngineInstance | null>(null);
 
   const [stageScale, setStageScale] = useState(1);
+  const [isFullscreenPlay, setIsFullscreenPlay] = useState(false);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -111,7 +123,33 @@ export function PlayPreviewStage({
     }
     window.addEventListener('resize', updateScale);
     return () => window.removeEventListener('resize', updateScale);
-  }, []);
+  }, [isFullscreenPlay]);
+
+  // Sync Escape key & native browser fullscreen exit
+  useEffect(() => {
+    if (!isFullscreenPlay) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsFullscreenPlay(false);
+        if (document.fullscreenElement && document.exitFullscreen) {
+          void document.exitFullscreen().catch(() => {});
+        }
+      }
+    };
+    const onFsChange = () => {
+      // Only handle native exit if native fullscreen was actually active
+      if (!document.fullscreenElement && containerRef.current?.dataset.nativeFs === '1') {
+        containerRef.current.dataset.nativeFs = '0';
+        setIsFullscreenPlay(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
+  }, [isFullscreenPlay]);
 
   // Detect portrait phone orientation -> suggest horizontal landscape play
   useEffect(() => {
@@ -168,6 +206,8 @@ export function PlayPreviewStage({
           ...Object.values(cfg.character.poses),
           ...cfg.levels.flatMap((l) => [
             l.backgroundRef,
+            l.groundRef,
+            l.portalRef,
             ...l.obstacleRefs,
             ...l.collectibleRefs,
             ...(l.enemyRefs || []),
@@ -209,6 +249,8 @@ export function PlayPreviewStage({
       ...Object.values(cfg.character.poses),
       ...cfg.levels.flatMap((l) => [
         l.backgroundRef,
+        l.groundRef,
+        l.portalRef,
         ...l.obstacleRefs,
         ...l.collectibleRefs,
         ...(l.enemyRefs || []),
@@ -321,9 +363,59 @@ export function PlayPreviewStage({
     engineRef.current?.startGame(levelIdx);
   };
 
+  const enterFullscreenTest = () => {
+    tryLockLandscapeOrientation();
+    setIsFullscreenPlay(true);
+    const el = containerRef.current;
+    if (el && el.requestFullscreen) {
+      void el
+        .requestFullscreen()
+        .then(() => {
+          if (containerRef.current) containerRef.current.dataset.nativeFs = '1';
+        })
+        .catch(() => {});
+    }
+  };
+
+  const exitFullscreenTest = () => {
+    setIsFullscreenPlay(false);
+    if (containerRef.current) containerRef.current.dataset.nativeFs = '0';
+    if (document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  };
+
   return (
-    <div className="space-y-3">
-      {hasArtworkError && (
+    <div
+      ref={containerRef}
+      className={
+        isFullscreenPlay
+          ? 'fixed inset-0 z-50 bg-[#0E1B20] flex flex-col items-center justify-center p-2 sm:p-4 gap-2.5'
+          : 'space-y-3'
+      }
+    >
+      {isFullscreenPlay && (
+        <div className="w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] flex flex-wrap items-center justify-between gap-2 text-white">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-display font-extrabold text-sm sm:text-base truncate">
+              {sc.title || 'Тест игры 16:9'}
+            </span>
+            <span className="text-xs text-[#9CD7D0] hidden sm:inline">
+              · {snap.mode === 'menu' ? 'Стартовый экран' : snap.levelName}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={exitFullscreenTest}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Minimize2 className="w-4 h-4" />
+            <span>Вернуться в редактор</span>
+          </button>
+        </div>
+      )}
+
+      {!isFullscreenPlay && hasArtworkError && (
         <div className="p-3.5 rounded-2xl bg-[#FFF3EF] border border-[#F28C69] text-xs text-[#8E351B] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-start gap-2 min-w-[200px] flex-1">
             <AlertTriangle className="w-4 h-4 shrink-0 text-[#C64528] mt-0.5" />
@@ -358,7 +450,13 @@ export function PlayPreviewStage({
       )}
 
       {/* Stage Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div
+        className={
+          isFullscreenPlay
+            ? 'w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] flex flex-wrap items-center justify-between gap-2'
+            : 'flex flex-wrap items-center justify-between gap-2'
+        }
+      >
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -368,6 +466,17 @@ export function PlayPreviewStage({
             <Play className="w-4 h-4 fill-current" />
             <span>{isPlaying ? 'Перезапустить' : 'Запустить игру (Play)'}</span>
           </button>
+
+          {!isFullscreenPlay && (
+            <button
+              type="button"
+              onClick={enterFullscreenTest}
+              className="min-h-[42px] px-4 py-2 rounded-xl border-2 border-[#20B5A7] bg-[#EAF8F6] hover:bg-[#D8F2EE] text-[#116E67] font-display font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Maximize2 className="w-4 h-4" />
+              <span>Тестировать во весь экран</span>
+            </button>
+          )}
 
           {(snap.mode === 'playing' || snap.mode === 'paused') && (
             <button
@@ -392,7 +501,7 @@ export function PlayPreviewStage({
           )}
         </div>
 
-        {allowDebugToggles && (
+        {allowDebugToggles && !isFullscreenPlay && (
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -425,7 +534,11 @@ export function PlayPreviewStage({
       {/* 16:9 Canvas Stage */}
       <div
         ref={stageRef}
-        className="relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#1D2D34] shadow-md select-none"
+        className={
+          isFullscreenPlay
+            ? 'relative aspect-video w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] rounded-2xl overflow-hidden border-2 border-white/25 bg-[#1D2D34] shadow-2xl select-none'
+            : 'relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#1D2D34] shadow-md select-none'
+        }
       >
         <canvas
           ref={canvasRef}
@@ -643,8 +756,14 @@ export function PlayPreviewStage({
       </div>
 
       {/* Touch & Keyboard Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-[#667D82]">
+      <div
+        className={
+          isFullscreenPlay
+            ? 'w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] flex flex-wrap items-center justify-between gap-3 text-white'
+            : 'flex flex-wrap items-center justify-between gap-3'
+        }
+      >
+        <div className={isFullscreenPlay ? 'text-xs text-[#C7DCDD]' : 'text-xs text-[#667D82]'}>
           Управление: <strong>Пробел</strong>, <strong>Стрелка вверх</strong> или{' '}
           <strong>тап по экрану</strong> — прыжок · <strong>P</strong> — пауза
         </div>

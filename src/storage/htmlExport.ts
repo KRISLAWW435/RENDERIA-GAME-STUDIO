@@ -46,6 +46,8 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   Object.values(cfg.character.poses).forEach((r) => refs.add(r));
   cfg.levels.forEach((lvl) => {
     refs.add(lvl.backgroundRef);
+    if (lvl.groundRef) refs.add(lvl.groundRef);
+    if (lvl.portalRef) refs.add(lvl.portalRef);
     lvl.obstacleRefs.forEach((r) => refs.add(r));
     lvl.collectibleRefs.forEach((r) => refs.add(r));
     (lvl.enemyRefs || []).forEach((r) => refs.add(r));

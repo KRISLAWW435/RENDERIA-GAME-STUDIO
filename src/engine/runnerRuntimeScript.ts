@@ -264,6 +264,7 @@ export const STANDALONE_RUNNER_JS = `
       playerVy: 0,
       isGrounded: true,
       runTimer: 0,
+      menuAnimTimer: 0,
       invulnTimer: 0,
       collectFlash: 0,
       items: [],
@@ -763,6 +764,7 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function update(dt) {
+      state.menuAnimTimer = (state.menuAnimTimer || 0) + dt;
       if (state.mode !== 'playing') return;
       var lvl = currentLevel();
       var rules = getRules();
@@ -1266,6 +1268,114 @@ export const STANDALONE_RUNNER_JS = `
       return 'Rubik, Onest, sans-serif';
     }
 
+    function drawStartMenuDecorativeEffects(sc, elapsedSec, zones) {
+      var dec = sc && sc.decorativeEffects;
+      var enabled = (dec && dec.enabledEffects) || [];
+      if (!enabled.length) return;
+      var intensity = clampNum(dec && typeof dec.intensity === 'number' ? dec.intensity : 0.55, 0.1, 1);
+      var speed = clampNum(dec && typeof dec.speed === 'number' ? dec.speed : 1, 0.5, 2);
+      var t = (elapsedSec || 0) * speed;
+
+      ctx.save();
+      if (enabled.indexOf('light-rays') !== -1) {
+        for (var r = 0; r < 4; r++) {
+          var sway = Math.sin(t * 0.45 + r * 1.4) * 32;
+          var xTop = 110 + r * 225 + sway;
+          var topW = 56 + (r % 2) * 26;
+          var botW = 140 + (r % 2) * 40;
+          var rGrad = ctx.createLinearGradient(xTop, 0, xTop + 70, H * 0.9);
+          rGrad.addColorStop(0, 'rgba(255, 248, 214, ' + (0.18 * intensity).toFixed(3) + ')');
+          rGrad.addColorStop(0.65, 'rgba(255, 244, 195, ' + (0.07 * intensity).toFixed(3) + ')');
+          rGrad.addColorStop(1, 'rgba(255, 244, 195, 0)');
+          ctx.fillStyle = rGrad;
+          ctx.beginPath();
+          ctx.moveTo(xTop, 0);
+          ctx.lineTo(xTop + topW, 0);
+          ctx.lineTo(xTop + botW + 90, H);
+          ctx.lineTo(xTop + 20, H);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      if (enabled.indexOf('portal-glow') !== -1) {
+        var cx = zones.heroCenterX;
+        var cy = Math.max(150, zones.heroGroundY - 120);
+        var radius = 175 * (1 + Math.sin(t * 1.8) * 0.08);
+        var pGrad = ctx.createRadialGradient(cx, cy, 12, cx, cy, radius);
+        pGrad.addColorStop(0, 'rgba(122, 228, 217, ' + (0.42 * intensity).toFixed(3) + ')');
+        pGrad.addColorStop(0.48, 'rgba(32, 181, 167, ' + (0.22 * intensity).toFixed(3) + ')');
+        pGrad.addColorStop(1, 'rgba(32, 181, 167, 0)');
+        ctx.fillStyle = pGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (enabled.indexOf('glow-particles') !== -1) {
+        var gpCount = Math.round(10 + intensity * 14);
+        for (var gpi = 0; gpi < gpCount; gpi++) {
+          var seed = gpi * 73.13;
+          var baseX = ((seed * 19) % (W - 80)) + 40;
+          var baseY = ((seed * 11) % (H - 80)) + 40;
+          var px = baseX + Math.sin(t * 0.7 + gpi) * 26;
+          var py = baseY + Math.cos(t * 0.55 + gpi * 1.3) * 18;
+          var rad = 4 + (gpi % 4) * 2.2;
+          var alpha = (0.32 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2 + gpi))) * intensity;
+          var og = ctx.createRadialGradient(px, py, 0, px, py, rad * 3);
+          og.addColorStop(0, 'rgba(255, 250, 210, ' + alpha.toFixed(3) + ')');
+          og.addColorStop(0.5, 'rgba(122, 228, 217, ' + (alpha * 0.55).toFixed(3) + ')');
+          og.addColorStop(1, 'rgba(122, 228, 217, 0)');
+          ctx.fillStyle = og;
+          ctx.beginPath();
+          ctx.arc(px, py, rad * 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (enabled.indexOf('sparks') !== -1) {
+        var spCount = Math.round(14 + intensity * 18);
+        for (var spi = 0; spi < spCount; spi++) {
+          var spPhase = ((t * (0.16 + (spi % 5) * 0.03) + spi * 0.17) % 1);
+          var spX = ((spi * 137 + 60) % (W - 60)) + 30 + Math.sin(t * 2.1 + spi) * 18;
+          var spY = H - 24 - spPhase * (H - 48);
+          var spFade = Math.sin(spPhase * Math.PI);
+          ctx.fillStyle = spi % 3 === 0
+            ? 'rgba(255, 224, 110, ' + (spFade * 0.9 * intensity).toFixed(3) + ')'
+            : 'rgba(243, 197, 74, ' + (spFade * 0.85 * intensity).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.arc(spX, spY, 2.2 + (spi % 3) * 1.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (enabled.indexOf('floating-elements') !== -1) {
+        var flCount = Math.round(8 + intensity * 10);
+        for (var fli = 0; fli < flCount; fli++) {
+          var flPhase = ((t * (0.09 + (fli % 4) * 0.02) + fli * 0.23) % 1);
+          var flX = ((fli * 163 + 80) % (W - 100)) + 50 + Math.sin(t * 0.9 + fli * 1.7) * 22;
+          var flY = H - 30 - flPhase * (H - 60);
+          var flFade = Math.sin(flPhase * Math.PI);
+          var fSize = 5 + (fli % 3) * 2.5;
+          ctx.save();
+          ctx.translate(flX, flY);
+          ctx.rotate(t * 0.6 + fli);
+          ctx.fillStyle = fli % 2 === 0
+            ? 'rgba(255, 255, 255, ' + (flFade * 0.55 * intensity).toFixed(3) + ')'
+            : 'rgba(253, 224, 71, ' + (flFade * 0.55 * intensity).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.moveTo(0, -fSize);
+          ctx.lineTo(fSize * 0.65, 0);
+          ctx.lineTo(0, fSize);
+          ctx.lineTo(-fSize * 0.65, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+
     function drawStartMenu() {
       var sc = projectConfig.startScreen;
       var hasArtworkRef = Boolean(sc.startScreenArtworkRef);
@@ -1275,6 +1385,7 @@ export const STANDALONE_RUNNER_JS = `
 
       notifyAssetStatus();
       var zones = computeMenuZones(sc);
+      drawStartMenuDecorativeEffects(sc, state.menuAnimTimer || 0, zones);
 
       // CRITICAL: Never overlay separate heroSprite PNG when cohesive startScreenArtworkRef is used!
       if (!hasArtworkRef) {
@@ -1458,32 +1569,55 @@ export const STANDALONE_RUNNER_JS = `
       var lvl = currentLevel();
       drawBackground(lvl.backgroundRef, { mirrorScroll: true, applyBrightness: true });
 
-      // Ground strip
+      // Ground strip (raster seamless tiles if groundRef loaded, otherwise crisp fallback)
+      var groundH = H - GROUND_Y;
       ctx.fillStyle = lvl.groundColor || '#3E6B48';
-      ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
-      ctx.fillStyle = lvl.groundAccentColor || '#66B05E';
-      ctx.fillRect(0, GROUND_Y, W, 12);
-
-      // Track ticks
-      ctx.fillStyle = 'rgba(255,255,255,0.16)';
-      var stepOff = Math.floor(state.scrollX % 80);
-      for (var gx = -stepOff; gx < W; gx += 80) {
-        ctx.fillRect(gx, GROUND_Y + 24, 34, 8);
+      ctx.fillRect(0, GROUND_Y, W, groundH);
+      var groundImg = lvl.groundRef ? getImg(lvl.groundRef) : null;
+      if (groundImg && groundImg.complete && groundImg.naturalWidth > 0 && groundImg.naturalHeight > 0) {
+        var tileW = Math.max(96, Math.round((groundImg.naturalWidth / groundImg.naturalHeight) * groundH));
+        var gOff = Math.floor(state.scrollX % tileW);
+        for (var tx = -gOff; tx < W + tileW; tx += tileW) {
+          ctx.drawImage(groundImg, tx, GROUND_Y, tileW + 1, groundH);
+        }
+      } else {
+        ctx.fillStyle = lvl.groundAccentColor || '#66B05E';
+        ctx.fillRect(0, GROUND_Y, W, 12);
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        var stepOff = Math.floor(state.scrollX % 80);
+        for (var gx = -stepOff; gx < W; gx += 80) {
+          ctx.fillRect(gx, GROUND_Y + 24, 34, 8);
+        }
       }
 
-      // Finish portal
+      // Finish portal (raster portalRef sprite + soft pulse aura, or ellipse fallback)
       var finishX = PLAYER_X + (state.levelLength - state.scrollX);
-      if (finishX < W + 120) {
-        ctx.save();
-        ctx.fillStyle = '#F3C54A';
-        ctx.beginPath();
-        ctx.ellipse(finishX + 36, GROUND_Y - 76, 36, 76, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#20B5A7';
-        ctx.beginPath();
-        ctx.ellipse(finishX + 36, GROUND_Y - 76, 22, 54, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+      if (finishX < W + 160) {
+        var portalImg = lvl.portalRef ? getImg(lvl.portalRef) : null;
+        if (portalImg && portalImg.complete && portalImg.naturalWidth > 0) {
+          ctx.save();
+          var auraR = 72 + Math.sin(state.runTimer * 4) * 6;
+          var auraG = ctx.createRadialGradient(finishX + 40, GROUND_Y - 72, 10, finishX + 40, GROUND_Y - 72, auraR);
+          auraG.addColorStop(0, 'rgba(253, 224, 71, 0.45)');
+          auraG.addColorStop(1, 'rgba(32, 181, 167, 0)');
+          ctx.fillStyle = auraG;
+          ctx.beginPath();
+          ctx.arc(finishX + 40, GROUND_Y - 72, auraR, 0, Math.PI * 2);
+          ctx.fill();
+          drawObjectContain(portalImg, finishX - 24, GROUND_Y - 148, 132, 148, true);
+          ctx.restore();
+        } else {
+          ctx.save();
+          ctx.fillStyle = '#F3C54A';
+          ctx.beginPath();
+          ctx.ellipse(finishX + 36, GROUND_Y - 76, 36, 76, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#20B5A7';
+          ctx.beginPath();
+          ctx.ellipse(finishX + 36, GROUND_Y - 76, 22, 54, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
       }
 
       // Collectibles (proportional contain)

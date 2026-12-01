@@ -22,6 +22,7 @@ import {
 import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
 import { PlayPreviewStage } from '../game-builder/PlayPreviewStage';
 import { StartScreenStaticPreview } from '../game-builder/StartScreenStaticPreview';
+import { LessonCompletionCelebration } from '../mission-runner/steps/LessonCompletionCelebration';
 
 interface MentorApprovalPanelProps {
   project: Project;
@@ -397,6 +398,14 @@ export function MentorApprovalPanel({
             </div>
           </div>
         </div>
+
+        {step.missionId === 'mission-01' && (
+          <LessonCompletionCelebration
+            project={project}
+            mode="mentor-approved"
+            onExportZip={onExportZip}
+          />
+        )}
       </div>
     );
   }

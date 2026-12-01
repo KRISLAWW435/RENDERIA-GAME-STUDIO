@@ -3,6 +3,8 @@ import {
   CHARACTER_PRESETS,
   OBJECT_PRESETS,
   THEME_PACKS,
+  getDefaultGroundRefForTheme,
+  getDefaultPortalRefForTheme,
 } from '../assets/starterLibrary';
 import type {
   AchievementRecord,
@@ -258,7 +260,7 @@ export function createDefaultStartScreenPipeline(): StartScreenPipelineState {
 
 export function hasCustomizedLevels(runnerGame: RunnerGameConfig): boolean {
   const levels = runnerGame.levels || [];
-  if (levels.length !== 3) return true;
+  if (levels.length !== 1 && levels.length !== 3) return true;
   if (Object.keys(runnerGame.objectSettings || {}).length > 0) return true;
   if (runnerGame.startScreen?.backgroundRef?.startsWith('blob:')) return true;
   const anyPoseBlob = Object.values(runnerGame.character?.poses || {}).some((p) =>
@@ -266,7 +268,10 @@ export function hasCustomizedLevels(runnerGame: RunnerGameConfig): boolean {
   );
   if (anyPoseBlob) return true;
 
-  const defaultLevels = buildDefaultLevelsForTheme(runnerGame.themeId);
+  const defaultLevels =
+    levels.length === 1
+      ? buildLesson1TestLevelForTheme(runnerGame.themeId)
+      : buildDefaultLevelsForTheme(runnerGame.themeId);
   return levels.some((lvl, idx) => {
     const def = defaultLevels[idx];
     if (!def) return true;
@@ -285,7 +290,9 @@ export function hasCustomizedLevels(runnerGame: RunnerGameConfig): boolean {
       lvl.pattern !== def.pattern ||
       lvl.durationSeconds !== def.durationSeconds ||
       lvl.name !== def.name ||
-      lvl.backgroundRef !== def.backgroundRef
+      lvl.backgroundRef !== def.backgroundRef ||
+      (lvl.groundRef && def.groundRef && lvl.groundRef !== def.groundRef) ||
+      (lvl.portalRef && def.portalRef && lvl.portalRef !== def.portalRef)
     );
   });
 }
@@ -310,6 +317,8 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
   const themedEnemies = OBJECT_PRESETS.filter((o) => o.themeId === themeId && o.kind === 'enemy');
   const allEnemies = OBJECT_PRESETS.filter((o) => o.kind === 'enemy');
   const defaultEnemy = themedEnemies[0] || allEnemies[0];
+  const defaultGroundRef = getDefaultGroundRefForTheme(themeId);
+  const defaultPortalRef = getDefaultPortalRefForTheme(themeId);
 
   return [
     {
@@ -317,6 +326,8 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
       name: bgs[0]?.title || 'Уровень 1',
       themeId,
       backgroundRef: bgs[0]?.ref || 'preset:bg:forest-1',
+      groundRef: defaultGroundRef,
+      portalRef: defaultPortalRef,
       groundColor: bgs[0]?.groundColor || '#3E6B48',
       groundAccentColor: bgs[0]?.groundAccentColor || '#66B05E',
       obstacleRefs: obs.slice(0, 1).map((o) => o.ref),
@@ -338,6 +349,8 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
       name: bgs[1]?.title || 'Уровень 2',
       themeId,
       backgroundRef: bgs[1]?.ref || 'preset:bg:forest-2',
+      groundRef: defaultGroundRef,
+      portalRef: defaultPortalRef,
       groundColor: bgs[1]?.groundColor || '#365C43',
       groundAccentColor: bgs[1]?.groundAccentColor || '#56A36B',
       obstacleRefs: obs.map((o) => o.ref),
@@ -359,6 +372,8 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
       name: bgs[2]?.title || 'Уровень 3',
       themeId,
       backgroundRef: bgs[2]?.ref || 'preset:bg:forest-3',
+      groundRef: defaultGroundRef,
+      portalRef: defaultPortalRef,
       groundColor: bgs[2]?.groundColor || '#2E4944',
       groundAccentColor: bgs[2]?.groundAccentColor || '#38B2AC',
       obstacleRefs: obs.map((o) => o.ref),
@@ -376,6 +391,10 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
       targetScore: 30,
     },
   ];
+}
+
+export function buildLesson1TestLevelForTheme(themeId: ThemeId): RunnerLevelConfig[] {
+  return [buildDefaultLevelsForTheme(themeId)[0]];
 }
 
 export function createDefaultRunnerGame(
@@ -418,6 +437,11 @@ export function createDefaultRunnerGame(
       buttonScale: 1,
       backgroundRef: levels[0].backgroundRef,
       backgroundBrightness: 'light',
+      decorativeEffects: {
+        enabledEffects: [],
+        intensity: 0.55,
+        speed: 1,
+      },
     },
     character: {
       presetId: hero.id,
@@ -479,9 +503,11 @@ export function createEmptyRunnerGame(): RunnerGameConfig {
         fall: '',
       },
     },
-    levels: base.levels.map((lvl) => ({
+    levels: base.levels.slice(0, 1).map((lvl) => ({
       ...lvl,
       backgroundRef: '',
+      groundRef: '',
+      portalRef: '',
       obstacleRefs: [],
       collectibleRefs: [],
       enemyRefs: [],
@@ -760,13 +786,20 @@ export function unlockAchievementOnce(
 }
 
 export function normalizeLoadedProject(project: Project): Project {
-  const levels = (project.runnerGame?.levels || []).map((lvl) => ({
-    ...lvl,
-    enemyRefs: Array.isArray(lvl.enemyRefs) ? lvl.enemyRefs : [],
-    enemyBehavior: lvl.enemyBehavior || 'patrol',
-    collectibleEffect: lvl.collectibleEffect || 'points',
-    hazardEffect: lvl.hazardEffect || 'lose_life',
-  }));
+  const fallbackThemeId = project.runnerGame?.themeId || 'forest';
+  const levels = (project.runnerGame?.levels || []).map((lvl) => {
+    const lvlTheme = lvl.themeId || fallbackThemeId;
+    const hasScene = Boolean(lvl.backgroundRef || lvl.obstacleRefs?.length || lvl.collectibleRefs?.length);
+    return {
+      ...lvl,
+      groundRef: lvl.groundRef || (hasScene ? getDefaultGroundRefForTheme(lvlTheme) : ''),
+      portalRef: lvl.portalRef || (hasScene ? getDefaultPortalRefForTheme(lvlTheme) : ''),
+      enemyRefs: Array.isArray(lvl.enemyRefs) ? lvl.enemyRefs : [],
+      enemyBehavior: lvl.enemyBehavior || 'patrol',
+      collectibleEffect: lvl.collectibleEffect || 'points',
+      hazardEffect: lvl.hazardEffect || 'lose_life',
+    };
+  });
   const sc = project.runnerGame?.startScreen;
   const pipeline = project.startScreenPipeline || createDefaultStartScreenPipeline();
   const isSixStageMigration =
@@ -837,6 +870,19 @@ export function normalizeLoadedProject(project: Project): Project {
         buttonEffect: sc?.buttonEffect || 'shadow-3d',
         backgroundBrightness: sc?.backgroundBrightness || 'light',
         startScreenArtworkRef: sc?.startScreenArtworkRef || undefined,
+        decorativeEffects: {
+          enabledEffects: Array.isArray(sc?.decorativeEffects?.enabledEffects)
+            ? sc.decorativeEffects.enabledEffects
+            : [],
+          intensity:
+            typeof sc?.decorativeEffects?.intensity === 'number'
+              ? sc.decorativeEffects.intensity
+              : 0.55,
+          speed:
+            typeof sc?.decorativeEffects?.speed === 'number'
+              ? sc.decorativeEffects.speed
+              : 1,
+        },
       },
       levels,
       gameRules: migratedRules,

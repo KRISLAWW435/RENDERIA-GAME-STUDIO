@@ -25,6 +25,7 @@ import { getMissionById } from '../../data/missionsCatalog';
 import {
   appendBuildEvent,
   buildDefaultLevelsForTheme,
+  buildLesson1TestLevelForTheme,
   hasCustomizedLevels,
   unlockAchievementOnce,
 } from '../../storage/projectFactory';
@@ -324,7 +325,10 @@ export function MissionRunner({
   const applyThemeInMission = (themeId: ThemeId, rebuildLevels: boolean) => {
     soundFx.playSuccess();
     const theme = THEME_PACKS.find((t) => t.id === themeId) ?? THEME_PACKS[0];
-    const defaultLevels = buildDefaultLevelsForTheme(themeId);
+    const defaultLevels =
+      mission.id === 'mission-01'
+        ? buildLesson1TestLevelForTheme(themeId)
+        : buildDefaultLevelsForTheme(themeId);
 
     onUpdateProject((prev) => {
       const mId = mission.id;
@@ -378,7 +382,9 @@ export function MissionRunner({
           prev.buildEvents,
           `Выбран мир «${theme.title}»`,
           rebuildLevels
-            ? 'Окружение и 3 стартовых уровня подключены; героя ты настраиваешь отдельно.'
+            ? mission.id === 'mission-01'
+              ? 'Окружение и первый тестовый уровень подключены; героя ты настраиваешь отдельно.'
+              : 'Окружение и 3 стартовых уровня подключены; героя ты настраиваешь отдельно.'
             : 'Обновлена тема и палитра мира без сброса твоих уровней и объектов.',
         ),
       };

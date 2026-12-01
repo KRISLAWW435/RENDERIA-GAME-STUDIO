@@ -35,9 +35,13 @@ import {
   ALL_OBJECT_REFS,
   BACKGROUND_PRESETS,
   CHARACTER_PRESETS,
+  GROUND_PRESETS,
   NEUTRAL_HERO_PRESETS,
   OBJECT_PRESETS,
+  PORTAL_PRESETS,
   THEME_PACKS,
+  getDefaultGroundRefForTheme,
+  getDefaultPortalRefForTheme,
   preloadStarterRasterAssets,
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
@@ -2546,7 +2550,9 @@ export function GameBuilderView({
               <div className="text-[11px] text-[#667D82]">
                 {cfg.levels.length >= 3
                   ? '✓ База из 3 уровней готова. Можно добавлять ещё!'
-                  : `Нужно минимум 3 уровня (сейчас ${cfg.levels.length}).`}
+                  : project.activeMissionId === 'mission-01' || cfg.levels.length === 1
+                    ? 'Урок 1: активен 1 тестовый уровень (новые уровни добавляются в Уроке 3).'
+                    : `Нужно минимум 3 уровня (сейчас ${cfg.levels.length}).`}
               </div>
             </div>
 
@@ -3015,6 +3021,88 @@ export function GameBuilderView({
                         ))}
                       </div>
                     </div>
+
+                    <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
+                      <div className="text-xs font-bold text-[#263D45]">Поверхность земли:</div>
+                      <div className="grid grid-cols-2 gap-1.5 max-h-[160px] overflow-y-auto pr-1">
+                        {GROUND_PRESETS.map((g) => {
+                          const active =
+                            (currentLevel.groundRef || getDefaultGroundRefForTheme(cfg.themeId)) ===
+                            g.ref;
+                          return (
+                            <button
+                              key={g.ref}
+                              type="button"
+                              onClick={() => {
+                                soundFx.playClick();
+                                updateCurrentLevel(
+                                  {
+                                    groundRef: g.ref,
+                                    groundColor: g.groundColor,
+                                    groundAccentColor: g.groundAccentColor,
+                                  },
+                                  'Покрытие земли',
+                                  g.title,
+                                );
+                              }}
+                              className={`p-1.5 rounded-xl border text-left space-y-1 cursor-pointer ${
+                                active
+                                  ? 'bg-[#EAF8F6] border-[#20B5A7] ring-1 ring-[#20B5A7]/40'
+                                  : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                              }`}
+                            >
+                              <SpriteImage
+                                spriteKey={g.spriteKey}
+                                alt={g.title}
+                                className="w-full h-7 rounded-md object-cover"
+                              />
+                              <div className="text-[10px] font-bold text-[#263D45] truncate">
+                                {g.title}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
+                      <div className="text-xs font-bold text-[#263D45]">Финишный портал уровня:</div>
+                      <div className="grid grid-cols-2 gap-1.5 max-h-[160px] overflow-y-auto pr-1">
+                        {PORTAL_PRESETS.map((p) => {
+                          const active =
+                            (currentLevel.portalRef || getDefaultPortalRefForTheme(cfg.themeId)) ===
+                            p.ref;
+                          return (
+                            <button
+                              key={p.ref}
+                              type="button"
+                              onClick={() => {
+                                soundFx.playClick();
+                                updateCurrentLevel(
+                                  { portalRef: p.ref },
+                                  'Финишный портал',
+                                  p.title,
+                                );
+                              }}
+                              className={`p-1.5 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
+                                active
+                                  ? 'bg-[#F5F2FC] border-[#9679DD] ring-1 ring-[#9679DD]/40'
+                                  : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                              }`}
+                            >
+                              <SpriteImage
+                                spriteKey={p.spriteKey}
+                                alt={p.title}
+                                className="w-8 h-8 rounded bg-[#162930] object-contain shrink-0"
+                              />
+                              <div className="text-[10px] font-bold text-[#263D45] leading-tight">
+                                {p.title}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -3475,6 +3563,84 @@ export function GameBuilderView({
                         {opt.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
+                  <div className="text-xs font-bold text-[#263D45]">Поверхность земли:</div>
+                  <div className="grid grid-cols-2 gap-1.5 max-h-[160px] overflow-y-auto pr-1">
+                    {GROUND_PRESETS.map((g) => {
+                      const active =
+                        (currentLevel.groundRef || getDefaultGroundRefForTheme(cfg.themeId)) ===
+                        g.ref;
+                      return (
+                        <button
+                          key={g.ref}
+                          type="button"
+                          onClick={() => {
+                            soundFx.playClick();
+                            updateCurrentLevel(
+                              {
+                                groundRef: g.ref,
+                                groundColor: g.groundColor,
+                                groundAccentColor: g.groundAccentColor,
+                              },
+                              'Покрытие земли',
+                              g.title,
+                            );
+                          }}
+                          className={`p-1.5 rounded-xl border text-left space-y-1 cursor-pointer ${
+                            active
+                              ? 'bg-[#EAF8F6] border-[#20B5A7] ring-1 ring-[#20B5A7]/40'
+                              : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                          }`}
+                        >
+                          <SpriteImage
+                            spriteKey={g.spriteKey}
+                            alt={g.title}
+                            className="w-full h-7 rounded-md object-cover"
+                          />
+                          <div className="text-[10px] font-bold text-[#263D45] truncate">
+                            {g.title}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
+                  <div className="text-xs font-bold text-[#263D45]">Финишный портал уровня:</div>
+                  <div className="grid grid-cols-2 gap-1.5 max-h-[160px] overflow-y-auto pr-1">
+                    {PORTAL_PRESETS.map((p) => {
+                      const active =
+                        (currentLevel.portalRef || getDefaultPortalRefForTheme(cfg.themeId)) ===
+                        p.ref;
+                      return (
+                        <button
+                          key={p.ref}
+                          type="button"
+                          onClick={() => {
+                            soundFx.playClick();
+                            updateCurrentLevel({ portalRef: p.ref }, 'Финишный портал', p.title);
+                          }}
+                          className={`p-1.5 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
+                            active
+                              ? 'bg-[#F5F2FC] border-[#9679DD] ring-1 ring-[#9679DD]/40'
+                              : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                          }`}
+                        >
+                          <SpriteImage
+                            spriteKey={p.spriteKey}
+                            alt={p.title}
+                            className="w-8 h-8 rounded bg-[#162930] object-contain shrink-0"
+                          />
+                          <div className="text-[10px] font-bold text-[#263D45] leading-tight">
+                            {p.title}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

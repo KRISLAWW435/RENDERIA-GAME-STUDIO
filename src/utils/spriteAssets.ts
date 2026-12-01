@@ -1,24 +1,38 @@
+import backupCaveBgUrl from '../assets/images/backup_game_cave_bg_1796050068185.jpg';
+import backupHeroAndItemsUrl from '../assets/images/backup_game_hero_and_items_1796050069029.jpg';
+import gameSplashSceneUrl from '../assets/images/casual_game_splash_scene_1796057915451.jpg';
+import rewardsPackUrl from '../assets/images/casual_rewards_pack_1796050067671.jpg';
+import compExampleBadUrl from '../assets/images/comp_example_bad_1796094528435.jpg';
+import compExampleGoodUrl from '../assets/images/comp_example_good_1796094527891.jpg';
+import markArtDirectorUrl from '../assets/images/mark_art_director_1796050066488.jpg';
 import markExpressionsExtraUrl from '../assets/images/mark_3d_expressions_extra_1796057912068.png';
 import markExpressionsPrimaryUrl from '../assets/images/mark_3d_expressions_primary_1796057912492.png';
+import objectsCollectiblesGridUrl from '../assets/images/objects_collectibles_grid_1796094528361.jpg';
+import objectsEnemiesGridUrl from '../assets/images/objects_enemies_grid_1796094527848.jpg';
+import objectsHazardsGridUrl from '../assets/images/objects_hazards_grid_1796094527869.jpg';
+import studioBackgroundUrl from '../assets/images/studio_background_1796050065217.jpg';
+import visualStylesShowcaseUrl from '../assets/images/visual_styles_showcase_1796057916114.jpg';
+import worldsGalleryAUrl from '../assets/images/worlds_gallery_a_1796057913315.jpg';
+import worldsGalleryBUrl from '../assets/images/worlds_gallery_b_1796057914967.jpg';
 import type { AssetPurpose, MarkEmotion } from '../types/project';
 
 export const GENERATED_IMAGES = {
-  studioBackground: '/src/assets/images/studio_background_1796050065217.jpg',
-  markPortrait: '/src/assets/images/mark_art_director_1796050066488.jpg',
+  studioBackground: studioBackgroundUrl,
+  markPortrait: markArtDirectorUrl,
   markExpressionsPrimary: markExpressionsPrimaryUrl,
   markExpressionsExtra: markExpressionsExtraUrl,
-  rewardsSheet: '/src/assets/images/casual_rewards_pack_1796050067671.jpg',
-  caveBackground: '/src/assets/images/backup_game_cave_bg_1796050068185.jpg',
-  heroAndItemsSheet: '/src/assets/images/backup_game_hero_and_items_1796050069029.jpg',
-  worldsGalleryA: '/src/assets/images/worlds_gallery_a_1796057913315.jpg',
-  worldsGalleryB: '/src/assets/images/worlds_gallery_b_1796057914967.jpg',
-  visualStylesShowcase: '/src/assets/images/visual_styles_showcase_1796057916114.jpg',
-  gameSplashScene: '/src/assets/images/casual_game_splash_scene_1796057915451.jpg',
-  compExampleBad: '/src/assets/images/comp_example_bad_1796094528435.jpg',
-  compExampleGood: '/src/assets/images/comp_example_good_1796094527891.jpg',
-  objectsCollectiblesGrid: '/src/assets/images/objects_collectibles_grid_1796094528361.jpg',
-  objectsHazardsGrid: '/src/assets/images/objects_hazards_grid_1796094527869.jpg',
-  objectsEnemiesGrid: '/src/assets/images/objects_enemies_grid_1796094527848.jpg',
+  rewardsSheet: rewardsPackUrl,
+  caveBackground: backupCaveBgUrl,
+  heroAndItemsSheet: backupHeroAndItemsUrl,
+  worldsGalleryA: worldsGalleryAUrl,
+  worldsGalleryB: worldsGalleryBUrl,
+  visualStylesShowcase: visualStylesShowcaseUrl,
+  gameSplashScene: gameSplashSceneUrl,
+  compExampleBad: compExampleBadUrl,
+  compExampleGood: compExampleGoodUrl,
+  objectsCollectiblesGrid: objectsCollectiblesGridUrl,
+  objectsHazardsGrid: objectsHazardsGridUrl,
+  objectsEnemiesGrid: objectsEnemiesGridUrl,
 } as const;
 
 interface SpriteSliceSpec {
@@ -488,7 +502,7 @@ export function getExtractedSpriteUrl(spriteKey: string): Promise<string> {
   const spec = SPRITE_SPECS[spriteKey];
   if (!spec) {
     const error = new Error(`Неизвестный spriteKey "${spriteKey}" — ассет не зарегистрирован.`);
-    if (import.meta.env.DEV) {
+    if (import.meta.env?.DEV) {
       console.error('[spriteAssets]', error.message);
     }
     return Promise.reject(error);
@@ -497,7 +511,7 @@ export function getExtractedSpriteUrl(spriteKey: string): Promise<string> {
   const promise = sliceSpriteCanvas(spec)
     .then((canvas) => canvas.toDataURL('image/png'))
     .catch((err) => {
-      if (import.meta.env.DEV) {
+      if (import.meta.env?.DEV) {
         console.error(
           `[spriteAssets] Не удалось загрузить или подготовить спрайт "${spriteKey}" (${spec.src}):`,
           err,

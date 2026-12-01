@@ -4,6 +4,8 @@ import type {
   HeroAppearanceConfig,
   HeroDesignState,
   HeroGenderOption,
+  LayoutPresetId,
+  StartScreenSceneConfig,
 } from '../types/project';
 
 export const HERO_CREATURE_TYPES = [
@@ -263,6 +265,45 @@ export function summarizeHeroAppearance(
   return parts.join(', ');
 }
 
+const CREATURE_KEYWORD_GROUPS: Array<{
+  match: (normCreature: string) => boolean;
+  conflictingTerms: string[];
+}> = [
+  {
+    match: (c) => c.includes('человек') || c.includes('девоч') || c.includes('мальч') || c.includes('сказоч'),
+    conflictingTerms: ['робот', 'андроид', 'киборг', 'лис', 'кот', 'котик', 'собак', 'медвеж', 'дракон', 'монстр', 'звер', 'животн'],
+  },
+  {
+    match: (c) => c.includes('робот'),
+    conflictingTerms: ['человек', 'девоч', 'мальч', 'юнош', 'девушк', 'лис', 'кот', 'собак', 'животн', 'дракон'],
+  },
+  {
+    match: (c) => c.includes('животн'),
+    conflictingTerms: ['робот', 'андроид', 'человек', 'девоч', 'мальч', 'юнош', 'девушк'],
+  },
+  {
+    match: (c) => c.includes('фантастич'),
+    conflictingTerms: ['человек', 'девоч', 'мальч', 'робот'],
+  },
+];
+
+export function doesHeroTextConflictWithCreature(
+  heroText: string,
+  creatureType: string,
+): boolean {
+  const textNorm = (heroText || '').trim().toLowerCase();
+  const creatureNorm = (creatureType || '').trim().toLowerCase();
+  if (!textNorm || !creatureNorm) return false;
+  for (const grp of CREATURE_KEYWORD_GROUPS) {
+    if (grp.match(creatureNorm)) {
+      if (grp.conflictingTerms.some((term) => textNorm.includes(term))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Builds clean Russian prompt strictly from SELECTED fields only.
  * Never mentions PhotoRoom or aspect ratio text inside prompt text.
@@ -276,7 +317,10 @@ export function buildCleanRussianHeroPrompt(
       ? (app.customCreatureType || '').trim()
       : (app.creatureType || '').trim();
 
-  const heroIdea = (brief.hero || '').trim();
+  const rawHeroIdea = (brief.hero || '').trim();
+  const heroIdea = doesHeroTextConflictWithCreature(rawHeroIdea, creature || app.creatureType)
+    ? ''
+    : rawHeroIdea;
   const humanoid = isHumanoidCreatureType(creature || app.creatureType);
 
   const identityParts: string[] = [];
@@ -375,3 +419,242 @@ export function buildCleanRussianHeroPrompt(
 
   return sentences.join(' ');
 }
+
+export function createDefaultStartScreenSceneConfig(): StartScreenSceneConfig {
+  return {
+    action: 'Стоит на тропе в начале приключения',
+    pose: 'Готов к забегу, корпус слегка развёрнут',
+    gaze: 'Смотрит вперёд на дорогу приключений',
+    emotion: 'Уверенность и азарт',
+    interaction: 'Ноги уверенно стоят на земле с мягкой тенью, рядом сияющий фонарик или компас',
+    customDescription: '',
+  };
+}
+
+export interface CreatureAwareSceneOptions {
+  actions: string[];
+  poses: string[];
+  gazes: string[];
+  emotions: string[];
+  interactions: string[];
+}
+
+export function getCreatureAwareSceneOptions(
+  creatureType = '',
+  world = '',
+): CreatureAwareSceneOptions {
+  const norm = (creatureType || '').trim().toLowerCase();
+  const isRobot = norm.includes('робот') || norm.includes('дрон');
+  const isAnimal = norm.includes('животн') || norm.includes('звер') || norm.includes('лис') || norm.includes('кот');
+  const isFantasy = norm.includes('фантастич') || norm.includes('существ');
+
+  const worldSnippet = (world || '').trim();
+  const worldPlaceAction = worldSnippet
+    ? `Осматривает локацию «${worldSnippet}» в начале пути`
+    : 'Осматривается в начале маршрута';
+
+  if (isRobot) {
+    return {
+      actions: [
+        'Стоит на платформе и сканирует маршрут',
+        'Готовится к старту с лёгким свечением двигателей',
+        'Парит чуть над тропой перед рывком вперёд',
+        worldPlaceAction,
+      ],
+      poses: [
+        'Корпус слегка наклонён вперёд, готов к ускорению',
+        'Устойчивая стойка, датчики и антенна направлены вперёд',
+        'Динамичный полётный баланс перед прыжком',
+        'Развёрнут вполоборота к зрителю и к дороге',
+      ],
+      gazes: [
+        'Смотрит светящимися оптическими глазами в сторону игрока',
+        'Направляет взгляд визора вдаль на открытую трассу',
+        'Фокусируется на сияющем ориентире в глубине мира',
+      ],
+      emotions: [
+        'Бодрая готовность и сосредоточенность',
+        'Дружелюбный огонь в глазах и энергия',
+        'Спокойная уверенность перед миссией',
+      ],
+      interactions: [
+        'Светящийся кристалл или энергомаяк рядом, отражения света на корпусе и визоре',
+        'Таинственный портал впереди, мягкое свечение снизу и чёткая тень на земле',
+        'Древний механизм или мостик на старте пути, лёгкие искорки энергии вокруг',
+        'Парящие светлячки или частицы мира подчёркивают объём корпуса',
+      ],
+    };
+  }
+
+  if (isAnimal || isFantasy) {
+    return {
+      actions: [
+        'Стоит на стартовой тропе перед началом забега',
+        'Присел перед быстрым прыжком вперёд',
+        'Бежит лёгкой рысью по живописной дорожке',
+        worldPlaceAction,
+      ],
+      poses: [
+        'Лапы на земле, хвост и уши приподняты в предвкушении',
+        'Лёгкий разгон, корпус плавно наклонён вперёд',
+        'Повёрнут вполоборота к камере, хорошо читается весь силуэт',
+        'Уверенная опора перед большим прыжком',
+      ],
+      gazes: [
+        'Смотрит живыми выразительными глазами прямо на игрока',
+        'Смотрит вперёд на открытую дорогу и сияющий горизонт',
+        'С любопытством заглядывает в глубь волшебного мира',
+      ],
+      emotions: [
+        'Радостное предвкушение приключения',
+        'Смелость и азарт исследователя',
+        'Любопытный и дружелюбный настрой',
+      ],
+      interactions: [
+        'Сияющие артефакты или кристаллы на тропе рядом, лапы уверенно касаются земли с тенью',
+        'Светящийся портал впереди и мягкий свет мира на контуре силуэта',
+        'Каменная арка, корни или мостик у старта, вокруг шевелятся травинки и блики',
+        'Маленький светлячок или путеводный огонёк летит рядом с героем',
+      ],
+    };
+  }
+
+  return {
+    actions: [
+      'Стоит на тропе в начале приключения',
+      'Делает первый шаг навстречу дороге',
+      'Полон сил в предвкушении прыжка и забега',
+      worldPlaceAction,
+    ],
+    poses: [
+      'Готов к забегу, корпус слегка развёрнут',
+      'Динамичная стартовая стойка вполоборота',
+      'Лёгкий наклон вперёд в момент старта',
+      'Спокойная уверенная стойка с хорошо читаемым силуэтом',
+    ],
+    gazes: [
+      'Смотрит вперёд на дорогу приключений',
+      'Смотрит дружелюбно на зрителя и чуть вбок к трассе',
+      'Глядит на дальние ориентиры мира',
+    ],
+    emotions: [
+      'Уверенность и азарт',
+      'Радостное воодушевление',
+      'Любопытство и смелость',
+    ],
+    interactions: [
+      'Ноги уверенно стоят на земле с мягкой тенью, рядом сияющий фонарик или компас',
+      'Древний каменный мост, арка или портал на стартовой площадке, блики света на одежде',
+      'Мерцающие кристаллы или звёздочки-артефакты впереди на трассе',
+      'Лёгкий ветер, травинки и светлячки мира окружают героя',
+    ],
+  };
+}
+
+export function buildCleanRussianStartScreenArtworkPrompt(params: {
+  brief: GameBrief;
+  heroAppearance: HeroAppearanceConfig;
+  sceneConfig: StartScreenSceneConfig;
+  layoutPreset: LayoutPresetId;
+}): string {
+  const { brief, heroAppearance, sceneConfig, layoutPreset } = params;
+  const world = (brief.world || '').trim() || 'красочный приключенческий игровой мир';
+  const style =
+    (brief.visualStyle || '').trim() ||
+    'стилизованная 3D-графика и сочная игровая иллюстрация';
+  const mood = (brief.moodPalette || '').trim();
+
+  const creature =
+    heroAppearance.creatureType === 'Свой вариант'
+      ? (heroAppearance.customCreatureType || '').trim()
+      : (heroAppearance.creatureType || '').trim();
+  const rawHeroIdea = (brief.hero || '').trim();
+  const safeHeroIdea = doesHeroTextConflictWithCreature(
+    rawHeroIdea,
+    creature || heroAppearance.creatureType,
+  )
+    ? ''
+    : rawHeroIdea;
+
+  const heroIdentityParts: string[] = [];
+  if (creature) heroIdentityParts.push(creature.toLowerCase());
+  if (isHumanoidCreatureType(creature || heroAppearance.creatureType) && heroAppearance.genderOption) {
+    heroIdentityParts.push(heroAppearance.genderOption.toLowerCase());
+  }
+  if (isHumanoidCreatureType(creature || heroAppearance.creatureType) && heroAppearance.ageFeel) {
+    heroIdentityParts.push(heroAppearance.ageFeel.toLowerCase());
+  }
+  const role =
+    heroAppearance.roleTrait === 'Свой вариант'
+      ? (heroAppearance.customRole || '').trim()
+      : (heroAppearance.roleTrait || '').trim();
+  if (role) heroIdentityParts.push(role.toLowerCase());
+  const heroIdentity = heroIdentityParts.join(', ') || safeHeroIdea || 'главный герой игры';
+
+  const heroDetailBits: string[] = [];
+  const head =
+    heroAppearance.hairOrHead === 'Свой вариант'
+      ? (heroAppearance.customHairOrHead || '').trim()
+      : (heroAppearance.hairOrHead || '').trim();
+  if (head) heroDetailBits.push(head.toLowerCase());
+  const clothes =
+    heroAppearance.clothing === 'Свой вариант'
+      ? (heroAppearance.customClothing || '').trim()
+      : (heroAppearance.clothing || '').trim();
+  if (clothes) heroDetailBits.push(clothes.toLowerCase());
+  const accs = [
+    ...(heroAppearance.accessories || []),
+    ...(heroAppearance.customAccessories?.trim() ? [heroAppearance.customAccessories.trim()] : []),
+  ];
+  if (accs.length > 0) heroDetailBits.push(accs.join(', ').toLowerCase());
+  const standout =
+    heroAppearance.standoutDetail === 'Свой вариант'
+      ? (heroAppearance.customStandoutDetail || '').trim()
+      : (heroAppearance.standoutDetail || '').trim();
+  if (standout) heroDetailBits.push(standout.toLowerCase());
+
+  const palette =
+    (heroAppearance.palette || '').trim() ||
+    formatPaletteText(heroAppearance.primaryColor, heroAppearance.secondaryColor);
+
+  let compositionLine = '';
+  if (layoutPreset === 'hero-right') {
+    compositionLine =
+      'Композиция кадра: герой крупно и чётко расположен в правой трети кадра в полный рост; вся левая половина изображения оставлена более открытой, светлой и спокойной (воздух, небо и мягкий дальний план) специально под будущее название игры и кнопку старта.';
+  } else if (layoutPreset === 'hero-left') {
+    compositionLine =
+      'Композиция кадра: герой крупно и чётко расположен в левой трети кадра в полный рост; вся правая половина изображения оставлена более открытой и спокойной (воздух, небо и дальний план) специально под будущее название игры и кнопку старта.';
+  } else if (layoutPreset === 'hero-center') {
+    compositionLine =
+      'Композиция кадра: герой расположен по центру в нижней половине кадра на стартовой точке пути; верхняя треть неба и нижний передний край оставлены чистыми и спокойными специально под заголовок и кнопку.';
+  } else {
+    compositionLine =
+      'Композиция кадра: герой стоит внизу по центру на переднем плане тропы, а верхние 45% кадра занимает спокойное чистое небо или мягкий открытый фон для названия игры.';
+  }
+
+  const sceneParts: string[] = [];
+  if (sceneConfig.action.trim()) sceneParts.push(`Действие: ${sceneConfig.action.trim()}`);
+  if (sceneConfig.pose.trim()) sceneParts.push(`Поза: ${sceneConfig.pose.trim()}`);
+  if (sceneConfig.gaze.trim()) sceneParts.push(`Взгляд: ${sceneConfig.gaze.trim()}`);
+  if (sceneConfig.emotion.trim()) sceneParts.push(`Эмоция: ${sceneConfig.emotion.trim()}`);
+  if (sceneConfig.interaction.trim()) sceneParts.push(`Окружение и контакт: ${sceneConfig.interaction.trim()}`);
+  if (sceneConfig.customDescription.trim()) {
+    sceneParts.push(`Сюжет сцены: ${sceneConfig.customDescription.trim()}`);
+  }
+
+  return [
+    `Создай цельную художественную заставку для стартового экрана видеоигры в стиле «${style}».`,
+    `Используй прикреплённое изображение моего героя как точный визуальный референс: сохрани того же персонажа (${heroIdentity}${
+      heroDetailBits.length ? `, детали: ${heroDetailBits.join(', ')}` : ''
+    }${palette ? `, цвета: ${palette}` : ''}) без изменения его внешности.`,
+    `Впиши героя естественным образом внутрь мира «${world}»${
+      mood ? ` с настроением «${mood}»` : ''
+    } — не как отдельную плоскую наклейку, а с единым освещением, перспективой, воздушной глубиной, отражённым светом и естественной тенью под ногами.`,
+    sceneParts.length > 0 ? `${sceneParts.join('. ')}.` : '',
+    compositionLine,
+    'Строго без какого-либо текста, без букв, без логотипов, без заголовков, без кнопок, без рамок и без элементов интерфейса.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+

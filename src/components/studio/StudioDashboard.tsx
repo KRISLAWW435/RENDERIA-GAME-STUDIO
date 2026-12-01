@@ -19,6 +19,10 @@ import { ALL_MISSIONS } from '../../data/missionsCatalog';
 import { isMissionUnlocked } from '../../storage/projectFactory';
 import type { MissionConfig, Project, SaveStatus } from '../../types/project';
 import { soundFx } from '../../utils/soundFx';
+import {
+  setStoredMentorPin,
+  verifyMentorPinAttempt,
+} from '../../utils/mentorAccess';
 import { SpriteImage } from '../common/SpriteImage';
 import { StudioBadgeCard } from '../common/StudioBadgeCard';
 import { AchievementMedalIcon } from '../rewards/AchievementMedalIcon';
@@ -41,8 +45,6 @@ const LESSON_THUMBNAIL_SPRITE: Record<string, string> = {
   'mission-04': 'world-clouds',
 };
 
-const MENTOR_OVERRIDE_CODE = '17';
-
 export function StudioDashboard({
   project,
   saveStatus,
@@ -59,6 +61,8 @@ export function StudioDashboard({
   const [mentorCodeInput, setMentorCodeInput] = useState('');
   const [mentorCodeError, setMentorCodeError] = useState('');
   const [mentorModeVerified, setMentorModeVerified] = useState(false);
+  const [newPinDraft, setNewPinDraft] = useState('');
+  const [pinUpdateMsg, setPinUpdateMsg] = useState('');
 
   const activeMission =
     ALL_MISSIONS.find((m) => m.id === project.activeMissionId) ?? ALL_MISSIONS[0];
@@ -79,8 +83,9 @@ export function StudioDashboard({
 
   const handleVerifyMentorCode = (e: React.FormEvent) => {
     e.preventDefault();
-    if (mentorCodeInput.trim() !== MENTOR_OVERRIDE_CODE) {
-      setMentorCodeError('Неверный код доступа');
+    const res = verifyMentorPinAttempt(mentorCodeInput);
+    if (!res.ok) {
+      setMentorCodeError(res.error || 'Неверный код доступа');
       soundFx.playError();
       return;
     }
@@ -624,13 +629,13 @@ export function StudioDashboard({
             {!mentorModeVerified ? (
               <form onSubmit={handleVerifyMentorCode} className="space-y-3">
                 <p className="text-xs text-[#667D82]">
-                  Введите код доступа наставника, чтобы управлять открытием уроков без начисления лишних наград.
+                  Введите локальный код доступа наставника (для этого браузера), чтобы управлять открытием уроков без начисления лишних наград.
                 </p>
                 <div className="flex gap-2">
                   <input
                     type="password"
                     inputMode="numeric"
-                    maxLength={8}
+                    maxLength={16}
                     value={mentorCodeInput}
                     onChange={(e) => {
                       setMentorCodeInput(e.target.value);
@@ -688,6 +693,42 @@ export function StudioDashboard({
                       </div>
                     );
                   })}
+                </div>
+
+                <div className="pt-3 border-t border-[#EDF3F2] space-y-2">
+                  <div className="text-[11px] font-bold text-[#667D82]">
+                    Сменить локальный PIN-код наставника на этом устройстве:
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      maxLength={16}
+                      value={newPinDraft}
+                      onChange={(e) => {
+                        setNewPinDraft(e.target.value);
+                        setPinUpdateMsg('');
+                      }}
+                      placeholder="Новый PIN (от 2 симв.)"
+                      className="flex-1 min-h-[36px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] font-mono-code text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = setStoredMentorPin(newPinDraft);
+                        if (res.ok) {
+                          setNewPinDraft('');
+                          setPinUpdateMsg('PIN обновлён локально.');
+                          soundFx.playSuccess();
+                        } else {
+                          setPinUpdateMsg(res.error || 'Ошибка');
+                        }
+                      }}
+                      className="min-h-[36px] px-3 py-1 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] hover:border-[#20B5A7] font-bold text-xs text-[#263D45] cursor-pointer"
+                    >
+                      Сохранить
+                    </button>
+                  </div>
+                  {pinUpdateMsg && <p className="text-[11px] font-bold text-[#168E86]">{pinUpdateMsg}</p>}
                 </div>
               </div>
             )}

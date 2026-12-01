@@ -20,6 +20,11 @@ export const STAGE_REWARDS = {
     amount: 5,
     reason: 'Базовый герой добавлен и прошёл проверку',
   },
+  m1ArtworkChecked: {
+    id: 'reward-m1-artwork-checked',
+    amount: 5,
+    reason: 'Цельная стартовая иллюстрация с героем в мире готова',
+  },
   m1StartScreenCheckpoint: {
     id: 'approve-mission-01-m1-s7-mentor',
     amount: 15,

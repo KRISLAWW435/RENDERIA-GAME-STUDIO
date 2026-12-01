@@ -21,6 +21,7 @@ import type {
   StartScreenPipelineState,
   ThemeId,
 } from '../types/project';
+import { createDefaultStartScreenSceneConfig } from '../utils/heroPromptBuilder';
 
 export function buildPrimaryGoalFromLegacy(
   goalTemplateId?: GameGoalTemplateId,
@@ -234,18 +235,62 @@ export function createDefaultStartScreenPipeline(): StartScreenPipelineState {
     activeStage: 1,
     compositionChosen: false,
     compositionQuizPassed: false,
+    compositionQuiz1: '',
+    compositionQuiz2: '',
     backgroundPromptCopied: false,
     backgroundReady: false,
     heroPromptCopied: false,
+    heroPromptCustom: '',
     heroReady: false,
+    artworkPromptCopied: false,
+    artworkPromptCustom: '',
+    artworkReady: false,
+    sceneConfig: createDefaultStartScreenSceneConfig(),
+    sceneCustomInputs: {},
     titleEdited: false,
+    subtitleEdited: false,
     buttonEdited: false,
+    placementReviewed: false,
     mishaBuildDone: false,
     previewTested: false,
   };
 }
 
-export const CURRENT_SCHEMA_VERSION = 5;
+export function hasCustomizedLevels(runnerGame: RunnerGameConfig): boolean {
+  const levels = runnerGame.levels || [];
+  if (levels.length !== 3) return true;
+  if (Object.keys(runnerGame.objectSettings || {}).length > 0) return true;
+  if (runnerGame.startScreen?.backgroundRef?.startsWith('blob:')) return true;
+  const anyPoseBlob = Object.values(runnerGame.character?.poses || {}).some((p) =>
+    p.startsWith('blob:'),
+  );
+  if (anyPoseBlob) return true;
+
+  const defaultLevels = buildDefaultLevelsForTheme(runnerGame.themeId);
+  return levels.some((lvl, idx) => {
+    const def = defaultLevels[idx];
+    if (!def) return true;
+    if (lvl.backgroundRef?.startsWith('blob:')) return true;
+    if ([...lvl.obstacleRefs, ...lvl.collectibleRefs, ...(lvl.enemyRefs || [])].some((r) => r.startsWith('blob:'))) {
+      return true;
+    }
+    if (lvl.primaryGoal || (lvl.bonusGoals && lvl.bonusGoals.length > 0)) return true;
+    // Empty blank state from createEmptyRunnerGame shouldn't trigger destructive warning
+    const isBlankEmpty = !lvl.backgroundRef && lvl.obstacleRefs.length === 0 && lvl.collectibleRefs.length === 0;
+    if (isBlankEmpty) return false;
+    return (
+      lvl.speedPreset !== def.speedPreset ||
+      lvl.jumpPreset !== def.jumpPreset ||
+      lvl.density !== def.density ||
+      lvl.pattern !== def.pattern ||
+      lvl.durationSeconds !== def.durationSeconds ||
+      lvl.name !== def.name ||
+      lvl.backgroundRef !== def.backgroundRef
+    );
+  });
+}
+
+export const CURRENT_SCHEMA_VERSION = 7;
 
 export function generateProjectId(): string {
   const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
@@ -355,15 +400,24 @@ export function createDefaultRunnerGame(
       buttonColor: '#F3C54A',
       buttonTextColor: '#263D45',
       buttonOutline: true,
+      buttonEffect: 'shadow-3d',
       titleColor: '#FFFFFF',
       titleStyle: 'playful',
       titleFont: 'rubik',
       titleEffect: 'shadow-3d',
       titleBacking: false,
       titleScale: 1,
+      subtitleFontSize: 18,
+      subtitleColor: '#FFFFFF',
+      subtitleFont: 'onest',
+      subtitleWeight: '600',
+      subtitleItalic: false,
+      subtitleEffect: 'soft-shadow',
+      subtitleGap: 10,
       heroScale: 1,
       buttonScale: 1,
       backgroundRef: levels[0].backgroundRef,
+      backgroundBrightness: 'light',
     },
     character: {
       presetId: hero.id,
@@ -715,10 +769,35 @@ export function normalizeLoadedProject(project: Project): Project {
   }));
   const sc = project.runnerGame?.startScreen;
   const pipeline = project.startScreenPipeline || createDefaultStartScreenPipeline();
+  const isSixStageMigration =
+    (project.schemaVersion || 1) < CURRENT_SCHEMA_VERSION &&
+    Boolean(
+      pipeline.compositionChosen ||
+        pipeline.backgroundReady ||
+        pipeline.heroReady ||
+        pipeline.artworkReady ||
+        pipeline.titleEdited ||
+        pipeline.buttonEdited ||
+        pipeline.mishaBuildDone ||
+        sc?.startScreenArtworkRef,
+    );
   const inferredMishaDone =
     pipeline.mishaBuildDone ?? Boolean(pipeline.previewTested);
   const inferredQuizDone =
     pipeline.compositionQuizPassed ?? Boolean(pipeline.compositionChosen);
+  const rawActive = Number(pipeline.activeStage || 1);
+  let migratedStage = rawActive;
+  if (isSixStageMigration && !pipeline.placementReviewed) {
+    // Preserve previous work from 6-stage schema: if user was on old stage 6 (launch), guide to stage 8 or 7
+    if (rawActive === 6) {
+      migratedStage = inferredMishaDone ? 8 : 7;
+    } else if (rawActive === 5 && pipeline.titleEdited && !pipeline.buttonEdited) {
+      migratedStage = 6;
+    }
+  }
+  const safeActiveStage = (
+    migratedStage >= 1 && migratedStage <= 8 ? migratedStage : 1
+  ) as StartScreenPipelineState['activeStage'];
   const migratedBrief = migrateLegacyBriefGenreAndMood(project.gameBrief);
   const migratedRules = migrateGameRulesToV5(project.runnerGame?.gameRules);
 
@@ -747,7 +826,17 @@ export function normalizeLoadedProject(project: Project): Project {
         titleFont: sc?.titleFont || 'rubik',
         titleEffect: sc?.titleEffect || 'shadow-3d',
         titleBacking: sc?.titleBacking ?? false,
+        subtitleFontSize: sc?.subtitleFontSize ?? 18,
+        subtitleColor: sc?.subtitleColor || '#FFFFFF',
+        subtitleFont: sc?.subtitleFont || 'onest',
+        subtitleWeight: sc?.subtitleWeight || '600',
+        subtitleItalic: sc?.subtitleItalic ?? false,
+        subtitleEffect: sc?.subtitleEffect || 'soft-shadow',
+        subtitleGap: sc?.subtitleGap ?? 10,
         buttonOutline: sc?.buttonOutline ?? true,
+        buttonEffect: sc?.buttonEffect || 'shadow-3d',
+        backgroundBrightness: sc?.backgroundBrightness || 'light',
+        startScreenArtworkRef: sc?.startScreenArtworkRef || undefined,
       },
       levels,
       gameRules: migratedRules,
@@ -756,8 +845,20 @@ export function normalizeLoadedProject(project: Project): Project {
     startScreenPipeline: {
       ...createDefaultStartScreenPipeline(),
       ...pipeline,
+      activeStage: safeActiveStage,
       compositionQuizPassed: inferredQuizDone,
+      compositionQuiz1: pipeline.compositionQuiz1 || (inferredQuizDone ? 'title_btn' : ''),
+      compositionQuiz2: pipeline.compositionQuiz2 || (inferredQuizDone ? 'zones' : ''),
+      artworkReady: pipeline.artworkReady ?? Boolean(sc?.startScreenArtworkRef),
+      sceneConfig: {
+        ...createDefaultStartScreenSceneConfig(),
+        ...(pipeline.sceneConfig || {}),
+      },
+      sceneCustomInputs: pipeline.sceneCustomInputs || {},
+      placementReviewed: pipeline.placementReviewed ?? false,
+      migratedFromSixStage: pipeline.migratedFromSixStage ?? isSixStageMigration,
       mishaBuildDone: inferredMishaDone,
     },
+    experienceMode: project.experienceMode || 'base',
   };
 }

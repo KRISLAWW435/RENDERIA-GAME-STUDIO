@@ -59,13 +59,6 @@ export function RegistrationScreen({
   const handleTakeBadge = () => {
     if (!issuedBadge) return;
     soundFx.playSuccess();
-    if (
-      typeof document !== 'undefined' &&
-      document.documentElement.requestFullscreen &&
-      !document.fullscreenElement
-    ) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    }
     onCreateProject(issuedBadge.firstName, issuedBadge.lastName);
   };
 

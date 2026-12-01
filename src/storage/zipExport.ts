@@ -49,6 +49,7 @@ function getAssetFolder(purpose: string): string {
     case 'poster':
       return 'posters';
     case 'preview':
+    case 'artwork':
       return 'ui';
     default:
       return 'ui';
@@ -118,6 +119,7 @@ export async function buildProjectZipBlob(
     themeId: project.runnerGame.themeId,
     lives: project.runnerGame.lives,
     startScreen: project.runnerGame.startScreen,
+    startScreenPipeline: project.startScreenPipeline,
     character: project.runnerGame.character,
     audio: project.runnerGame.audio,
     gameRules: project.runnerGame.gameRules,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, Plus, Trash2, Upload } from 'lucide-react';
+import { CheckCircle2, Download, Eraser, Plus, Trash2, Upload } from 'lucide-react';
 import {
   deleteAssetBlob,
   getAssetBlob,
@@ -15,6 +15,7 @@ import {
   type BackupKitAssetItem,
 } from '../../../utils/spriteAssets';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
+import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 
 interface AssetLibraryStepProps {
   project: Project;
@@ -81,6 +82,10 @@ export function AssetLibraryStep({
   const [uploadPurpose, setUploadPurpose] = useState<AssetPurpose>('background');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [bgRemoveTarget, setBgRemoveTarget] = useState<{
+    asset: AssetRecord;
+    file: File;
+  } | null>(null);
 
   const hasHeroOrBg =
     project.assets.some((a) => a.purpose === 'character') ||
@@ -191,6 +196,65 @@ export function AssetLibraryStep({
     soundFx.playClick();
   };
 
+  const handleOpenWhiteBgRemover = async (asset: AssetRecord) => {
+    const rec = await getAssetBlob(project.projectId, asset.assetId);
+    if (!rec) return;
+    const file = new File([rec.blob], asset.fileName, {
+      type: rec.blob.type || asset.mimeType || 'image/png',
+    });
+    setBgRemoveTarget({ asset, file });
+  };
+
+  const handleApplyWhiteBgRemoval = async (cleanedFile: File) => {
+    if (!bgRemoveTarget) return;
+    const orig = bgRemoveTarget.asset;
+    const cleanId = `asset-nobg-${Date.now()}`;
+    const meta = await inspectImageFile(cleanedFile);
+    await saveAssetBlob(project.projectId, cleanId, cleanedFile, cleanedFile.name);
+    const oldRef = `blob:${orig.assetId}`;
+    const newRef = `blob:${cleanId}`;
+
+    const cleanRecord: AssetRecord = {
+      assetId: cleanId,
+      fileName: cleanedFile.name,
+      mimeType: 'image/png',
+      size: cleanedFile.size,
+      width: meta.width ?? orig.width,
+      height: meta.height ?? orig.height,
+      hasAlpha: true,
+      poseSlot: orig.poseSlot,
+      purpose: orig.purpose,
+      label: `${orig.label} (без фона)`,
+      createdAt: new Date().toISOString(),
+    };
+
+    onUpdateProject((prev) => ({
+      ...prev,
+      assets: [cleanRecord, ...prev.assets],
+      runnerGame: {
+        ...prev.runnerGame,
+        character: {
+          ...prev.runnerGame.character,
+          poses: {
+            idle: prev.runnerGame.character.poses.idle === oldRef ? newRef : prev.runnerGame.character.poses.idle,
+            runA: prev.runnerGame.character.poses.runA === oldRef ? newRef : prev.runnerGame.character.poses.runA,
+            runB: prev.runnerGame.character.poses.runB === oldRef ? newRef : prev.runnerGame.character.poses.runB,
+            jump: prev.runnerGame.character.poses.jump === oldRef ? newRef : prev.runnerGame.character.poses.jump,
+            fall: prev.runnerGame.character.poses.fall === oldRef ? newRef : prev.runnerGame.character.poses.fall,
+          },
+        },
+        levels: prev.runnerGame.levels.map((lvl) => ({
+          ...lvl,
+          collectibleRefs: lvl.collectibleRefs.map((r) => (r === oldRef ? newRef : r)),
+          obstacleRefs: lvl.obstacleRefs.map((r) => (r === oldRef ? newRef : r)),
+          enemyRefs: (lvl.enemyRefs ?? []).map((r) => (r === oldRef ? newRef : r)),
+        })),
+      },
+    }));
+    setBgRemoveTarget(null);
+    soundFx.playSuccess();
+  };
+
   return (
     <div className="space-y-5">
       {/* Upload box */}
@@ -286,19 +350,32 @@ export function AssetLibraryStep({
                     {asset.hasAlpha ? ' · Прозрачный фон' : ''}
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#EDF3F2]">
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadAsset(asset)}
-                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#EAF8F6] text-[#168E86] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Скачать PNG</span>
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-[#EDF3F2]">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadAsset(asset)}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#EAF8F6] text-[#168E86] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>PNG</span>
+                    </button>
+                    {asset.purpose !== 'background' && asset.purpose !== 'audio' && asset.purpose !== 'poster' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenWhiteBgRemover(asset)}
+                        className="min-h-[34px] px-2 py-1 rounded-lg bg-[#F5F2FC] text-[#6E52B8] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        title="Удалить белый фон (оригинал сохранится)"
+                      >
+                        <Eraser className="w-3 h-3" />
+                        <span>Убрать фон</span>
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => void handleDeleteAsset(asset.assetId)}
-                    className="min-h-[36px] px-2.5 py-1 rounded-lg hover:bg-[#FFF0EC] text-[#C64528] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    className="min-h-[34px] px-2 py-1 rounded-lg hover:bg-[#FFF0EC] text-[#C64528] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                     aria-label={`Удалить ${asset.label}`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -350,6 +427,16 @@ export function AssetLibraryStep({
           ))}
         </div>
       </div>
+
+      {bgRemoveTarget && (
+        <WhiteBgRemoverModal
+          isOpen
+          sourceFile={bgRemoveTarget.file}
+          title="Удалить белый фон со своего объекта"
+          onClose={() => setBgRemoveTarget(null)}
+          onApply={(cleanedFile) => void handleApplyWhiteBgRemoval(cleanedFile)}
+        />
+      )}
     </div>
   );
 }

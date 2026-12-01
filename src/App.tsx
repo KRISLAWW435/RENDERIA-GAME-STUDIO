@@ -86,7 +86,15 @@ export default function App() {
   const [switchProfileConfirmOpen, setSwitchProfileConfirmOpen] = useState(false);
 
   const saveTimerRef = useRef<number | null>(null);
-  const autoFullscreenTriedRef = useRef(false);
+  const needsPersistRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const syncFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -174,19 +182,24 @@ export default function App() {
     }, 450);
   }, []);
 
+  useEffect(() => {
+    if (!project || !needsPersistRef.current) return;
+    needsPersistRef.current = false;
+    persistProjectDebounced(project);
+  }, [project, persistProjectDebounced]);
+
   const handleUpdateProject = useCallback(
     (updater: (prev: Project) => Project) => {
+      needsPersistRef.current = true;
       setProject((prev) => {
         if (!prev) return prev;
-        const updated: Project = {
+        return {
           ...updater(prev),
           updatedAt: new Date().toISOString(),
         };
-        persistProjectDebounced(updated);
-        return updated;
       });
     },
-    [persistProjectDebounced],
+    [],
   );
 
   const handleCreateProject = async (firstName: string, lastName: string) => {
@@ -264,18 +277,6 @@ export default function App() {
     }
   };
 
-  const tryFullscreenOnce = () => {
-    if (autoFullscreenTriedRef.current) return;
-    autoFullscreenTriedRef.current = true;
-    if (
-      typeof document !== 'undefined' &&
-      document.documentElement.requestFullscreen &&
-      !document.fullscreenElement
-    ) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    }
-  };
-
   const toggleFullscreen = () => {
     soundFx.playClick();
     if (typeof document === 'undefined') return;
@@ -287,7 +288,6 @@ export default function App() {
   };
 
   const handleOpenMission = (missionId: string) => {
-    tryFullscreenOnce();
     const mission = getMissionById(missionId);
     if (mission.steps.length === 0) return;
 

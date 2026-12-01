@@ -11,12 +11,14 @@ import { saveAssetBlob } from '../../storage/indexeddb';
 import { appendBuildEvent, unlockAchievementOnce } from '../../storage/projectFactory';
 import type { AssetRecord, PoseKey, Project } from '../../types/project';
 import { soundFx } from '../../utils/soundFx';
+import { WhiteBgRemoverModal } from '../common/WhiteBgRemoverModal';
 
 interface SpriteSheetCutterModalProps {
   isOpen: boolean;
   project: Project;
   onClose: () => void;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
+  onPosesApplied?: () => void;
 }
 
 interface CutPreview {
@@ -40,15 +42,18 @@ export function SpriteSheetCutterModal({
   project,
   onClose,
   onUpdateProject,
+  onPosesApplied,
 }: SpriteSheetCutterModalProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [sourceUrl, setSourceUrl] = useState<string | null>(null);
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [sourceImg, setSourceImg] = useState<HTMLImageElement | null>(null);
   const [splitX, setSplitX] = useState(50);
   const [splitY, setSplitY] = useState(50);
   const [hasTransparency, setHasTransparency] = useState<boolean | null>(null);
   const [cuts, setCuts] = useState<CutPreview[]>([]);
   const [saving, setSaving] = useState(false);
+  const [bgRemoverOpen, setBgRemoverOpen] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -149,11 +154,37 @@ export function SpriteSheetCutterModal({
   const handleLoadSheet = (file: File) => {
     if (!file.type.startsWith('image/')) return;
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+    setSourceFile(file);
     const url = URL.createObjectURL(file);
     setSourceUrl(url);
     const img = new Image();
     img.onload = () => setSourceImg(img);
     img.src = url;
+  };
+
+  const handleCleanWhiteBg = async (cleanedFile: File) => {
+    if (sourceFile) {
+      const backupId = `sheet-orig-${Date.now()}`;
+      await saveAssetBlob(project.projectId, backupId, sourceFile, sourceFile.name);
+      onUpdateProject((prev) => ({
+        ...prev,
+        assets: [
+          {
+            assetId: backupId,
+            fileName: sourceFile.name,
+            mimeType: sourceFile.type || 'image/png',
+            size: sourceFile.size,
+            hasAlpha: false,
+            purpose: 'other',
+            label: `${sourceFile.name.replace(/\.[^.]+$/, '')} (оригинал 2×2)`,
+            createdAt: new Date().toISOString(),
+          },
+          ...prev.assets,
+        ],
+      }));
+    }
+    setBgRemoverOpen(false);
+    handleLoadSheet(cleanedFile);
   };
 
   const handleApplyAllPoses = async () => {
@@ -209,6 +240,7 @@ export function SpriteSheetCutterModal({
         ),
       }));
 
+      onPosesApplied?.();
       soundFx.playReward();
       onClose();
     } finally {
@@ -290,10 +322,24 @@ export function SpriteSheetCutterModal({
               <span>Загрузить лист 2×2 (PNG)</span>
             </button>
 
+            {sourceFile && (
+              <button
+                type="button"
+                onClick={() => setBgRemoverOpen(true)}
+                className={`min-h-[44px] px-4 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                  hasTransparency === false
+                    ? 'bg-[#FFF3EF] border-[#F28C69] text-[#B54325] hover:bg-[#FFE5DC]'
+                    : 'bg-[#F5F2FC] border-[#9679DD]/50 text-[#6E52B8] hover:bg-[#EAE3FA]'
+                }`}
+              >
+                <span>Удалить белый фон (встроенный)</span>
+              </button>
+            )}
+
             {hasTransparency === false && (
               <div className="px-3.5 py-2 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-xs font-semibold text-[#9D371B] flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>Фон ещё не удалён! Пропусти файл через PhotoRoom, чтобы персонаж стал прозрачным.</span>
+                <span>Фон ещё не удалён! Пропусти файл через PhotoRoom или нажми «Удалить белый фон» выше.</span>
               </div>
             )}
 
@@ -390,6 +436,16 @@ export function SpriteSheetCutterModal({
           )}
         </div>
       </div>
+
+      {bgRemoverOpen && sourceFile && (
+        <WhiteBgRemoverModal
+          isOpen
+          sourceFile={sourceFile}
+          title="Удалить белый фон с листа поз 2×2"
+          onClose={() => setBgRemoverOpen(false)}
+          onApply={(cleaned) => void handleCleanWhiteBg(cleaned)}
+        />
+      )}
     </div>
   );
 }

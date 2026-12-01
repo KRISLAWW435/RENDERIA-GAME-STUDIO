@@ -14,11 +14,14 @@ import { resolvePresetAssetDataUrl } from '../../assets/starterLibrary';
 import { awardCoinsIdempotent, unlockAchievementOnce } from '../../storage/projectFactory';
 import type { MissionStepConfig, Project } from '../../types/project';
 import { soundFx } from '../../utils/soundFx';
+import {
+  getPinLockState,
+  setStoredMentorPin,
+  verifyMentorPinAttempt,
+} from '../../utils/mentorAccess';
 import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
 import { PlayPreviewStage } from '../game-builder/PlayPreviewStage';
 import { StartScreenStaticPreview } from '../game-builder/StartScreenStaticPreview';
-
-const MENTOR_ACCESS_CODE = '17';
 
 interface MentorApprovalPanelProps {
   project: Project;
@@ -72,6 +75,8 @@ export function MentorApprovalPanel({
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
   const [mentorUnlocked, setMentorUnlocked] = useState(false);
+  const [newPinDraft, setNewPinDraft] = useState('');
+  const [pinSavedMsg, setPinSavedMsg] = useState('');
   const [checkedCriteria, setCheckedCriteria] = useState<string[]>([]);
   const [comment, setComment] = useState('');
   const [revisionError, setRevisionError] = useState('');
@@ -104,8 +109,12 @@ export function MentorApprovalPanel({
           ok: Boolean(pipe?.compositionChosen) && brief.world.trim().length >= 2,
         },
         {
-          label: 'Фон и базовый герой проверены (16:9 + Alpha PNG)',
+          label: 'Фон мира и базовый герой проверены (16:9 + Alpha PNG)',
           ok: Boolean(pipe?.backgroundReady) && Boolean(pipe?.heroReady),
+        },
+        {
+          label: 'Создана цельная заставка с героем (16:9)',
+          ok: Boolean(pipe?.artworkReady) && Boolean(project.runnerGame.startScreen.startScreenArtworkRef),
         },
         {
           label: 'Настроены заголовок, кнопка и протестирован старт',
@@ -218,15 +227,20 @@ export function MentorApprovalPanel({
 
   const handleUnlockPin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput.trim() === MENTOR_ACCESS_CODE) {
+    const res = verifyMentorPinAttempt(pinInput);
+    if (res.ok) {
       setMentorUnlocked(true);
       setPinError('');
+      setPinInput('');
       soundFx.playSuccess();
     } else {
-      setPinError('Неверный код доступа');
+      setPinError(res.error || 'Неверный код доступа');
       soundFx.playError();
     }
   };
+
+  const lockState = getPinLockState();
+  const isPinLocked = lockState.lockedUntilMs > Date.now();
 
   const handleDecision = (decision: 'approved' | 'needs_revision') => {
     if (decision === 'needs_revision' && comment.trim().length < 3) {
@@ -428,7 +442,8 @@ export function MentorApprovalPanel({
                 <input
                   type="password"
                   inputMode="numeric"
-                  maxLength={8}
+                  maxLength={16}
+                  disabled={isPinLocked}
                   value={pinInput}
                   onChange={(e) => {
                     setPinInput(e.target.value);
@@ -446,7 +461,7 @@ export function MentorApprovalPanel({
               </form>
               {pinError && <p className="text-xs text-[#C64528] font-semibold">{pinError}</p>}
               <p className="text-[11px] text-[#667D82]">
-                Примечание: проверка защищена кодом наставника от случайных нажатий в классе.
+                Локальный барьер от случайных нажатий в классе (действует в этом браузере на этом устройстве).
               </p>
             </div>
           )}
@@ -522,27 +537,49 @@ export function MentorApprovalPanel({
                 allowPlaceholderZeroLeakage={false}
                 backgroundReady={Boolean(project.runnerGame.startScreen.backgroundRef)}
                 heroReady={Boolean(project.runnerGame.character.poses.idle)}
+                artworkReady={Boolean(project.runnerGame.startScreen.startScreenArtworkRef)}
                 showSafeZones={false}
               />
             )}
 
             {/* Assets + Brief Summary */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="p-2.5 rounded-xl bg-white border border-[#DFE9E7] flex items-center gap-2.5">
                 <div className="w-16 aspect-video rounded-lg overflow-hidden border border-[#DFE9E7] shrink-0">
                   <RefThumb
                     projectId={project.projectId}
                     assetRef={project.runnerGame.startScreen.backgroundRef}
-                    alt="Фон"
+                    alt="Фон мира"
                     className="w-full h-full object-cover"
                   />
                 </div>
                 <div className="min-w-0 text-[11px]">
-                  <div className="font-bold text-[#263D45]">Фон старта</div>
+                  <div className="font-bold text-[#263D45]">Фон мира</div>
                   <div className="text-[#168E86] truncate">
                     {pipe?.backgroundCheck
                       ? `${pipe.backgroundCheck.width}×${pipe.backgroundCheck.height} px`
                       : 'Готовый фон'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-white border border-[#DFE9E7] flex items-center gap-2.5">
+                <div className="w-16 aspect-video rounded-lg overflow-hidden border border-[#DFE9E7] shrink-0">
+                  <RefThumb
+                    projectId={project.projectId}
+                    assetRef={project.runnerGame.startScreen.startScreenArtworkRef}
+                    alt="Цельная заставка"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="min-w-0 text-[11px]">
+                  <div className="font-bold text-[#263D45]">Заставка 16:9</div>
+                  <div className="text-[#168E86] truncate">
+                    {project.runnerGame.startScreen.startScreenArtworkRef
+                      ? pipe?.artworkCheck
+                        ? `${pipe.artworkCheck.width}×${pipe.artworkCheck.height} px`
+                        : 'Готова'
+                      : 'Не загружена'}
                   </div>
                 </div>
               </div>
@@ -729,6 +766,42 @@ export function MentorApprovalPanel({
                 Принять этап и выдать {step.coinReward ?? 10} ReCoins
               </button>
             </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#EDF3F2] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-[#667D82]">
+              Сменить локальный PIN наставника для этого браузера:
+            </span>
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                maxLength={16}
+                value={newPinDraft}
+                onChange={(e) => {
+                  setNewPinDraft(e.target.value);
+                  setPinSavedMsg('');
+                }}
+                placeholder="Новый PIN (от 2 симв.)"
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-mono-code text-xs w-40"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const res = setStoredMentorPin(newPinDraft);
+                  if (res.ok) {
+                    setNewPinDraft('');
+                    setPinSavedMsg('PIN сохранён локально.');
+                    soundFx.playSuccess();
+                  } else {
+                    setPinSavedMsg(res.error || 'Ошибка');
+                  }
+                }}
+                className="min-h-[34px] px-3 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] hover:border-[#20B5A7] font-bold text-xs text-[#263D45] cursor-pointer"
+              >
+                Сохранить PIN
+              </button>
+            </div>
+            {pinSavedMsg && <span className="text-[#168E86] font-bold">{pinSavedMsg}</span>}
           </div>
         </div>
       )}

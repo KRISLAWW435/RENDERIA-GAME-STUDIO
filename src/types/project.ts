@@ -193,19 +193,56 @@ export interface HeroDesignState {
   appearance?: HeroAppearanceConfig;
 }
 
+export type BackgroundBrightness = 'natural' | 'light' | 'lighter';
+
+export type StartScreenStageId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+
+export type SceneCardCategoryId = 'action' | 'pose' | 'gaze' | 'emotion' | 'interaction';
+
+export type ButtonEffectId = 'shadow-3d' | 'flat' | 'glow' | 'outline';
+
+export interface StartScreenElementPos {
+  /** Normalized 0..1 position relative to 960x540 stage width */
+  x: number;
+  /** Normalized 0..1 position relative to 960x540 stage height */
+  y: number;
+}
+
+export interface StartScreenSceneConfig {
+  action: string;
+  pose: string;
+  gaze: string;
+  emotion: string;
+  interaction: string;
+  customDescription: string;
+}
+
 export interface StartScreenPipelineState {
-  activeStage?: 1 | 2 | 3 | 4 | 5 | 6;
+  activeStage?: StartScreenStageId;
   compositionChosen: boolean;
   compositionQuizPassed?: boolean;
+  compositionQuiz1?: string;
+  compositionQuiz2?: string;
   backgroundPromptCopied: boolean;
   backgroundReady: boolean;
   backgroundCheck?: TechnicalImageCheckResult;
   heroPromptCopied: boolean;
+  heroPromptCustom?: string;
   heroReady: boolean;
   heroCheck?: TechnicalImageCheckResult;
   heroDesign?: HeroDesignState;
+  artworkPromptCopied?: boolean;
+  artworkPromptCustom?: string;
+  artworkReady?: boolean;
+  artworkCheck?: TechnicalImageCheckResult;
+  artworkMode?: 'custom' | 'studio-preset';
+  sceneConfig?: StartScreenSceneConfig;
+  sceneCustomInputs?: Partial<Record<SceneCardCategoryId, string>>;
   titleEdited: boolean;
+  subtitleEdited?: boolean;
   buttonEdited: boolean;
+  placementReviewed?: boolean;
+  migratedFromSixStage?: boolean;
   mishaBuildDone?: boolean;
   previewTested: boolean;
 }
@@ -253,15 +290,29 @@ export interface RunnerStartScreenConfig {
   buttonColor?: string;
   buttonTextColor?: string;
   buttonOutline?: boolean;
+  buttonEffect?: ButtonEffectId;
   titleColor?: string;
   titleStyle?: TitleStyle;
   titleFont?: TitleFontId;
   titleEffect?: TitleEffectId;
   titleBacking?: boolean;
+  titleAlign?: 'left' | 'center' | 'right';
   titleScale: number;
+  subtitleFontSize?: number;
+  subtitleColor?: string;
+  subtitleFont?: TitleFontId;
+  subtitleWeight?: '600' | '700' | '800';
+  subtitleItalic?: boolean;
+  subtitleEffect?: TitleEffectId | 'none';
+  subtitleGap?: number;
   heroScale: number;
   buttonScale: number;
+  titlePos?: StartScreenElementPos;
+  subtitlePos?: StartScreenElementPos;
+  buttonPos?: StartScreenElementPos;
   backgroundRef: string;
+  startScreenArtworkRef?: string;
+  backgroundBrightness?: BackgroundBrightness;
 }
 
 export interface RunnerCharacterConfig {
@@ -463,6 +514,7 @@ export interface Project {
   achievements: AchievementRecord[];
   reflections: ReflectionRecord[];
   checkpoints: CheckpointRecord[];
+  experienceMode?: 'base' | 'pro';
   migratedFromV2?: boolean;
 }
 

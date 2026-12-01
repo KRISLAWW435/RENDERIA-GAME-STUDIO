@@ -117,18 +117,31 @@ export function evaluateStepRequirements(
 
   if (step.interactionType === 'start-screen-pipeline') {
     const p = project.startScreenPipeline || createDefaultStartScreenPipeline();
+    const sc = project.runnerGame.startScreen;
+    const titleOk = p.titleEdited && sc.title.trim().length >= 2;
+    const buttonOk = p.buttonEdited && sc.buttonText.trim().length >= 1;
+    const artworkOk = Boolean(p.artworkReady && sc.startScreenArtworkRef);
     const items: DirectorChecklistItem[] = [
       {
         id: 'pipe-comp',
-        label: '1. Изучен урок композиции и выбрана схема экрана',
+        label: '1. Выбрана композиция и пройден тест',
         done: Boolean(p.compositionChosen && (p.compositionQuizPassed ?? false)),
       },
-      { id: 'pipe-bg', label: '2. Фон добавлен и технически проверен', done: p.backgroundReady },
+      { id: 'pipe-bg', label: '2. Фон игрового мира добавлен и проверен', done: p.backgroundReady },
       { id: 'pipe-hero', label: '3. Герой добавлен (прозрачный PNG)', done: p.heroReady },
-      { id: 'pipe-text', label: '4–5. Настроены заголовок и кнопка старта', done: p.titleEdited && p.buttonEdited },
+      {
+        id: 'pipe-artwork',
+        label: '4. Создана и загружена цельная заставка с героем (16:9)',
+        done: artworkOk,
+      },
+      {
+        id: 'pipe-text',
+        label: '5. Настроены название (от 2 букв) и кнопка старта',
+        done: titleOk && buttonOk,
+      },
       {
         id: 'pipe-play',
-        label: '6. Игра собрана с Мишей и запущена по кнопке',
+        label: '6. Заставка проверена и игра запущена по кнопке',
         done: Boolean(p.mishaBuildDone && p.previewTested),
       },
     ];
@@ -137,6 +150,49 @@ export function evaluateStepRequirements(
       canAdvance: missing.length === 0,
       missingItems: missing,
       checklistItems: items,
+    };
+  }
+
+  if (step.interactionType === 'prompt-builder') {
+    const promptCopied = Boolean(stepState?.interactionData?.promptCopied);
+    const promptSkipped = Boolean(stepState?.interactionData?.promptSkipped);
+    const hasSavedPrompt = project.prompts.some((p) => p.missionId === mission.id);
+    const done = promptCopied || promptSkipped || hasSavedPrompt;
+    return {
+      canAdvance: done,
+      missingItems: done
+        ? []
+        : ['Скопируй или сохрани промпт либо выбери вариант с готовым героем'],
+      checklistItems: [
+        {
+          id: 'prompt-done',
+          label: 'Промпт скопирован/сохранён или выбран готовый герой студии',
+          done,
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'character-pose-step') {
+    const poses = project.runnerGame.character.poses;
+    const allPosesFilled = Boolean(
+      poses.idle && poses.runA && poses.runB && poses.jump && poses.fall,
+    );
+    const hasCustomPose = Object.values(poses).some((v) => v.startsWith('blob:'));
+    const posesConfirmed = Boolean(stepState?.interactionData?.posesConfirmed);
+    const done = allPosesFilled && (hasCustomPose || posesConfirmed);
+    return {
+      canAdvance: done,
+      missingItems: done
+        ? []
+        : ['Загрузи/нарежь кадры героя или подтверди текущего персонажа студии'],
+      checklistItems: [
+        {
+          id: 'poses-done',
+          label: 'Состояние поз героя подтверждено для игры',
+          done,
+        },
+      ],
     };
   }
 
@@ -149,9 +205,14 @@ export function evaluateStepRequirements(
         ? rules.primaryGoal.customNote
         : rules?.customGoalNote;
     const customOk = primaryType !== 'custom' || (customNote?.trim().length ?? 0) >= 2;
+    const rulesConfirmed = Boolean(stepState?.interactionData?.rulesConfirmed);
     const items: DirectorChecklistItem[] = [
       { id: 'rules-goal', label: 'Выбрана главная цель прохождения уровня', done: hasGoal && customOk },
-      { id: 'rules-bonus', label: 'Настроены бонусы или таймер уровня', done: Boolean(rules) },
+      {
+        id: 'rules-confirm',
+        label: 'Правила и цели настроены или явно подтверждены',
+        done: rulesConfirmed,
+      },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {
@@ -161,15 +222,57 @@ export function evaluateStepRequirements(
     };
   }
 
+  if (step.interactionType === 'sound-setup') {
+    const soundConfigured = Boolean(stepState?.interactionData?.soundConfigured);
+    return {
+      canAdvance: soundConfigured,
+      missingItems: soundConfigured
+        ? []
+        : ['Прослушай/выбери музыку или подтверди текущие настройки звука'],
+      checklistItems: [
+        {
+          id: 'sound-done',
+          label: 'Музыка и звуковые эффекты настроены и проверены',
+          done: soundConfigured,
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'code-lab-step') {
+    const visited = Boolean(stepState?.interactionData?.codeLabVisited);
+    return {
+      canAdvance: visited,
+      missingItems: visited ? [] : ['Открой Code Lab и изучи параметры игры'],
+      checklistItems: [
+        {
+          id: 'codelab-done',
+          label: 'Code Lab и структура конфигурации изучены',
+          done: visited,
+        },
+      ],
+    };
+  }
+
   if (step.interactionType === 'builder-action' || step.interactionType === 'self-check') {
     const cl = step.checklist ?? (step.content.checklist as string[] | undefined) ?? [];
-    if (cl.length > 0) {
+    const needsPlaytestNote =
+      step.interactionType === 'self-check' && step.content.mode === 'playtest-feedback';
+    const hasPlaytestNote = project.reflections.some((r) => Boolean(r.playtesterNote?.trim()));
+    if (cl.length > 0 || needsPlaytestNote) {
       const items: DirectorChecklistItem[] = cl.map((label) => ({
         id: label,
         label,
         done: manualChecked.includes(label),
         manual: true,
       }));
+      if (needsPlaytestNote) {
+        items.push({
+          id: 'playtest-note-saved',
+          label: 'Сохранён хотя бы один отзыв о тесте игры',
+          done: hasPlaytestNote,
+        });
+      }
       const missing = items.filter((i) => !i.done).map((i) => i.label);
       return {
         canAdvance: missing.length === 0,

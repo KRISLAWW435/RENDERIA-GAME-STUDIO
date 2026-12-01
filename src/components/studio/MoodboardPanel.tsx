@@ -28,6 +28,7 @@ function usePresetRasterCache(project: Project): Record<string, string> {
     const refs = Array.from(
       new Set([
         project.runnerGame.startScreen.backgroundRef,
+        project.runnerGame.startScreen.startScreenArtworkRef,
         ...Object.values(project.runnerGame.character.poses),
         ...ALL_OBJECT_REFS,
         ...project.runnerGame.levels.flatMap((l) => [
@@ -256,19 +257,19 @@ export function MoodboardContent({ project, compact = false }: MoodboardContentP
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div className="rounded-xl border border-[#DFE9E7] overflow-hidden bg-[#F8FBFA]">
               <div className="aspect-video overflow-hidden">
                 <PreviewFromRef
                   projectId={project.projectId}
                   assetRef={project.runnerGame.startScreen.backgroundRef}
-                  alt="Фон стартового экрана"
+                  alt="Фон игрового мира"
                   className="w-full h-full object-cover"
                   rasterUrls={rasterUrls}
                 />
               </div>
               <div className="p-2 text-[11px]">
-                <div className="font-bold text-[#263D45]">Фон старта</div>
+                <div className="font-bold text-[#263D45]">Фон мира (уровень)</div>
                 <div className="text-[#667D82]">
                   {pipeline?.backgroundCheck
                     ? pipeline.backgroundCheck.passed
@@ -298,13 +299,35 @@ export function MoodboardContent({ project, compact = false }: MoodboardContentP
                 />
               </div>
               <div className="p-2 text-[11px]">
-                <div className="font-bold text-[#263D45]">Герой</div>
+                <div className="font-bold text-[#263D45]">Спрайт героя</div>
                 <div className="text-[#667D82]">
                   {pipeline?.heroCheck
                     ? pipeline.heroCheck.hasAlpha
                       ? `Прозрачный PNG (${pipeline.heroCheck.width}×${pipeline.heroCheck.height})`
                       : 'Нужен прозрачный фон'
                     : 'Готовый спрайт или свой PNG'}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#DFE9E7] overflow-hidden bg-[#F8FBFA]">
+              <div className="aspect-video overflow-hidden">
+                <PreviewFromRef
+                  projectId={project.projectId}
+                  assetRef={project.runnerGame.startScreen.startScreenArtworkRef}
+                  alt="Цельная заставка"
+                  className="w-full h-full object-cover"
+                  rasterUrls={rasterUrls}
+                />
+              </div>
+              <div className="p-2 text-[11px]">
+                <div className="font-bold text-[#263D45]">Цельная заставка 16:9</div>
+                <div className="text-[#667D82]">
+                  {project.runnerGame.startScreen.startScreenArtworkRef
+                    ? pipeline?.artworkCheck
+                      ? `Готова (${pipeline.artworkCheck.width}×${pipeline.artworkCheck.height})`
+                      : 'Подключена'
+                    : 'Создаётся на этапе 4'}
                 </div>
               </div>
             </div>
@@ -570,6 +593,15 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
     },
     {
       num: 10,
+      label: 'Цельная заставка',
+      value: sc.startScreenArtworkRef
+        ? pipeline?.artworkCheck?.fileName || 'Сцена 16:9 подключена'
+        : 'Создай на этапе 4',
+      status: sc.startScreenArtworkRef ? 'ready' : 'empty',
+      thumbRef: sc.startScreenArtworkRef,
+    },
+    {
+      num: 11,
       label: 'Название игры',
       value: sc.title.trim() || brief.title.trim() || 'Без названия',
       status: (sc.title.trim() || brief.title.trim()).length >= 2 ? 'ready' : 'empty',
@@ -586,7 +618,7 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
             Живой мудборд
           </div>
           <div className="font-display font-extrabold text-sm text-[#263D45]">
-            {readyCount} из 10 заполнено
+            {readyCount} из {cells.length} заполнено
           </div>
         </div>
         <button

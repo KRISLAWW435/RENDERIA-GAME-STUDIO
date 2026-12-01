@@ -1,18 +1,20 @@
 import { useRef, useState } from 'react';
-import { ExternalLink, Music, Play, Square, Upload, Volume2 } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Music, Play, Square, Trash2, Upload, Volume2 } from 'lucide-react';
 import {
   MUSIC_PRESETS,
   SFX_ALTERNATIVES,
   SFX_LABELS,
   studioAudio,
 } from '../../audio/audioEngine';
-import { saveAssetBlob } from '../../storage/indexeddb';
+import { deleteAssetBlob, saveAssetBlob } from '../../storage/indexeddb';
 import { appendBuildEvent } from '../../storage/projectFactory';
 import type { Project, SfxEvent } from '../../types/project';
 
 interface SoundLabPanelProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
+  onInteracted?: () => void;
+  soundConfirmed?: boolean;
 }
 
 const SFX_ORDER: SfxEvent[] = [
@@ -27,11 +29,23 @@ const SFX_ORDER: SfxEvent[] = [
   'game_over',
 ];
 
-export function SoundLabPanel({ project, onUpdateProject }: SoundLabPanelProps) {
+export function SoundLabPanel({
+  project,
+  onUpdateProject,
+  onInteracted,
+  soundConfirmed = false,
+}: SoundLabPanelProps) {
   const audio = project.runnerGame.audio;
   const musicUploadRef = useRef<HTMLInputElement>(null);
   const [previewingMusicId, setPreviewingMusicId] = useState<string | null>(null);
   const [uploadNote, setUploadNote] = useState<string | null>(null);
+  const [uploadTarget, setUploadTarget] = useState<'gameplay' | 'menu' | 'both'>('gameplay');
+  const [pendingUploadFile, setPendingUploadFile] = useState<{
+    file: File;
+    conflicts: string[];
+  } | null>(null);
+
+  const customAudioTracks = Object.entries(audio.customAudioMeta || {});
 
   const updateAudio = (patch: Partial<typeof audio>, eventDetail?: string) => {
     onUpdateProject((prev) => {
@@ -48,6 +62,7 @@ export function SoundLabPanel({ project, onUpdateProject }: SoundLabPanelProps) 
           : prev.buildEvents,
       };
     });
+    onInteracted?.();
   };
 
   const toggleMusicPreview = (musicId: string) => {
@@ -59,51 +74,122 @@ export function SoundLabPanel({ project, onUpdateProject }: SoundLabPanelProps) 
       studioAudio.startMusic(musicId);
       setPreviewingMusicId(musicId);
     }
+    onInteracted?.();
   };
 
-  const handleUploadCustomTrack = async (file: File) => {
+  const commitCustomTrackUpload = async (
+    file: File,
+    target: 'gameplay' | 'menu' | 'both',
+  ) => {
     const assetId = `audio-${Date.now()}`;
     await saveAssetBlob(project.projectId, assetId, file, file.name);
     const ref = `blob:${assetId}`;
     const url = URL.createObjectURL(file);
-    studioAudio.updateConfig(audio, { [ref]: url });
 
-    onUpdateProject((prev) => ({
-      ...prev,
-      assets: [
-        {
-          assetId,
-          fileName: file.name,
-          mimeType: file.type || 'audio/mpeg',
-          size: file.size,
-          purpose: 'audio',
-          label: `Музыка: ${file.name}`,
-          createdAt: new Date().toISOString(),
-        },
-        ...prev.assets,
-      ],
-      runnerGame: {
-        ...prev.runnerGame,
-        audio: {
-          ...prev.runnerGame.audio,
-          gameplayMusicId: ref,
-          customAudioMeta: {
-            ...(prev.runnerGame.audio.customAudioMeta || {}),
-            [ref]: {
-              fileName: file.name,
-              sourceService: 'Загружено пользователем',
-              createdAt: new Date().toISOString(),
-            },
+    onUpdateProject((prev) => {
+      const nextAudio = {
+        ...prev.runnerGame.audio,
+        menuMusicId: target === 'menu' || target === 'both' ? ref : prev.runnerGame.audio.menuMusicId,
+        gameplayMusicId:
+          target === 'gameplay' || target === 'both' ? ref : prev.runnerGame.audio.gameplayMusicId,
+        customAudioMeta: {
+          ...(prev.runnerGame.audio.customAudioMeta || {}),
+          [ref]: {
+            fileName: file.name,
+            sourceService: 'Загружено пользователем',
+            createdAt: new Date().toISOString(),
           },
         },
-      },
-      buildEvents: appendBuildEvent(
-        prev.buildEvents,
-        'Добавлен свой аудиотрек',
-        `Файл «${file.name}» назначен на игровой процесс.`,
-      ),
-    }));
-    setUploadNote(`Трек «${file.name}» добавлен и назначен на уровни!`);
+      };
+      studioAudio.updateConfig(nextAudio, { [ref]: url });
+      return {
+        ...prev,
+        assets: [
+          {
+            assetId,
+            fileName: file.name,
+            mimeType: file.type || 'audio/mpeg',
+            size: file.size,
+            purpose: 'audio',
+            label: `Музыка: ${file.name}`,
+            createdAt: new Date().toISOString(),
+          },
+          ...prev.assets,
+        ],
+        runnerGame: {
+          ...prev.runnerGame,
+          audio: nextAudio,
+        },
+        buildEvents: appendBuildEvent(
+          prev.buildEvents,
+          'Добавлен свой аудиотрек',
+          `Файл «${file.name}» назначен (${target === 'both' ? 'меню и уровни' : target === 'menu' ? 'музыка меню' : 'музыка уровней'}).`,
+        ),
+      };
+    });
+    onInteracted?.();
+    const targetLabel =
+      target === 'both'
+        ? 'меню и уровни'
+        : target === 'menu'
+          ? 'стартовое меню'
+          : 'игровые уровни';
+    setUploadNote(`Трек «${file.name}» добавлен и назначен на: ${targetLabel}!`);
+    setPendingUploadFile(null);
+  };
+
+  const handleUploadCustomTrack = async (file: File) => {
+    const conflicts: string[] = [];
+    if (
+      (uploadTarget === 'menu' || uploadTarget === 'both') &&
+      audio.menuMusicId.startsWith('blob:')
+    ) {
+      const name = audio.customAudioMeta?.[audio.menuMusicId]?.fileName || 'свой трек меню';
+      conflicts.push(`меню (${name})`);
+    }
+    if (
+      (uploadTarget === 'gameplay' || uploadTarget === 'both') &&
+      audio.gameplayMusicId.startsWith('blob:')
+    ) {
+      const name = audio.customAudioMeta?.[audio.gameplayMusicId]?.fileName || 'свой трек уровней';
+      conflicts.push(`уровни (${name})`);
+    }
+    if (conflicts.length > 0) {
+      setPendingUploadFile({ file, conflicts });
+      return;
+    }
+    await commitCustomTrackUpload(file, uploadTarget);
+  };
+
+  const handleDeleteCustomTrack = async (ref: string) => {
+    const assetId = ref.startsWith('blob:') ? ref.slice(5) : ref;
+    await deleteAssetBlob(project.projectId, assetId);
+    if (previewingMusicId === ref) {
+      studioAudio.stopMusic();
+      setPreviewingMusicId(null);
+    }
+    onUpdateProject((prev) => {
+      const nextMeta = { ...(prev.runnerGame.audio.customAudioMeta || {}) };
+      delete nextMeta[ref];
+      const nextAudio = {
+        ...prev.runnerGame.audio,
+        menuMusicId: prev.runnerGame.audio.menuMusicId === ref ? 'calm' : prev.runnerGame.audio.menuMusicId,
+        gameplayMusicId:
+          prev.runnerGame.audio.gameplayMusicId === ref
+            ? 'adventure'
+            : prev.runnerGame.audio.gameplayMusicId,
+        customAudioMeta: nextMeta,
+      };
+      studioAudio.updateConfig(nextAudio);
+      return {
+        ...prev,
+        assets: prev.assets.filter((a) => a.assetId !== assetId),
+        runnerGame: {
+          ...prev.runnerGame,
+          audio: nextAudio,
+        },
+      };
+    });
   };
 
   return (
@@ -161,9 +247,31 @@ export function SoundLabPanel({ project, onUpdateProject }: SoundLabPanelProps) 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display font-extrabold text-base text-[#263D45] flex items-center gap-2">
             <Music className="w-4 h-4 text-[#20B5A7]" />
-            <span>A. Фоновая музыка (выбери тему)</span>
+            <span>A. Фоновая музыка (выбери тему или загрузи свою)</span>
           </h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] p-0.5 text-[11px] font-bold">
+              {(
+                [
+                  { id: 'menu', label: 'Меню' },
+                  { id: 'gameplay', label: 'Уровни' },
+                  { id: 'both', label: 'Обе зоны' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setUploadTarget(opt.id)}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                    uploadTarget === opt.id
+                      ? 'bg-[#20B5A7] text-white'
+                      : 'text-[#667D82] hover:text-[#263D45]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <input
               ref={musicUploadRef}
               type="file"
@@ -185,6 +293,131 @@ export function SoundLabPanel({ project, onUpdateProject }: SoundLabPanelProps) 
             </button>
           </div>
         </div>
+
+        {pendingUploadFile && (
+          <div className="p-3.5 rounded-2xl bg-[#FFF9E8] border border-[#F3C54A] text-xs space-y-2">
+            <div className="font-extrabold text-[#5D4408]">
+              Заменить уже назначенную музыку в зоне: {pendingUploadFile.conflicts.join(', ')}?
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void commitCustomTrackUpload(pendingUploadFile.file, uploadTarget)}
+                className="px-3 py-1.5 rounded-xl bg-[#20B5A7] text-white font-bold cursor-pointer"
+              >
+                Да, назначить «{pendingUploadFile.file.name}»
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingUploadFile(null)}
+                className="px-3 py-1.5 rounded-xl bg-white border border-[#DFE9E7] text-[#667D82] font-bold cursor-pointer"
+              >
+                Отмена
+              </button>
+            </div>
+          </div>
+        )}
+
+        {customAudioTracks.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-xs font-extrabold text-[#6E52B8]">
+              Загруженные тобой треки ({customAudioTracks.length}):
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {customAudioTracks.map(([ref, meta]) => {
+                const isMenu = audio.menuMusicId === ref;
+                const isGame = audio.gameplayMusicId === ref;
+                const isPreview = previewingMusicId === ref;
+                return (
+                  <div
+                    key={ref}
+                    className={`p-3 rounded-2xl border space-y-2 ${
+                      isMenu || isGame
+                        ? 'bg-[#F8F5FD] border-[#9679DD]'
+                        : 'bg-white border-[#DFE9E7]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-xs text-[#263D45] truncate">
+                          {meta.fileName}
+                        </div>
+                        <div className="text-[10px] text-[#667D82]">
+                          {meta.sourceService || 'Свой трек'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleMusicPreview(ref)}
+                          className="w-8 h-8 rounded-lg bg-[#EAF8F6] text-[#168E86] flex items-center justify-center cursor-pointer"
+                          aria-label={`Прослушать ${meta.fileName}`}
+                        >
+                          {isPreview ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCustomTrack(ref)}
+                          className="w-8 h-8 rounded-lg bg-white border border-[#DFE9E7] text-[#B54325] flex items-center justify-center cursor-pointer"
+                          aria-label={`Удалить ${meta.fileName}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateAudio({ menuMusicId: ref }, `Музыка меню: ${meta.fileName}`)
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          isMenu
+                            ? 'bg-[#9679DD] text-white'
+                            : 'bg-white border border-[#DFE9E7] text-[#263D45]'
+                        }`}
+                      >
+                        {isMenu ? '✓ Меню' : 'На меню'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateAudio(
+                            { gameplayMusicId: ref },
+                            `Музыка уровней: ${meta.fileName}`,
+                          )
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          isGame
+                            ? 'bg-[#20B5A7] text-white'
+                            : 'bg-white border border-[#DFE9E7] text-[#263D45]'
+                        }`}
+                      >
+                        {isGame ? '✓ Уровни' : 'На уровни'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateAudio(
+                            { menuMusicId: ref, gameplayMusicId: ref },
+                            `Музыка меню и уровней: ${meta.fileName}`,
+                          )
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          isMenu && isGame
+                            ? 'bg-[#263D45] text-white'
+                            : 'bg-white border border-[#DFE9E7] text-[#667D82]'
+                        }`}
+                      >
+                        На обе зоны
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {MUSIC_PRESETS.map((m) => {
@@ -325,6 +558,26 @@ export function SoundLabPanel({ project, onUpdateProject }: SoundLabPanelProps) 
           })}
         </div>
       </div>
+
+      {onInteracted && (
+        <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-[#168E86]">
+            Звук прослушан и настроен для стартового меню и уровней.
+          </span>
+          <button
+            type="button"
+            onClick={() => onInteracted()}
+            className={`min-h-[38px] px-4 py-1.5 rounded-xl font-extrabold cursor-pointer inline-flex items-center gap-1.5 ${
+              soundConfirmed
+                ? 'bg-[#20B5A7] text-white'
+                : 'bg-white border border-[#20B5A7] text-[#168E86] hover:bg-[#20B5A7] hover:text-white'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>{soundConfirmed ? 'Звуки подтверждены ✓' : 'Подтвердить настройки звука'}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

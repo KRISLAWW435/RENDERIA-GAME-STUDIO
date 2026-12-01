@@ -1,7 +1,14 @@
 import { resolvePresetAssetDataUrlAsync } from '../assets/starterLibrary';
 import { STANDALONE_RUNNER_JS } from '../engine/runnerRuntimeScript';
+import {
+  LOGICAL_STAGE_HEIGHT,
+  LOGICAL_STAGE_WIDTH,
+  computeStartScreenZones,
+  resolveButtonMetrics,
+} from '../engine/startScreenLayout';
 import type { Project } from '../types/project';
 import { getAllProjectBlobs } from './indexeddb';
+import { OFFLINE_EXPORT_FONT_CSS } from './offlineFonts';
 
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -32,6 +39,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   const blobMap = new Map(blobs.map((b) => [b.assetId, b]));
 
   const refs = new Set<string>();
+  if (cfg.startScreen.startScreenArtworkRef) {
+    refs.add(cfg.startScreen.startScreenArtworkRef);
+  }
   refs.add(cfg.startScreen.backgroundRef);
   Object.values(cfg.character.poses).forEach((r) => refs.add(r));
   cfg.levels.forEach((lvl) => {
@@ -70,6 +80,19 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     }
   }
 
+  const zones = computeStartScreenZones(cfg.startScreen);
+  const btnMetrics = resolveButtonMetrics(cfg.startScreen);
+  const slotPosStyles = [
+    'position:absolute;',
+    zones.buttonSlotStyle.left ? `left:${zones.buttonSlotStyle.left};` : '',
+    zones.buttonSlotStyle.right ? `right:${zones.buttonSlotStyle.right};` : '',
+    zones.buttonSlotStyle.top ? `top:${zones.buttonSlotStyle.top};` : '',
+    zones.buttonSlotStyle.bottom ? `bottom:${zones.buttonSlotStyle.bottom};` : '',
+    zones.buttonSlotStyle.transform ? `transform:${zones.buttonSlotStyle.transform};` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   const safeTitle = escapeHtml(cfg.startScreen.title || 'Моя игра');
   const safeAuthor = escapeHtml(project.studentDisplayName);
 
@@ -77,12 +100,15 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>${safeTitle} — RENDERIA GAME STUDIO</title>
   <style>
+    ${OFFLINE_EXPORT_FONT_CSS}
     * { box-sizing: border-box; }
     html, body {
-      margin: 0; padding: 0; width: 100%; height: 100%;
+      margin: 0;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      width: 100%; height: 100%;
       background: #F4F8F7; color: #263D45;
       font-family: "Onest", "Rubik", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -90,54 +116,96 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     }
     .shell {
       width: min(98vw, 1020px);
-      display: flex; flex-direction: column; gap: 10px; padding: 12px;
+      max-height: 100dvh;
+      display: flex; flex-direction: column; gap: 10px; padding: 10px;
+      align-items: center;
     }
     .topbar {
+      width: 100%;
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       background: #FFFFFF; border: 1px solid #DFE9E7; border-radius: 16px;
-      padding: 10px 16px;
+      padding: 8px 14px;
     }
     .title-wrap { display: flex; flex-direction: column; min-width: 0; }
-    .game-title { font-weight: 800; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .game-title { font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .author { font-size: 12px; color: #667D82; }
-    .controls-row { display: flex; align-items: center; gap: 8px; }
+    .controls-row { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
     button {
       font: inherit; cursor: pointer; border: none; border-radius: 12px;
-      min-height: 42px; padding: 8px 16px; font-weight: 700;
+      min-height: 40px; padding: 8px 14px; font-weight: 700;
       transition: transform 0.12s ease, opacity 0.12s ease;
     }
     button:active { transform: scale(0.97); }
-    .btn-primary { background: #20B5A7; color: #FFFFFF; }
     .btn-ghost { background: #F4F8F7; color: #263D45; border: 1px solid #DFE9E7; }
     .stage {
-      position: relative; width: 100%; aspect-ratio: 16 / 9;
+      position: relative;
+      width: 100%;
+      max-width: min(100%, calc((100dvh - 150px) * 16 / 9));
+      aspect-ratio: 16 / 9;
       background: #1B2C32; border-radius: 20px; overflow: hidden;
       border: 2px solid #DFE9E7; box-shadow: 0 18px 40px rgba(38,61,69,0.12);
+      touch-action: none; user-select: none;
     }
-    canvas { width: 100%; height: 100%; display: block; }
+    canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+    .logical-layer {
+      position: absolute; top: 0; left: 0;
+      width: ${LOGICAL_STAGE_WIDTH}px;
+      height: ${LOGICAL_STAGE_HEIGHT}px;
+      transform: scale(var(--stage-scale, 1));
+      transform-origin: top left;
+      pointer-events: none;
+      z-index: 4;
+    }
     .overlay {
       position: absolute; inset: 0; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 14px;
-      background: rgba(20, 34, 40, 0.58); color: #FFFFFF; text-align: center; padding: 20px;
+      background: rgba(20, 34, 40, 0.72); color: #FFFFFF; text-align: center; padding: 20px;
+      z-index: 10;
     }
     .overlay.hidden { display: none; }
     .overlay h2 { margin: 0; font-size: clamp(22px, 4vw, 34px); }
     .overlay p { margin: 0; font-size: 15px; opacity: 0.92; max-width: 480px; }
+    .rotate-overlay {
+      position: fixed; inset: 0; z-index: 50;
+      background: rgba(20, 34, 40, 0.92); color: #FFFFFF;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; padding: 24px; gap: 12px;
+    }
+    .rotate-overlay.hidden { display: none; }
     .btn-start {
-      background: ${escapeHtml(cfg.startScreen.buttonColor || '#F3C54A')};
-      color: ${escapeHtml(cfg.startScreen.buttonTextColor || '#263D45')};
-      font-size: 18px; padding: 12px 30px;
-      border-radius: ${cfg.startScreen.buttonSkin === 'pill' ? '999px' : cfg.startScreen.buttonSkin === 'chunky' ? '18px' : cfg.startScreen.buttonSkin === 'square' ? '6px' : '12px'};
-      border: ${cfg.startScreen.buttonOutline ? '2px solid rgba(255,255,255,0.88)' : cfg.startScreen.buttonSkin === 'chunky' ? '2px solid rgba(38,61,69,0.22)' : 'none'};
-      box-shadow: 0 6px 0 rgba(20,36,44,0.28);
-      transform: scale(${cfg.startScreen.buttonScale || 1});
+      pointer-events: auto;
+      background: ${escapeHtml(btnMetrics.bg)};
+      color: ${escapeHtml(btnMetrics.fg)};
+      font-family: "Rubik", "Onest", sans-serif;
+      font-weight: 800;
+      font-size: ${btnMetrics.fontSizePx}px;
+      line-height: 1.2;
+      padding: ${btnMetrics.paddingCss};
+      max-width: ${btnMetrics.maxWidthPx}px;
+      border-radius: ${btnMetrics.radiusPx}px;
+      border: ${btnMetrics.borderCss};
+      box-shadow: ${btnMetrics.boxShadowCss};
+      transform: scale(${btnMetrics.scale});
+      transform-origin: ${zones.buttonSlotStyle.transformOrigin};
+      white-space: normal;
+      text-align: center;
+      overflow-wrap: anywhere;
     }
     .touch-bar {
+      width: 100%;
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
     }
     .jump-btn {
-      flex: 1; min-height: 54px; font-size: 17px; background: #20B5A7; color: #FFFFFF;
+      flex: 1; min-height: 50px; font-size: 16px; background: #20B5A7; color: #FFFFFF;
       border-radius: 16px; touch-action: manipulation; user-select: none;
+    }
+    @media (max-height: 540px) and (orientation: landscape) {
+      .shell { padding: 4px 8px; gap: 6px; }
+      .topbar { padding: 4px 10px; border-radius: 12px; }
+      .author { display: none; }
+      .stage { max-width: min(100%, calc((100dvh - 102px) * 16 / 9)); border-radius: 12px; }
+      .touch-bar { gap: 8px; }
+      .jump-btn { min-height: 40px; font-size: 14px; }
     }
   </style>
 </head>
@@ -154,18 +222,12 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       </div>
     </div>
 
-    <div class="stage">
-      <canvas id="gameCanvas" width="960" height="540"></canvas>
-      <div id="menuStartSlot" style="position:absolute; ${
-        cfg.startScreen.layoutPreset === 'hero-center'
-          ? 'left:50%; bottom:32px; transform:translateX(-50%);'
-          : cfg.startScreen.layoutPreset === 'hero-bottom'
-            ? 'right:44px; bottom:36px;'
-            : cfg.startScreen.layoutPreset === 'hero-left'
-              ? 'right:48px; bottom:40px;'
-              : 'left:48px; bottom:40px;'
-      } z-index:4;">
-        <button id="menuPlayBtn" class="btn-start" type="button">${escapeHtml(cfg.startScreen.buttonText || 'Начать игру')}</button>
+    <div id="gameStage" class="stage">
+      <canvas id="gameCanvas" width="${LOGICAL_STAGE_WIDTH}" height="${LOGICAL_STAGE_HEIGHT}"></canvas>
+      <div id="logicalLayer" class="logical-layer">
+        <div id="menuStartSlot" style="${slotPosStyles}">
+          <button id="menuPlayBtn" class="btn-start" type="button">${escapeHtml(cfg.startScreen.buttonText || 'Начать игру')}</button>
+        </div>
       </div>
       <div id="stateOverlay" class="overlay hidden">
         <h2 id="ovTitle"></h2>
@@ -175,9 +237,16 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     </div>
 
     <div class="touch-bar">
-      <span style="font-size:13px; color:#667D82;">Клавиатура: Пробел / Стрелка вверх · Пауза: Esc</span>
+      <span style="font-size:12px; color:#667D82;">Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P</span>
       <button id="jumpBtn" class="jump-btn" type="button">ПРЫЖОК</button>
     </div>
+  </div>
+
+  <div id="rotateHint" class="rotate-overlay hidden">
+    <div style="font-size:36px;">📱↻</div>
+    <h2 style="margin:0; font-size:20px;">Поверни телефон горизонтально, чтобы играть</h2>
+    <p style="margin:0; font-size:14px; opacity:0.86; max-width:300px;">В широком формате 16:9 лучше видны препятствия и удобнее нажимать прыжок.</p>
+    <button id="dismissRotateBtn" class="btn-ghost" type="button">Продолжить так</button>
   </div>
 
   <script>
@@ -189,6 +258,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var ASSET_URLS = ${JSON.stringify(assetUrls).replace(/</g, '\\u003c')};
       var CUSTOM_AUDIO = ${JSON.stringify(customAudioData).replace(/</g, '\\u003c')};
 
+      var stage = document.getElementById('gameStage');
       var canvas = document.getElementById('gameCanvas');
       var menuSlot = document.getElementById('menuStartSlot');
       var menuPlayBtn = document.getElementById('menuPlayBtn');
@@ -199,6 +269,37 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var muteBtn = document.getElementById('muteBtn');
       var pauseBtn = document.getElementById('pauseBtn');
       var jumpBtn = document.getElementById('jumpBtn');
+      var rotateHint = document.getElementById('rotateHint');
+      var dismissRotateBtn = document.getElementById('dismissRotateBtn');
+      var rotateDismissed = false;
+
+      function syncStageScale() {
+        if (!stage) return;
+        var w = stage.clientWidth;
+        if (w > 0) {
+          stage.style.setProperty('--stage-scale', String(w / ${LOGICAL_STAGE_WIDTH}));
+        }
+      }
+      syncStageScale();
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(syncStageScale).observe(stage);
+      } else {
+        window.addEventListener('resize', syncStageScale);
+      }
+
+      function syncOrientationHint() {
+        var portraitPhone = window.innerWidth < 768 && window.innerHeight > window.innerWidth;
+        if (!portraitPhone) rotateDismissed = false;
+        if (portraitPhone && !rotateDismissed) rotateHint.classList.remove('hidden');
+        else rotateHint.classList.add('hidden');
+      }
+      syncOrientationHint();
+      window.addEventListener('resize', syncOrientationHint);
+      window.addEventListener('orientationchange', syncOrientationHint);
+      dismissRotateBtn.addEventListener('click', function() {
+        rotateDismissed = true;
+        rotateHint.classList.add('hidden');
+      });
 
       var currentMode = 'menu';
       var engine = window.RenderiaRunnerEngine.createRunnerEngine({
@@ -254,7 +355,14 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         }
       });
 
-      menuPlayBtn.addEventListener('click', function() { engine.startGame(0); });
+      menuPlayBtn.addEventListener('click', function() {
+        try {
+          if (screen.orientation && typeof screen.orientation.lock === 'function') {
+            screen.orientation.lock('landscape').catch(function(){});
+          }
+        } catch(e) {}
+        engine.startGame(0);
+      });
       ovBtn.addEventListener('click', function() {
         if (currentMode === 'paused') engine.togglePause();
         else if (currentMode === 'levelComplete') engine.nextLevel();

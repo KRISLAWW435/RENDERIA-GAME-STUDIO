@@ -20,7 +20,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 
 export async function runTechnicalImageCheck(
   file: File,
-  kind: 'background' | 'character',
+  kind: 'background' | 'character' | 'artwork',
 ): Promise<TechnicalImageCheckResult> {
   const allowedMimes = ['image/png', 'image/jpeg', 'image/webp'];
   const formatOk = allowedMimes.includes(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name);
@@ -86,13 +86,14 @@ export async function runTechnicalImageCheck(
 
   const warnings: string[] = [];
 
-  if (kind === 'background') {
+  if (kind === 'background' || kind === 'artwork') {
     const aspectOk = ratio >= 1.25 && width >= 640 && height >= 360;
+    const subjectLabel = kind === 'artwork' ? 'цельной заставки' : 'фона экрана';
     if (width < 640 || height < 360) {
       warnings.push(`Разрешение ${width}×${height} маловато — лучше минимум 960×540 (16:9).`);
     }
     if (ratio < 1.25) {
-      warnings.push('Изображение вертикальное или квадратное — для фона экрана лучше формат 16:9.');
+      warnings.push(`Изображение вертикальное или квадратное — для ${subjectLabel} нужен формат 16:9.`);
     }
     return {
       passed: width >= 480 && height >= 270,

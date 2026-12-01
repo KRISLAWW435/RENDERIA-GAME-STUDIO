@@ -127,6 +127,7 @@ export const STANDALONE_RUNNER_JS = `
     var projectConfig = options.config;
     var assetUrls = options.assetUrls || {};
     var onStateChange = options.onStateChange || function(){};
+    var onAssetStatusChange = options.onAssetStatusChange || function(){};
     var showHitboxes = Boolean(options.showHitboxes);
     var startMode = options.initialState || 'menu';
     var initialLevelIndex = options.initialLevelIndex || 0;
@@ -135,17 +136,118 @@ export const STANDALONE_RUNNER_JS = `
     var H = 540;
     var GROUND_Y = 442;
     var PLAYER_X = 190;
+    var SAFE_X = 40;
+    var SAFE_Y = 32;
+    var SAFE_W = W - 80;
+    var SAFE_H = H - 64;
 
     var imageCache = {};
-    function getImg(ref) {
+    var lastAssetStatusJson = '';
+
+    function isLoadableUrl(src) {
+      if (!src || typeof src !== 'string') return false;
+      if (src.startsWith('data:') || src.startsWith('/') || src.startsWith('http://') || src.startsWith('https://')) {
+        return true;
+      }
+      // Browser object URLs look like "blob:http://..." or "blob:https://..." or "blob:null/..."
+      // Unresolved IndexedDB ref IDs like "blob:asset-splash-123" must NEVER be treated as direct src!
+      if (src.startsWith('blob:http') || src.startsWith('blob:null')) {
+        return true;
+      }
+      return false;
+    }
+
+    function resolveImgSrc(ref) {
+      if (!ref) return '';
+      if (assetUrls && assetUrls[ref]) return assetUrls[ref];
+      return isLoadableUrl(ref) ? ref : '';
+    }
+
+    function computeAssetStatus() {
+      var artRef = (projectConfig && projectConfig.startScreen && projectConfig.startScreen.startScreenArtworkRef) || '';
+      if (!artRef) {
+        return { startArtworkRef: '', startArtworkStatus: 'none', errorRef: '' };
+      }
+      var src = resolveImgSrc(artRef);
+      if (!src) {
+        return { startArtworkRef: artRef, startArtworkStatus: 'unresolved', errorRef: '' };
+      }
+      var entry = imageCache[artRef];
+      if (!entry) {
+        return { startArtworkRef: artRef, startArtworkStatus: 'loading', errorRef: '' };
+      }
+      if (entry.status === 'error') {
+        return { startArtworkRef: artRef, startArtworkStatus: 'error', errorRef: artRef };
+      }
+      if (entry.img && entry.img.complete && entry.img.naturalWidth > 0) {
+        return { startArtworkRef: artRef, startArtworkStatus: 'loaded', errorRef: '' };
+      }
+      return { startArtworkRef: artRef, startArtworkStatus: 'loading', errorRef: '' };
+    }
+
+    function notifyAssetStatus() {
+      var st = computeAssetStatus();
+      var serialized = JSON.stringify(st);
+      if (serialized !== lastAssetStatusJson) {
+        lastAssetStatusJson = serialized;
+        onAssetStatusChange(st);
+      }
+    }
+
+    function getImgEntry(ref) {
       if (!ref) return null;
-      if (imageCache[ref]) return imageCache[ref];
-      var src = assetUrls[ref] || ref;
-      if (!src || (!src.startsWith('data:') && !src.startsWith('blob:') && !src.startsWith('/') && !src.startsWith('http'))) return null;
+      var src = resolveImgSrc(ref);
+      if (!src) {
+        // Do NOT cache unresolved refs ("blob:asset-...") so late async blob loading works seamlessly
+        return null;
+      }
+      var cached = imageCache[ref];
+      if (cached && cached.src === src) {
+        if (cached.status === 'loading' && cached.img && cached.img.complete && cached.img.naturalWidth > 0) {
+          cached.status = 'loaded';
+          notifyAssetStatus();
+        }
+        return cached;
+      }
       var img = new Image();
+      var entry = { src: src, img: img, status: 'loading' };
+      imageCache[ref] = entry;
+      img.onload = function() {
+        if (imageCache[ref] === entry) {
+          entry.status = img.naturalWidth > 0 ? 'loaded' : 'error';
+          notifyAssetStatus();
+        }
+      };
+      img.onerror = function() {
+        if (imageCache[ref] === entry) {
+          entry.status = 'error';
+          notifyAssetStatus();
+        }
+      };
       img.src = src;
-      imageCache[ref] = img;
-      return img;
+      if (img.complete && img.naturalWidth > 0) {
+        entry.status = 'loaded';
+      }
+      notifyAssetStatus();
+      return entry;
+    }
+
+    function getImg(ref) {
+      var entry = getImgEntry(ref);
+      return entry && entry.status !== 'error' ? entry.img : null;
+    }
+
+    function clampNum(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    function isVeryLightHex(hex) {
+      var clean = String(hex || '').replace('#', '').trim();
+      if (!/^[0-9a-fA-F]{6}$/.test(clean)) return false;
+      var r = parseInt(clean.slice(0, 2), 16) / 255;
+      var g = parseInt(clean.slice(2, 4), 16) / 255;
+      var b = parseInt(clean.slice(4, 6), 16) / 255;
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.62;
     }
 
     var audio = createAudioController(projectConfig.audio, options.customAudioData || {});
@@ -452,6 +554,47 @@ export const STANDALONE_RUNNER_JS = `
       });
     }
 
+    function getPlayerHitbox() {
+      var charScale = (projectConfig.character && projectConfig.character.scale) || 1;
+      var pW = 68 * charScale;
+      var pH = 92 * charScale;
+      return {
+        x: PLAYER_X - pW * 0.32,
+        y: state.playerY - pH * 0.88,
+        w: pW * 0.64,
+        h: pH * 0.82
+      };
+    }
+
+    function getObstacleHitbox(ob, ox) {
+      var hs = ob.hitboxScale || 1;
+      var hw = Math.max(16, (ob.w - 20) * hs);
+      var hh = Math.max(16, (ob.h - 12) * hs);
+      return {
+        x: ox + (ob.w - hw) / 2,
+        y: ob.y + (ob.h - hh),
+        w: hw,
+        h: hh
+      };
+    }
+
+    function getEnemyHitbox(en, ex) {
+      return {
+        x: ex + 8,
+        y: en.y + 8,
+        w: en.w - 16,
+        h: en.h - 12
+      };
+    }
+
+    function tryStartMenuAudio() {
+      if (state.mode !== 'menu') return;
+      if (!projectConfig.audio || !projectConfig.audio.enabled) return;
+      if (projectConfig.audio.menuMusicId) {
+        audio.startMusic(projectConfig.audio.menuMusicId);
+      }
+    }
+
     function triggerJump() {
       if (state.mode !== 'playing') return;
       if (!state.isGrounded) return;
@@ -470,6 +613,14 @@ export const STANDALONE_RUNNER_JS = `
       state.mode = 'playing';
       audio.playSfx('game_start');
       audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
+      notifyState();
+    }
+
+    function returnToMenu() {
+      buildLevelEntities(currentLevel());
+      state.mode = 'menu';
+      audio.stopMusic();
+      tryStartMenuAudio();
       notifyState();
     }
 
@@ -499,7 +650,22 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
+    function handleGestureUnlock() {
+      if (state.mode === 'menu') {
+        tryStartMenuAudio();
+      }
+    }
+
+    function handleCanvasPointerDown(e) {
+      handleGestureUnlock();
+      if (state.mode === 'playing') {
+        if (e && e.preventDefault) e.preventDefault();
+        triggerJump();
+      }
+    }
+
     function handleKeyDown(e) {
+      handleGestureUnlock();
       if (e.code === 'Space' || e.code === 'ArrowUp') {
         if (state.mode === 'playing') {
           e.preventDefault();
@@ -508,7 +674,7 @@ export const STANDALONE_RUNNER_JS = `
             triggerJump();
           }
         }
-      } else if (e.code === 'Escape') {
+      } else if (e.code === 'KeyP') {
         if (state.mode === 'playing' || state.mode === 'paused') {
           togglePause();
         }
@@ -533,6 +699,9 @@ export const STANDALONE_RUNNER_JS = `
     global.addEventListener('keydown', handleKeyDown);
     global.addEventListener('keyup', handleKeyUp);
     global.addEventListener('blur', handleBlur);
+    if (canvas && canvas.addEventListener) {
+      canvas.addEventListener('pointerdown', handleCanvasPointerDown);
+    }
 
     var rafId = null;
     var lastTime = performance.now();
@@ -599,7 +768,7 @@ export const STANDALONE_RUNNER_JS = `
       var rules = getRules();
       var speed = SPEED_MAP[lvl.speedPreset] || 340;
       state.scrollX += speed * dt;
-      state.bgOffset = (state.bgOffset + speed * 0.25 * dt) % W;
+      state.bgOffset += speed * 0.25 * dt;
       state.runTimer += dt;
       state.timeElapsed += dt;
       if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - dt);
@@ -643,15 +812,7 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      var charScale = (projectConfig.character && projectConfig.character.scale) || 1;
-      var pW = 68 * charScale;
-      var pH = 92 * charScale;
-      var playerBox = {
-        x: PLAYER_X - pW * 0.32,
-        y: state.playerY - pH * 0.88,
-        w: pW * 0.64,
-        h: pH * 0.82
-      };
+      var playerBox = getPlayerHitbox();
 
       var pg = getLevelPrimaryGoal(lvl, rules);
 
@@ -705,10 +866,7 @@ export const STANDALONE_RUNNER_JS = `
           var ob = state.obstacles[j];
           var ox = PLAYER_X + (ob.x - state.scrollX);
           if (ox < -100 || ox > W + 100) continue;
-          var hs = ob.hitboxScale || 1;
-          var hw = Math.max(16, (ob.w - 20) * hs);
-          var hh = Math.max(16, (ob.h - 12) * hs);
-          var hitBox = { x: ox + (ob.w - hw) / 2, y: ob.y + (ob.h - hh), w: hw, h: hh };
+          var hitBox = getObstacleHitbox(ob, ox);
           if (
             playerBox.x < hitBox.x + hitBox.w &&
             playerBox.x + playerBox.w > hitBox.x &&
@@ -752,7 +910,7 @@ export const STANDALONE_RUNNER_JS = `
         if (state.invulnTimer <= 0) {
           var ex = PLAYER_X + (en.x - state.scrollX);
           if (ex >= -100 && ex <= W + 100) {
-            var eBox = { x: ex + 8, y: en.y + 8, w: en.w - 16, h: en.h - 12 };
+            var eBox = getEnemyHitbox(en, ex);
             if (
               playerBox.x < eBox.x + eBox.w &&
               playerBox.x + playerBox.w > eBox.x &&
@@ -830,76 +988,381 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
-    function drawBackground(bgRef) {
-      var bgImg = getImg(bgRef);
-      if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
-        var ox = Math.floor(state.bgOffset % W);
-        ctx.drawImage(bgImg, -ox, 0, W, H);
-        ctx.drawImage(bgImg, W - ox, 0, W, H);
-      } else {
-        var g = ctx.createLinearGradient(0, 0, 0, H);
-        g.addColorStop(0, '#C7EFE9');
-        g.addColorStop(1, '#F4F8F7');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, W, H);
+    var BRIGHTNESS_ALPHA_MAP = { natural: 0, light: 0.1, lighter: 0.18 };
+    function resolveBrightnessAlpha(val) {
+      if (!val) return BRIGHTNESS_ALPHA_MAP.light;
+      return typeof BRIGHTNESS_ALPHA_MAP[val] === 'number' ? BRIGHTNESS_ALPHA_MAP[val] : BRIGHTNESS_ALPHA_MAP.light;
+    }
+
+    function computeCoverDrawRect(srcW, srcH, dstW, dstH) {
+      var safeSrcW = Math.max(1, srcW);
+      var safeSrcH = Math.max(1, srcH);
+      var srcRatio = safeSrcW / safeSrcH;
+      var dstRatio = Math.max(1, dstW) / Math.max(1, dstH);
+      if (srcRatio > dstRatio) {
+        var sw = Math.round(safeSrcH * dstRatio);
+        return { sx: Math.round((safeSrcW - sw) / 2), sy: 0, sw: sw, sh: safeSrcH };
       }
+      var sh = Math.round(safeSrcW / dstRatio);
+      return { sx: 0, sy: Math.round((safeSrcH - sh) / 2), sw: safeSrcW, sh: sh };
+    }
+
+    var spriteBoundsCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+    function getSpriteContentBounds(img) {
+      if (!img) return null;
+      if (spriteBoundsCache && spriteBoundsCache.has(img)) {
+        return spriteBoundsCache.get(img);
+      }
+      var w = Math.max(1, img.naturalWidth || 1);
+      var h = Math.max(1, img.naturalHeight || 1);
+      var fallback = { x: 0, y: 0, w: w, h: h };
+      if (typeof document === 'undefined' || !document.createElement) return fallback;
+      try {
+        var sampleScale = Math.min(1, 160 / Math.max(w, h));
+        var sw = Math.max(1, Math.round(w * sampleScale));
+        var sh = Math.max(1, Math.round(h * sampleScale));
+        var sCanvas = document.createElement('canvas');
+        sCanvas.width = sw;
+        sCanvas.height = sh;
+        var sCtx = sCanvas.getContext('2d');
+        if (!sCtx || !sCtx.getImageData) return fallback;
+        sCtx.clearRect(0, 0, sw, sh);
+        sCtx.drawImage(img, 0, 0, sw, sh);
+        var imgData = sCtx.getImageData(0, 0, sw, sh);
+        var data = imgData && imgData.data;
+        if (!data) return fallback;
+        var minX = sw, minY = sh, maxX = -1, maxY = -1;
+        for (var y = 0; y < sh; y++) {
+          for (var x = 0; x < sw; x++) {
+            if (data[(y * sw + x) * 4 + 3] > 24) {
+              if (x < minX) minX = x;
+              if (y < minY) minY = y;
+              if (x > maxX) maxX = x;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX < minX || maxY < minY) {
+          if (spriteBoundsCache) spriteBoundsCache.set(img, fallback);
+          return fallback;
+        }
+        var res = {
+          x: Math.floor(minX / sampleScale),
+          y: Math.floor(minY / sampleScale),
+          w: Math.max(1, Math.ceil((maxX - minX + 1) / sampleScale)),
+          h: Math.max(1, Math.ceil((maxY - minY + 1) / sampleScale))
+        };
+        if (spriteBoundsCache) spriteBoundsCache.set(img, res);
+        return res;
+      } catch (e) {
+        if (spriteBoundsCache) spriteBoundsCache.set(img, fallback);
+        return fallback;
+      }
+    }
+
+    function computeProportionalSpriteRect(srcW, srcH, bounds, maxW, targetH, centerX, groundY) {
+      var safeSrcW = Math.max(1, srcW || 1);
+      var safeSrcH = Math.max(1, srcH || 1);
+      var b = (bounds && bounds.w > 0 && bounds.h > 0) ? bounds : { x: 0, y: 0, w: safeSrcW, h: safeSrcH };
+      var scale = Math.min(Math.max(8, maxW) / Math.max(1, b.w), Math.max(8, targetH) / Math.max(1, b.h));
+      return {
+        x: centerX - (b.x + b.w * 0.5) * scale,
+        y: groundY - (b.y + b.h) * scale,
+        w: safeSrcW * scale,
+        h: safeSrcH * scale
+      };
+    }
+
+    function drawObjectContain(img, x, y, boxW, boxH, anchorBottom) {
+      var natW = Math.max(1, img.naturalWidth || boxW);
+      var natH = Math.max(1, img.naturalHeight || boxH);
+      var scale = Math.min(boxW / natW, boxH / natH);
+      var dw = natW * scale;
+      var dh = natH * scale;
+      var dx = x + (boxW - dw) / 2;
+      var dy = anchorBottom ? (y + boxH - dh) : (y + (boxH - dh) / 2);
+      ctx.drawImage(img, dx, dy, dw, dh);
+    }
+
+    function computeMirroredBgTiles(bgOffset, natW, natH) {
+      var tileW = Math.max(W, Math.round((H * Math.max(1, natW)) / Math.max(1, natH)));
+      var safeOffset = Math.max(0, bgOffset || 0);
+      var firstTileIdx = Math.floor(safeOffset / tileW);
+      var localOx = safeOffset - firstTileIdx * tileW;
+      var tiles = [];
+      for (var i = 0; ; i++) {
+        var tx = i * tileW - localOx;
+        if (tx >= W) break;
+        var tileIndex = firstTileIdx + i;
+        tiles.push({
+          x: tx,
+          w: tileW + 1,
+          mirrored: tileIndex % 2 === 1
+        });
+      }
+      return tiles;
+    }
+
+    function drawBackground(bgRef, opts) {
+      var cfgOpts = opts || {};
+      var entry = getImgEntry(bgRef);
+      var bgImg = entry ? entry.img : null;
+      if (bgImg && bgImg.complete && bgImg.naturalWidth > 0 && entry.status !== 'error') {
+        if (cfgOpts.mirrorScroll) {
+          var tiles = computeMirroredBgTiles(state.bgOffset, bgImg.naturalWidth, bgImg.naturalHeight);
+          for (var ti = 0; ti < tiles.length; ti++) {
+            var tile = tiles[ti];
+            if (tile.mirrored) {
+              ctx.save();
+              ctx.translate(tile.x + tile.w, 0);
+              ctx.scale(-1, 1);
+              ctx.drawImage(bgImg, 0, 0, tile.w, H);
+              ctx.restore();
+            } else {
+              ctx.drawImage(bgImg, tile.x, 0, tile.w, H);
+            }
+          }
+        } else {
+          var crop = computeCoverDrawRect(bgImg.naturalWidth, bgImg.naturalHeight, W, H);
+          ctx.drawImage(bgImg, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, W, H);
+        }
+        if (cfgOpts.applyBrightness) {
+          var veilAlpha = resolveBrightnessAlpha(projectConfig.startScreen && projectConfig.startScreen.backgroundBrightness);
+          if (veilAlpha > 0) {
+            ctx.fillStyle = 'rgba(255, 255, 255, ' + veilAlpha + ')';
+            ctx.fillRect(0, 0, W, H);
+          }
+        }
+        return true;
+      }
+
+      // CRITICAL P0: Never silently replace a configured startScreenArtworkRef with pale empty gradient!
+      if (cfgOpts.strictArtwork) {
+        ctx.fillStyle = '#1B2C33';
+        ctx.fillRect(0, 0, W, H);
+        return false;
+      }
+
+      var g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#EBF5F4');
+      g.addColorStop(1, '#F8FBFA');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      return false;
+    }
+
+    function wrapCanvasLines(text, maxWidth) {
+      var words = String(text || '').trim().split(/\\s+/).filter(Boolean);
+      if (words.length === 0) return [''];
+      var normalized = [];
+      for (var w = 0; w < words.length; w++) {
+        var word = words[w];
+        if (ctx.measureText(word).width <= maxWidth) {
+          normalized.push(word);
+        } else {
+          var chunk = '';
+          for (var chIdx = 0; chIdx < word.length; chIdx++) {
+            var ch = word.charAt(chIdx);
+            if (chunk.length > 0 && ctx.measureText(chunk + ch).width > maxWidth) {
+              normalized.push(chunk);
+              chunk = ch;
+            } else {
+              chunk += ch;
+            }
+          }
+          if (chunk) normalized.push(chunk);
+        }
+      }
+      var lines = [];
+      var line = normalized[0];
+      for (var i = 1; i < normalized.length; i++) {
+        var candidate = line + ' ' + normalized[i];
+        if (ctx.measureText(candidate).width <= maxWidth) {
+          line = candidate;
+        } else {
+          lines.push(line);
+          line = normalized[i];
+        }
+      }
+      lines.push(line);
+      return lines;
+    }
+
+    function fitCanvasTitleLines(text, maxWidth, maxHeight, baseFontSize, fontWeight, fontFamily) {
+      var fontSize = Math.max(22, Math.round(baseFontSize));
+      var lines = [text || 'Моя игра'];
+      var lineHeight = Math.round(fontSize * 1.12);
+      while (fontSize >= 22) {
+        ctx.font = fontWeight + fontSize + 'px ' + fontFamily;
+        lines = wrapCanvasLines(text || 'Моя игра', maxWidth);
+        lineHeight = Math.round(fontSize * 1.12);
+        var totalH = lines.length * lineHeight;
+        var allFit = true;
+        for (var i = 0; i < lines.length; i++) {
+          if (ctx.measureText(lines[i]).width > maxWidth + 2) { allFit = false; break; }
+        }
+        if (totalH <= maxHeight && (lines.length <= 3 || totalH <= maxHeight) && allFit) break;
+        if (fontSize === 22) break;
+        fontSize = Math.max(22, fontSize - 2);
+      }
+      return { fontSize: fontSize, lineHeight: lineHeight, lines: lines };
+    }
+
+    function computeMenuZones(sc) {
+      var preset = sc.layoutPreset || 'hero-right';
+      var isTopCenter = preset === 'hero-center' || preset === 'hero-bottom';
+      var defaultAlign = isTopCenter ? 'center' : (preset === 'hero-left' ? 'right' : 'left');
+      var titleAlign = sc.titleAlign || defaultAlign;
+      var maxTextW = isTopCenter ? 720 : 430;
+      var maxTextH = isTopCenter ? 120 : 185;
+      var baseFontSize = Math.round(44 * clampNum(sc.titleScale || 1, 0.7, 1.35));
+
+      var tx = W / 2;
+      if (sc.titlePos) {
+        var clampedTpx = clampNum(sc.titlePos.x * W, SAFE_X + 70, SAFE_X + SAFE_W - 70);
+        tx = titleAlign === 'left'
+          ? clampNum(clampedTpx - 120, SAFE_X, SAFE_X + SAFE_W - 140)
+          : titleAlign === 'right'
+            ? clampNum(clampedTpx + 120, SAFE_X + 140, SAFE_X + SAFE_W)
+            : clampedTpx;
+      } else if (!isTopCenter) {
+        if (preset === 'hero-right') {
+          tx = titleAlign === 'center' ? 64 + maxTextW / 2 : titleAlign === 'right' ? 64 + maxTextW : 64;
+        } else {
+          tx = titleAlign === 'center' ? W - 64 - maxTextW / 2 : titleAlign === 'left' ? W - 64 - maxTextW : W - 64;
+        }
+      } else {
+        tx = titleAlign === 'left' ? (W - maxTextW) / 2 : titleAlign === 'right' ? (W + maxTextW) / 2 : W / 2;
+      }
+
+      var defaultTy = preset === 'hero-bottom' ? 78 : preset === 'hero-center' ? 74 : 168;
+      var ty = sc.titlePos
+        ? Math.round(clampNum(sc.titlePos.y * H + baseFontSize * 0.35, SAFE_Y + baseFontSize * 0.85, SAFE_Y + SAFE_H - 40))
+        : defaultTy;
+
+      var hScale = clampNum(sc.heroScale || 1, 0.7, 1.4);
+      var heroCenterX = preset === 'hero-left' ? 210 : isTopCenter ? W / 2 : W - 210;
+      var heroGroundY = preset === 'hero-center' ? 492 : preset === 'hero-bottom' ? H - 22 : H - 42;
+      return {
+        titleAlign: titleAlign,
+        titleX: tx,
+        titleY: ty,
+        maxTextWidth: maxTextW,
+        maxTextHeight: maxTextH,
+        baseFontSize: baseFontSize,
+        heroCenterX: heroCenterX,
+        heroGroundY: heroGroundY,
+        heroMaxWidth: Math.round(210 * hScale),
+        heroTargetHeight: Math.round((isTopCenter ? 205 : 225) * hScale)
+      };
+    }
+
+    function resolveFontStr(fontId, titleStyle) {
+      var resolved = fontId || (titleStyle === 'clean' ? 'onest' : 'rubik');
+      if (resolved === 'nunito') return 'Nunito, Onest, sans-serif';
+      if (resolved === 'onest') return 'Onest, sans-serif';
+      if (resolved === 'manrope') return 'Manrope, Onest, sans-serif';
+      if (resolved === 'jetbrains') return '"JetBrains Mono", monospace';
+      return 'Rubik, Onest, sans-serif';
     }
 
     function drawStartMenu() {
       var sc = projectConfig.startScreen;
-      drawBackground(sc.backgroundRef || currentLevel().backgroundRef);
+      var hasArtworkRef = Boolean(sc.startScreenArtworkRef);
+      var hasAnyScene = hasArtworkRef
+        ? drawBackground(sc.startScreenArtworkRef, { mirrorScroll: false, applyBrightness: false, strictArtwork: true })
+        : drawBackground(sc.backgroundRef || currentLevel().backgroundRef, { mirrorScroll: false, applyBrightness: true });
 
-      var idlePose = getImg(projectConfig.character.poses.idle);
-      var hScale = sc.heroScale || 1;
-      var hw = 180 * hScale;
-      var hh = 225 * hScale;
-      var heroX = sc.layoutPreset === 'hero-left'
-        ? 110
-        : (sc.layoutPreset === 'hero-center' || sc.layoutPreset === 'hero-bottom')
-          ? W / 2 - hw / 2
-          : W - hw - 100;
-      var heroY = sc.layoutPreset === 'hero-center'
-        ? 175
-        : sc.layoutPreset === 'hero-bottom'
-          ? H - hh - 24
-          : H - hh - 40;
+      notifyAssetStatus();
+      var zones = computeMenuZones(sc);
 
-      if (idlePose && idlePose.complete && idlePose.naturalWidth > 0) {
-        ctx.drawImage(idlePose, heroX, heroY, hw, hh);
+      // CRITICAL: Never overlay separate heroSprite PNG when cohesive startScreenArtworkRef is used!
+      if (!hasArtworkRef) {
+        var idlePose = getImg(projectConfig.character.poses.idle);
+        if (idlePose && idlePose.complete && idlePose.naturalWidth > 0) {
+          var heroBounds = getSpriteContentBounds(idlePose);
+          var heroRect = computeProportionalSpriteRect(
+            idlePose.naturalWidth,
+            idlePose.naturalHeight,
+            heroBounds,
+            zones.heroMaxWidth,
+            zones.heroTargetHeight,
+            zones.heroCenterX,
+            zones.heroGroundY
+          );
+          ctx.save();
+          ctx.shadowColor = 'rgba(15, 28, 34, 0.28)';
+          ctx.shadowBlur = 16;
+          ctx.shadowOffsetY = 6;
+          ctx.drawImage(idlePose, heroRect.x, heroRect.y, heroRect.w, heroRect.h);
+          ctx.restore();
+        }
       }
 
       ctx.save();
-      var isTopCenter = sc.layoutPreset === 'hero-center' || sc.layoutPreset === 'hero-bottom';
-      ctx.textAlign = isTopCenter ? 'center' : sc.layoutPreset === 'hero-left' ? 'right' : 'left';
-      var tx = isTopCenter ? W / 2 : sc.layoutPreset === 'hero-left' ? W - 80 : 80;
-      var ty = sc.layoutPreset === 'hero-bottom' ? 86 : sc.layoutPreset === 'hero-center' ? 96 : 185;
-      var tSize = Math.round(42 * (sc.titleScale || 1));
+      ctx.textAlign = zones.titleAlign;
       var tStyle = sc.titleStyle || 'playful';
       var tFont = sc.titleFont || (tStyle === 'clean' ? 'onest' : 'rubik');
-      var fontFamily =
-        tFont === 'nunito'
-          ? 'Nunito, Onest, sans-serif'
-          : tFont === 'onest'
-            ? 'Onest, sans-serif'
-            : tFont === 'manrope'
-              ? 'Manrope, Onest, sans-serif'
-              : tFont === 'jetbrains'
-                ? '"JetBrains Mono", monospace'
-                : 'Rubik, Onest, sans-serif';
+      var fontFamily = resolveFontStr(tFont, tStyle);
       var fontWeight = tFont === 'nunito' ? '900 ' : '800 ';
       var tEffect = sc.titleEffect || (tStyle === 'bold' ? 'outline' : 'shadow-3d');
       var titleStr = sc.title || 'Моя игра';
 
-      ctx.font = fontWeight + tSize + 'px ' + fontFamily;
-      var measuredW = ctx.measureText(titleStr).width;
-      var hasBacking = tEffect === 'pill-backing' || Boolean(sc.titleBacking);
+      var fitted = fitCanvasTitleLines(
+        titleStr,
+        zones.maxTextWidth,
+        zones.maxTextHeight,
+        zones.baseFontSize,
+        fontWeight,
+        fontFamily
+      );
+      var titleLines = fitted.lines;
+      var lineHeight = fitted.lineHeight;
+      var tSize = fitted.fontSize;
 
+      ctx.font = fontWeight + tSize + 'px ' + fontFamily;
+      var maxTitleW = 0;
+      for (var li = 0; li < titleLines.length; li++) {
+        maxTitleW = Math.max(maxTitleW, ctx.measureText(titleLines[li]).width);
+      }
+
+      var subSize = clampNum(sc.subtitleFontSize || 18, 12, 34);
+      var subFamily = resolveFontStr(sc.subtitleFont || 'onest', 'clean');
+      var subWeight = (sc.subtitleWeight || '600') + ' ';
+      var subItalic = sc.subtitleItalic ? 'italic ' : '';
+      var subEffect = sc.subtitleEffect || 'soft-shadow';
+      var subLineHeight = Math.round(subSize * 1.28);
+      var subGap = clampNum(typeof sc.subtitleGap === 'number' ? sc.subtitleGap : 10, 0, 40);
+
+      var subLines = [];
+      var maxSubW = 0;
+      if (sc.subtitle && String(sc.subtitle).trim()) {
+        ctx.font = subItalic + subWeight + subSize + 'px ' + subFamily;
+        subLines = wrapCanvasLines(String(sc.subtitle).trim(), zones.maxTextWidth).slice(0, 2);
+        for (var si = 0; si < subLines.length; si++) {
+          maxSubW = Math.max(maxSubW, ctx.measureText(subLines[si]).width);
+        }
+      }
+
+      var hasCustomTitlePos = Boolean(sc.titlePos);
+      var hasCustomSubPos = Boolean(sc.subtitlePos);
+      var hasBacking = tEffect === 'pill-backing' || Boolean(sc.titleBacking);
       if (hasBacking) {
         var padX = 24;
-        var boxH = tSize + (sc.subtitle ? 52 : 26);
-        var boxW = Math.max(measuredW + padX * 2, sc.subtitle ? 260 : measuredW + padX * 2);
-        var boxX = ctx.textAlign === 'center' ? tx - boxW / 2 : ctx.textAlign === 'right' ? tx - boxW + padX : tx - padX;
-        var boxY = ty - tSize + 2;
+        var padTop = 14;
+        var padBottom = 16;
+        var titleBlockH = titleLines.length * lineHeight;
+        var includeSubInBacking = !hasCustomTitlePos && !hasCustomSubPos && subLines.length > 0;
+        var subBlockH = includeSubInBacking ? (subGap + subLines.length * subLineHeight) : 0;
+        var boxH = padTop + titleBlockH + subBlockH + padBottom;
+        var boxW = Math.min(W - 32, Math.max(maxTitleW, includeSubInBacking ? maxSubW : 0) + padX * 2);
+        var boxX = ctx.textAlign === 'center'
+          ? zones.titleX - boxW / 2
+          : ctx.textAlign === 'right'
+            ? zones.titleX - boxW + padX
+            : zones.titleX - padX;
+        boxX = Math.max(16, Math.min(W - boxW - 16, boxX));
+        var boxY = Math.max(12, zones.titleY - tSize + 2 - padTop + 8);
         ctx.save();
         ctx.fillStyle = 'rgba(20, 34, 40, 0.58)';
         ctx.beginPath();
@@ -912,35 +1375,88 @@ export const STANDALONE_RUNNER_JS = `
         ctx.restore();
       }
 
-      if (tEffect === 'shadow-3d') {
-        ctx.fillStyle = 'rgba(20, 36, 44, 0.72)';
-        ctx.fillText(titleStr, tx, ty + 4);
+      ctx.font = fontWeight + tSize + 'px ' + fontFamily;
+      var rawTitleColor = sc.titleColor || '#FFFFFF';
+      var titleColor = (!hasAnyScene && !hasBacking && !hasArtworkRef && isVeryLightHex(rawTitleColor))
+        ? '#1E353D'
+        : rawTitleColor;
+      var textDarkBackdrop = hasAnyScene || hasBacking || hasArtworkRef;
+      for (var tj = 0; tj < titleLines.length; tj++) {
+        var lineY = zones.titleY + tj * lineHeight;
+        if (tEffect === 'shadow-3d' && textDarkBackdrop) {
+          ctx.fillStyle = 'rgba(20, 36, 44, 0.72)';
+          ctx.fillText(titleLines[tj], zones.titleX, lineY + 4);
+        }
+        ctx.fillStyle = titleColor;
+        ctx.shadowColor = textDarkBackdrop ? 'rgba(15, 28, 34, 0.74)' : 'transparent';
+        ctx.shadowBlur = tEffect === 'outline' ? 0 : (textDarkBackdrop ? 12 : 0);
+        if (tEffect === 'outline') {
+          ctx.lineWidth = 6;
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = 'rgba(20, 36, 44, 0.9)';
+          ctx.strokeText(titleLines[tj], zones.titleX, lineY);
+        }
+        ctx.fillText(titleLines[tj], zones.titleX, lineY);
       }
 
-      ctx.fillStyle = sc.titleColor || '#FFFFFF';
-      ctx.shadowColor = 'rgba(15, 28, 34, 0.74)';
-      ctx.shadowBlur = tEffect === 'outline' ? 0 : 12;
-      if (tEffect === 'outline') {
-        ctx.lineWidth = 6;
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(20, 36, 44, 0.9)';
-        ctx.strokeText(titleStr, tx, ty);
-      }
-      ctx.fillText(titleStr, tx, ty);
+      if (subLines.length > 0) {
+        var subX = sc.subtitlePos
+          ? clampNum(sc.subtitlePos.x * W, SAFE_X + maxSubW / 2, SAFE_X + SAFE_W - maxSubW / 2)
+          : zones.titleX;
+        var subAlign = sc.subtitlePos ? 'center' : zones.titleAlign;
+        var subStartY = sc.subtitlePos
+          ? clampNum(sc.subtitlePos.y * H + subSize * 0.35, SAFE_Y + subSize, SAFE_Y + SAFE_H - subLines.length * subLineHeight + 16)
+          : (zones.titleY + (titleLines.length - 1) * lineHeight + Math.round(subSize * 0.95) + subGap);
 
-      if (sc.subtitle) {
-        ctx.shadowBlur = 8;
-        ctx.shadowColor = 'rgba(15, 28, 34, 0.78)';
-        ctx.font = '600 18px Onest, sans-serif';
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillText(sc.subtitle, tx, ty + 34);
+        ctx.textAlign = subAlign;
+        ctx.font = subItalic + subWeight + subSize + 'px ' + subFamily;
+
+        var rawSubColor = sc.subtitleColor || (textDarkBackdrop ? '#FFFFFF' : '#3E5A63');
+        var subPillBacking = subEffect === 'pill-backing';
+        var resolvedSubColor = (!textDarkBackdrop && !subPillBacking && isVeryLightHex(rawSubColor))
+          ? '#3E5A63'
+          : rawSubColor;
+
+        if (subPillBacking) {
+          var sPadX = 16;
+          var sPadY = 6;
+          var sBoxW = Math.min(W - 48, maxSubW + sPadX * 2);
+          var sBoxH = subLines.length * subLineHeight + sPadY * 2;
+          var sBx = subAlign === 'center' ? subX - sBoxW / 2 : subAlign === 'right' ? subX - sBoxW + sPadX : subX - sPadX;
+          var sBy = subStartY - subSize + 2 - sPadY;
+          ctx.save();
+          ctx.fillStyle = 'rgba(20, 34, 40, 0.56)';
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(clampNum(sBx, 16, W - sBoxW - 16), sBy, sBoxW, sBoxH, 12);
+          else ctx.rect(clampNum(sBx, 16, W - sBoxW - 16), sBy, sBoxW, sBoxH);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.shadowBlur = (subEffect !== 'none' && subEffect !== 'outline' && textDarkBackdrop) ? 8 : 0;
+        ctx.shadowColor = (subEffect !== 'none' && subEffect !== 'outline' && textDarkBackdrop) ? 'rgba(15, 28, 34, 0.8)' : 'transparent';
+
+        for (var sj = 0; sj < subLines.length; sj++) {
+          var sLy = subStartY + sj * subLineHeight;
+          if (subEffect === 'outline') {
+            ctx.lineWidth = 4;
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = 'rgba(20, 36, 44, 0.9)';
+            ctx.strokeText(subLines[sj], subX, sLy);
+          } else if (subEffect === 'shadow-3d' && textDarkBackdrop) {
+            ctx.fillStyle = 'rgba(20, 36, 44, 0.72)';
+            ctx.fillText(subLines[sj], subX, sLy + 3);
+          }
+          ctx.fillStyle = resolvedSubColor;
+          ctx.fillText(subLines[sj], subX, sLy);
+        }
       }
       ctx.restore();
     }
 
     function drawGameplay() {
       var lvl = currentLevel();
-      drawBackground(lvl.backgroundRef);
+      drawBackground(lvl.backgroundRef, { mirrorScroll: true, applyBrightness: true });
 
       // Ground strip
       ctx.fillStyle = lvl.groundColor || '#3E6B48';
@@ -970,7 +1486,7 @@ export const STANDALONE_RUNNER_JS = `
         ctx.restore();
       }
 
-      // Collectibles
+      // Collectibles (proportional contain)
       for (var i = 0; i < state.items.length; i++) {
         var it = state.items[i];
         if (it.collected) continue;
@@ -979,7 +1495,7 @@ export const STANDALONE_RUNNER_JS = `
         var bob = Math.sin(state.runTimer * 5 + i) * 5;
         var img = getImg(it.ref);
         if (img && img.complete && img.naturalWidth > 0) {
-          ctx.drawImage(img, sx, it.y + bob, it.w, it.h);
+          drawObjectContain(img, sx, it.y + bob, it.w, it.h, false);
         } else {
           ctx.fillStyle = '#F3C54A';
           ctx.beginPath();
@@ -988,33 +1504,34 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Obstacles
+      // Obstacles (proportional contain anchored bottom)
       for (var j = 0; j < state.obstacles.length; j++) {
         var ob = state.obstacles[j];
         var ox = PLAYER_X + (ob.x - state.scrollX);
         if (ox < -80 || ox > W + 80) continue;
         var oImg = getImg(ob.ref);
         if (oImg && oImg.complete && oImg.naturalWidth > 0) {
-          ctx.drawImage(oImg, ox, ob.y, ob.w, ob.h);
+          drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true);
         } else {
           ctx.fillStyle = '#F28C69';
           ctx.fillRect(ox, ob.y, ob.w, ob.h);
         }
         if (showHitboxes) {
+          var dbgObsBox = getObstacleHitbox(ob, ox);
           ctx.strokeStyle = 'rgba(242, 92, 84, 0.9)';
           ctx.lineWidth = 2;
-          ctx.strokeRect(ox + 10, ob.y + 10, ob.w - 20, ob.h - 12);
+          ctx.strokeRect(dbgObsBox.x, dbgObsBox.y, dbgObsBox.w, dbgObsBox.h);
         }
       }
 
-      // Enemies
+      // Enemies (proportional contain anchored bottom)
       for (var k = 0; k < state.enemies.length; k++) {
         var en = state.enemies[k];
         var ex = PLAYER_X + (en.x - state.scrollX);
         if (ex < -90 || ex > W + 90) continue;
         var eImg = getImg(en.ref);
         if (eImg && eImg.complete && eImg.naturalWidth > 0) {
-          ctx.drawImage(eImg, ex, en.y, en.w, en.h);
+          drawObjectContain(eImg, ex, en.y, en.w, en.h, true);
         } else {
           ctx.fillStyle = '#9679DD';
           ctx.beginPath();
@@ -1022,13 +1539,14 @@ export const STANDALONE_RUNNER_JS = `
           ctx.fill();
         }
         if (showHitboxes) {
+          var dbgEnBox = getEnemyHitbox(en, ex);
           ctx.strokeStyle = 'rgba(150, 121, 221, 0.95)';
           ctx.lineWidth = 2;
-          ctx.strokeRect(ex + 8, en.y + 8, en.w - 16, en.h - 12);
+          ctx.strokeRect(dbgEnBox.x, dbgEnBox.y, dbgEnBox.w, dbgEnBox.h);
         }
       }
 
-      // Character pose selection
+      // Character pose selection + proportional bounding-box drawing (never stretches wide/tall PNGs)
       var poseKey = 'runA';
       if (!state.isGrounded) {
         poseKey = state.playerVy < 0 ? 'jump' : 'fall';
@@ -1036,8 +1554,8 @@ export const STANDALONE_RUNNER_JS = `
         poseKey = Math.floor(state.runTimer * 7) % 2 === 0 ? 'runA' : 'runB';
       }
       var charScale = (projectConfig.character && projectConfig.character.scale) || 1;
-      var pW = 92 * charScale;
-      var pH = 115 * charScale;
+      var pMaxW = 118 * charScale;
+      var pTargetH = 115 * charScale;
       var poseRef = projectConfig.character.poses[poseKey] || projectConfig.character.poses.idle;
       var pImg = getImg(poseRef);
 
@@ -1045,20 +1563,47 @@ export const STANDALONE_RUNNER_JS = `
       if (!blinkSkip) {
         ctx.save();
         var fallbackBob = (state.isGrounded && projectConfig.character.poses.runA === projectConfig.character.poses.runB) ? Math.abs(Math.sin(state.runTimer * 10)) * 5 : 0;
-        var drawY = state.playerY - pH + (projectConfig.character.baselineOffset || 0) - fallbackBob;
+        var playerFootY = state.playerY + (projectConfig.character.baselineOffset || 0) - fallbackBob;
+        var tiltAngle = 0;
+        if (!state.isGrounded && poseRef === projectConfig.character.poses.idle) {
+          tiltAngle = poseKey === 'jump' ? -0.09 : 0.08;
+        }
         if (pImg && pImg.complete && pImg.naturalWidth > 0) {
-          ctx.drawImage(pImg, PLAYER_X - pW / 2, drawY, pW, pH);
+          var pBounds = getSpriteContentBounds(pImg);
+          var pRect = computeProportionalSpriteRect(
+            pImg.naturalWidth,
+            pImg.naturalHeight,
+            pBounds,
+            pMaxW,
+            pTargetH,
+            PLAYER_X,
+            playerFootY
+          );
+          if (tiltAngle !== 0) {
+            ctx.translate(PLAYER_X, pRect.y + pRect.h * 0.55);
+            ctx.rotate(tiltAngle);
+            ctx.translate(-PLAYER_X, -(pRect.y + pRect.h * 0.55));
+          }
+          ctx.drawImage(pImg, pRect.x, pRect.y, pRect.w, pRect.h);
         } else {
+          var drawY = playerFootY - pTargetH;
+          var pW = 92 * charScale;
+          if (tiltAngle !== 0) {
+            ctx.translate(PLAYER_X, drawY + pTargetH * 0.55);
+            ctx.rotate(tiltAngle);
+            ctx.translate(-PLAYER_X, -(drawY + pTargetH * 0.55));
+          }
           ctx.fillStyle = '#20B5A7';
-          ctx.fillRect(PLAYER_X - pW * 0.3, drawY + 12, pW * 0.6, pH - 12);
+          ctx.fillRect(PLAYER_X - pW * 0.3, drawY + 12, pW * 0.6, pTargetH - 12);
         }
         ctx.restore();
       }
 
       if (showHitboxes) {
+        var dbgPlayerBox = getPlayerHitbox();
         ctx.strokeStyle = 'rgba(32, 181, 167, 0.95)';
         ctx.lineWidth = 2;
-        ctx.strokeRect(PLAYER_X - (68 * charScale) * 0.32, state.playerY - (92 * charScale) * 0.88, (68 * charScale) * 0.64, (92 * charScale) * 0.82);
+        ctx.strokeRect(dbgPlayerBox.x, dbgPlayerBox.y, dbgPlayerBox.w, dbgPlayerBox.h);
       }
 
       // Top HUD inside canvas
@@ -1119,10 +1664,12 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     notifyState();
+    notifyAssetStatus();
     rafId = requestAnimationFrame(render);
 
     return {
       startGame: startGame,
+      returnToMenu: returnToMenu,
       nextLevel: nextLevel,
       jump: triggerJump,
       togglePause: togglePause,
@@ -1130,7 +1677,19 @@ export const STANDALONE_RUNNER_JS = `
       updateConfig: function(nextCfg, nextAssetUrls, nextCustomAudio) {
         var prevLevelCount = projectConfig.levels.length;
         projectConfig = nextCfg;
-        if (nextAssetUrls) assetUrls = nextAssetUrls;
+        if (nextAssetUrls) {
+          assetUrls = nextAssetUrls;
+        }
+        // Invalidate cached entries whose resolved src changed or failed before blob/preset URL arrived
+        var keys = Object.keys(imageCache);
+        for (var ki = 0; ki < keys.length; ki++) {
+          var key = keys[ki];
+          var cached = imageCache[key];
+          var nextSrc = resolveImgSrc(key);
+          if (!cached || cached.src !== nextSrc || cached.status === 'error') {
+            delete imageCache[key];
+          }
+        }
         audio.setConfig(nextCfg.audio, nextCustomAudio);
         if (state.levelIndex >= projectConfig.levels.length) {
           state.levelIndex = Math.max(0, projectConfig.levels.length - 1);
@@ -1139,6 +1698,15 @@ export const STANDALONE_RUNNER_JS = `
           buildLevelEntities(currentLevel());
         }
         notifyState();
+        notifyAssetStatus();
+      },
+      reloadAssets: function() {
+        imageCache = {};
+        lastAssetStatusJson = '';
+        notifyAssetStatus();
+      },
+      getAssetStatus: function() {
+        return computeAssetStatus();
       },
       selectLevelPreview: function(idx) {
         state.levelIndex = Math.max(0, Math.min(idx, projectConfig.levels.length - 1));
@@ -1153,6 +1721,9 @@ export const STANDALONE_RUNNER_JS = `
         global.removeEventListener('keydown', handleKeyDown);
         global.removeEventListener('keyup', handleKeyUp);
         global.removeEventListener('blur', handleBlur);
+        if (canvas && canvas.removeEventListener) {
+          canvas.removeEventListener('pointerdown', handleCanvasPointerDown);
+        }
       }
     };
   }

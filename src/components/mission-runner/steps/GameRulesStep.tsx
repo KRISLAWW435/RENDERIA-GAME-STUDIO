@@ -149,9 +149,17 @@ interface GameRulesStepProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   compact?: boolean;
+  onConfirmInteraction?: () => void;
+  rulesConfirmed?: boolean;
 }
 
-export function GameRulesStep({ project, onUpdateProject, compact = false }: GameRulesStepProps) {
+export function GameRulesStep({
+  project,
+  onUpdateProject,
+  compact = false,
+  onConfirmInteraction,
+  rulesConfirmed = false,
+}: GameRulesStepProps) {
   const [scope, setScope] = useState<string>('global');
   const rules: GameRulesConfig = migrateGameRulesToV5(
     project.runnerGame.gameRules || createDefaultGameRules(),
@@ -230,6 +238,7 @@ export function GameRulesStep({ project, onUpdateProject, compact = false }: Gam
         },
       };
     });
+    onConfirmInteraction?.();
   };
 
   const patchGlobalRules = (patch: Partial<GameRulesConfig>) => {
@@ -245,6 +254,7 @@ export function GameRulesStep({ project, onUpdateProject, compact = false }: Gam
         },
       };
     });
+    onConfirmInteraction?.();
   };
 
   const handleAddBonusGoal = () => {
@@ -792,11 +802,30 @@ export function GameRulesStep({ project, onUpdateProject, compact = false }: Gam
         </div>
       </div>
 
-      <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 flex items-center gap-2.5 text-xs text-[#168E86] font-semibold">
-        <Sparkles className="w-4 h-4 shrink-0" />
-        <span>
-          Главная цель и все бонусные задания сразу работают в Play Preview и сохраняются в автономный HTML-файл твоей игры.
-        </span>
+      <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 flex flex-wrap items-center justify-between gap-2.5 text-xs text-[#168E86] font-semibold">
+        <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>
+            Главная цель и все бонусные задания сразу работают в Play Preview и сохраняются в автономный HTML-файл твоей игры.
+          </span>
+        </div>
+        {onConfirmInteraction && (
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playSuccess();
+              onConfirmInteraction();
+            }}
+            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5 shrink-0 ${
+              rulesConfirmed
+                ? 'bg-[#20B5A7] text-white'
+                : 'bg-white border border-[#20B5A7] text-[#168E86] hover:bg-[#20B5A7] hover:text-white'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>{rulesConfirmed ? 'Правила подтверждены ✓' : 'Применить и подтвердить правила'}</span>
+          </button>
+        )}
       </div>
     </div>
   );

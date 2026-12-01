@@ -29,8 +29,17 @@ export interface RunnerEngineSnapshot {
   levelCompleteReason?: string;
 }
 
+export type StartArtworkLoadStatus = 'none' | 'unresolved' | 'loading' | 'loaded' | 'error';
+
+export interface RunnerAssetStatus {
+  startArtworkRef: string;
+  startArtworkStatus: StartArtworkLoadStatus;
+  errorRef?: string;
+}
+
 export interface RunnerEngineInstance {
   startGame: (fromLevelIdx?: number) => void;
+  returnToMenu: () => void;
   nextLevel: () => void;
   jump: () => void;
   togglePause: () => void;
@@ -40,6 +49,8 @@ export interface RunnerEngineInstance {
     nextAssetUrls?: Record<string, string>,
     nextCustomAudio?: Record<string, string>,
   ) => void;
+  reloadAssets: () => void;
+  getAssetStatus: () => RunnerAssetStatus;
   selectLevelPreview: (idx: number) => void;
   destroy: () => void;
 }
@@ -66,6 +77,7 @@ export function createRunnerEngineInstance(options: {
   initialLevelIndex?: number;
   showHitboxes?: boolean;
   onStateChange: (snap: RunnerEngineSnapshot) => void;
+  onAssetStatusChange?: (status: RunnerAssetStatus) => void;
 }): RunnerEngineInstance {
   ensureRuntimeLoaded();
   const win = window as unknown as {

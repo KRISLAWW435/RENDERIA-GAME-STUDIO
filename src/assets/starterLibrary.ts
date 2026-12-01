@@ -219,7 +219,7 @@ export const BACKGROUND_PRESETS: BackgroundPresetMeta[] = [
   { ref: 'preset:bg:forest-2', themeId: 'forest', title: 'Сказочная долина', spriteKey: 'style-fairytale', groundColor: '#365C43', groundAccentColor: '#56A36B' },
   { ref: 'preset:bg:forest-3', themeId: 'forest', title: 'Кристальная пещера', spriteKey: 'backup-cave', groundColor: '#2E4944', groundAccentColor: '#38B2AC' },
   { ref: 'preset:bg:space-1', themeId: 'space', title: 'Космическая станция', spriteKey: 'world-space', groundColor: '#2E3A59', groundAccentColor: '#56CFE1' },
-  { ref: 'preset:bg:space-2', themeId: 'space', title: 'Галактический закат', spriteKey: 'game-splash-scene', groundColor: '#26294A', groundAccentColor: '#9679DD' },
+  { ref: 'preset:bg:space-2', themeId: 'space', title: 'Галактический закат', spriteKey: 'world-space', groundColor: '#26294A', groundAccentColor: '#9679DD' },
   { ref: 'preset:bg:space-3', themeId: 'space', title: 'Космический портал', spriteKey: 'world-space', groundColor: '#1E2845', groundAccentColor: '#F3C54A' },
   { ref: 'preset:bg:desert-1', themeId: 'desert', title: 'Солнечный каньон и дюны', spriteKey: 'world-desert', groundColor: '#C57B42', groundAccentColor: '#F3C54A' },
   { ref: 'preset:bg:desert-2', themeId: 'desert', title: 'Древние руины', spriteKey: 'style-2d', groundColor: '#A9663B', groundAccentColor: '#E9A84C' },
@@ -268,54 +268,39 @@ export const NEUTRAL_HERO_PRESETS: NeutralHeroPreset[] = [
   {
     id: 'backup-hero',
     name: 'Исследователь с рюкзаком',
-    tagline: 'Универсальный 3D-герой для приключений',
+    tagline: 'Растровый 3D-герой на прозрачном фоне для приключений',
     spriteKey: 'backup-hero',
     poses: {
       idle: 'preset:char:backup-hero:idle',
-      runA: 'preset:char:forest-explorer:runA',
-      runB: 'preset:char:forest-explorer:runB',
-      jump: 'preset:char:forest-explorer:jump',
-      fall: 'preset:char:forest-explorer:fall',
+      runA: 'preset:char:backup-hero:idle',
+      runB: 'preset:char:backup-hero:idle',
+      jump: 'preset:char:backup-hero:idle',
+      fall: 'preset:char:backup-hero:idle',
     },
   },
   {
     id: 'backup-robot',
     name: 'Дрон-помощник Пиксель',
-    tagline: 'Нейтральный технологичный герой без привязки к сюжету',
+    tagline: 'Растровый робот-герой на прозрачном фоне без привязки к сюжету',
     spriteKey: 'backup-robot',
     poses: {
       idle: 'preset:char:backup-robot:idle',
-      runA: 'preset:char:space-robot:runA',
-      runB: 'preset:char:space-robot:runB',
-      jump: 'preset:char:space-robot:jump',
-      fall: 'preset:char:space-robot:fall',
+      runA: 'preset:char:backup-robot:idle',
+      runB: 'preset:char:backup-robot:idle',
+      jump: 'preset:char:backup-robot:idle',
+      fall: 'preset:char:backup-robot:idle',
     },
   },
-  {
-    id: 'forest-explorer',
-    name: 'Путешественник в кедах',
-    tagline: 'Лёгкий базовый персонаж-бегун',
-    poses: CHARACTER_PRESETS[0].poses,
-  },
-  {
-    id: 'space-robot',
-    name: 'Мини-робот с антенной',
-    tagline: 'Контрастный силуэт, заметный на тёмном и светлом фоне',
-    poses: CHARACTER_PRESETS[1].poses,
-  },
-  {
-    id: 'cyber-courier',
-    name: 'Ловкий курьер в визоре',
-    tagline: 'Динамичный персонаж в фиолетово-бирюзовых тонах',
-    poses: CHARACTER_PRESETS[4].poses,
-  },
-  {
-    id: 'cloud-pilot',
-    name: 'Пилот в лётных очках',
-    tagline: 'Яркий оранжевый шарф и лёгкий силуэт',
-    poses: CHARACTER_PRESETS[6].poses,
-  },
 ];
+
+export const STUDIO_SPLASH_ARTWORK_PRESET = {
+  id: 'studio-explorer-splash',
+  ref: 'preset:splash:explorer-world',
+  spriteKey: 'game-splash-scene',
+  title: 'Исследователь на тропе приключений',
+  subtitle: 'Готовая цельная сцена-заставка 16:9 с вписанным героем и освещением',
+  heroId: 'backup-hero',
+} as const;
 
 export const OBJECT_PRESETS: ObjectPresetMeta[] = [
   // Obstacles & Hazards / Bombs (13 variants)
@@ -1249,6 +1234,7 @@ const rasterPreloadStarted = new Set<string>();
 function resolveSpriteKeyForRef(ref: string): string | null {
   if (BG_SPRITE_LOOKUP[ref]) return BG_SPRITE_LOOKUP[ref];
   if (OBJECT_SPRITE_LOOKUP[ref]) return OBJECT_SPRITE_LOOKUP[ref];
+  if (ref === STUDIO_SPLASH_ARTWORK_PRESET.ref) return STUDIO_SPLASH_ARTWORK_PRESET.spriteKey;
   if (ref.startsWith('preset:char:backup-hero:')) return 'backup-hero';
   if (ref.startsWith('preset:char:backup-robot:')) return 'backup-robot';
   return null;
@@ -1260,6 +1246,7 @@ export async function preloadStarterRasterAssets(refs?: string[]): Promise<void>
     ...ALL_OBJECT_REFS,
     'preset:char:backup-hero:idle',
     'preset:char:backup-robot:idle',
+    STUDIO_SPLASH_ARTWORK_PRESET.ref,
   ];
   await Promise.all(
     targets.map(async (ref) => {
@@ -1317,9 +1304,11 @@ export function resolvePresetAssetDataUrl(ref: string): string {
     }
     if (!rasterPreloadStarted.has(ref)) {
       rasterPreloadStarted.add(ref);
-      void getExtractedSpriteUrl(spriteKey).then((url) => {
-        if (url) presetDataUrlCache.set(ref, url);
-      });
+      void getExtractedSpriteUrl(spriteKey)
+        .then((url) => {
+          if (url) presetDataUrlCache.set(ref, url);
+        })
+        .catch(() => {});
     }
   }
 

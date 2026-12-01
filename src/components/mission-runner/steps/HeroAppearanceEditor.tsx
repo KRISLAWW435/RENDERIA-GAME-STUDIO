@@ -46,11 +46,26 @@ export function HeroAppearanceEditor({
     : HERO_HAIR_OR_HEAD_NONHUMAN_OPTIONS;
 
   const patch = (partial: Partial<HeroAppearanceConfig>) => {
+    const prevHumanoid = isHumanoidCreatureType(
+      appearance.creatureType === 'Свой вариант'
+        ? appearance.customCreatureType || ''
+        : appearance.creatureType,
+    );
     const next: HeroAppearanceConfig = { ...appearance, ...partial };
-    if (partial.creatureType !== undefined && !isHumanoidCreatureType(
+    const nextHumanoid = isHumanoidCreatureType(
       next.creatureType === 'Свой вариант' ? next.customCreatureType || '' : next.creatureType,
-    )) {
+    );
+    if (partial.creatureType !== undefined && !nextHumanoid) {
       next.genderOption = '';
+    }
+    if (partial.creatureType !== undefined && prevHumanoid !== nextHumanoid) {
+      const targetList = nextHumanoid
+        ? HERO_HAIR_OR_HEAD_HUMAN_OPTIONS
+        : HERO_HAIR_OR_HEAD_NONHUMAN_OPTIONS;
+      if (next.hairOrHead && next.hairOrHead !== 'Свой вариант' && !targetList.includes(next.hairOrHead)) {
+        next.hairOrHead = '';
+        next.customHairOrHead = '';
+      }
     }
     if (partial.primaryColor !== undefined || partial.secondaryColor !== undefined) {
       next.palette = formatPaletteText(next.primaryColor, next.secondaryColor);

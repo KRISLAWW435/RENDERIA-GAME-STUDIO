@@ -12,6 +12,7 @@ import {
 import type { GameBrief, GameGoalTemplateId, HeroAppearanceConfig, Project } from '../../../types/project';
 import {
   appearanceToLegacyHeroDesign,
+  doesHeroTextConflictWithCreature,
   resolveHeroAppearance,
   summarizeHeroAppearance,
 } from '../../../utils/heroPromptBuilder';
@@ -155,8 +156,20 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
   const updateHeroAppearance = (nextAppearance: HeroAppearanceConfig) => {
     onUpdateProject((prev) => {
       const pipe = prev.startScreenPipeline || createDefaultStartScreenPipeline();
-      const summary = summarizeHeroAppearance(prev.gameBrief.hero, nextAppearance);
-      const nextHeroText = prev.gameBrief.hero.trim().length >= 2 ? prev.gameBrief.hero : summary;
+      const prevAppearance = resolveHeroAppearance(prev.gameBrief, pipe.heroDesign);
+      const prevAutoSummary = summarizeHeroAppearance('', prevAppearance);
+      const currentHero = prev.gameBrief.hero.trim();
+      const targetCreature =
+        nextAppearance.creatureType === 'Свой вариант'
+          ? nextAppearance.customCreatureType || ''
+          : nextAppearance.creatureType;
+      const shouldRegenerate =
+        currentHero.length < 2 ||
+        currentHero === prevAutoSummary ||
+        doesHeroTextConflictWithCreature(currentHero, targetCreature);
+      const nextHeroText = shouldRegenerate
+        ? summarizeHeroAppearance('', nextAppearance)
+        : summarizeHeroAppearance(prev.gameBrief.hero, nextAppearance);
       return {
         ...prev,
         gameBrief: {

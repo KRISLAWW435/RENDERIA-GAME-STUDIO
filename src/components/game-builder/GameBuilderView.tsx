@@ -35,6 +35,7 @@ import {
   ALL_OBJECT_REFS,
   BACKGROUND_PRESETS,
   CHARACTER_PRESETS,
+  NEUTRAL_HERO_PRESETS,
   OBJECT_PRESETS,
   THEME_PACKS,
   preloadStarterRasterAssets,
@@ -45,10 +46,12 @@ import { saveAssetBlob } from '../../storage/indexeddb';
 import {
   appendBuildEvent,
   buildDefaultLevelsForTheme,
+  hasCustomizedLevels,
   unlockAchievementOnce,
 } from '../../storage/projectFactory';
 import type {
   AssetPurpose,
+  BackgroundBrightness,
   BuilderSection,
   ButtonSkin,
   DensityPreset,
@@ -66,6 +69,7 @@ import type {
   TitleFontId,
   TitleStyle,
 } from '../../types/project';
+import { analyzeLevelBalance } from '../../utils/balanceCheck';
 import { runTechnicalImageCheck } from '../../utils/imageTechnicalCheck';
 import { soundFx } from '../../utils/soundFx';
 import { GENERATED_IMAGES } from '../../utils/spriteAssets';
@@ -226,6 +230,7 @@ export function GameBuilderView({
   const [markUndoSnapshot, setMarkUndoSnapshot] = useState<RunnerGameConfig | null>(null);
   const [markUndoLabel, setMarkUndoLabel] = useState<string | null>(null);
   const [runPreviewTick, setRunPreviewTick] = useState(0);
+  const [pendingThemeConfirm, setPendingThemeConfirm] = useState<ThemeId | null>(null);
 
   const poseUploadRef = useRef<HTMLInputElement>(null);
   const [uploadPoseTarget, setUploadPoseTarget] = useState<PoseKey>('idle');
@@ -482,6 +487,60 @@ export function GameBuilderView({
     );
   };
 
+  const requestSelectTheme = (themeId: ThemeId) => {
+    if (cfg.themeId !== themeId && hasCustomizedLevels(cfg)) {
+      soundFx.playClick();
+      setPendingThemeConfirm(themeId);
+      return;
+    }
+    handleSelectTheme(themeId, true);
+  };
+
+  const renderBalanceDiagnosticsCard = () => {
+    if (!currentLevel) return null;
+    const report = analyzeLevelBalance(currentLevel);
+    const statusStyles =
+      report.status === 'easy'
+        ? 'bg-[#EAF8F6] border-[#20B5A7]/40 text-[#168E86]'
+        : report.status === 'challenging'
+          ? 'bg-[#FFF9E8] border-[#F3C54A] text-[#6E500B]'
+          : 'bg-[#FFF3EF] border-[#F28C69] text-[#B54325]';
+
+    return (
+      <div className={`p-3 rounded-2xl border space-y-2 ${statusStyles}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-extrabold">Проверка проходимости · {currentLevel.name}</span>
+          <span className="px-2 py-0.5 rounded-lg bg-white/85 text-[11px] font-extrabold">
+            {report.label}
+          </span>
+        </div>
+        <div className="text-[11px] opacity-95">
+          Высота прыжка: <strong>{report.jumpHeightPx} px</strong> · дальность:{' '}
+          <strong>{report.jumpReachPx} px</strong> · шаг препятствий:{' '}
+          <strong>{report.effectiveGapPx} px</strong>
+        </div>
+        <p className="text-[11px] leading-relaxed">{report.explanation}</p>
+        {report.status !== 'easy' && report.suggestions.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {report.suggestions.map((sug) => (
+              <button
+                key={sug.id}
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  updateCurrentLevel(sug.patch, 'Баланс уровня', sug.label);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white border border-black/10 hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] cursor-pointer"
+              >
+                {sug.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const handleAddLevel = () => {
     soundFx.playSuccess();
     const nextNum = cfg.levels.length + 1;
@@ -547,6 +606,16 @@ export function GameBuilderView({
 
   const handleSinglePoseUpload = async (file: File) => {
     if (!file.type.startsWith('image/')) return;
+    const check = await runTechnicalImageCheck(file, 'character');
+    if (!check.passed) {
+      soundFx.playError();
+      setAlphaWarning(
+        check.warnings[0] ||
+          `Файл «${file.name}» не прошёл проверку прозрачности/размера. Активная поза ${uploadPoseTarget} сохранена без изменений.`,
+      );
+      return;
+    }
+    setAlphaWarning(null);
     const assetId = `pose-${uploadPoseTarget}-${Date.now()}`;
     await saveAssetBlob(project.projectId, assetId, file, file.name);
     const ref = `blob:${assetId}`;
@@ -558,7 +627,10 @@ export function GameBuilderView({
           fileName: file.name,
           mimeType: file.type,
           size: file.size,
-          hasAlpha: file.type === 'image/png' || file.type === 'image/webp',
+          width: check.width,
+          height: check.height,
+          hasAlpha: check.hasAlpha,
+          alphaRatio: check.alphaRatio,
           poseSlot: uploadPoseTarget,
           purpose: 'character',
           label: `Поза ${uploadPoseTarget}: ${file.name}`,
@@ -913,28 +985,71 @@ export function GameBuilderView({
         </div>
       </div>
 
-      <label className="block text-xs">
-        <div className="flex justify-between font-bold text-[#263D45] tabular-nums mb-1">
-          <span>Размер заголовка</span>
-          <span>{Math.round(cfg.startScreen.titleScale * 100)}%</span>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <div className="text-xs font-bold text-[#263D45] mb-1">Выравнивание</div>
+          <div className="grid grid-cols-3 gap-1">
+            {(
+              [
+                { id: 'left', label: 'Слева' },
+                { id: 'center', label: 'Центр' },
+                { id: 'right', label: 'Справа' },
+              ] as const
+            ).map((al) => {
+              const fallback =
+                cfg.startScreen.layoutPreset === 'hero-center' ||
+                cfg.startScreen.layoutPreset === 'hero-bottom'
+                  ? 'center'
+                  : cfg.startScreen.layoutPreset === 'hero-left'
+                    ? 'right'
+                    : 'left';
+              const active = (cfg.startScreen.titleAlign ?? fallback) === al.id;
+              return (
+                <button
+                  key={al.id}
+                  type="button"
+                  onClick={() =>
+                    updateRunner((c) => ({
+                      ...c,
+                      startScreen: { ...c.startScreen, titleAlign: al.id },
+                    }))
+                  }
+                  className={`min-h-[34px] px-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                    active
+                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                  }`}
+                >
+                  {al.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <input
-          type="range"
-          min={75}
-          max={135}
-          value={Math.round(cfg.startScreen.titleScale * 100)}
-          onChange={(e) =>
-            updateRunner((c) => ({
-              ...c,
-              startScreen: {
-                ...c.startScreen,
-                titleScale: Number(e.target.value) / 100,
-              },
-            }))
-          }
-          className="w-full accent-[#20B5A7]"
-        />
-      </label>
+
+        <label className="block text-xs">
+          <div className="flex justify-between font-bold text-[#263D45] tabular-nums mb-1">
+            <span>Размер заголовка</span>
+            <span>{Math.round(cfg.startScreen.titleScale * 100)}%</span>
+          </div>
+          <input
+            type="range"
+            min={75}
+            max={135}
+            value={Math.round(cfg.startScreen.titleScale * 100)}
+            onChange={(e) =>
+              updateRunner((c) => ({
+                ...c,
+                startScreen: {
+                  ...c.startScreen,
+                  titleScale: Number(e.target.value) / 100,
+                },
+              }))
+            }
+            className="w-full accent-[#20B5A7]"
+          />
+        </label>
+      </div>
     </div>
   );
 
@@ -2683,28 +2798,34 @@ export function GameBuilderView({
                       </div>
                     </div>
 
-                    <label className="block text-xs">
-                      <div className="flex justify-between font-bold text-[#263D45] tabular-nums mb-1">
-                        <span>Размер героя на обложке</span>
-                        <span>{Math.round(cfg.startScreen.heroScale * 100)}%</span>
+                    {cfg.startScreen.startScreenArtworkRef ? (
+                      <div className="p-3 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 text-xs text-[#168E86]">
+                        На стартовом экране подключена цельная иллюстрация (16:9) с героем внутри сцены — отдельный спрайт поверх неё не накладывается.
                       </div>
-                      <input
-                        type="range"
-                        min={70}
-                        max={140}
-                        value={Math.round(cfg.startScreen.heroScale * 100)}
-                        onChange={(e) =>
-                          updateRunner((c) => ({
-                            ...c,
-                            startScreen: {
-                              ...c.startScreen,
-                              heroScale: Number(e.target.value) / 100,
-                            },
-                          }))
-                        }
-                        className="w-full accent-[#20B5A7]"
-                      />
-                    </label>
+                    ) : (
+                      <label className="block text-xs">
+                        <div className="flex justify-between font-bold text-[#263D45] tabular-nums mb-1">
+                          <span>Размер героя на обложке</span>
+                          <span>{Math.round(cfg.startScreen.heroScale * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={70}
+                          max={140}
+                          value={Math.round(cfg.startScreen.heroScale * 100)}
+                          onChange={(e) =>
+                            updateRunner((c) => ({
+                              ...c,
+                              startScreen: {
+                                ...c.startScreen,
+                                heroScale: Number(e.target.value) / 100,
+                              },
+                            }))
+                          }
+                          className="w-full accent-[#20B5A7]"
+                        />
+                      </label>
+                    )}
                   </div>
                 )}
 
@@ -2715,7 +2836,7 @@ export function GameBuilderView({
                 {guidedStep === 'hero' && (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#263D45]">Выбери персонажа:</span>
+                      <span className="text-xs font-bold text-[#263D45]">Выбери растрового героя:</span>
                       <button
                         type="button"
                         onClick={() => setCutterOpen(true)}
@@ -2725,8 +2846,8 @@ export function GameBuilderView({
                         <span>Свой лист 2×2</span>
                       </button>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[260px] overflow-y-auto pr-1">
-                      {CHARACTER_PRESETS.map((cp) => {
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {NEUTRAL_HERO_PRESETS.map((cp) => {
                         const selected = cfg.character.presetId === cp.id;
                         return (
                           <button
@@ -2745,18 +2866,18 @@ export function GameBuilderView({
                                   },
                                 }),
                                 `Выбран герой ${cp.name}`,
-                                'Подключены все 5 готовых поз персонажа.',
+                                'Подключён растровый спрайт персонажа с прозрачным фоном.',
                                 'my-hero',
                               );
                             }}
-                            className={`p-2 rounded-2xl border text-center space-y-1 cursor-pointer transition-colors ${
+                            className={`p-2.5 rounded-2xl border text-center space-y-1 cursor-pointer transition-colors ${
                               selected
                                 ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/25'
                                 : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
                             }`}
                           >
                             <img
-                              src={resolvePresetAssetDataUrl(cp.poses.idle)}
+                              src={resolveThumb(cp.poses.idle)}
                               alt={cp.name}
                               className="h-14 w-auto mx-auto object-contain"
                             />
@@ -2798,7 +2919,7 @@ export function GameBuilderView({
                           <button
                             key={t.id}
                             type="button"
-                            onClick={() => handleSelectTheme(t.id, true)}
+                            onClick={() => requestSelectTheme(t.id)}
                             className={`p-2 rounded-xl border text-xs font-bold cursor-pointer text-left ${
                               cfg.themeId === t.id
                                 ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
@@ -2860,12 +2981,47 @@ export function GameBuilderView({
                         </button>
                       ))}
                     </div>
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-bold text-[#263D45]">Осветление фона уровня:</div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'natural', label: 'Естественный' },
+                            { id: 'light', label: 'Светлее' },
+                            { id: 'lighter', label: 'Ещё светлее' },
+                          ] as Array<{ id: BackgroundBrightness; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateRunner((c) => ({
+                                ...c,
+                                startScreen: { ...c.startScreen, backgroundBrightness: opt.id },
+                              }))
+                            }
+                            className={`min-h-[34px] px-2 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                              (cfg.startScreen.backgroundBrightness || 'light') === opt.id
+                                ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 )}
 
                 {guidedStep === 'items' && renderCollectiblesControlBlock()}
 
-                {guidedStep === 'obstacles' && renderHazardsAndEnemiesBlock()}
+                {guidedStep === 'obstacles' && (
+                  <div className="space-y-4">
+                    {renderHazardsAndEnemiesBlock()}
+                    {renderBalanceDiagnosticsCard()}
+                  </div>
+                )}
 
                 {/* Guided Mode Step Navigation Footer */}
                 <div className="pt-3 border-t border-[#EDF3F2] flex items-center justify-between gap-2">
@@ -2964,28 +3120,34 @@ export function GameBuilderView({
                   {renderButtonEditorControls()}
                 </div>
 
-                <label className="block text-xs pt-1">
-                  <div className="flex justify-between font-bold text-[#263D45] tabular-nums mb-1">
-                    <span>Размер героя на обложке</span>
-                    <span>{Math.round(cfg.startScreen.heroScale * 100)}%</span>
+                {cfg.startScreen.startScreenArtworkRef ? (
+                  <div className="p-3 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 text-xs text-[#168E86]">
+                    На стартовом экране подключена цельная заставка 16:9 с героем внутри мира.
                   </div>
-                  <input
-                    type="range"
-                    min={70}
-                    max={140}
-                    value={Math.round(cfg.startScreen.heroScale * 100)}
-                    onChange={(e) =>
-                      updateRunner((c) => ({
-                        ...c,
-                        startScreen: {
-                          ...c.startScreen,
-                          heroScale: Number(e.target.value) / 100,
-                        },
-                      }))
-                    }
-                    className="w-full accent-[#20B5A7]"
-                  />
-                </label>
+                ) : (
+                  <label className="block text-xs pt-1">
+                    <div className="flex justify-between font-bold text-[#263D45] tabular-nums mb-1">
+                      <span>Размер героя на обложке</span>
+                      <span>{Math.round(cfg.startScreen.heroScale * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={70}
+                      max={140}
+                      value={Math.round(cfg.startScreen.heroScale * 100)}
+                      onChange={(e) =>
+                        updateRunner((c) => ({
+                          ...c,
+                          startScreen: {
+                            ...c.startScreen,
+                            heroScale: Number(e.target.value) / 100,
+                          },
+                        }))
+                      }
+                      className="w-full accent-[#20B5A7]"
+                    />
+                  </label>
+                )}
               </div>
             )}
 
@@ -3006,9 +3168,9 @@ export function GameBuilderView({
                   </button>
                 </div>
 
-                {/* Preset characters */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[260px] overflow-y-auto pr-1">
-                  {CHARACTER_PRESETS.map((cp) => {
+                {/* Raster preset characters only (no procedural vector placeholders) */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  {NEUTRAL_HERO_PRESETS.map((cp) => {
                     const selected = cfg.character.presetId === cp.id;
                     return (
                       <button
@@ -3027,18 +3189,18 @@ export function GameBuilderView({
                               },
                             }),
                             `Выбран герой ${cp.name}`,
-                            'Подключены все 5 готовых поз персонажа.',
+                            'Подключён растровый спрайт персонажа с прозрачным фоном.',
                             'my-hero',
                           );
                         }}
-                        className={`p-2 rounded-2xl border text-center space-y-1 cursor-pointer transition-colors ${
+                        className={`p-2.5 rounded-2xl border text-center space-y-1 cursor-pointer transition-colors ${
                           selected
                             ? 'bg-[#EAF8F6] border-[#20B5A7]'
                             : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
                         }`}
                       >
                         <img
-                          src={resolvePresetAssetDataUrl(cp.poses.idle)}
+                          src={resolveThumb(cp.poses.idle)}
                           alt={cp.name}
                           className="h-14 w-auto mx-auto object-contain"
                         />
@@ -3107,6 +3269,8 @@ export function GameBuilderView({
                   </div>
                 </div>
 
+                {renderAlphaWarningBanner()}
+
                 {/* Upload individual pose slot */}
                 <input
                   ref={poseUploadRef}
@@ -3171,7 +3335,7 @@ export function GameBuilderView({
                       <button
                         key={t.id}
                         type="button"
-                        onClick={() => handleSelectTheme(t.id, true)}
+                        onClick={() => requestSelectTheme(t.id)}
                         className={`p-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
                           cfg.themeId === t.id
                             ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
@@ -3271,6 +3435,37 @@ export function GameBuilderView({
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-[#EDF3F2]">
+                  <div className="text-xs font-bold text-[#263D45]">Осветление игрового фона:</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'natural', label: 'Естественный' },
+                        { id: 'light', label: 'Светлее' },
+                        { id: 'lighter', label: 'Ещё светлее' },
+                      ] as Array<{ id: BackgroundBrightness; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          updateRunner((c) => ({
+                            ...c,
+                            startScreen: { ...c.startScreen, backgroundBrightness: opt.id },
+                          }))
+                        }
+                        className={`min-h-[34px] px-2 rounded-xl border text-[11px] font-bold cursor-pointer ${
+                          (cfg.startScreen.backgroundBrightness || 'light') === opt.id
+                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
+                            : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -3442,6 +3637,8 @@ export function GameBuilderView({
                   />
                 </label>
 
+                {renderBalanceDiagnosticsCard()}
+
                 <div className="pt-4 border-t border-[#EDF3F2]">
                   <GameRulesStep
                     compact
@@ -3512,6 +3709,7 @@ export function GameBuilderView({
         isOpen={codeLabOpen}
         project={project}
         onClose={() => setCodeLabOpen(false)}
+        onUpdateProject={onUpdateProject}
       />
 
       <PosterBuilderModal
@@ -3530,6 +3728,66 @@ export function GameBuilderView({
 
       {moodboardOpen && (
         <MoodboardModal project={project} onClose={() => setMoodboardOpen(false)} />
+      )}
+
+      {pendingThemeConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-[#1B2E35]/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPendingThemeConfirm(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-3xl border border-[#DFE9E7] p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#FFF3EF] text-[#B54325] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display font-extrabold text-base text-[#263D45]">
+                  Уровни уже настроены! Как поменять тему?
+                </h3>
+                <p className="text-xs text-[#667D82] mt-1 leading-relaxed">
+                  Если просто сбросить уровни, пропадут твои объекты и настройки сложности. Выбери безопасный вариант:
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const tId = pendingThemeConfirm;
+                  setPendingThemeConfirm(null);
+                  handleSelectTheme(tId, false);
+                }}
+                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-bold text-xs text-left cursor-pointer"
+              >
+                Обновить только тему оформления (сохранить уровни и объекты)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const tId = pendingThemeConfirm;
+                  setPendingThemeConfirm(null);
+                  handleSelectTheme(tId, true);
+                }}
+                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-[#B54325] font-bold text-xs text-left cursor-pointer"
+              >
+                Сбросить и собрать 3 уровня заново под новую тему
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingThemeConfirm(null)}
+                className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] text-[#667D82] font-bold text-xs cursor-pointer"
+              >
+                Отмена
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,45 +1,102 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Image as ImageIcon, Lock, User } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AlertTriangle, Image as ImageIcon } from 'lucide-react';
 import {
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../assets/starterLibrary';
+import {
+  LOGICAL_STAGE_HEIGHT,
+  LOGICAL_STAGE_WIDTH,
+  computeStartScreenZones,
+  drawStartScreenCanvasFrame,
+  resolveButtonMetrics,
+} from '../../engine/startScreenLayout';
 import { getAllProjectBlobs } from '../../storage/indexeddb';
-import type { Project, TitleEffectId, TitleFontId } from '../../types/project';
+import type { Project } from '../../types/project';
 
 interface StartScreenStaticPreviewProps {
   project: Project;
+  mode?: 'composition-mockup' | 'full';
   showSafeZones?: boolean;
   allowPlaceholderZeroLeakage?: boolean;
   backgroundReady?: boolean;
   heroReady?: boolean;
-  disabledButtonHint?: string;
+  artworkReady?: boolean;
+  interactiveOverlay?: ReactNode;
 }
 
-const FONT_CLASS_MAP: Record<TitleFontId, string> = {
-  rubik: 'font-title-rubik font-extrabold',
-  nunito: 'font-title-nunito font-black',
-  onest: 'font-title-onest font-extrabold',
-  manrope: 'font-title-manrope font-extrabold',
-  jetbrains: 'font-title-jetbrains font-extrabold',
-};
+interface ImageDecodeOutcome {
+  img: HTMLImageElement | null;
+  failed: boolean;
+}
+
+function loadHtmlImage(src: string): Promise<ImageDecodeOutcome> {
+  if (!src) return Promise.resolve({ img: null, failed: false });
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        resolve({ img, failed: false });
+      } else {
+        resolve({ img: null, failed: true });
+      }
+    };
+    img.onerror = () => resolve({ img: null, failed: true });
+    img.src = src;
+  });
+}
 
 export function StartScreenStaticPreview({
   project,
+  mode = 'full',
   showSafeZones = true,
   allowPlaceholderZeroLeakage = true,
   backgroundReady = false,
   heroReady = false,
-  disabledButtonHint = 'Сначала закончим оформление заставки',
+  artworkReady = false,
+  interactiveOverlay,
 }: StartScreenStaticPreviewProps) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const [stageScale, setStageScale] = useState(1);
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
   const [blobsLoaded, setBlobsLoaded] = useState(false);
   const [presetUrls, setPresetUrls] = useState<Record<string, string>>({});
-  const [bgImgError, setBgImgError] = useState(false);
-  const [heroImgError, setHeroImgError] = useState(false);
+  const [loadedImgs, setLoadedImgs] = useState<{
+    artworkImg: HTMLImageElement | null;
+    levelBgImg: HTMLImageElement | null;
+    heroImg: HTMLImageElement | null;
+    artworkDecodeFailed: boolean;
+  }>({
+    artworkImg: null,
+    levelBgImg: null,
+    heroImg: null,
+    artworkDecodeFailed: false,
+  });
+  const [brokenAssetError, setBrokenAssetError] = useState<string | null>(null);
 
   const sc = project.runnerGame.startScreen;
   const heroIdleRef = project.runnerGame.character.poses.idle;
+  const artworkRef = sc.startScreenArtworkRef || '';
+
+  // Maintain 1:1 logical 960x540 scaling for DOM CTA layer across all screen sizes
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const updateScale = () => {
+      const w = el.clientWidth;
+      if (w > 0) setStageScale(w / LOGICAL_STAGE_WIDTH);
+    };
+    updateScale();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateScale);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateScale);
+    return () => window.removeEventListener('resize', updateScale);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -69,7 +126,9 @@ export function StartScreenStaticPreview({
 
   useEffect(() => {
     let active = true;
-    const refs = [sc.backgroundRef, heroIdleRef].filter((r) => r && r.startsWith('preset:'));
+    const refs = [artworkRef, sc.backgroundRef, heroIdleRef].filter(
+      (r): r is string => Boolean(r && r.startsWith('preset:')),
+    );
     if (refs.length === 0) return;
 
     Promise.all(
@@ -93,245 +152,231 @@ export function StartScreenStaticPreview({
     return () => {
       active = false;
     };
-  }, [sc.backgroundRef, heroIdleRef]);
+  }, [artworkRef, sc.backgroundRef, heroIdleRef]);
 
-  useEffect(() => {
-    setBgImgError(false);
-  }, [sc.backgroundRef, project.projectId]);
-
-  useEffect(() => {
-    setHeroImgError(false);
-  }, [heroIdleRef, project.projectId]);
-
+  const showArtwork = Boolean(artworkRef) && (!allowPlaceholderZeroLeakage || artworkReady);
   const showBg = !allowPlaceholderZeroLeakage || backgroundReady;
   const showHero = !allowPlaceholderZeroLeakage || heroReady;
 
-  const bgMissingBlob = Boolean(
-    showBg && sc.backgroundRef?.startsWith('blob:') && blobsLoaded && !blobUrls[sc.backgroundRef],
-  );
-  const heroMissingBlob = Boolean(
-    showHero && heroIdleRef?.startsWith('blob:') && blobsLoaded && !blobUrls[heroIdleRef],
-  );
+  const artworkSrc = useMemo(() => {
+    if (mode === 'composition-mockup' || !showArtwork || !artworkRef) return '';
+    if (artworkRef.startsWith('preset:')) {
+      return presetUrls[artworkRef] || resolvePresetAssetDataUrl(artworkRef);
+    }
+    return blobUrls[artworkRef] || '';
+  }, [mode, showArtwork, artworkRef, blobUrls, presetUrls]);
 
   const bgSrc = useMemo(() => {
-    if (!showBg || !sc.backgroundRef) return '';
+    if (mode === 'composition-mockup' || !showBg || !sc.backgroundRef) return '';
     if (sc.backgroundRef.startsWith('preset:')) {
       return presetUrls[sc.backgroundRef] || resolvePresetAssetDataUrl(sc.backgroundRef);
     }
     return blobUrls[sc.backgroundRef] || '';
-  }, [showBg, sc.backgroundRef, blobUrls, presetUrls]);
+  }, [mode, showBg, sc.backgroundRef, blobUrls, presetUrls]);
 
   const heroSrc = useMemo(() => {
-    if (!showHero || !heroIdleRef) return '';
+    if (mode === 'composition-mockup' || !showHero || !heroIdleRef) return '';
     if (heroIdleRef.startsWith('preset:')) {
       return presetUrls[heroIdleRef] || resolvePresetAssetDataUrl(heroIdleRef);
     }
     return blobUrls[heroIdleRef] || '';
-  }, [showHero, heroIdleRef, blobUrls, presetUrls]);
+  }, [mode, showHero, heroIdleRef, blobUrls, presetUrls]);
 
-  const isTopCenter = sc.layoutPreset === 'hero-center' || sc.layoutPreset === 'hero-bottom';
-  const heroPositionClass =
-    sc.layoutPreset === 'hero-left'
-      ? 'left-[10%] bottom-[8%]'
-      : sc.layoutPreset === 'hero-center'
-        ? 'left-1/2 -translate-x-1/2 bottom-[22%]'
-        : sc.layoutPreset === 'hero-bottom'
-          ? 'left-1/2 -translate-x-1/2 bottom-[5%]'
-          : 'right-[10%] bottom-[8%]';
+  // Preload actual HTMLImageElements for 1:1 shared Canvas renderer
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadHtmlImage(artworkSrc), loadHtmlImage(bgSrc), loadHtmlImage(heroSrc)]).then(
+      ([artRes, bgRes, heroRes]) => {
+        if (!active) return;
+        setLoadedImgs({
+          artworkImg: artRes.img,
+          levelBgImg: bgRes.img,
+          heroImg: heroRes.img,
+          artworkDecodeFailed: artRes.failed,
+        });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [artworkSrc, bgSrc, heroSrc]);
 
-  const titlePositionClass =
-    sc.layoutPreset === 'hero-bottom'
-      ? 'left-1/2 -translate-x-1/2 top-[11%] text-center w-[84%]'
-      : sc.layoutPreset === 'hero-center'
-        ? 'left-1/2 -translate-x-1/2 top-[11%] text-center w-[84%]'
-        : sc.layoutPreset === 'hero-left'
-          ? 'right-[8%] top-[22%] text-right max-w-[46%]'
-          : 'left-[8%] top-[22%] text-left max-w-[46%]';
+  // Check broken blob references or failed image decode in non-mockup mode
+  useEffect(() => {
+    if (mode === 'composition-mockup' || !blobsLoaded) {
+      setBrokenAssetError(null);
+      return;
+    }
+    if (showArtwork && artworkRef.startsWith('blob:') && !blobUrls[artworkRef]) {
+      setBrokenAssetError('Не найден файл цельной заставки. Загрузи изображение на этапе 4.');
+      return;
+    }
+    if (showArtwork && loadedImgs.artworkDecodeFailed) {
+      setBrokenAssetError('Не удалось декодировать файл заставки. Попробуй загрузить изображение заново на этапе 4.');
+      return;
+    }
+    if (!showArtwork && showBg && sc.backgroundRef?.startsWith('blob:') && !blobUrls[sc.backgroundRef]) {
+      setBrokenAssetError('Не найден выбранный фон проекта. Выбери фон на этапе 2.');
+      return;
+    }
+    if (!showArtwork && showHero && heroIdleRef?.startsWith('blob:') && !blobUrls[heroIdleRef]) {
+      setBrokenAssetError('Не найден файл спрайта героя. Загрузи героя на этапе 3.');
+      return;
+    }
+    setBrokenAssetError(null);
+  }, [
+    mode,
+    blobsLoaded,
+    showArtwork,
+    artworkRef,
+    loadedImgs.artworkDecodeFailed,
+    showBg,
+    sc.backgroundRef,
+    showHero,
+    heroIdleRef,
+    blobUrls,
+  ]);
 
-  const buttonPositionClass =
-    sc.layoutPreset === 'hero-center'
-      ? 'left-1/2 -translate-x-1/2 bottom-[7%]'
-      : sc.layoutPreset === 'hero-bottom'
-        ? 'right-[6%] bottom-[8%]'
-        : sc.layoutPreset === 'hero-left'
-          ? 'right-[8%] bottom-[12%]'
-          : 'left-[8%] bottom-[12%]';
+  // Render canvas via the single source of truth layout engine
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-  const titleStyle = sc.titleStyle || 'playful';
-  const resolvedFont: TitleFontId =
-    sc.titleFont || (titleStyle === 'clean' ? 'onest' : 'rubik');
-  const resolvedEffect: TitleEffectId =
-    sc.titleEffect || (titleStyle === 'bold' ? 'outline' : 'shadow-3d');
-  const useLocalBacking = resolvedEffect === 'pill-backing' || Boolean(sc.titleBacking);
+    drawStartScreenCanvasFrame(ctx, {
+      startScreen: {
+        ...sc,
+        title:
+          mode === 'composition-mockup'
+            ? sc.title.trim() || 'Название игры'
+            : sc.title || 'Название твоей игры',
+      },
+      artworkImg: mode === 'composition-mockup' ? null : loadedImgs.artworkImg,
+      levelBgImg: mode === 'composition-mockup' ? null : loadedImgs.levelBgImg,
+      heroImg: mode === 'composition-mockup' ? null : loadedImgs.heroImg,
+      drawTitleAndSubtitle: true,
+      wireframe: mode === 'composition-mockup',
+    });
+  }, [sc, mode, loadedImgs]);
 
-  const fontClass = FONT_CLASS_MAP[resolvedFont] || FONT_CLASS_MAP.rubik;
-  const textShadow =
-    resolvedEffect === 'shadow-3d'
-      ? '0 2px 0 rgba(20, 36, 44, 0.85), 0 4px 0 rgba(20, 36, 44, 0.55), 0 8px 16px rgba(0, 0, 0, 0.35)'
-      : resolvedEffect === 'outline'
-        ? '-2px -2px 0 rgba(20,36,44,0.92), 2px -2px 0 rgba(20,36,44,0.92), -2px 2px 0 rgba(20,36,44,0.92), 2px 2px 0 rgba(20,36,44,0.92), 0 5px 12px rgba(0,0,0,0.38)'
-        : resolvedEffect === 'soft-shadow'
-          ? '0 4px 16px rgba(15, 28, 34, 0.78)'
-          : '0 2px 8px rgba(15, 28, 34, 0.45)';
-
-  const btnBg = sc.buttonColor || '#F3C54A';
-  const btnFg = sc.buttonTextColor || '#263D45';
-  const btnShapeClass =
-    sc.buttonSkin === 'pill'
-      ? 'rounded-full'
-      : sc.buttonSkin === 'chunky'
-        ? 'rounded-2xl border-2 border-black/20'
-        : sc.buttonSkin === 'square'
-          ? 'rounded-md'
-          : 'rounded-xl';
+  const zones = useMemo(() => computeStartScreenZones(sc), [sc]);
+  const btnMetrics = useMemo(() => resolveButtonMetrics(sc), [sc]);
+  const isMockup = mode === 'composition-mockup';
+  const hasAnyScene = !isMockup && Boolean(artworkSrc || bgSrc);
 
   return (
-    <div className="relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#F4F8F7] shadow-md select-none">
-      {/* Static Background Layer (never dimmed globally) */}
-      {showBg && (bgMissingBlob || bgImgError) ? (
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#FFF3EF]">
-          <div className="rounded-2xl bg-white border border-[#F28C69] px-5 py-4 shadow-sm max-w-sm">
-            <AlertTriangle className="w-6 h-6 text-[#C64528] mx-auto mb-1.5" />
-            <div className="text-xs font-extrabold text-[#8E351B]">
-              Не удалось загрузить выбранный фон проекта
-            </div>
-            <div className="text-[11px] text-[#667D82] mt-1">
-              Загрузи файл фона заново на этапе «2. Фон» или выбери готовый фон студии.
-            </div>
-          </div>
-        </div>
-      ) : bgSrc ? (
-        <img
-          src={bgSrc}
-          alt="Фон стартового экрана"
-          onError={() => setBgImgError(true)}
-          className="absolute inset-0 w-full h-full object-cover"
-        />
-      ) : (
-        <div
-          className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center"
-          style={{
-            backgroundImage:
-              'linear-gradient(45deg, #EAF1F0 25%, transparent 25%), linear-gradient(-45deg, #EAF1F0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #EAF1F0 75%), linear-gradient(-45deg, transparent 75%, #EAF1F0 75%)',
-            backgroundSize: '28px 28px',
-            backgroundPosition: '0 0, 0 14px, 14px -14px, -14px 0',
-            backgroundColor: '#F7FAFA',
-          }}
-        >
-          <div className="rounded-2xl bg-white/95 border border-dashed border-[#B7CBC7] px-5 py-3.5 shadow-sm max-w-xs">
-            <ImageIcon className="w-6 h-6 text-[#20B5A7] mx-auto mb-1.5" />
-            <div className="text-xs font-bold text-[#263D45]">Фон стартового экрана ещё не выбран</div>
-            <div className="text-[11px] text-[#667D82] mt-0.5">
-              Создай или загрузи свой фон на этапе «2. Фон»
-            </div>
-          </div>
-        </div>
-      )}
+    <div
+      ref={stageRef}
+      className="relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#F4F8F7] shadow-md select-none"
+    >
+      <canvas
+        ref={canvasRef}
+        width={LOGICAL_STAGE_WIDTH}
+        height={LOGICAL_STAGE_HEIGHT}
+        className="w-full h-full block"
+      />
 
       {/* Safe Zone Framing Guide */}
       {showSafeZones && (
-        <div className="pointer-events-none absolute inset-4 sm:inset-6 border-2 border-dashed border-white/65 rounded-xl z-10" />
+        <div
+          className="pointer-events-none absolute border-2 border-dashed rounded-xl z-10"
+          style={{
+            left: `${(40 / LOGICAL_STAGE_WIDTH) * 100}%`,
+            top: `${(32 / LOGICAL_STAGE_HEIGHT) * 100}%`,
+            right: `${(40 / LOGICAL_STAGE_WIDTH) * 100}%`,
+            bottom: `${(32 / LOGICAL_STAGE_HEIGHT) * 100}%`,
+            borderColor: hasAnyScene ? 'rgba(255,255,255,0.58)' : 'rgba(32,181,167,0.38)',
+          }}
+        />
       )}
 
-      {/* Static Hero Layer */}
+      {/* Logical 960x540 DOM Overlay Layer (Hero mockup silhouette + exact CTA button scaling + optional Stage 7 DND overlay) */}
       <div
-        className={`absolute z-10 flex items-end justify-center pointer-events-none ${heroPositionClass}`}
+        className={`${interactiveOverlay ? 'pointer-events-auto' : 'pointer-events-none'} absolute top-0 left-0 z-20`}
         style={{
-          width: '21%',
-          height: '45%',
-          transform: `scale(${sc.heroScale || 1})`,
-          transformOrigin: 'bottom center',
+          width: `${LOGICAL_STAGE_WIDTH}px`,
+          height: `${LOGICAL_STAGE_HEIGHT}px`,
+          transform: `scale(${stageScale})`,
+          transformOrigin: 'top left',
         }}
       >
-        {showHero && (heroMissingBlob || heroImgError) ? (
-          <div className="w-full h-full rounded-2xl border-2 border-[#F28C69] bg-[#FFF3EF]/95 flex flex-col items-center justify-center p-2 text-center shadow-sm">
-            <AlertTriangle className="w-5 h-5 text-[#C64528] mb-1" />
-            <span className="text-[10px] font-bold text-[#8E351B] leading-tight">
-              Файл героя не найден
-            </span>
-            <span className="text-[9px] text-[#667D82] leading-tight mt-0.5">
-              Выбери снова на шаге 3
-            </span>
-          </div>
-        ) : heroSrc ? (
-          <img
-            src={heroSrc}
-            alt={project.runnerGame.character.name || 'Герой'}
-            onError={() => setHeroImgError(true)}
-            className="w-full h-full object-contain drop-shadow-[0_10px_14px_rgba(0,0,0,0.28)]"
-          />
-        ) : (
-          <div className="w-full h-full rounded-2xl border-2 border-dashed border-[#9BB6B2] bg-white/85 flex flex-col items-center justify-center p-2 text-center shadow-sm">
-            <User className="w-7 h-7 text-[#667D82] mb-1" />
-            <span className="text-[10px] font-bold text-[#263D45] leading-tight">
-              Силуэт героя
-            </span>
-            <span className="text-[9px] text-[#667D82] leading-tight mt-0.5">
-              Шаг 3
+        {/* Clean Hero Zone Schematic Silhouette during Step 1 Composition Mockup */}
+        {isMockup && (
+          <div
+            className="pointer-events-none absolute rounded-3xl border-2 border-dashed border-[#20B5A7] bg-[#EAF8F6]/90 flex flex-col items-center justify-center text-center shadow-sm px-4"
+            style={{
+              left: `${zones.heroCenterX - 98}px`,
+              top: `${Math.max(48, zones.heroGroundY - (sc.layoutPreset === 'hero-bottom' ? 215 : 235))}px`,
+              width: '196px',
+              height: sc.layoutPreset === 'hero-bottom' ? '205px' : '230px',
+            }}
+          >
+            <div className="w-16 h-16 rounded-full bg-[#20B5A7]/18 border-2 border-[#20B5A7]/45 flex items-center justify-center mb-2">
+              <div className="w-7 h-7 rounded-full bg-[#20B5A7]" />
+            </div>
+            <div className="w-20 h-16 rounded-2xl bg-[#20B5A7]/22 mb-2" />
+            <span className="text-sm font-extrabold text-[#168E86]">Зона героя</span>
+            <span className="text-[11px] font-medium text-[#4C656C] mt-0.5">
+              Главный акцент сцены
             </span>
           </div>
         )}
-      </div>
 
-      {/* Title & Subtitle Layer (local backing only when requested, never dimming full scene) */}
-      <div className={`absolute z-20 pointer-events-none ${titlePositionClass}`}>
+        {/* Exact Scaled CTA Button matching PlayPreviewStage & Standalone HTML 1:1 */}
         <div
-          className={
-            useLocalBacking
-              ? 'inline-block rounded-2xl bg-[#142228]/60 backdrop-blur-[2px] border border-white/25 px-4 py-2.5 shadow-md'
-              : ''
-          }
+          className="pointer-events-none"
+          style={{
+            position: 'absolute',
+            ...zones.buttonSlotStyle,
+          }}
         >
           <div
-            className={`${fontClass} leading-tight`}
             style={{
-              color: sc.titleColor || (bgSrc ? '#FFFFFF' : '#263D45'),
-              fontSize: `clamp(18px, ${(2.8 * (sc.titleScale || 1)).toFixed(2)}vw, ${Math.round(38 * (sc.titleScale || 1))}px)`,
-              textShadow: bgSrc || useLocalBacking ? textShadow : 'none',
+              backgroundColor: btnMetrics.bg,
+              color: btnMetrics.fg,
+              fontSize: `${btnMetrics.fontSizePx}px`,
+              lineHeight: '1.2',
+              padding: btnMetrics.paddingCss,
+              maxWidth: `${btnMetrics.maxWidthPx}px`,
+              borderRadius: `${btnMetrics.radiusPx}px`,
+              border: btnMetrics.borderCss,
+              boxShadow: btnMetrics.boxShadowCss,
+              transform: `scale(${btnMetrics.scale})`,
+              transformOrigin: zones.buttonSlotStyle.transformOrigin,
+              fontFamily: 'Rubik, Onest, sans-serif',
+              fontWeight: 800,
+              whiteSpace: 'normal',
+              textAlign: 'center',
+              overflowWrap: 'anywhere',
             }}
           >
-            {sc.title || 'Название твоей игры'}
+            {sc.buttonText || 'Начать игру'}
           </div>
-          {sc.subtitle && (
-            <div
-              className="mt-1 text-xs sm:text-sm font-semibold"
-              style={{
-                color: bgSrc || useLocalBacking ? '#FFFFFF' : '#4C656C',
-                textShadow: bgSrc || useLocalBacking ? '0 2px 8px rgba(15, 28, 34, 0.78)' : 'none',
-              }}
-            >
-              {sc.subtitle}
-            </div>
-          )}
         </div>
+
+        {interactiveOverlay}
       </div>
 
-      {/* Static Non-Playable CTA Preview */}
-      <div className={`absolute z-20 ${buttonPositionClass}`}>
-        <div
-          title={disabledButtonHint}
-          style={{
-            transform: `scale(${sc.buttonScale || 1})`,
-            backgroundColor: btnBg,
-            color: btnFg,
-            boxShadow: '0 4px 0 rgba(25, 42, 48, 0.3)',
-            transformOrigin: isTopCenter ? 'bottom center' : 'bottom left',
-          }}
-          className={`px-5 py-2 sm:px-6 sm:py-2.5 font-display font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 opacity-95 ${btnShapeClass} ${
-            sc.buttonOutline ? 'ring-2 ring-white/85' : ''
-          }`}
-        >
-          <Lock className="w-3.5 h-3.5 opacity-75" />
-          <span>{sc.buttonText || 'Начать игру'}</span>
+      {/* Empty Backdrop Prompt only in non-mockup mode when no artwork & no background yet */}
+      {!isMockup && !artworkSrc && !bgSrc && !brokenAssetError && (
+        <div className="pointer-events-none absolute top-3 right-3 z-20">
+          <div className="rounded-xl bg-white/92 border border-[#DFE9E7] px-3 py-1.5 shadow-sm inline-flex items-center gap-1.5 text-[11px] font-bold text-[#4C656C]">
+            <ImageIcon className="w-3.5 h-3.5 text-[#20B5A7]" />
+            <span>Фон появится после этапа 2 или 4</span>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Bottom informational badge */}
-      <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 pointer-events-none hidden sm:block">
-        <span className="px-3 py-1 rounded-full bg-white/92 border border-[#DFE9E7] text-[10px] font-bold text-[#4C656C] shadow-sm">
-          {disabledButtonHint}
-        </span>
-      </div>
+      {/* Missing Uploaded Blob Error */}
+      {brokenAssetError && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#FFF3EF]/90">
+          <div className="rounded-2xl bg-white border border-[#F28C69] px-5 py-4 shadow-sm max-w-sm text-center">
+            <AlertTriangle className="w-6 h-6 text-[#C64528] mx-auto mb-1.5" />
+            <div className="text-xs font-extrabold text-[#8E351B]">{brokenAssetError}</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

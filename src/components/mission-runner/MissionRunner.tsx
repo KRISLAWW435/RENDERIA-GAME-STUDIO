@@ -25,6 +25,7 @@ import { getMissionById } from '../../data/missionsCatalog';
 import {
   appendBuildEvent,
   buildDefaultLevelsForTheme,
+  hasCustomizedLevels,
   unlockAchievementOnce,
 } from '../../storage/projectFactory';
 import type {
@@ -92,6 +93,7 @@ export function MissionRunner({
   const [introSlideIdx, setIntroSlideIdx] = useState(0);
   const [whyOpen, setWhyOpen] = useState(true);
   const [navWarning, setNavWarning] = useState<string | null>(null);
+  const [pendingThemeConfirm, setPendingThemeConfirm] = useState<ThemeId | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const lastScrolledStepRef = useRef<string | null>(null);
 
@@ -277,10 +279,50 @@ export function MissionRunner({
     });
   };
 
-  const handleSelectThemeInMission = (themeId: ThemeId) => {
+  const markStepInteraction = (
+    key: string,
+    value: boolean | string | number = true,
+  ) => {
+    onUpdateProject((prev) => {
+      const mId = mission.id;
+      const prevM = prev.missions[mId] ?? {
+        missionId: mId,
+        status: 'in_progress' as const,
+        steps: {},
+      };
+      const prevS = prevM.steps[currentStep.id] ?? {
+        stepId: currentStep.id,
+        status: 'in_progress' as const,
+        completedChecklist: [],
+        updatedAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        missions: {
+          ...prev.missions,
+          [mId]: {
+            ...prevM,
+            steps: {
+              ...prevM.steps,
+              [currentStep.id]: {
+                ...prevS,
+                interactionData: {
+                  ...(prevS.interactionData ?? {}),
+                  [key]: value,
+                },
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          },
+        },
+      };
+    });
+  };
+
+  const applyThemeInMission = (themeId: ThemeId, rebuildLevels: boolean) => {
     soundFx.playSuccess();
     const theme = THEME_PACKS.find((t) => t.id === themeId) ?? THEME_PACKS[0];
-    const newLevels = buildDefaultLevelsForTheme(themeId);
+    const defaultLevels = buildDefaultLevelsForTheme(themeId);
 
     onUpdateProject((prev) => {
       const mId = mission.id;
@@ -291,6 +333,7 @@ export function MissionRunner({
         completedChecklist: [],
         updatedAt: new Date().toISOString(),
       };
+      const nextLevels = rebuildLevels ? defaultLevels : prev.runnerGame.levels;
       return {
         ...prev,
         gameBrief: {
@@ -306,9 +349,9 @@ export function MissionRunner({
             backgroundRef:
               prev.startScreenPipeline?.backgroundReady
                 ? prev.runnerGame.startScreen.backgroundRef
-                : newLevels[0].backgroundRef,
+                : (nextLevels[0]?.backgroundRef || defaultLevels[0].backgroundRef),
           },
-          levels: newLevels,
+          levels: nextLevels,
           poster: {
             ...prev.runnerGame.poster,
             accentColor: theme.accentHex,
@@ -332,10 +375,21 @@ export function MissionRunner({
         buildEvents: appendBuildEvent(
           prev.buildEvents,
           `Выбран мир «${theme.title}»`,
-          'Окружение и палитра подключены; героя ты настраиваешь отдельно.',
+          rebuildLevels
+            ? 'Окружение и 3 стартовых уровня подключены; героя ты настраиваешь отдельно.'
+            : 'Обновлена тема и палитра мира без сброса твоих уровней и объектов.',
         ),
       };
     });
+  };
+
+  const handleSelectThemeInMission = (themeId: ThemeId) => {
+    if (project.runnerGame.themeId !== themeId && hasCustomizedLevels(project.runnerGame)) {
+      soundFx.playClick();
+      setPendingThemeConfirm(themeId);
+      return;
+    }
+    applyThemeInMission(themeId, !hasCustomizedLevels(project.runnerGame));
   };
 
   const handleSelectCustomWorld = (customWorldText: string) => {
@@ -348,12 +402,30 @@ export function MissionRunner({
         completedChecklist: [],
         updatedAt: new Date().toISOString(),
       };
+      const fallbackLevels = buildDefaultLevelsForTheme(prev.runnerGame.themeId);
+      const safeLevels =
+        prev.runnerGame.levels.length > 0
+          ? prev.runnerGame.levels.map((lvl, idx) => {
+              const fb = fallbackLevels[idx] ?? fallbackLevels[0];
+              return {
+                ...lvl,
+                backgroundRef: lvl.backgroundRef || fb.backgroundRef,
+                obstacleRefs: lvl.obstacleRefs.length > 0 ? lvl.obstacleRefs : fb.obstacleRefs,
+                collectibleRefs: lvl.collectibleRefs.length > 0 ? lvl.collectibleRefs : fb.collectibleRefs,
+              };
+            })
+          : fallbackLevels;
+
       return {
         ...prev,
         gameBrief: {
           ...prev.gameBrief,
           world: customWorldText,
           isCustomWorld: true,
+        },
+        runnerGame: {
+          ...prev.runnerGame,
+          levels: safeLevels,
         },
         missions: {
           ...prev.missions,
@@ -407,38 +479,44 @@ export function MissionRunner({
   };
 
   const pct = Math.round(((activeIndex + 1) / steps.length) * 100);
+  const isStartScreenPipeline = currentStep.interactionType === 'start-screen-pipeline';
+  const expMode = project.experienceMode || 'base';
 
   return (
     <div className="space-y-4">
-      <div className="xl:hidden flex justify-end">
-        <button
-          type="button"
-          onClick={() => {
-            soundFx.playClick();
-            setSidebarOpenMobile((v) => !v);
-          }}
-          className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <LayoutGrid className="w-3.5 h-3.5" />
-          <span>{sidebarOpenMobile ? 'Скрыть живой мудборд' : 'Показать живой мудборд (10 ячеек)'}</span>
-        </button>
-      </div>
+      {!isStartScreenPipeline && (
+        <div className="xl:hidden flex justify-end">
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              setSidebarOpenMobile((v) => !v);
+            }}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>{sidebarOpenMobile ? 'Скрыть живой мудборд' : 'Показать живой мудборд (10 ячеек)'}</span>
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <div
-          className={`${
-            sidebarOpenMobile ? 'block' : 'hidden'
-          } xl:block xl:col-span-3 xl:sticky xl:top-20`}
-        >
-          <MoodboardSidebar
-            project={project}
-            onOpenFull={() => setMoodboardOpen(true)}
-          />
-        </div>
+        {!isStartScreenPipeline && (
+          <div
+            className={`${
+              sidebarOpenMobile ? 'block' : 'hidden'
+            } xl:block xl:col-span-3 xl:sticky xl:top-20`}
+          >
+            <MoodboardSidebar
+              project={project}
+              onOpenFull={() => setMoodboardOpen(true)}
+            />
+          </div>
+        )}
 
-        <div className="xl:col-span-9 space-y-5">
+        <div className={`${isStartScreenPipeline ? 'xl:col-span-12' : 'xl:col-span-9'} space-y-5`}>
       {/* Top Step Header & Progress */}
-      <div className="bg-white rounded-3xl border border-[#DFE9E7] p-5 space-y-4">
+      <div className={`bg-white rounded-3xl border border-[#DFE9E7] ${isStartScreenPipeline ? 'px-4 py-3 space-y-2' : 'p-5 space-y-4'}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -447,7 +525,7 @@ export function MissionRunner({
                 soundFx.playClick();
                 onBackToDashboard();
               }}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] hover:bg-[#F4F8F7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] hover:bg-[#F4F8F7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>К студии</span>
@@ -460,6 +538,53 @@ export function MissionRunner({
                 Шаг {activeIndex + 1} из {steps.length} ·{' '}
                 {saveStatus === 'saving' ? 'Сохраняем...' : 'Сохранено локально'}
               </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isStartScreenPipeline && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setMoodboardOpen(true);
+                }}
+                className="min-h-[34px] px-3 py-1 rounded-xl bg-[#F5F2FC] hover:bg-[#EAE3FA] border border-[#9679DD]/35 text-[11px] font-bold text-[#6E52B8] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Мудборд</span>
+              </button>
+            )}
+
+            <div className="inline-flex rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  onUpdateProject((prev) => ({ ...prev, experienceMode: 'base' }));
+                }}
+                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                  expMode === 'base'
+                    ? 'bg-white text-[#168E86] shadow-xs'
+                    : 'text-[#667D82]'
+                }`}
+              >
+                Базовый
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  onUpdateProject((prev) => ({ ...prev, experienceMode: 'pro' }));
+                }}
+                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                  expMode === 'pro'
+                    ? 'bg-[#6E52B8] text-white shadow-xs'
+                    : 'text-[#667D82]'
+                }`}
+              >
+                PRO
+              </button>
             </div>
           </div>
         </div>
@@ -536,7 +661,7 @@ export function MissionRunner({
 
       {/* Active Step Workspace Card — Unified 6-Part Template */}
       <div className="bg-white rounded-3xl border border-[#DFE9E7] p-6 space-y-5 shadow-[0_8px_24px_rgba(38,61,69,0.04)]">
-        {/* 1. Short Step Header + Collapsible "Почему это важно?" */}
+        {/* 1. Short Step Header + Collapsible "Почему это важно?" (hidden for streamlined StartScreenPipeline) */}
         <div className="space-y-3 pb-4 border-b border-[#EDF3F2]">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
@@ -545,28 +670,36 @@ export function MissionRunner({
                 tabIndex={-1}
                 className="font-display font-extrabold text-2xl text-[#263D45] focus:outline-none"
               >
-                {currentStep.order}. {currentStep.title}
+                {isStartScreenPipeline
+                  ? 'Собери стартовый экран'
+                  : `${currentStep.order}. ${currentStep.title}`}
               </h1>
-              <p className="text-sm text-[#667D82]">{currentStep.goalSummary}</p>
+              <p className="text-sm text-[#667D82]">
+                {isStartScreenPipeline
+                  ? 'Выбери композицию, создай игровой мир, впиши в него героя и оформи название с кнопкой.'
+                  : currentStep.goalSummary}
+              </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                setWhyOpen((v) => !v);
-              }}
-              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span>Почему это важно?</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform ${whyOpen ? 'rotate-180' : ''}`}
-              />
-            </button>
+            {!isStartScreenPipeline && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setWhyOpen((v) => !v);
+                }}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Почему это важно?</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${whyOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+            )}
           </div>
 
-          {whyOpen && (
+          {!isStartScreenPipeline && whyOpen && (
             <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-xs sm:text-sm text-[#263D45] leading-relaxed">
               {currentStep.whyNeeded}
             </div>
@@ -853,7 +986,12 @@ export function MissionRunner({
 
         {/* 5C. GAME RULES & GOAL TEMPLATES */}
         {currentStep.interactionType === 'game-rules' && (
-          <GameRulesStep project={project} onUpdateProject={onUpdateProject} />
+          <GameRulesStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+            rulesConfirmed={Boolean(stepState?.interactionData?.rulesConfirmed)}
+            onConfirmInteraction={() => markStepInteraction('rulesConfirmed', true)}
+          />
         )}
 
         {/* 6. PROMPT BUILDER */}
@@ -871,11 +1009,19 @@ export function MissionRunner({
               >) ?? ['character', 'background', 'object']
             }
             onUpdateProject={onUpdateProject}
+            promptSkipped={Boolean(stepState?.interactionData?.promptSkipped)}
+            onMarkCopied={() => markStepInteraction('promptCopied', true)}
+            onMarkSkipped={() => markStepInteraction('promptSkipped', true)}
           />
         )}
 
         {/* 7. CHARACTER POSE STEP (PhotoRoom + Sprite Cutter + Preset) */}
-        {currentStep.interactionType === 'character-pose-step' && (
+        {currentStep.interactionType === 'character-pose-step' && (() => {
+          const posesConfirmed = Boolean(stepState?.interactionData?.posesConfirmed);
+          const hasCustomPose = Object.values(project.runnerGame.character.poses).some((v) =>
+            v.startsWith('blob:'),
+          );
+          return (
           <div className="space-y-4">
             <div className="p-4 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -897,16 +1043,36 @@ export function MissionRunner({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    markStepInteraction('posesConfirmed', true);
                     onOpenBuilder('character', {
                       missionId: mission.id,
                       stepId: currentStep.id,
-                    })
-                  }
+                    });
+                  }}
                   className="min-h-[42px] px-4 py-2 rounded-xl border border-[#20B5A7] bg-white text-[#168E86] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Gamepad2 className="w-4 h-4" />
                   <span>Открыть в конструкторе</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playSuccess();
+                    markStepInteraction('posesConfirmed', true);
+                  }}
+                  className={`min-h-[42px] px-4 py-2 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer border ${
+                    hasCustomPose || posesConfirmed
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
+                      : 'bg-white border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45]'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    {hasCustomPose || posesConfirmed
+                      ? 'Позы подтверждены'
+                      : 'Подтвердить текущего героя'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -938,7 +1104,8 @@ export function MissionRunner({
               })}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* 8. ASSET UPLOAD */}
         {currentStep.interactionType === 'asset-upload' && (
@@ -1009,7 +1176,12 @@ export function MissionRunner({
 
         {/* 10. SOUND SETUP */}
         {currentStep.interactionType === 'sound-setup' && (
-          <SoundLabPanel project={project} onUpdateProject={onUpdateProject} />
+          <SoundLabPanel
+            project={project}
+            onUpdateProject={onUpdateProject}
+            soundConfirmed={Boolean(stepState?.interactionData?.soundConfigured)}
+            onInteracted={() => markStepInteraction('soundConfigured', true)}
+          />
         )}
 
         {/* 11. POSTER STEP */}
@@ -1047,7 +1219,10 @@ export function MissionRunner({
             </div>
             <button
               type="button"
-              onClick={() => setCodeLabOpen(true)}
+              onClick={() => {
+                markStepInteraction('codeLabVisited', true);
+                setCodeLabOpen(true);
+              }}
               className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#9679DD] hover:bg-[#7D60C5] text-white font-display font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
             >
               <Code2 className="w-4 h-4" />
@@ -1098,14 +1273,43 @@ export function MissionRunner({
         {/* 14. SELF-CHECK (with optional Playtest Feedback) */}
         {currentStep.interactionType === 'self-check' && (
           <div className="space-y-4">
-            {currentStep.content.mode === 'playtest-feedback' && (
+            {currentStep.content.mode === 'playtest-feedback' && (() => {
+              const savedNotes = project.reflections.filter((r) => Boolean(r.playtesterNote?.trim()));
+              return (
               <form
                 onSubmit={handleSavePlaytestNote}
                 className="p-4 rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/60 space-y-2.5"
               >
-                <label className="block text-xs font-bold text-[#263D45]">
-                  Что сказал друг после прохождения твоей игры?
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-[#263D45]">
+                    Что сказал друг после прохождения твоей игры?
+                  </label>
+                  {savedNotes.length > 0 && (
+                    <span className="text-[11px] font-bold text-[#168E86]">
+                      Сохранено отзывов: {savedNotes.length} ✓
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Весело и понятно!',
+                    'Нужно чуть снизить скорость',
+                    'Уровни интересные и разные',
+                    'Всё сбалансировано, можно выпускать',
+                  ].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setPlaytesterNote(chip);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-[#F3C54A]/60 bg-white hover:bg-[#FFF9E8] text-[11px] font-semibold text-[#6E5109] cursor-pointer"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <input
                     type="text"
@@ -1127,7 +1331,8 @@ export function MissionRunner({
                   </div>
                 )}
               </form>
-            )}
+              );
+            })()}
 
             <div className="space-y-2">
               {(currentStep.checklist ?? []).map((item) => {
@@ -1239,11 +1444,66 @@ export function MissionRunner({
       {moodboardOpen && (
         <MoodboardModal project={project} onClose={() => setMoodboardOpen(false)} />
       )}
+      {pendingThemeConfirm && (() => {
+        const chosenTheme = THEME_PACKS.find((t) => t.id === pendingThemeConfirm);
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-[#1B2E35]/60 backdrop-blur-xs flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setPendingThemeConfirm(null)}
+          >
+            <div
+              className="w-full max-w-lg bg-white rounded-3xl border border-[#DFE9E7] p-6 space-y-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 className="font-display font-extrabold text-lg text-[#263D45]">
+                Переключить мир на «{chosenTheme?.title || pendingThemeConfirm}»?
+              </h3>
+              <p className="text-xs sm:text-sm text-[#667D82] leading-relaxed">
+                В проекте уже есть настроенные уровни, объекты или собственные изображения. Выбери, что сделать при смене мира:
+              </p>
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = pendingThemeConfirm;
+                    setPendingThemeConfirm(null);
+                    applyThemeInMission(target, false);
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-bold text-xs sm:text-sm text-left cursor-pointer"
+                >
+                  Обновить только тему оформления (сохранить все уровни и объекты)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = pendingThemeConfirm;
+                    setPendingThemeConfirm(null);
+                    applyThemeInMission(target, true);
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-[#B54325] font-bold text-xs sm:text-sm text-left cursor-pointer"
+                >
+                  Сбросить и собрать 3 стандартных уровня для нового мира
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingThemeConfirm(null)}
+                  className="w-full min-h-[40px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[#263D45] font-bold text-xs sm:text-sm cursor-pointer"
+                >
+                  Отмена
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       <SpriteSheetCutterModal
         isOpen={cutterOpen}
         project={project}
         onClose={() => setCutterOpen(false)}
         onUpdateProject={onUpdateProject}
+        onPosesApplied={() => markStepInteraction('posesConfirmed', true)}
       />
       <PosterBuilderModal
         isOpen={posterOpen}
@@ -1255,6 +1515,7 @@ export function MissionRunner({
         isOpen={codeLabOpen}
         project={project}
         onClose={() => setCodeLabOpen(false)}
+        onUpdateProject={onUpdateProject}
       />
       <HtmlExportModal
         isOpen={htmlExportOpen}

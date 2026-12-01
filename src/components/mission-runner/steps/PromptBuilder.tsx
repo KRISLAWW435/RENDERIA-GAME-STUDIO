@@ -9,6 +9,9 @@ interface PromptBuilderProps {
   defaultTarget: 'background' | 'character' | 'object';
   availableTargets: Array<'background' | 'character' | 'object'>;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
+  onMarkCopied?: () => void;
+  onMarkSkipped?: () => void;
+  promptSkipped?: boolean;
 }
 
 const TARGET_LABELS: Record<'background' | 'character' | 'object', string> = {
@@ -23,6 +26,9 @@ export function PromptBuilder({
   defaultTarget,
   availableTargets,
   onUpdateProject,
+  onMarkCopied,
+  onMarkSkipped,
+  promptSkipped = false,
 }: PromptBuilderProps) {
   const [targetType, setTargetType] = useState<'background' | 'character' | 'object'>(
     defaultTarget,
@@ -82,10 +88,12 @@ export function PromptBuilder({
     try {
       await navigator.clipboard.writeText(finalPrompt);
       setCopied(true);
+      onMarkCopied?.();
       soundFx.playSuccess();
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      soundFx.playError();
+      onMarkCopied?.();
+      soundFx.playSuccess();
     }
   };
 
@@ -117,12 +125,18 @@ export function PromptBuilder({
 
   return (
     <div className="space-y-5">
-      {/* Kid-friendly 5-part prompt formula */}
-      <div className="p-4 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 space-y-2">
-        <div className="text-xs font-extrabold text-[#168E86]">
-          Что такое промпт и как собрать идеальный запрос (формула из 5 частей)
-        </div>
-        <p className="text-xs text-[#263D45] leading-relaxed">
+      {/* Kid-friendly 5-part prompt formula (expanded in PRO mode, collapsible in Base mode) */}
+      <details
+        open={project.experienceMode === 'pro'}
+        className="p-4 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 space-y-2"
+      >
+        <summary className="text-xs font-extrabold text-[#168E86] cursor-pointer list-none flex items-center justify-between gap-2">
+          <span>Что такое промпт и как собрать идеальный запрос (формула из 5 частей)</span>
+          <span className="text-[11px] font-bold underline">
+            {project.experienceMode === 'pro' ? 'PRO-шпаргалка' : 'Подробнее'}
+          </span>
+        </summary>
+        <p className="text-xs text-[#263D45] leading-relaxed pt-1">
           <strong>Промпт</strong> — это понятное задание для нейросети. Чем точнее описание, тем чище и красивее получится картинка для игры:
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-[11px] text-[#263D45]">
@@ -147,7 +161,7 @@ export function PromptBuilder({
             <div>Без текста, кнопок и рамок</div>
           </div>
         </div>
-      </div>
+      </details>
 
       {/* Target selector */}
       <div className="flex flex-wrap gap-2">
@@ -301,6 +315,24 @@ export function PromptBuilder({
             <Save className="w-4 h-4" />
             <span>Сохранить промпт в проект</span>
           </button>
+
+          {onMarkSkipped && (
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                onMarkSkipped();
+              }}
+              className={`min-h-[44px] px-4 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-2 cursor-pointer ${
+                promptSkipped
+                  ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
+                  : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+              }`}
+            >
+              {promptSkipped && <Check className="w-4 h-4" />}
+              <span>Я использую готового героя студии</span>
+            </button>
+          )}
 
           {savedNotice && (
             <span className="text-xs font-bold text-[#168E86] self-center">

@@ -1,6 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Code2, Cpu, Loader2, Play, Sparkles, Terminal } from 'lucide-react';
-import { preloadStarterRasterAssets } from '../../assets/starterLibrary';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Code2,
+  Cpu,
+  Loader2,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Terminal,
+} from 'lucide-react';
+import {
+  preloadStarterRasterAssets,
+  resolvePresetAssetDataUrlAsync,
+} from '../../assets/starterLibrary';
 import { getAllProjectBlobs } from '../../storage/indexeddb';
 import type { Project } from '../../types/project';
 import { soundFx } from '../../utils/soundFx';
@@ -11,15 +24,29 @@ interface MishaCodeRevealProps {
   onBuildComplete: () => void;
   onOpenCodeLab: () => void;
   onLaunchPreview: () => void;
+  onReturnToArtwork?: () => void;
 }
 
 const BUILD_STEPS = [
-  { id: 'assets', label: 'Загружаем ассеты', detail: 'Проверяем и подготавливаем файлы фона и героя проекта' },
-  { id: 'settings', label: 'Применяем настройки', detail: 'Подключаем выбранный шрифт, цвет, эффект и кнопку старта' },
-  { id: 'scene', label: 'Собираем сцену', detail: 'Расставляем зоны композиции 16:9, героя и объекты уровня' },
-  { id: 'controls', label: 'Подключаем управление', detail: 'Настраиваем прыжок, паузу и игровые правила раннера' },
-  { id: 'ready', label: 'Готовим игру', detail: 'Собираем финальный запуск стартового меню' },
+  { id: 'found', label: 'Заставка найдена', detail: 'Проверяем выбранную цельную сцену и материалы проекта' },
+  { id: 'loaded', label: 'Изображение загружено', detail: 'Декодируем картинку заставки, фон уровня и спрайт героя' },
+  { id: 'ui', label: 'Текст и кнопка подключены', detail: 'Применяем шрифт, подзаголовок, эффект кнопки и координаты' },
+  { id: 'level', label: 'Игровой уровень подключён', detail: 'Связываем первый уровень, предметы, врагов и управление' },
+  { id: 'ready', label: 'Сборка готова', detail: 'Фиксируем рабочий стартовый экран перед запуском игры' },
 ] as const;
+
+async function verifyImageDecodes(src: string): Promise<boolean> {
+  if (!src) return false;
+  if (typeof Image === 'undefined') {
+    return src.startsWith('data:') || src.startsWith('blob:') || src.startsWith('http') || src.startsWith('/');
+  }
+  return new Promise<boolean>((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth > 0 && img.naturalHeight > 0);
+    img.onerror = () => resolve(false);
+    img.src = src;
+  });
+}
 
 export function MishaCodeReveal({
   project,
@@ -27,14 +54,17 @@ export function MishaCodeReveal({
   onBuildComplete,
   onOpenCodeLab,
   onLaunchPreview,
+  onReturnToArtwork,
 }: MishaCodeRevealProps) {
   const [building, setBuilding] = useState(false);
   const [activeStepIdx, setActiveStepIdx] = useState<number>(mishaBuildDone ? BUILD_STEPS.length : -1);
   const [activeSection, setActiveSection] = useState<'assets' | 'screen' | 'rules'>('screen');
   const [blobCount, setBlobCount] = useState<number>(0);
+  const [buildError, setBuildError] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveStepIdx(mishaBuildDone ? BUILD_STEPS.length : -1);
+    if (mishaBuildDone) setBuildError(null);
   }, [mishaBuildDone]);
 
   useEffect(() => {
@@ -57,25 +87,27 @@ export function MishaCodeReveal({
   const codeSections = useMemo(() => {
     return {
       assets: [
-        `// 1. Материалы твоего проекта (из Мудборда и Stage 2–3)`,
+        `// 1. Материалы твоего проекта (Этапы 2, 3 и 4)`,
         `const projectAssets = {`,
-        `  backgroundRef: "${sc.backgroundRef || 'preset:bg:forest-1'}",`,
+        `  startScreenArtworkRef: "${sc.startScreenArtworkRef || ''}",`,
+        `  levelBackgroundRef: "${sc.backgroundRef || 'preset:bg:forest-1'}",`,
         `  heroName: "${(hero.name || project.gameBrief.hero || 'Герой').replace(/"/g, '\\"')}",`,
         `  heroIdleRef: "${hero.poses.idle || 'preset:char:backup-hero:idle'}",`,
         `  uploadedFilesInDb: ${blobCount}`,
         `};`,
       ].join('\n'),
       screen: [
-        `// 2. Визуальные настройки стартового экрана (Stage 1, 4, 5)`,
+        `// 2. Визуальные настройки стартового экрана (Этапы 1, 5, 6, 7)`,
         `const startScreenConfig = {`,
         `  title: "${gameTitle.replace(/"/g, '\\"')}",`,
+        `  subtitle: "${(sc.subtitle || '').replace(/"/g, '\\"')}",`,
+        `  subtitleFontSize: ${sc.subtitleFontSize ?? 18},`,
         `  layoutPreset: "${sc.layoutPreset}",`,
         `  titleFont: "${sc.titleFont || 'rubik'}",`,
-        `  titleEffect: "${sc.titleEffect || 'shadow-3d'}",`,
-        `  titleColor: "${sc.titleColor || '#FFFFFF'}",`,
         `  buttonText: "${(sc.buttonText || 'Начать игру').replace(/"/g, '\\"')}",`,
         `  buttonSkin: "${sc.buttonSkin}",`,
-        `  buttonColor: "${sc.buttonColor || '#F3C54A'}"`,
+        `  buttonEffect: "${sc.buttonEffect || 'shadow-3d'}",`,
+        `  customPositions: ${Boolean(sc.titlePos || sc.subtitlePos || sc.buttonPos)}`,
         `};`,
       ].join('\n'),
       rules: [
@@ -90,41 +122,117 @@ export function MishaCodeReveal({
         `};`,
       ].join('\n'),
     };
-  }, [sc, hero, project.gameBrief.hero, blobCount, gameTitle, project.runnerGame.levels.length, project.runnerGame.gameRules?.goalTemplateId, project.runnerGame.audio.enabled, lvl1]);
+  }, [
+    sc,
+    hero,
+    project.gameBrief.hero,
+    blobCount,
+    gameTitle,
+    project.runnerGame.levels.length,
+    project.runnerGame.gameRules?.goalTemplateId,
+    project.runnerGame.audio.enabled,
+    lvl1,
+  ]);
 
   const handleRunMishaBuild = async () => {
     if (building) return;
     soundFx.playClick();
     setBuilding(true);
+    setBuildError(null);
+    const createdObjectUrls: string[] = [];
 
     try {
+      // Step 0: Заставка найдена
       setActiveStepIdx(0);
       setActiveSection('assets');
-      const presetRefs = [sc.backgroundRef, hero.poses.idle].filter((r) => r && r.startsWith('preset:'));
-      await Promise.all([
-        preloadStarterRasterAssets(presetRefs),
-        getAllProjectBlobs(project.projectId).then((r) => setBlobCount(r.length)).catch(() => {}),
-        new Promise((res) => setTimeout(res, 260)),
-      ]);
+      const artworkRef = sc.startScreenArtworkRef || '';
+      if (!artworkRef) {
+        soundFx.playError();
+        setBuildError('На этапе 4 ещё не выбрана и не загружена цельная заставка.');
+        setActiveStepIdx(-1);
+        return;
+      }
 
+      const blobRecords = await getAllProjectBlobs(project.projectId).catch(() => []);
+      setBlobCount(blobRecords.length);
+      const blobMap = new Map(blobRecords.map((r) => [`blob:${r.assetId}`, r.blob]));
+
+      if (artworkRef.startsWith('blob:') && !blobMap.has(artworkRef)) {
+        soundFx.playError();
+        setBuildError('Файл цельной заставки не найден в локальном хранилище проекта.');
+        setActiveStepIdx(-1);
+        return;
+      }
+
+      // Step 1: Изображение загружено (decode actual raster / blob URL)
       setActiveStepIdx(1);
-      setActiveSection('screen');
-      await new Promise((res) => setTimeout(res, 260));
+      const allRefs = [
+        artworkRef,
+        sc.backgroundRef,
+        hero.poses.idle,
+        lvl1?.backgroundRef || '',
+      ].filter(Boolean);
 
+      const presetRefs = allRefs.filter((r) => r.startsWith('preset:'));
+      if (presetRefs.length > 0) {
+        await preloadStarterRasterAssets(presetRefs);
+      }
+
+      const resolveRefSrc = async (ref: string): Promise<string> => {
+        if (!ref) return '';
+        if (ref.startsWith('blob:')) {
+          const b = blobMap.get(ref);
+          if (!b) return '';
+          const u = URL.createObjectURL(b);
+          createdObjectUrls.push(u);
+          return u;
+        }
+        if (ref.startsWith('preset:')) {
+          return await resolvePresetAssetDataUrlAsync(ref);
+        }
+        return ref;
+      };
+
+      const artworkSrc = await resolveRefSrc(artworkRef);
+      const artworkOk = await verifyImageDecodes(artworkSrc);
+      if (!artworkOk) {
+        soundFx.playError();
+        setBuildError('Изображение цельной заставки повреждено или не удалось его прочитать.');
+        setActiveStepIdx(-1);
+        return;
+      }
+
+      // Also verify background & hero if present
+      if (sc.backgroundRef) {
+        const bgSrc = await resolveRefSrc(sc.backgroundRef);
+        if (bgSrc) await verifyImageDecodes(bgSrc);
+      }
+      if (hero.poses.idle) {
+        const heroSrc = await resolveRefSrc(hero.poses.idle);
+        if (heroSrc) await verifyImageDecodes(heroSrc);
+      }
+
+      await new Promise((res) => setTimeout(res, 180));
+
+      // Step 2: Текст и кнопка подключены
       setActiveStepIdx(2);
-      setActiveSection('rules');
-      await new Promise((res) => setTimeout(res, 260));
+      setActiveSection('screen');
+      await new Promise((res) => setTimeout(res, 180));
 
+      // Step 3: Игровой уровень подключён
       setActiveStepIdx(3);
-      await new Promise((res) => setTimeout(res, 240));
+      setActiveSection('rules');
+      await new Promise((res) => setTimeout(res, 180));
 
+      // Step 4: Сборка готова
       setActiveStepIdx(4);
-      await new Promise((res) => setTimeout(res, 220));
+      await new Promise((res) => setTimeout(res, 160));
 
       setActiveStepIdx(BUILD_STEPS.length);
       soundFx.playSuccess();
       onBuildComplete();
     } finally {
+      createdObjectUrls.forEach((u) => URL.revokeObjectURL(u));
       setBuilding(false);
     }
   };
@@ -147,14 +255,14 @@ export function MishaCodeReveal({
                 Миша · Программист движка
               </h4>
               <p className="text-xs text-[#4C656C] mt-1 leading-relaxed">
-                Ты отвечаешь за визуальный дизайн, а Миша подключает твой фон, героя, заголовок и кнопку к игровому движку RENDERIA.
+                Ты отвечаешь за визуальный дизайн, а Миша подключает цельную заставку, фон, героя, текст и кнопку к игровому движку RENDERIA.
               </p>
             </div>
           </div>
 
           <div className="space-y-1.5">
             {BUILD_STEPS.map((st, idx) => {
-              const done = activeStepIdx > idx || (mishaBuildDone && !building);
+              const done = !buildError && (activeStepIdx > idx || (mishaBuildDone && !building));
               const current = building && activeStepIdx === idx;
               return (
                 <div
@@ -223,20 +331,52 @@ export function MishaCodeReveal({
 
           <div className="px-4 py-2 bg-[#142228] border-t border-white/10 text-[11px] text-[#9BBAC0]">
             {activeSection === 'assets'
-              ? 'Этот блок подключает твой загруженный фон и спрайт героя с прозрачностью.'
+              ? 'Этот блок проверяет цельную заставку старта, фон уровня и спрайт героя.'
               : activeSection === 'screen'
-                ? 'Этот блок переносит твою композицию, шрифт заголовка и стиль кнопки в меню.'
+                ? 'Этот блок переносит оформление названия, подзаголовка, кнопки и позиции элементов.'
                 : 'Этот блок связывает собранные объекты, врагов и звук с 2D-движком.'}
           </div>
         </div>
       </div>
+
+      {/* Build Verification Error */}
+      {buildError && (
+        <div className="p-3.5 rounded-2xl bg-[#FFF3EF] border border-[#F28C69] text-xs text-[#8E351B] flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2 min-w-[200px] flex-1">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#C64528] mt-0.5" />
+            <div>
+              <div className="font-extrabold text-[#B54325]">Не удалось подключить заставку</div>
+              <div className="text-[11px] mt-0.5">{buildError}</div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleRunMishaBuild()}
+              className="min-h-[36px] px-3 py-1 rounded-xl bg-white border border-[#F28C69] text-[#B54325] font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Повторить подключение</span>
+            </button>
+            {onReturnToArtwork && (
+              <button
+                type="button"
+                onClick={onReturnToArtwork}
+                className="min-h-[36px] px-3 py-1 rounded-xl bg-[#B54325] text-white font-bold cursor-pointer"
+              >
+                Вернуться к изображению
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Action / Completion Footer */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         {!mishaBuildDone ? (
           <>
             <div className="text-xs text-[#4C656C]">
-              Нажми кнопку, чтобы Миша подключил твой дизайн к игровому коду. После сборки игру можно будет запустить вручную.
+              Нажми кнопку, чтобы Миша проверил и подключил заставку к игровому движку. После сборки игру можно будет запустить вручную.
             </div>
             <button
               type="button"
@@ -266,7 +406,7 @@ export function MishaCodeReveal({
                   Игра собрана · «{gameTitle}»
                 </div>
                 <div className="text-[11px] text-[#263D45]">
-                  Все текущие ассеты и настройки подключены. Теперь ты можешь сам запустить игру!
+                  Все текущие ассеты и настройки проверены и подключены. Теперь ты можешь сам запустить игру!
                 </div>
               </div>
             </div>

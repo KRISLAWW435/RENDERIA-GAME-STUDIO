@@ -1,28 +1,45 @@
-import { CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { ACHIEVEMENTS } from '../../data/achievements';
 import type { Project } from '../../types/project';
+import { soundFx } from '../../utils/soundFx';
 import { SpriteImage } from '../common/SpriteImage';
 import { AchievementMedalIcon } from './AchievementMedalIcon';
 
 interface AchievementWallViewProps {
   project: Project;
+  onBackToStudio?: () => void;
 }
 
-export function AchievementWallView({ project }: AchievementWallViewProps) {
+export function AchievementWallView({ project, onBackToStudio }: AchievementWallViewProps) {
   const unlockedMap = new Map(
     project.achievements.map((a) => [a.achievementId, a.unlockedAt]),
   );
 
   return (
     <div className="space-y-6">
-      <div className="bg-white rounded-3xl border border-[#DFE9E7] p-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display font-extrabold text-2xl text-[#263D45]">
-            Стена достижений и ReCoins
-          </h1>
-          <p className="text-sm text-[#667D82] mt-1">
-            Значки открываются за реальные результаты, а ReCoins начисляются после приёмки наставником.
-          </p>
+      <div className="bg-white rounded-3xl border border-[#DFE9E7] p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+          {onBackToStudio && (
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                onBackToStudio();
+              }}
+              className="btn-game btn-game-ghost min-h-[42px] px-4 py-2 text-xs sm:text-sm shrink-0 whitespace-nowrap"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#168E86]" />
+              <span>В студию</span>
+            </button>
+          )}
+          <div>
+            <h1 className="font-display font-extrabold text-2xl text-[#263D45]">
+              Стена достижений и ReCoins
+            </h1>
+            <p className="text-sm text-[#667D82] mt-1">
+              Значки открываются за реальные результаты, а ReCoins начисляются после приёмки наставником.
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-3 bg-[#FFF9E8] border border-[#F3C54A]/60 rounded-2xl px-4 py-2.5">
           <SpriteImage spriteKey="recoin" alt="Монета ReCoin" className="w-9 h-9 object-contain" />

@@ -62,8 +62,10 @@ export type ThemeId =
   | 'clouds';
 export type PoseKey = 'idle' | 'runA' | 'runB' | 'jump' | 'fall';
 export type LayoutPresetId = 'hero-right' | 'hero-center' | 'hero-left' | 'hero-bottom';
-export type ButtonSkin = 'rounded' | 'pill' | 'chunky';
+export type ButtonSkin = 'rounded' | 'pill' | 'chunky' | 'square';
 export type TitleStyle = 'playful' | 'bold' | 'clean';
+export type TitleFontId = 'rubik' | 'nunito' | 'onest' | 'manrope' | 'jetbrains';
+export type TitleEffectId = 'shadow-3d' | 'outline' | 'soft-shadow' | 'pill-backing';
 export type SpeedPreset = 'calm' | 'normal' | 'fast';
 export type JumpPreset = 'low' | 'standard' | 'high';
 export type DensityPreset = 'low' | 'normal' | 'high';
@@ -82,6 +84,47 @@ export type TimerMode = 'off' | '30' | '45' | '60' | 'custom';
 export type TimeUpOutcome = 'retry' | 'finish';
 export type BonusRuleId = 'none' | 'collect_5' | 'collect_10' | 'score_50' | 'no_damage' | 'beat_timer';
 
+export type PrimaryGoalType = 'portal' | 'collect_n' | 'collect_and_portal' | 'timed' | 'custom';
+
+export interface PrimaryGoalConfig {
+  type: PrimaryGoalType;
+  targetCount?: number;
+  timerSeconds?: number;
+  label: string;
+  customNote?: string;
+}
+
+export type BonusGoalRuleId =
+  | 'collect_n'
+  | 'no_damage'
+  | 'beat_timer'
+  | 'collect_rare'
+  | 'score_target'
+  | 'avoid_hazard'
+  | 'collect_type'
+  | 'custom';
+
+export interface BonusGoalConfig {
+  id: string;
+  ruleId: BonusGoalRuleId;
+  label: string;
+  targetValue?: number;
+  targetObjectRef?: string;
+  rewardType: 'points' | 'star';
+  rewardPoints: number;
+  enabled?: boolean;
+}
+
+export interface ObjectItemSettings {
+  title?: string;
+  effect?: 'points' | 'bonus' | 'life' | 'lose_life' | 'lose_points';
+  points?: number;
+  behavior?: 'patrol' | 'fly' | 'guard';
+  density?: DensityPreset;
+  hitboxScale?: number;
+  hasAlphaWarning?: boolean;
+}
+
 export interface GameRulesConfig {
   goalTemplateId: GameGoalTemplateId;
   goalTargetCount: number;
@@ -91,6 +134,8 @@ export interface GameRulesConfig {
   timeUpOutcome: TimeUpOutcome;
   bonusRuleId: BonusRuleId;
   levelClearBonusPoints: 0 | 50 | 100 | 150;
+  primaryGoal?: PrimaryGoalConfig;
+  bonusGoals?: BonusGoalConfig[];
 }
 
 export interface TechnicalImageCheckResult {
@@ -106,16 +151,62 @@ export interface TechnicalImageCheckResult {
   checkedAt: string;
 }
 
+export type HeroGenderOption = '' | 'Мальчик / юноша' | 'Девочка / девушка' | 'Нейтральный образ';
+
+export type HeroAgeFeel = '' | 'Ребёнок' | 'Подросток' | 'Молодой взрослый' | 'Взрослый';
+
+export interface HeroAppearanceConfig {
+  creatureType: string;
+  customCreatureType?: string;
+  genderOption?: HeroGenderOption;
+  ageFeel?: HeroAgeFeel;
+  roleTrait: string;
+  customRole?: string;
+  faceFeatures: string[];
+  customFaceFeature?: string;
+  hairOrHead: string;
+  customHairOrHead?: string;
+  clothing: string;
+  customClothing?: string;
+  accessories: string[];
+  customAccessories?: string;
+  primaryColor: string;
+  secondaryColor: string;
+  palette: string;
+  standoutDetail: string;
+  customStandoutDetail?: string;
+  moodExpression: string;
+  customNotes?: string;
+}
+
+export interface HeroDesignState {
+  baseType: string;
+  customBase?: string;
+  roleTrait: string;
+  customRole?: string;
+  feature: string;
+  customFeature?: string;
+  accessories: string[];
+  customAccessories?: string;
+  palette: string;
+  mood: string;
+  appearance?: HeroAppearanceConfig;
+}
+
 export interface StartScreenPipelineState {
+  activeStage?: 1 | 2 | 3 | 4 | 5 | 6;
   compositionChosen: boolean;
+  compositionQuizPassed?: boolean;
   backgroundPromptCopied: boolean;
   backgroundReady: boolean;
   backgroundCheck?: TechnicalImageCheckResult;
   heroPromptCopied: boolean;
   heroReady: boolean;
   heroCheck?: TechnicalImageCheckResult;
+  heroDesign?: HeroDesignState;
   titleEdited: boolean;
   buttonEdited: boolean;
+  mishaBuildDone?: boolean;
   previewTested: boolean;
 }
 
@@ -133,7 +224,10 @@ export type SfxEvent =
 export interface GameBrief {
   title: string;
   genre: string;
+  gameplayGenre?: '2d-auto-runner';
+  legacyGenreTag?: string;
   hero: string;
+  heroAppearance?: HeroAppearanceConfig;
   world: string;
   goal: string;
   goalTemplateId?: GameGoalTemplateId;
@@ -145,6 +239,9 @@ export interface GameBrief {
   isCustomWorld?: boolean;
   isCustomGenre?: boolean;
   isCustomStyle?: boolean;
+  collectibleIds?: string[];
+  hazardIds?: string[];
+  enemyIds?: string[];
 }
 
 export interface RunnerStartScreenConfig {
@@ -155,8 +252,12 @@ export interface RunnerStartScreenConfig {
   buttonSkin: ButtonSkin;
   buttonColor?: string;
   buttonTextColor?: string;
+  buttonOutline?: boolean;
   titleColor?: string;
   titleStyle?: TitleStyle;
+  titleFont?: TitleFontId;
+  titleEffect?: TitleEffectId;
+  titleBacking?: boolean;
   titleScale: number;
   heroScale: number;
   buttonScale: number;
@@ -191,6 +292,8 @@ export interface RunnerLevelConfig {
   pattern: PatternPreset;
   durationSeconds: number;
   targetScore: number;
+  primaryGoal?: PrimaryGoalConfig;
+  bonusGoals?: BonusGoalConfig[];
 }
 
 export interface AudioConfig {
@@ -223,6 +326,7 @@ export interface RunnerGameConfig {
   audio: AudioConfig;
   poster: PosterConfig;
   gameRules?: GameRulesConfig;
+  objectSettings?: Record<string, ObjectItemSettings>;
 }
 
 export interface BuildEventRecord {

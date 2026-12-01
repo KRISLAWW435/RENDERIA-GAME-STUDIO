@@ -75,7 +75,6 @@ export function MentorApprovalPanel({
   const [checkedCriteria, setCheckedCriteria] = useState<string[]>([]);
   const [comment, setComment] = useState('');
   const [revisionError, setRevisionError] = useState('');
-  const [bonusCoins, setBonusCoins] = useState(0);
   const [livePlayMode, setLivePlayMode] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
@@ -241,7 +240,6 @@ export function MentorApprovalPanel({
 
     const now = new Date().toISOString();
     const baseCoins = step.coinReward ?? 10;
-    const totalBonus = decision === 'approved' ? Math.max(0, Math.min(20, bonusCoins)) : 0;
 
     onUpdateProject((prev) => {
       const mId = step.missionId;
@@ -270,16 +268,6 @@ export function MentorApprovalPanel({
           mId,
           step.id,
         );
-        if (totalBonus > 0) {
-          nextCoins = awardCoinsIdempotent(
-            nextCoins,
-            totalBonus,
-            `Бонус от наставника (${step.title})`,
-            `bonus-${mId}-${step.id}-${Date.now()}`,
-            mId,
-            step.id,
-          );
-        }
         if (step.achievementId) {
           nextAchievements = unlockAchievementOnce(nextAchievements, step.achievementId, mId);
         }
@@ -308,7 +296,7 @@ export function MentorApprovalPanel({
         comment:
           comment.trim() || 'Отличная работа! Этап принят.',
         checkedCriteria,
-        bonusCoins: totalBonus,
+        bonusCoins: 0,
         createdAt: now,
       };
 
@@ -660,9 +648,48 @@ export function MentorApprovalPanel({
             </div>
           </div>
 
-          {/* Feedback & Bonus */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2">
+          {/* Quick Feedback Templates + Comment */}
+          <div className="space-y-3">
+            <div>
+              <div className="text-xs font-bold text-[#263D45] mb-1.5">
+                Быстрые шаблоны обратной связи (можно дополнить вручную):
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { text: 'Всё супер!', tone: 'positive' },
+                  { text: 'Отличная работа!', tone: 'positive' },
+                  { text: 'Классная идея!', tone: 'positive' },
+                  { text: 'Хорошо получилось!', tone: 'positive' },
+                  { text: 'Вижу твои старания!', tone: 'positive' },
+                  { text: 'Почти готово — осталось немного поправить', tone: 'revision' },
+                  { text: 'Давай улучшим читаемость', tone: 'revision' },
+                  { text: 'Попробуй ещё раз проверить героя и фон', tone: 'revision' },
+                ].map((tpl) => (
+                  <button
+                    key={tpl.text}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      setComment(tpl.text);
+                      if (revisionError) setRevisionError('');
+                    }}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                      comment === tpl.text
+                        ? tpl.tone === 'positive'
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                          : 'bg-[#F28C69] border-[#F28C69] text-white'
+                        : tpl.tone === 'positive'
+                          ? 'bg-[#EAF8F6] border-[#20B5A7]/40 text-[#168E86] hover:border-[#20B5A7]'
+                          : 'bg-[#FFF9E8] border-[#F3C54A]/70 text-[#6E500B] hover:border-[#F28C69]'
+                    }`}
+                  >
+                    {tpl.text}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
               <label className="block text-xs font-bold text-[#263D45] mb-1">
                 Комментарий наставника (обязателен при возврате на доработку)
               </label>
@@ -673,43 +700,35 @@ export function MentorApprovalPanel({
                   setComment(e.target.value);
                   if (revisionError) setRevisionError('');
                 }}
-                placeholder="Отличный герой и понятная кнопка старта!"
+                placeholder="Выбери быстрый ответ выше или напиши комментарий..."
                 className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm"
               />
               {revisionError && (
                 <p className="text-xs font-bold text-[#C64528] mt-1">{revisionError}</p>
               )}
             </div>
-            <div>
-              <label className="block text-xs font-bold text-[#263D45] mb-1">
-                Бонус ReCoins (сверх {step.coinReward ?? 10})
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={20}
-                value={bonusCoins}
-                onChange={(e) => setBonusCoins(Number(e.target.value) || 0)}
-                className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm tabular-nums"
-              />
-            </div>
           </div>
 
-          <div className="flex flex-wrap justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => handleDecision('needs_revision')}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-[#B54325] font-bold text-sm cursor-pointer"
-            >
-              Вернуть на доработку
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDecision('approved')}
-              className="min-h-[44px] px-6 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-display font-bold text-sm cursor-pointer shadow-sm"
-            >
-              Принять этап и выдать {(step.coinReward ?? 10) + bonusCoins} ReCoins
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <span className="text-xs text-[#667D82]">
+              Награда за этап: <strong>+{step.coinReward ?? 10} ReCoins</strong> (начисляется автоматически один раз)
+            </span>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => handleDecision('needs_revision')}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-[#B54325] font-bold text-sm cursor-pointer"
+              >
+                Вернуть на доработку
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDecision('approved')}
+                className="min-h-[44px] px-6 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-display font-bold text-sm cursor-pointer shadow-sm"
+              >
+                Принять этап и выдать {step.coinReward ?? 10} ReCoins
+              </button>
+            </div>
           </div>
         </div>
       )}

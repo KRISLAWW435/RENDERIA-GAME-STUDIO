@@ -80,23 +80,27 @@ export function DirectorPanel({
         )}
       </div>
 
-      {/* Mark 3D Visual: Bright Studio Backdrop + Non-cropped object-contain Mark */}
-      <div className="relative rounded-2xl border border-[#DFE9E7] overflow-hidden pt-3 px-3 h-[248px] flex items-end justify-center bg-gradient-to-b from-[#EAF6F5] to-[#FFFFFF]">
+      {/* Mark 3D Visual: 1:1 Transparent Mark over Locally Dimmed Studio Backdrop */}
+      <div className="relative aspect-square w-full max-w-[236px] mx-auto rounded-2xl border border-[#DFE9E7] overflow-hidden flex items-end justify-center bg-[#182B31]">
         <img
           src={GENERATED_IMAGES.studioBackground}
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-40 pointer-events-none select-none"
+          className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none select-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-[#102127]/35 pointer-events-none"
         />
         <div
           key={emotion}
-          className="relative z-10 animate-mark-pose h-full w-full flex items-end justify-center"
+          className="relative z-10 animate-mark-pose w-[94%] h-[94%] flex items-end justify-center"
         >
           <SpriteImage
             spriteKey={getMarkSpriteKey(emotion)}
             alt={`Марк — ${emotion}`}
-            className="max-h-[232px] max-w-full w-auto h-auto object-contain object-bottom drop-shadow-[0_8px_16px_rgba(38,61,69,0.18)] select-none"
+            className="w-full h-full object-contain object-bottom drop-shadow-[0_10px_18px_rgba(8,20,24,0.42)] select-none"
           />
         </div>
       </div>

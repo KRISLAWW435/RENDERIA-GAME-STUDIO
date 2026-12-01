@@ -170,9 +170,12 @@ export const STANDALONE_RUNNER_JS = `
       levelLength: 3600,
       jumpHeld: false,
       collectedCount: 0,
+      rareCollectedCount: 0,
+      collectedByRef: {},
       damageTaken: 0,
       bonusPoints: 0,
       earnedStar: false,
+      bonusGoalsResults: [],
       timeRemaining: null,
       timeElapsed: 0,
       timeUp: false,
@@ -195,12 +198,77 @@ export const STANDALONE_RUNNER_JS = `
       };
     }
 
+    function getLevelPrimaryGoal(lvl, rules) {
+      if (lvl && lvl.primaryGoal && lvl.primaryGoal.type) {
+        return lvl.primaryGoal;
+      }
+      if (rules && rules.primaryGoal && rules.primaryGoal.type) {
+        return rules.primaryGoal;
+      }
+      var tpl = (rules && rules.goalTemplateId) || 'collect_and_portal';
+      var cnt = Math.max(1, Number(rules && rules.goalTargetCount) || 5);
+      var secs = Math.max(10, Number(rules && rules.timerSeconds) || 45);
+      if (tpl === 'collect_n') {
+        return { type: 'collect_n', targetCount: cnt, label: 'Собрать ' + cnt + ' предметов' };
+      }
+      if (tpl === 'collect_and_portal') {
+        return { type: 'collect_and_portal', targetCount: cnt, label: 'Собрать ' + cnt + ' и дойти до портала' };
+      }
+      if (tpl === 'timed') {
+        return { type: 'timed', timerSeconds: secs, label: 'Добежать до финиша за ' + secs + 'с' };
+      }
+      if (tpl === 'custom') {
+        return { type: 'custom', label: (rules && rules.customGoalNote) || 'Особая цель уровня' };
+      }
+      return { type: 'portal', label: 'Добежать до портала' };
+    }
+
+    function getLevelBonusGoals(lvl, rules) {
+      if (lvl && lvl.bonusGoals && lvl.bonusGoals.length > 0) {
+        return lvl.bonusGoals;
+      }
+      if (rules && rules.bonusGoals && rules.bonusGoals.length > 0) {
+        return rules.bonusGoals;
+      }
+      var legacyRule = (rules && rules.bonusRuleId) || 'none';
+      if (legacyRule === 'none') return [];
+      var labelMap = {
+        collect_5: 'Собрать 5 предметов',
+        collect_10: 'Собрать 10 предметов',
+        score_50: 'Набрать 50 очков',
+        no_damage: 'Пройти без потери жизни',
+        beat_timer: 'Пробежать быстрее 25 сек'
+      };
+      return [{
+        id: 'legacy-' + legacyRule,
+        ruleId: legacyRule === 'collect_10' ? 'collect_n' : legacyRule === 'collect_5' ? 'collect_n' : legacyRule === 'score_50' ? 'score_target' : legacyRule,
+        label: labelMap[legacyRule] || 'Бонусное испытание',
+        targetValue: legacyRule === 'collect_10' ? 10 : legacyRule === 'collect_5' ? 5 : legacyRule === 'score_50' ? 50 : legacyRule === 'beat_timer' ? 25 : 1,
+        rewardType: 'star',
+        rewardPoints: 25,
+        enabled: true
+      }];
+    }
+
     function inferCollectibleEffect(ref, lvlEffect) {
       if (ref && ref.indexOf('heart') !== -1) return 'life';
-      if (ref && (ref.indexOf('chest') !== -1 || ref.indexOf('crystal') !== -1 || ref.indexOf('star') !== -1 || ref.indexOf('relic') !== -1)) {
+      if (ref && (ref.indexOf('chest') !== -1 || ref.indexOf('crystal') !== -1 || ref.indexOf('star') !== -1 || ref.indexOf('relic') !== -1 || ref.indexOf('key') !== -1)) {
         return lvlEffect === 'life' ? 'life' : 'bonus';
       }
       return lvlEffect || 'points';
+    }
+
+    function isRareCollectibleRef(ref, effect) {
+      if (effect === 'bonus') return true;
+      if (!ref) return false;
+      return (
+        ref.indexOf('crystal') !== -1 ||
+        ref.indexOf('star') !== -1 ||
+        ref.indexOf('chest') !== -1 ||
+        ref.indexOf('relic') !== -1 ||
+        ref.indexOf('key') !== -1 ||
+        ref.indexOf('feather') !== -1
+      );
     }
 
     function inferHazardEffect(ref, lvlEffect) {
@@ -220,15 +288,27 @@ export const STANDALONE_RUNNER_JS = `
       state.isGrounded = true;
       state.invulnTimer = 0;
       state.collectedCount = 0;
+      state.rareCollectedCount = 0;
+      state.collectedByRef = {};
       state.damageTaken = 0;
       state.bonusPoints = 0;
       state.earnedStar = false;
+      state.bonusGoalsResults = [];
       state.timeElapsed = 0;
       state.timeUp = false;
       state.levelCompleteReason = '';
-      var rules = getRules();
-      state.timeRemaining = (rules.timerMode && rules.timerMode !== 'off') ? Math.max(10, Number(rules.timerSeconds) || 45) : null;
 
+      var rules = getRules();
+      var pg = getLevelPrimaryGoal(lvl, rules);
+      if (pg.type === 'timed') {
+        state.timeRemaining = Math.max(10, Number(pg.timerSeconds || rules.timerSeconds) || 45);
+      } else if (rules.timerMode && rules.timerMode !== 'off') {
+        state.timeRemaining = Math.max(10, Number(rules.timerSeconds) || 45);
+      } else {
+        state.timeRemaining = null;
+      }
+
+      var objSettings = projectConfig.objectSettings || {};
       var obsRefs = (lvl.obstacleRefs && lvl.obstacleRefs.length) ? lvl.obstacleRefs : ['preset:obs:forest-roots'];
       var colRefs = (lvl.collectibleRefs && lvl.collectibleRefs.length) ? lvl.collectibleRefs : ['preset:col:forest-berry'];
       var enemyRefs = (lvl.enemyRefs && lvl.enemyRefs.length) ? lvl.enemyRefs : [];
@@ -242,6 +322,39 @@ export const STANDALONE_RUNNER_JS = `
       var cursor = 680;
       var patternStep = 0;
 
+      function makeCollectible(cx, cy, ref) {
+        var cs = objSettings[ref] || {};
+        var eff = cs.effect || inferCollectibleEffect(ref, lvl.collectibleEffect);
+        var pts = (typeof cs.points === 'number' && cs.points > 0) ? cs.points : (lvl.collectiblePoints || 1);
+        return {
+          x: cx,
+          y: cy,
+          w: 44,
+          h: 44,
+          ref: ref,
+          collected: false,
+          effect: eff,
+          points: pts,
+          isRare: isRareCollectibleRef(ref, eff)
+        };
+      }
+
+      function makeObstacle(ox, ref) {
+        var os = objSettings[ref] || {};
+        var eff = os.effect || inferHazardEffect(ref, lvl.hazardEffect);
+        var hScale = (typeof os.hitboxScale === 'number' && os.hitboxScale > 0.5) ? os.hitboxScale : 1;
+        return {
+          x: ox,
+          y: GROUND_Y - 58,
+          w: 58,
+          h: 58,
+          ref: ref,
+          effect: eff,
+          hitboxScale: hScale,
+          hit: false
+        };
+      }
+
       while (cursor < state.levelLength - 460) {
         var obsRef = obsRefs[patternStep % obsRefs.length];
         var colRef = colRefs[patternStep % colRefs.length];
@@ -249,81 +362,47 @@ export const STANDALONE_RUNNER_JS = `
 
         if (pType === 'waves' && patternStep % 3 === 1) {
           for (var a = 0; a < 3; a++) {
-            items.push({
-              x: cursor + a * 68,
-              y: GROUND_Y - 72 - (a === 1 ? 44 : 0),
-              w: 44,
-              h: 44,
-              ref: colRef,
-              collected: false,
-              effect: inferCollectibleEffect(colRef, lvl.collectibleEffect),
-              points: lvl.collectiblePoints || 1
-            });
+            items.push(makeCollectible(cursor + a * 68, GROUND_Y - 72 - (a === 1 ? 44 : 0), colRef));
           }
           cursor += minSafeGap * 0.85;
         } else {
-          obstacles.push({
-            x: cursor,
-            y: GROUND_Y - 58,
-            w: 58,
-            h: 58,
-            ref: obsRef,
-            effect: inferHazardEffect(obsRef, lvl.hazardEffect),
-            hit: false
-          });
+          obstacles.push(makeObstacle(cursor, obsRef));
           if (patternStep % 2 === 0) {
-            items.push({
-              x: cursor + 2,
-              y: GROUND_Y - 148,
-              w: 44,
-              h: 44,
-              ref: colRef,
-              collected: false,
-              effect: inferCollectibleEffect(colRef, lvl.collectibleEffect),
-              points: lvl.collectiblePoints || 1
-            });
+            items.push(makeCollectible(cursor + 2, GROUND_Y - 148, colRef));
           } else {
-            items.push({
-              x: cursor - 135,
-              y: GROUND_Y - 54,
-              w: 44,
-              h: 44,
-              ref: colRef,
-              collected: false,
-              effect: inferCollectibleEffect(colRef, lvl.collectibleEffect),
-              points: lvl.collectiblePoints || 1
-            });
+            items.push(makeCollectible(cursor - 135, GROUND_Y - 54, colRef));
           }
           cursor += minSafeGap + ((patternStep % 3) * 45);
         }
         patternStep += 1;
       }
 
-      // Guarantee enough collectibles for goalTargetCount if level has fewer
-      var minNeeded = Math.max(5, Number(rules.goalTargetCount) || 5);
+      // Guarantee enough collectibles for goal targetCount
+      var minNeeded = Math.max(5, Number(pg.targetCount || rules.goalTargetCount) || 5);
       var extraCursor = 420;
       while (items.length < minNeeded && extraCursor < state.levelLength - 320) {
         var extraCol = colRefs[items.length % colRefs.length];
-        items.push({
-          x: extraCursor,
-          y: GROUND_Y - 96,
-          w: 44,
-          h: 44,
-          ref: extraCol,
-          collected: false,
-          effect: inferCollectibleEffect(extraCol, lvl.collectibleEffect),
-          points: lvl.collectiblePoints || 1
-        });
-        extraCursor += 280;
+        items.push(makeCollectible(extraCursor, GROUND_Y - 96, extraCol));
+        extraCursor += 260;
       }
 
-      // Spawn 1-2 animated enemies if configured for level
+      // Spawn animated enemies for all selected enemy types (up to 5 on track)
       if (enemyRefs.length > 0) {
-        var enemyCount = lvl.density === 'low' ? 1 : Math.min(2, Math.max(1, enemyRefs.length));
+        var enemyCount = enemyRefs.length === 1
+          ? (lvl.density === 'low' ? 1 : 2)
+          : Math.min(5, enemyRefs.length);
         for (var eIdx = 0; eIdx < enemyCount; eIdx++) {
           var eRef = enemyRefs[eIdx % enemyRefs.length];
-          var eX = Math.round(state.levelLength * (enemyCount === 1 ? 0.54 : (0.36 + eIdx * 0.34)));
-          var behavior = lvl.enemyBehavior || (eRef.indexOf('drone') !== -1 || eRef.indexOf('ghost') !== -1 ? 'fly' : eRef.indexOf('crab') !== -1 ? 'guard' : 'patrol');
+          var es = objSettings[eRef] || {};
+          var eFrac = enemyCount === 1 ? 0.54 : (0.28 + (eIdx / enemyCount) * 0.6);
+          var eX = Math.round(state.levelLength * eFrac);
+          var behavior = es.behavior || lvl.enemyBehavior || (
+            (eRef.indexOf('drone') !== -1 || eRef.indexOf('ghost') !== -1 || eRef.indexOf('bat') !== -1)
+              ? 'fly'
+              : (eRef.indexOf('crab') !== -1 || eRef.indexOf('bot') !== -1 || eRef.indexOf('golem') !== -1)
+                ? 'guard'
+                : 'patrol'
+          );
           enemies.push({
             baseX: eX,
             x: eX,
@@ -331,7 +410,8 @@ export const STANDALONE_RUNNER_JS = `
             w: 60,
             h: 60,
             ref: eRef,
-            behavior: behavior
+            behavior: behavior,
+            effect: es.effect || 'lose_life'
           });
         }
       }
@@ -348,11 +428,14 @@ export const STANDALONE_RUNNER_JS = `
     buildLevelEntities(currentLevel());
 
     function notifyState() {
+      var lvl = currentLevel();
+      var rules = getRules();
+      var pg = getLevelPrimaryGoal(lvl, rules);
       onStateChange({
         mode: state.mode,
         levelIndex: state.levelIndex,
         totalLevels: projectConfig.levels.length,
-        levelName: currentLevel().name,
+        levelName: lvl.name,
         score: state.score,
         lives: state.lives,
         maxLives: state.maxLives,
@@ -360,6 +443,8 @@ export const STANDALONE_RUNNER_JS = `
         collectedCount: state.collectedCount,
         bonusPoints: state.bonusPoints,
         earnedStar: state.earnedStar,
+        bonusGoalsResults: state.bonusGoalsResults || [],
+        primaryGoalLabel: pg.label || '',
         timeRemaining: state.timeRemaining,
         timeElapsed: Math.round(state.timeElapsed),
         timeUp: state.timeUp,
@@ -454,17 +539,56 @@ export const STANDALONE_RUNNER_JS = `
     var destroyed = false;
 
     function applyLevelCompleteRewards(reasonText) {
+      var lvl = currentLevel();
       var rules = getRules();
       var clearBonus = Number(rules.levelClearBonusPoints) || 0;
-      var starEarned = false;
-      if (rules.bonusRuleId === 'collect_5') starEarned = state.collectedCount >= 5;
-      else if (rules.bonusRuleId === 'collect_10') starEarned = state.collectedCount >= 10;
-      else if (rules.bonusRuleId === 'score_50') starEarned = state.score >= 50;
-      else if (rules.bonusRuleId === 'no_damage') starEarned = state.damageTaken === 0;
-      else if (rules.bonusRuleId === 'beat_timer') starEarned = state.timeRemaining === null ? state.timeElapsed <= 30 : state.timeRemaining > 0;
+      var goals = getLevelBonusGoals(lvl, rules);
+      var results = [];
+      var bonusTotal = 0;
+      var anyStar = false;
 
-      state.earnedStar = starEarned;
-      state.bonusPoints = clearBonus + (starEarned ? 25 : 0);
+      for (var i = 0; i < goals.length; i++) {
+        var bg = goals[i];
+        if (!bg || bg.enabled === false) continue;
+        if (bg.ruleId === 'custom') {
+          results.push({
+            label: bg.label,
+            achieved: false,
+            rewardType: bg.rewardType || 'points',
+            rewardPoints: 0,
+            isNote: true
+          });
+          continue;
+        }
+        var ok = false;
+        var target = Number(bg.targetValue) || 1;
+        if (bg.ruleId === 'collect_n') ok = state.collectedCount >= target;
+        else if (bg.ruleId === 'no_damage') ok = state.damageTaken === 0;
+        else if (bg.ruleId === 'beat_timer') ok = state.timeElapsed <= target;
+        else if (bg.ruleId === 'collect_rare') ok = state.rareCollectedCount >= target;
+        else if (bg.ruleId === 'score_target') ok = state.score >= target;
+        else if (bg.ruleId === 'avoid_hazard') ok = state.damageTaken === 0;
+        else if (bg.ruleId === 'collect_type') {
+          ok = bg.targetObjectRef
+            ? (state.collectedByRef[bg.targetObjectRef] || 0) >= target
+            : state.collectedCount >= target;
+        }
+        var pts = ok ? (Number(bg.rewardPoints) || 0) : 0;
+        if (ok) {
+          bonusTotal += pts;
+          if (bg.rewardType === 'star') anyStar = true;
+        }
+        results.push({
+          label: bg.label,
+          achieved: ok,
+          rewardType: bg.rewardType || 'points',
+          rewardPoints: pts
+        });
+      }
+
+      state.bonusGoalsResults = results;
+      state.earnedStar = anyStar;
+      state.bonusPoints = clearBonus + bonusTotal;
       state.score += state.bonusPoints;
       state.levelCompleteReason = reasonText || 'Финиш пройден!';
     }
@@ -529,6 +653,8 @@ export const STANDALONE_RUNNER_JS = `
         h: pH * 0.82
       };
 
+      var pg = getLevelPrimaryGoal(lvl, rules);
+
       // Collectibles
       for (var i = 0; i < state.items.length; i++) {
         var it = state.items[i];
@@ -543,6 +669,8 @@ export const STANDALONE_RUNNER_JS = `
         ) {
           it.collected = true;
           state.collectedCount += 1;
+          state.collectedByRef[it.ref] = (state.collectedByRef[it.ref] || 0) + 1;
+          if (it.isRare) state.rareCollectedCount += 1;
           if (it.effect === 'life') {
             state.lives = Math.min((state.maxLives || 3) + 1, state.lives + 1);
             state.score += it.points;
@@ -553,8 +681,9 @@ export const STANDALONE_RUNNER_JS = `
           }
           state.collectFlash = 0.25;
           audio.playSfx('collect');
-          if (rules.goalTemplateId === 'collect_n' && state.collectedCount >= (rules.goalTargetCount || 5)) {
-            applyLevelCompleteRewards('Собрано нужное число предметов!');
+          var collectGoalTarget = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
+          if (pg.type === 'collect_n' && state.collectedCount >= collectGoalTarget) {
+            applyLevelCompleteRewards('Собрано нужное число предметов (' + collectGoalTarget + ')!');
             if (state.levelIndex + 1 < projectConfig.levels.length) {
               state.mode = 'levelComplete';
               audio.playSfx('level_complete');
@@ -576,7 +705,10 @@ export const STANDALONE_RUNNER_JS = `
           var ob = state.obstacles[j];
           var ox = PLAYER_X + (ob.x - state.scrollX);
           if (ox < -100 || ox > W + 100) continue;
-          var hitBox = { x: ox + 10, y: ob.y + 10, w: ob.w - 20, h: ob.h - 12 };
+          var hs = ob.hitboxScale || 1;
+          var hw = Math.max(16, (ob.w - 20) * hs);
+          var hh = Math.max(16, (ob.h - 12) * hs);
+          var hitBox = { x: ox + (ob.w - hw) / 2, y: ob.y + (ob.h - hh), w: hw, h: hh };
           if (
             playerBox.x < hitBox.x + hitBox.w &&
             playerBox.x + playerBox.w > hitBox.x &&
@@ -627,15 +759,19 @@ export const STANDALONE_RUNNER_JS = `
               playerBox.y < eBox.y + eBox.h &&
               playerBox.y + playerBox.h > eBox.y
             ) {
-              state.lives -= 1;
               state.damageTaken += 1;
               state.invulnTimer = 1.1;
               audio.playSfx('obstacle_hit');
-              if (state.lives <= 0) {
-                state.lives = 0;
-                state.mode = 'gameOver';
-                audio.stopMusic();
-                audio.playSfx('game_over');
+              if (en.effect === 'lose_points') {
+                state.score = Math.max(0, state.score - 5);
+              } else {
+                state.lives -= 1;
+                if (state.lives <= 0) {
+                  state.lives = 0;
+                  state.mode = 'gameOver';
+                  audio.stopMusic();
+                  audio.playSfx('game_over');
+                }
               }
               notifyState();
               break;
@@ -644,9 +780,44 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Finish line check
+      // Finish line check (never complete early on collect_and_portal if items remain!)
       if (state.scrollX >= state.levelLength && state.mode === 'playing') {
-        applyLevelCompleteRewards('Портал достигнут!');
+        var portalTargetCount = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
+        if (pg.type === 'collect_and_portal' && state.collectedCount < portalTargetCount) {
+          var colRefs = (lvl.collectibleRefs && lvl.collectibleRefs.length) ? lvl.collectibleRefs : ['preset:col:forest-berry'];
+          var extStart = state.levelLength;
+          state.levelLength += 520;
+          state.items.push({
+            x: extStart + 220,
+            y: GROUND_Y - 90,
+            w: 44,
+            h: 44,
+            ref: colRefs[0],
+            collected: false,
+            effect: inferCollectibleEffect(colRefs[0], lvl.collectibleEffect),
+            points: lvl.collectiblePoints || 1,
+            isRare: false
+          });
+          state.items.push({
+            x: extStart + 380,
+            y: GROUND_Y - 120,
+            w: 44,
+            h: 44,
+            ref: colRefs[colRefs.length > 1 ? 1 : 0],
+            collected: false,
+            effect: inferCollectibleEffect(colRefs[colRefs.length > 1 ? 1 : 0], lvl.collectibleEffect),
+            points: lvl.collectiblePoints || 1,
+            isRare: false
+          });
+          notifyState();
+          return;
+        }
+
+        applyLevelCompleteRewards(
+          pg.type === 'collect_and_portal'
+            ? 'Предметы собраны и портал достигнут!'
+            : 'Портал достигнут!'
+        );
         if (state.levelIndex + 1 < projectConfig.levels.length) {
           state.mode = 'levelComplete';
           audio.playSfx('level_complete');
@@ -704,26 +875,65 @@ export const STANDALONE_RUNNER_JS = `
       var ty = sc.layoutPreset === 'hero-bottom' ? 86 : sc.layoutPreset === 'hero-center' ? 96 : 185;
       var tSize = Math.round(42 * (sc.titleScale || 1));
       var tStyle = sc.titleStyle || 'playful';
-      var fontFamily = tStyle === 'clean' ? 'Onest, sans-serif' : 'Rubik, Onest, sans-serif';
-      var fontWeight = tStyle === 'clean' ? '700 ' : '800 ';
+      var tFont = sc.titleFont || (tStyle === 'clean' ? 'onest' : 'rubik');
+      var fontFamily =
+        tFont === 'nunito'
+          ? 'Nunito, Onest, sans-serif'
+          : tFont === 'onest'
+            ? 'Onest, sans-serif'
+            : tFont === 'manrope'
+              ? 'Manrope, Onest, sans-serif'
+              : tFont === 'jetbrains'
+                ? '"JetBrains Mono", monospace'
+                : 'Rubik, Onest, sans-serif';
+      var fontWeight = tFont === 'nunito' ? '900 ' : '800 ';
+      var tEffect = sc.titleEffect || (tStyle === 'bold' ? 'outline' : 'shadow-3d');
+      var titleStr = sc.title || 'Моя игра';
+
+      ctx.font = fontWeight + tSize + 'px ' + fontFamily;
+      var measuredW = ctx.measureText(titleStr).width;
+      var hasBacking = tEffect === 'pill-backing' || Boolean(sc.titleBacking);
+
+      if (hasBacking) {
+        var padX = 24;
+        var boxH = tSize + (sc.subtitle ? 52 : 26);
+        var boxW = Math.max(measuredW + padX * 2, sc.subtitle ? 260 : measuredW + padX * 2);
+        var boxX = ctx.textAlign === 'center' ? tx - boxW / 2 : ctx.textAlign === 'right' ? tx - boxW + padX : tx - padX;
+        var boxY = ty - tSize + 2;
+        ctx.save();
+        ctx.fillStyle = 'rgba(20, 34, 40, 0.58)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(boxX, boxY, boxW, boxH, 16);
+        else ctx.rect(boxX, boxY, boxW, boxH);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.24)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (tEffect === 'shadow-3d') {
+        ctx.fillStyle = 'rgba(20, 36, 44, 0.72)';
+        ctx.fillText(titleStr, tx, ty + 4);
+      }
 
       ctx.fillStyle = sc.titleColor || '#FFFFFF';
-      ctx.shadowColor = 'rgba(15, 28, 34, 0.72)';
-      ctx.shadowBlur = tStyle === 'bold' ? 0 : 12;
-      ctx.font = fontWeight + tSize + 'px ' + fontFamily;
-      if (tStyle === 'bold') {
+      ctx.shadowColor = 'rgba(15, 28, 34, 0.74)';
+      ctx.shadowBlur = tEffect === 'outline' ? 0 : 12;
+      if (tEffect === 'outline') {
         ctx.lineWidth = 6;
-        ctx.strokeStyle = 'rgba(20, 36, 44, 0.88)';
-        ctx.strokeText(sc.title || 'Моя игра', tx, ty);
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(20, 36, 44, 0.9)';
+        ctx.strokeText(titleStr, tx, ty);
       }
-      ctx.fillText(sc.title || 'Моя игра', tx, ty);
+      ctx.fillText(titleStr, tx, ty);
 
       if (sc.subtitle) {
         ctx.shadowBlur = 8;
         ctx.shadowColor = 'rgba(15, 28, 34, 0.78)';
         ctx.font = '600 18px Onest, sans-serif';
         ctx.fillStyle = '#FFFFFF';
-        ctx.fillText(sc.subtitle, tx, ty + 36);
+        ctx.fillText(sc.subtitle, tx, ty + 34);
       }
       ctx.restore();
     }
@@ -852,12 +1062,24 @@ export const STANDALONE_RUNNER_JS = `
       }
 
       // Top HUD inside canvas
+      var pgHud = getLevelPrimaryGoal(lvl, getRules());
       ctx.save();
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
       ctx.fillRect(16, 14, 240, 40);
       ctx.fillStyle = '#263D45';
       ctx.font = '800 16px Onest, sans-serif';
       ctx.fillText('Очки: ' + state.score + '  |  Жизни: ' + state.lives, 28, 40);
+
+      if (pgHud.type === 'collect_n' || pgHud.type === 'collect_and_portal') {
+        var reqCount = Math.max(1, Number(pgHud.targetCount) || 5);
+        var doneGoal = state.collectedCount >= reqCount;
+        ctx.fillStyle = doneGoal ? 'rgba(32, 181, 167, 0.92)' : 'rgba(255,255,255,0.9)';
+        ctx.fillRect(16, 60, 240, 28);
+        ctx.fillStyle = doneGoal ? '#FFFFFF' : '#263D45';
+        ctx.font = '700 12px Onest, sans-serif';
+        var goalHudText = 'Цель: ' + state.collectedCount + ' / ' + reqCount + (pgHud.type === 'collect_and_portal' ? (doneGoal ? ' → беги в портал!' : ' + портал') : ' предметов');
+        ctx.fillText(goalHudText, 24, 78);
+      }
 
       if (state.timeRemaining !== null) {
         var secs = Math.ceil(state.timeRemaining);

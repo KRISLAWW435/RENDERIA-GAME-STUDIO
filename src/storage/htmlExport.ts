@@ -1,4 +1,4 @@
-import { resolvePresetAssetDataUrl } from '../assets/starterLibrary';
+import { resolvePresetAssetDataUrlAsync } from '../assets/starterLibrary';
 import { STANDALONE_RUNNER_JS } from '../engine/runnerRuntimeScript';
 import type { Project } from '../types/project';
 import { getAllProjectBlobs } from './indexeddb';
@@ -45,7 +45,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   for (const ref of refs) {
     if (!ref) continue;
     if (ref.startsWith('preset:')) {
-      assetUrls[ref] = resolvePresetAssetDataUrl(ref);
+      assetUrls[ref] = await resolvePresetAssetDataUrlAsync(ref);
     } else if (ref.startsWith('blob:')) {
       const id = ref.slice(5);
       const rec = blobMap.get(id);
@@ -127,8 +127,8 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       background: ${escapeHtml(cfg.startScreen.buttonColor || '#F3C54A')};
       color: ${escapeHtml(cfg.startScreen.buttonTextColor || '#263D45')};
       font-size: 18px; padding: 12px 30px;
-      border-radius: ${cfg.startScreen.buttonSkin === 'pill' ? '999px' : cfg.startScreen.buttonSkin === 'chunky' ? '18px' : '12px'};
-      border: ${cfg.startScreen.buttonSkin === 'chunky' ? '2px solid rgba(38,61,69,0.22)' : 'none'};
+      border-radius: ${cfg.startScreen.buttonSkin === 'pill' ? '999px' : cfg.startScreen.buttonSkin === 'chunky' ? '18px' : cfg.startScreen.buttonSkin === 'square' ? '6px' : '12px'};
+      border: ${cfg.startScreen.buttonOutline ? '2px solid rgba(255,255,255,0.88)' : cfg.startScreen.buttonSkin === 'chunky' ? '2px solid rgba(38,61,69,0.22)' : 'none'};
       box-shadow: 0 6px 0 rgba(20,36,44,0.28);
       transform: scale(${cfg.startScreen.buttonScale || 1});
     }
@@ -217,12 +217,15 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             overlay.classList.remove('hidden');
           } else if (snap.mode === 'levelComplete') {
             ovTitle.textContent = 'Уровень пройден!';
+            var lcGoals = (snap.bonusGoalsResults || []).map(function(g) {
+              return (g.isNote ? '• ' : g.achieved ? '✓ ' : '○ ') + g.label;
+            });
             var lcParts = [
               'Собрано предметов: ' + (snap.collectedCount || 0),
-              'Очки: ' + snap.score,
+              'Игровые очки: ' + snap.score,
               snap.bonusPoints ? ('Бонус уровня: +' + snap.bonusPoints + ' игр. очков') : '',
               snap.earnedStar ? '★ Бонусная звезда!' : ''
-            ].filter(Boolean);
+            ].concat(lcGoals).filter(Boolean);
             ovSub.textContent = lcParts.join(' · ');
             ovBtn.textContent = 'Следующий уровень';
             overlay.classList.remove('hidden');
@@ -233,12 +236,15 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             overlay.classList.remove('hidden');
           } else if (snap.mode === 'victory') {
             ovTitle.textContent = 'Победа! Все уровни пройдены!';
+            var vGoals = (snap.bonusGoalsResults || []).map(function(g) {
+              return (g.isNote ? '• ' : g.achieved ? '✓ ' : '○ ') + g.label;
+            });
             var vParts = [
               'Итоговый счёт: ' + snap.score + ' игр. очков',
               'Предметов собрано: ' + (snap.collectedCount || 0),
               snap.bonusPoints ? ('Бонус: +' + snap.bonusPoints) : '',
               snap.earnedStar ? '★ Звезда выполнена!' : ''
-            ].filter(Boolean);
+            ].concat(vGoals).filter(Boolean);
             ovSub.textContent = vParts.join(' · ');
             ovBtn.textContent = 'Сыграть снова';
             overlay.classList.remove('hidden');

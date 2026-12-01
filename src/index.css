@@ -37,6 +37,26 @@
     text-wrap: balance;
   }
 
+  .font-title-rubik {
+    font-family: "Rubik", "Onest", system-ui, sans-serif;
+  }
+
+  .font-title-nunito {
+    font-family: "Nunito", "Onest", system-ui, sans-serif;
+  }
+
+  .font-title-onest {
+    font-family: "Onest", system-ui, sans-serif;
+  }
+
+  .font-title-manrope {
+    font-family: "Manrope", "Onest", system-ui, sans-serif;
+  }
+
+  .font-title-jetbrains {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+  }
+
   .font-mono-code {
     font-family: "JetBrains Mono", ui-monospace, monospace;
     font-variant-numeric: tabular-nums;

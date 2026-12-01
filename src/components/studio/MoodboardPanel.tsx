@@ -1,6 +1,15 @@
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Image as ImageIcon, LayoutTemplate, Palette, Sparkles, X } from 'lucide-react';
-import { resolvePresetAssetDataUrl, THEME_PACKS } from '../../assets/starterLibrary';
+import {
+  ALL_OBJECT_REFS,
+  OBJECT_PRESETS,
+  THEME_PACKS,
+  preloadStarterRasterAssets,
+  resolvePresetAssetDataUrl,
+  resolvePresetAssetDataUrlAsync,
+} from '../../assets/starterLibrary';
 import type { LayoutPresetId, Project } from '../../types/project';
+import { resolveHeroAppearance, summarizeHeroAppearance } from '../../utils/heroPromptBuilder';
 import { soundFx } from '../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
 
@@ -11,16 +20,68 @@ const LAYOUT_LABELS: Record<LayoutPresetId, string> = {
   'hero-bottom': 'Герой внизу по центру',
 };
 
+function usePresetRasterCache(project: Project): Record<string, string> {
+  const [rasterUrls, setRasterUrls] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let active = true;
+    const refs = Array.from(
+      new Set([
+        project.runnerGame.startScreen.backgroundRef,
+        ...Object.values(project.runnerGame.character.poses),
+        ...ALL_OBJECT_REFS,
+        ...project.runnerGame.levels.flatMap((l) => [
+          l.backgroundRef,
+          ...l.collectibleRefs,
+          ...l.obstacleRefs,
+          ...(l.enemyRefs || []),
+        ]),
+      ].filter((r): r is string => Boolean(r && r.startsWith('preset:')))),
+    );
+    preloadStarterRasterAssets(refs)
+      .then(async () => {
+        if (!active) return;
+        const pairs = await Promise.all(
+          refs.map(async (r) => [r, await resolvePresetAssetDataUrlAsync(r)] as const),
+        );
+        if (!active) return;
+        const next: Record<string, string> = {};
+        for (const [k, v] of pairs) {
+          if (v) next[k] = v;
+        }
+        setRasterUrls(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [project.runnerGame]);
+
+  return rasterUrls;
+}
+
+function getObjectTitle(ref: string, project: Project): string {
+  const override = project.runnerGame.objectSettings?.[ref]?.title?.trim();
+  if (override) return override;
+  if (ref.startsWith('blob:')) {
+    const asset = project.assets.find((a) => `blob:${a.assetId}` === ref);
+    return asset?.label || 'Свой объект';
+  }
+  return OBJECT_PRESETS.find((o) => o.ref === ref)?.title || ref;
+}
+
 function PreviewFromRef({
   projectId,
   assetRef,
   alt,
   className,
+  rasterUrls,
 }: {
   projectId: string;
   assetRef?: string;
   alt: string;
   className: string;
+  rasterUrls?: Record<string, string>;
 }) {
   if (!assetRef) {
     return (
@@ -35,7 +96,7 @@ function PreviewFromRef({
   if (assetRef.startsWith('preset:')) {
     return (
       <img
-        src={resolvePresetAssetDataUrl(assetRef)}
+        src={rasterUrls?.[assetRef] || resolvePresetAssetDataUrl(assetRef)}
         alt={alt}
         referrerPolicy="no-referrer"
         className={className}
@@ -54,10 +115,44 @@ export function MoodboardContent({ project, compact = false }: MoodboardContentP
   const brief = project.gameBrief;
   const pipeline = project.startScreenPipeline;
   const theme = THEME_PACKS.find((t) => t.id === project.runnerGame.themeId);
+  const rasterUrls = usePresetRasterCache(project);
+
+  const heroAppearance = resolveHeroAppearance(brief, pipeline?.heroDesign);
+  const heroSummary = summarizeHeroAppearance(brief.hero, heroAppearance) || brief.hero || '—';
+
+  // Aggregate unique objects across all levels with level badge list
+  const collectMap = new Map<string, number[]>();
+  const hazardMap = new Map<string, number[]>();
+  const enemyMap = new Map<string, number[]>();
+
+  project.runnerGame.levels.forEach((lvl, idx) => {
+    const lvlNum = idx + 1;
+    lvl.collectibleRefs.forEach((ref) => {
+      const list = collectMap.get(ref) || [];
+      if (!list.includes(lvlNum)) list.push(lvlNum);
+      collectMap.set(ref, list);
+    });
+    lvl.obstacleRefs.forEach((ref) => {
+      const list = hazardMap.get(ref) || [];
+      if (!list.includes(lvlNum)) list.push(lvlNum);
+      hazardMap.set(ref, list);
+    });
+    (lvl.enemyRefs || []).forEach((ref) => {
+      const list = enemyMap.get(ref) || [];
+      if (!list.includes(lvlNum)) list.push(lvlNum);
+      enemyMap.set(ref, list);
+    });
+  });
+
+  const allObjects = [
+    ...Array.from(collectMap.entries()).map(([ref, lvls]) => ({ ref, lvls, kind: 'collectible' as const })),
+    ...Array.from(hazardMap.entries()).map(([ref, lvls]) => ({ ref, lvls, kind: 'hazard' as const })),
+    ...Array.from(enemyMap.entries()).map(([ref, lvls]) => ({ ref, lvls, kind: 'enemy' as const })),
+  ];
 
   const briefReady =
     brief.title.trim().length >= 2 &&
-    brief.hero.trim().length >= 2 &&
+    (brief.hero.trim().length >= 2 || Boolean(heroAppearance.creatureType)) &&
     brief.world.trim().length >= 2 &&
     brief.goal.trim().length >= 2;
 
@@ -107,12 +202,12 @@ export function MoodboardContent({ project, compact = false }: MoodboardContentP
             ) : null}
           </div>
           <div className="p-3 space-y-1">
-            <div className="text-[11px] font-bold text-[#667D82]">Мир игры</div>
+            <div className="text-[11px] font-bold text-[#667D82]">Мир и формат игры</div>
             <div className="font-display font-bold text-sm text-[#263D45]">
               {brief.world || 'Пока не выбран'}
             </div>
             <div className="text-[11px] text-[#667D82]">
-              {brief.genre} · {brief.visualStyle} · {brief.moodPalette}
+              2D-раннер · {brief.visualStyle || 'Стиль'} · атмосфера: {brief.moodPalette || '—'}
             </div>
           </div>
         </div>
@@ -126,11 +221,13 @@ export function MoodboardContent({ project, compact = false }: MoodboardContentP
           <div className="space-y-1.5 text-xs">
             <div className="p-2 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7]">
               <span className="text-[#667D82] font-semibold">Герой:</span>{' '}
-              <strong className="text-[#263D45]">{brief.hero || '—'}</strong>
+              <strong className="text-[#263D45]">{heroSummary}</strong>
             </div>
             <div className="p-2 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7]">
               <span className="text-[#667D82] font-semibold">Цель:</span>{' '}
-              <strong className="text-[#263D45]">{brief.goal || '—'}</strong>
+              <strong className="text-[#263D45]">
+                {project.runnerGame.gameRules?.primaryGoal?.label || brief.goal || '—'}
+              </strong>
             </div>
             <div className="p-2 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7]">
               <span className="text-[#667D82] font-semibold">Собирает:</span>{' '}
@@ -167,6 +264,7 @@ export function MoodboardContent({ project, compact = false }: MoodboardContentP
                   assetRef={project.runnerGame.startScreen.backgroundRef}
                   alt="Фон стартового экрана"
                   className="w-full h-full object-cover"
+                  rasterUrls={rasterUrls}
                 />
               </div>
               <div className="p-2 text-[11px]">
@@ -196,6 +294,7 @@ export function MoodboardContent({ project, compact = false }: MoodboardContentP
                   assetRef={project.runnerGame.character.poses.idle}
                   alt="Главный герой"
                   className="h-full w-auto object-contain"
+                  rasterUrls={rasterUrls}
                 />
               </div>
               <div className="p-2 text-[11px]">
@@ -210,6 +309,45 @@ export function MoodboardContent({ project, compact = false }: MoodboardContentP
               </div>
             </div>
           </div>
+
+          {allObjects.length > 0 && (
+            <div className="pt-2 border-t border-[#DFE9E7] space-y-2">
+              <div className="text-[11px] font-bold text-[#667D82]">
+                Объекты по уровням ({allObjects.length}):
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {allObjects.map(({ ref, lvls, kind }) => (
+                  <div
+                    key={`${kind}-${ref}`}
+                    title={`${getObjectTitle(ref, project)} · Уровни: ${lvls.join(', ')}`}
+                    className={`px-1.5 py-1 rounded-lg border flex items-center gap-1.5 ${
+                      kind === 'collectible'
+                        ? 'border-[#20B5A7]/40 bg-[#EAF8F6]/60'
+                        : kind === 'hazard'
+                          ? 'border-[#F28C69]/40 bg-[#FFF3EF]/60'
+                          : 'border-[#9679DD]/40 bg-[#F5F2FC]/70'
+                    }`}
+                  >
+                    <div className="w-6 h-6 flex items-center justify-center shrink-0">
+                      <PreviewFromRef
+                        projectId={project.projectId}
+                        assetRef={ref}
+                        alt={getObjectTitle(ref, project)}
+                        className="w-full h-full object-contain"
+                        rasterUrls={rasterUrls}
+                      />
+                    </div>
+                    <span className="text-[10px] font-bold text-[#263D45] max-w-[90px] truncate">
+                      {getObjectTitle(ref, project)}
+                    </span>
+                    <span className="text-[9px] font-extrabold text-[#168E86] bg-white px-1 rounded">
+                      Ур.{lvls.join(',')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {project.prompts.length > 0 && (
             <div className="pt-1 border-t border-[#DFE9E7]">
@@ -304,7 +442,20 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
   const brief = project.gameBrief;
   const sc = project.runnerGame.startScreen;
   const pipeline = project.startScreenPipeline;
-  const lvl1 = project.runnerGame.levels[0];
+  const rasterUrls = usePresetRasterCache(project);
+  const heroAppearance = resolveHeroAppearance(brief, pipeline?.heroDesign);
+  const heroSummary = summarizeHeroAppearance(brief.hero, heroAppearance) || brief.hero || project.runnerGame.character.name;
+
+  const worldPicked = Boolean(brief.world.trim().length >= 2);
+  const collectibleRefs = Array.from(
+    new Set(project.runnerGame.levels.flatMap((l) => l.collectibleRefs)),
+  );
+  const hazardRefs = Array.from(
+    new Set(project.runnerGame.levels.flatMap((l) => l.obstacleRefs)),
+  );
+  const enemyRefs = Array.from(
+    new Set(project.runnerGame.levels.flatMap((l) => l.enemyRefs || [])),
+  );
 
   const bgStatus: CellStatus = pipeline?.backgroundCheck
     ? pipeline.backgroundCheck.passed
@@ -326,7 +477,7 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
         : 'draft'
       : 'empty';
 
-  const obstacleCount = (lvl1?.obstacleRefs.length ?? 0) + (lvl1?.enemyRefs?.length ?? 0);
+  const obstacleCount = hazardRefs.length + enemyRefs.length;
 
   const cells: Array<{
     num: number;
@@ -334,25 +485,29 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
     value: string;
     status: CellStatus;
     thumbRef?: string;
+    thumbRefs?: string[];
     checker?: boolean;
   }> = [
     {
       num: 1,
-      label: 'Идея / сюжет',
-      value: brief.goal.trim() || 'Придумай главную задачу героя',
+      label: 'Идея / главная цель',
+      value:
+        project.runnerGame.gameRules?.primaryGoal?.label ||
+        brief.goal.trim() ||
+        'Придумай главную задачу героя',
       status: brief.goal.trim().length >= 2 ? 'ready' : 'empty',
     },
     {
       num: 2,
-      label: 'Жанр и настроение',
-      value: `${brief.genre || 'Раннер'} · ${brief.moodPalette || 'Не выбрано'}`,
-      status: brief.genre.trim().length >= 2 ? 'ready' : 'draft',
+      label: 'Формат и атмосфера',
+      value: `2D-раннер · ${brief.moodPalette.trim() || 'Атмосфера не выбрана'}`,
+      status: brief.moodPalette.trim().length >= 2 ? 'ready' : 'draft',
     },
     {
       num: 3,
       label: 'Игровой мир',
       value: brief.world.trim() || 'Мир ещё не выбран',
-      status: brief.world.trim().length >= 2 ? 'ready' : 'empty',
+      status: worldPicked ? 'ready' : 'empty',
     },
     {
       num: 4,
@@ -363,8 +518,8 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
     {
       num: 5,
       label: 'Композиция экрана',
-      value: LAYOUT_LABELS[sc.layoutPreset],
-      status: pipeline?.compositionChosen ? 'ready' : 'draft',
+      value: pipeline?.compositionChosen ? LAYOUT_LABELS[sc.layoutPreset] : 'Пока не выбрана',
+      status: pipeline?.compositionChosen ? 'ready' : 'empty',
     },
     {
       num: 6,
@@ -376,7 +531,7 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
     {
       num: 7,
       label: 'Главный герой',
-      value: brief.hero.trim() || project.runnerGame.character.name || 'Герой не задан',
+      value: heroSummary || 'Герой не задан',
       status: heroStatus,
       thumbRef: project.runnerGame.character.poses.idle,
       checker: true,
@@ -384,26 +539,34 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
     {
       num: 8,
       label: 'Собираемые предметы',
-      value: brief.item.trim() || `${lvl1?.collectibleRefs.length ?? 0} предмет(а)`,
-      status: (lvl1?.collectibleRefs.length ?? 0) > 0 && brief.item.trim().length >= 2
-        ? 'ready'
-        : (lvl1?.collectibleRefs.length ?? 0) > 0
-          ? 'draft'
-          : 'empty',
+      value:
+        collectibleRefs.length > 0
+          ? `${collectibleRefs.length} вид(ов) · ${brief.item.trim() || 'предметы'}`
+          : brief.item.trim() || 'Пока не выбраны',
+      status:
+        collectibleRefs.length > 0 && brief.item.trim().length >= 2
+          ? 'ready'
+          : collectibleRefs.length > 0 || brief.item.trim().length >= 2
+            ? 'draft'
+            : 'empty',
+      thumbRefs: collectibleRefs.slice(0, 5),
+      checker: true,
     },
     {
       num: 9,
       label: 'Препятствия и враги',
-      value: brief.obstacle.trim()
-        ? `${brief.obstacle.trim()}${lvl1?.enemyRefs?.length ? ` · враги (${lvl1.enemyRefs.length})` : ''}`
-        : obstacleCount > 0
-          ? `Объектов на уровне: ${obstacleCount}`
-          : 'Пока не выбраны',
-      status: obstacleCount > 0 && brief.obstacle.trim().length >= 2
-        ? 'ready'
-        : obstacleCount > 0
-          ? 'draft'
-          : 'empty',
+      value:
+        obstacleCount > 0
+          ? `${hazardRefs.length} прегр., ${enemyRefs.length} враг.`
+          : brief.obstacle.trim() || 'Пока не выбраны',
+      status:
+        obstacleCount > 0 && brief.obstacle.trim().length >= 2
+          ? 'ready'
+          : obstacleCount > 0 || brief.obstacle.trim().length >= 2
+            ? 'draft'
+            : 'empty',
+      thumbRefs: [...hazardRefs, ...enemyRefs].slice(0, 5),
+      checker: true,
     },
     {
       num: 10,
@@ -468,6 +631,7 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
                   assetRef={cell.thumbRef}
                   alt={cell.label}
                   className={cell.checker ? 'h-full w-auto object-contain' : 'w-full h-full object-cover'}
+                  rasterUrls={rasterUrls}
                 />
               </div>
             ) : (
@@ -489,6 +653,24 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
               <div className="text-xs font-bold text-[#263D45] truncate mt-0.5">
                 {cell.value}
               </div>
+              {cell.thumbRefs && cell.thumbRefs.length > 0 && (
+                <div className="flex items-center gap-1 mt-1">
+                  {cell.thumbRefs.map((ref) => (
+                    <div
+                      key={ref}
+                      className="w-5 h-5 rounded bg-white border border-[#DFE9E7] flex items-center justify-center overflow-hidden"
+                    >
+                      <PreviewFromRef
+                        projectId={project.projectId}
+                        assetRef={ref}
+                        alt={cell.label}
+                        className="w-full h-full object-contain"
+                        rasterUrls={rasterUrls}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </button>
         ))}
@@ -496,4 +678,3 @@ export function MoodboardSidebar({ project, onOpenFull }: MoodboardSidebarProps)
     </aside>
   );
 }
-

@@ -1,6 +1,14 @@
 import { STANDALONE_RUNNER_JS } from './runnerRuntimeScript';
 import type { RunnerGameConfig } from '../types/project';
 
+export interface BonusGoalSnapshotResult {
+  label: string;
+  achieved: boolean;
+  rewardType: string;
+  rewardPoints: number;
+  isNote?: boolean;
+}
+
 export interface RunnerEngineSnapshot {
   mode: 'menu' | 'ready' | 'playing' | 'paused' | 'levelComplete' | 'gameOver' | 'victory';
   levelIndex: number;
@@ -13,6 +21,8 @@ export interface RunnerEngineSnapshot {
   collectedCount: number;
   bonusPoints: number;
   earnedStar: boolean;
+  bonusGoalsResults?: BonusGoalSnapshotResult[];
+  primaryGoalLabel?: string;
   timeRemaining: number | null;
   timeElapsed: number;
   timeUp: boolean;

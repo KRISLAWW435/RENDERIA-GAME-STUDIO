@@ -69,7 +69,6 @@ export function evaluateStepRequirements(
     const chosen = Boolean(
       project.gameBrief.world.trim().length >= 2 &&
         (stepState?.interactionData?.worldPicked ||
-          project.runnerGame.themeId ||
           project.gameBrief.isCustomWorld),
     );
     return {
@@ -87,10 +86,26 @@ export function evaluateStepRequirements(
 
   if (step.interactionType === 'brief-form') {
     const b = project.gameBrief;
+    const hasMood =
+      (b.moodPalette || '').trim().length >= 2 || (b.genre || '').trim().length >= 2;
     const items: DirectorChecklistItem[] = [
-      { id: 'brief-style', label: 'Выбран стиль и жанр игры', done: b.visualStyle.trim().length >= 2 && b.genre.trim().length >= 2 },
-      { id: 'brief-hero', label: 'Описан главный герой', done: b.hero.trim().length >= 2 },
-      { id: 'brief-title', label: 'Придумано название, цель и сокровища', done: b.title.trim().length >= 2 && b.goal.trim().length >= 2 && b.item.trim().length >= 2 },
+      {
+        id: 'brief-style',
+        label: 'Выбран стиль и атмосфера игры',
+        done: b.visualStyle.trim().length >= 2 && hasMood,
+      },
+      {
+        id: 'brief-hero',
+        label: 'Описан главный герой',
+        done:
+          b.hero.trim().length >= 2 ||
+          Boolean(b.heroAppearance?.creatureType?.trim()),
+      },
+      {
+        id: 'brief-title',
+        label: 'Придумано название, цель и сокровища',
+        done: b.title.trim().length >= 2 && b.goal.trim().length >= 2 && b.item.trim().length >= 2,
+      },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {
@@ -103,11 +118,19 @@ export function evaluateStepRequirements(
   if (step.interactionType === 'start-screen-pipeline') {
     const p = project.startScreenPipeline || createDefaultStartScreenPipeline();
     const items: DirectorChecklistItem[] = [
-      { id: 'pipe-comp', label: '1. Выбрана композиция экрана', done: p.compositionChosen },
+      {
+        id: 'pipe-comp',
+        label: '1. Изучен урок композиции и выбрана схема экрана',
+        done: Boolean(p.compositionChosen && (p.compositionQuizPassed ?? false)),
+      },
       { id: 'pipe-bg', label: '2. Фон добавлен и технически проверен', done: p.backgroundReady },
       { id: 'pipe-hero', label: '3. Герой добавлен (прозрачный PNG)', done: p.heroReady },
       { id: 'pipe-text', label: '4–5. Настроены заголовок и кнопка старта', done: p.titleEdited && p.buttonEdited },
-      { id: 'pipe-play', label: '6. Нажат Play на живом предпросмотре', done: p.previewTested },
+      {
+        id: 'pipe-play',
+        label: '6. Игра собрана с Мишей и запущена по кнопке',
+        done: Boolean(p.mishaBuildDone && p.previewTested),
+      },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {
@@ -119,11 +142,16 @@ export function evaluateStepRequirements(
 
   if (step.interactionType === 'game-rules') {
     const rules = project.runnerGame.gameRules;
-    const hasGoal = Boolean(rules?.goalTemplateId);
-    const customOk = rules?.goalTemplateId !== 'custom' || (rules.customGoalNote?.trim().length ?? 0) >= 2;
+    const primaryType = rules?.primaryGoal?.type || rules?.goalTemplateId;
+    const hasGoal = Boolean(primaryType);
+    const customNote =
+      rules?.primaryGoal?.type === 'custom'
+        ? rules.primaryGoal.customNote
+        : rules?.customGoalNote;
+    const customOk = primaryType !== 'custom' || (customNote?.trim().length ?? 0) >= 2;
     const items: DirectorChecklistItem[] = [
-      { id: 'rules-goal', label: 'Выбран шаблон цели уровня', done: hasGoal && customOk },
-      { id: 'rules-bonus', label: 'Настроен бонус или таймер уровня', done: Boolean(rules) },
+      { id: 'rules-goal', label: 'Выбрана главная цель прохождения уровня', done: hasGoal && customOk },
+      { id: 'rules-bonus', label: 'Настроены бонусы или таймер уровня', done: Boolean(rules) },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {

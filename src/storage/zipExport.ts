@@ -120,6 +120,8 @@ export async function buildProjectZipBlob(
     startScreen: project.runnerGame.startScreen,
     character: project.runnerGame.character,
     audio: project.runnerGame.audio,
+    gameRules: project.runnerGame.gameRules,
+    objectSettings: project.runnerGame.objectSettings,
   });
   await addJsonFile('learning/missions.json', project.missions);
   await addJsonFile('learning/achievements.json', project.achievements);

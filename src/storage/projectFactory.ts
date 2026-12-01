@@ -6,9 +6,15 @@ import {
 } from '../assets/starterLibrary';
 import type {
   AchievementRecord,
+  BonusGoalConfig,
+  BonusRuleId,
   BuildEventRecord,
   CoinWallet,
+  GameBrief,
+  GameGoalTemplateId,
   GameRulesConfig,
+  PrimaryGoalConfig,
+  PrimaryGoalType,
   Project,
   RunnerGameConfig,
   RunnerLevelConfig,
@@ -16,8 +22,203 @@ import type {
   ThemeId,
 } from '../types/project';
 
-export function createDefaultGameRules(): GameRulesConfig {
+export function buildPrimaryGoalFromLegacy(
+  goalTemplateId?: GameGoalTemplateId,
+  targetCount = 5,
+  timerSeconds = 45,
+  customNote?: string,
+): PrimaryGoalConfig {
+  switch (goalTemplateId) {
+    case 'portal':
+    case 'reach_zone':
+      return { type: 'portal', label: 'Добежать до финишного портала' };
+    case 'collect_n':
+      return {
+        type: 'collect_n',
+        targetCount: Math.max(1, targetCount || 5),
+        label: `Собрать ${Math.max(1, targetCount || 5)} предметов`,
+      };
+    case 'timed':
+      return {
+        type: 'timed',
+        timerSeconds: Math.max(15, timerSeconds || 45),
+        label: `Добежать до финиша за ${Math.max(15, timerSeconds || 45)} сек.`,
+      };
+    case 'custom':
+      return {
+        type: 'custom',
+        label: customNote?.trim() || 'Особое задание уровня',
+        customNote: customNote || '',
+      };
+    case 'stars_bonus':
+    case 'collect_and_portal':
+    default:
+      return {
+        type: 'collect_and_portal',
+        targetCount: Math.max(1, targetCount || 5),
+        label: `Собрать ${Math.max(1, targetCount || 5)} предметов и добежать до портала`,
+      };
+  }
+}
+
+export function buildBonusGoalsFromLegacy(
+  bonusRuleId?: BonusRuleId,
+  bonusPoints = 50,
+): BonusGoalConfig[] {
+  if (!bonusRuleId || bonusRuleId === 'none') return [];
+  const pts = Math.max(25, bonusPoints || 50);
+  if (bonusRuleId === 'collect_5') {
+    return [
+      {
+        id: 'bg-legacy-col5',
+        ruleId: 'collect_n',
+        label: 'Собрать 5 предметов за забег',
+        targetValue: 5,
+        rewardType: 'points',
+        rewardPoints: pts,
+        enabled: true,
+      },
+    ];
+  }
+  if (bonusRuleId === 'collect_10') {
+    return [
+      {
+        id: 'bg-legacy-col10',
+        ruleId: 'collect_n',
+        label: 'Собрать 10 предметов за забег',
+        targetValue: 10,
+        rewardType: 'star',
+        rewardPoints: pts,
+        enabled: true,
+      },
+    ];
+  }
+  if (bonusRuleId === 'score_50') {
+    return [
+      {
+        id: 'bg-legacy-score50',
+        ruleId: 'score_target',
+        label: 'Набрать 50 игровых очков',
+        targetValue: 50,
+        rewardType: 'points',
+        rewardPoints: pts,
+        enabled: true,
+      },
+    ];
+  }
+  if (bonusRuleId === 'no_damage') {
+    return [
+      {
+        id: 'bg-legacy-nodmg',
+        ruleId: 'no_damage',
+        label: 'Пройти уровень без потери жизней',
+        rewardType: 'star',
+        rewardPoints: pts,
+        enabled: true,
+      },
+    ];
+  }
+  if (bonusRuleId === 'beat_timer') {
+    return [
+      {
+        id: 'bg-legacy-timer',
+        ruleId: 'beat_timer',
+        label: 'Финишировать с запасом времени',
+        targetValue: 10,
+        rewardType: 'star',
+        rewardPoints: pts,
+        enabled: true,
+      },
+    ];
+  }
+  return [];
+}
+
+export function migrateGameRulesToV5(rules?: GameRulesConfig): GameRulesConfig {
+  const base = rules || {
+    goalTemplateId: 'collect_and_portal' as GameGoalTemplateId,
+    goalTargetCount: 5,
+    timerMode: 'off' as const,
+    timerSeconds: 45,
+    timeUpOutcome: 'retry' as const,
+    bonusRuleId: 'collect_5' as BonusRuleId,
+    levelClearBonusPoints: 50 as const,
+  };
+  const primaryGoal: PrimaryGoalConfig =
+    base.primaryGoal ||
+    buildPrimaryGoalFromLegacy(
+      base.goalTemplateId,
+      base.goalTargetCount,
+      base.timerSeconds,
+      base.customGoalNote,
+    );
+  const bonusGoals: BonusGoalConfig[] =
+    Array.isArray(base.bonusGoals)
+      ? base.bonusGoals
+      : buildBonusGoalsFromLegacy(base.bonusRuleId, base.levelClearBonusPoints);
+
   return {
+    ...base,
+    primaryGoal,
+    bonusGoals,
+  };
+}
+
+export function primaryGoalToLegacyTemplate(type: PrimaryGoalType): GameGoalTemplateId {
+  if (type === 'portal') return 'portal';
+  if (type === 'collect_n') return 'collect_n';
+  if (type === 'timed') return 'timed';
+  if (type === 'custom') return 'custom';
+  return 'collect_and_portal';
+}
+
+export function migrateLegacyBriefGenreAndMood(brief: Partial<GameBrief> | undefined): GameBrief {
+  const rawGenre = (brief?.genre || '').trim();
+  const rawMood = (brief?.moodPalette || '').trim();
+  const isAlreadyRunner =
+    !rawGenre ||
+    rawGenre.toLowerCase() === '2d-раннер' ||
+    rawGenre.toLowerCase() === '2d auto-runner' ||
+    rawGenre.toLowerCase().includes('раннер');
+
+  let nextMood = rawMood;
+  let legacyGenreTag = brief?.legacyGenreTag;
+
+  if (rawGenre && !isAlreadyRunner) {
+    legacyGenreTag = legacyGenreTag || rawGenre;
+    if (!nextMood || nextMood === 'Яркая' || nextMood === 'Светлая') {
+      nextMood = rawGenre;
+    } else if (!nextMood.toLowerCase().includes(rawGenre.toLowerCase())) {
+      nextMood = `${rawGenre} (${nextMood})`;
+    }
+  }
+
+  return {
+    title: brief?.title || '',
+    genre: '2D-раннер',
+    gameplayGenre: '2d-auto-runner',
+    legacyGenreTag,
+    hero: brief?.hero || '',
+    heroAppearance: brief?.heroAppearance,
+    world: brief?.world || '',
+    goal: brief?.goal || '',
+    goalTemplateId: brief?.goalTemplateId,
+    obstacle: brief?.obstacle || '',
+    item: brief?.item || '',
+    finale: brief?.finale || '',
+    visualStyle: brief?.visualStyle || '',
+    moodPalette: nextMood,
+    isCustomWorld: brief?.isCustomWorld,
+    isCustomGenre: brief?.isCustomGenre,
+    isCustomStyle: brief?.isCustomStyle,
+    collectibleIds: brief?.collectibleIds || [],
+    hazardIds: brief?.hazardIds || [],
+    enemyIds: brief?.enemyIds || [],
+  };
+}
+
+export function createDefaultGameRules(): GameRulesConfig {
+  return migrateGameRulesToV5({
     goalTemplateId: 'collect_and_portal',
     goalTargetCount: 5,
     timerMode: 'off',
@@ -25,23 +226,26 @@ export function createDefaultGameRules(): GameRulesConfig {
     timeUpOutcome: 'retry',
     bonusRuleId: 'collect_5',
     levelClearBonusPoints: 50,
-  };
+  });
 }
 
 export function createDefaultStartScreenPipeline(): StartScreenPipelineState {
   return {
+    activeStage: 1,
     compositionChosen: false,
+    compositionQuizPassed: false,
     backgroundPromptCopied: false,
     backgroundReady: false,
     heroPromptCopied: false,
     heroReady: false,
     titleEdited: false,
     buttonEdited: false,
+    mishaBuildDone: false,
     previewTested: false,
   };
 }
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 5;
 
 export function generateProjectId(): string {
   const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
@@ -150,8 +354,12 @@ export function createDefaultRunnerGame(
       buttonSkin: 'pill',
       buttonColor: '#F3C54A',
       buttonTextColor: '#263D45',
+      buttonOutline: true,
       titleColor: '#FFFFFF',
       titleStyle: 'playful',
+      titleFont: 'rubik',
+      titleEffect: 'shadow-3d',
+      titleBacking: false,
       titleScale: 1,
       heroScale: 1,
       buttonScale: 1,
@@ -194,6 +402,43 @@ export function createDefaultRunnerGame(
   };
 }
 
+export function createEmptyRunnerGame(): RunnerGameConfig {
+  const base = createDefaultRunnerGame('forest', '');
+  return {
+    ...base,
+    startScreen: {
+      ...base.startScreen,
+      title: '',
+      subtitle: '',
+      backgroundRef: '',
+    },
+    character: {
+      presetId: '',
+      name: '',
+      scale: 1,
+      baselineOffset: 0,
+      poses: {
+        idle: '',
+        runA: '',
+        runB: '',
+        jump: '',
+        fall: '',
+      },
+    },
+    levels: base.levels.map((lvl) => ({
+      ...lvl,
+      backgroundRef: '',
+      obstacleRefs: [],
+      collectibleRefs: [],
+      enemyRefs: [],
+    })),
+    poster: {
+      ...base.poster,
+      title: '',
+    },
+  };
+}
+
 export function createNewProject(firstName: string, lastName: string): Project {
   const now = new Date().toISOString();
   const cleanFirst = firstName.trim();
@@ -214,19 +459,22 @@ export function createNewProject(firstName: string, lastName: string): Project {
     activeMissionId: 'mission-01',
     activeStepId: 'm1-s1-intro',
     gameBrief: {
-      title: 'Тайна волшебного леса',
-      genre: 'Приключение',
-      hero: 'Исследователь Лиам',
-      world: 'Волшебный лес',
-      goal: 'Собрать кристаллы и добежать до портала',
-      goalTemplateId: 'collect_and_portal',
-      obstacle: 'Древние корни и колючки',
-      item: 'Волшебные ягоды и кристаллы',
-      finale: 'Вход в древний лесной портал',
-      visualStyle: 'Stylized 3D',
-      moodPalette: 'Светлая и приключенческая',
+      title: '',
+      genre: '2D-раннер',
+      gameplayGenre: '2d-auto-runner',
+      hero: '',
+      world: '',
+      goal: '',
+      obstacle: '',
+      item: '',
+      finale: '',
+      visualStyle: '',
+      moodPalette: '',
+      collectibleIds: [],
+      hazardIds: [],
+      enemyIds: [],
     },
-    runnerGame: createDefaultRunnerGame('forest', 'Тайна волшебного леса'),
+    runnerGame: createEmptyRunnerGame(),
     startScreenPipeline: createDefaultStartScreenPipeline(),
     buildEvents: [
       {
@@ -318,18 +566,20 @@ export function migrateProjectV2ToV3(raw: Record<string, unknown>): Project {
   const parts = displayName.split(/\s+/);
   const firstName = String(raw.studentFirstName || parts[0] || displayName);
   const lastName = String(raw.studentLastName || parts.slice(1).join(' ') || 'Студия');
-  const brief = (raw.gameBrief as Project['gameBrief']) || {
-    title: 'Моя игра',
-    genre: '2D Auto-Runner',
-    hero: 'Исследователь',
-    world: 'Волшебный мир',
-    goal: 'Добежать до портала',
-    obstacle: 'Преграды',
-    item: 'Кристаллы',
-    finale: 'Победа',
-    visualStyle: 'Стилизованная графика',
-    moodPalette: 'Яркая',
-  };
+  const brief = migrateLegacyBriefGenreAndMood(
+    (raw.gameBrief as Partial<GameBrief>) || {
+      title: 'Моя игра',
+      genre: 'Приключение',
+      hero: 'Исследователь',
+      world: 'Волшебный мир',
+      goal: 'Добежать до портала',
+      obstacle: 'Преграды',
+      item: 'Кристаллы',
+      finale: 'Победа',
+      visualStyle: 'Стилизованная графика',
+      moodPalette: '',
+    },
+  );
 
   const oldAchievements = Array.isArray(raw.achievements)
     ? (raw.achievements as AchievementRecord[])
@@ -342,7 +592,8 @@ export function migrateProjectV2ToV3(raw: Record<string, unknown>): Project {
   const rawRunner = (raw.runnerGame as RunnerGameConfig) || createDefaultRunnerGame('forest', brief.title || 'Моя игра');
   const runnerGame: RunnerGameConfig = {
     ...rawRunner,
-    gameRules: rawRunner.gameRules || createDefaultGameRules(),
+    gameRules: migrateGameRulesToV5(rawRunner.gameRules),
+    objectSettings: rawRunner.objectSettings || {},
   };
 
   return {
@@ -462,13 +713,51 @@ export function normalizeLoadedProject(project: Project): Project {
     collectibleEffect: lvl.collectibleEffect || 'points',
     hazardEffect: lvl.hazardEffect || 'lose_life',
   }));
+  const sc = project.runnerGame?.startScreen;
+  const pipeline = project.startScreenPipeline || createDefaultStartScreenPipeline();
+  const inferredMishaDone =
+    pipeline.mishaBuildDone ?? Boolean(pipeline.previewTested);
+  const inferredQuizDone =
+    pipeline.compositionQuizPassed ?? Boolean(pipeline.compositionChosen);
+  const migratedBrief = migrateLegacyBriefGenreAndMood(project.gameBrief);
+  const migratedRules = migrateGameRulesToV5(project.runnerGame?.gameRules);
+
   return {
     ...project,
+    schemaVersion: Math.max(project.schemaVersion || 1, CURRENT_SCHEMA_VERSION),
+    gameBrief: {
+      ...migratedBrief,
+      collectibleIds:
+        migratedBrief.collectibleIds?.length
+          ? migratedBrief.collectibleIds
+          : (levels[0]?.collectibleRefs || []),
+      hazardIds:
+        migratedBrief.hazardIds?.length
+          ? migratedBrief.hazardIds
+          : (levels[0]?.obstacleRefs || []),
+      enemyIds:
+        migratedBrief.enemyIds?.length
+          ? migratedBrief.enemyIds
+          : (levels[0]?.enemyRefs || []),
+    },
     runnerGame: {
       ...project.runnerGame,
+      startScreen: {
+        ...sc,
+        titleFont: sc?.titleFont || 'rubik',
+        titleEffect: sc?.titleEffect || 'shadow-3d',
+        titleBacking: sc?.titleBacking ?? false,
+        buttonOutline: sc?.buttonOutline ?? true,
+      },
       levels,
-      gameRules: project.runnerGame?.gameRules || createDefaultGameRules(),
+      gameRules: migratedRules,
+      objectSettings: project.runnerGame?.objectSettings || {},
     },
-    startScreenPipeline: project.startScreenPipeline || createDefaultStartScreenPipeline(),
+    startScreenPipeline: {
+      ...createDefaultStartScreenPipeline(),
+      ...pipeline,
+      compositionQuizPassed: inferredQuizDone,
+      mishaBuildDone: inferredMishaDone,
+    },
   };
 }

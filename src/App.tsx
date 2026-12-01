@@ -52,8 +52,12 @@ import { soundFx } from './utils/soundFx';
 import { evaluateStepRequirements } from './utils/stepGating';
 
 async function ensureProjectV3(raw: Project): Promise<Project> {
-  if (raw.runnerGame && (raw.schemaVersion ?? 1) >= CURRENT_SCHEMA_VERSION) {
-    return normalizeLoadedProject(raw);
+  if (raw.runnerGame && (raw.schemaVersion ?? 1) >= 2) {
+    const normalized = normalizeLoadedProject(raw);
+    if ((raw.schemaVersion ?? 1) < CURRENT_SCHEMA_VERSION) {
+      await saveProjectRecord(normalized);
+    }
+    return normalized;
   }
   const migrated = normalizeLoadedProject(
     migrateProjectV2ToV3(raw as unknown as Record<string, unknown>),
@@ -79,6 +83,7 @@ export default function App() {
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pendingExitSection, setPendingExitSection] = useState<AppSection | null>(null);
+  const [switchProfileConfirmOpen, setSwitchProfileConfirmOpen] = useState(false);
 
   const saveTimerRef = useRef<number | null>(null);
   const autoFullscreenTriedRef = useRef(false);
@@ -203,13 +208,33 @@ export default function App() {
     setSaveStatus('saved');
   };
 
-  const handleSwitchProfile = async () => {
+  const executeSwitchProfile = async () => {
+    setSwitchProfileConfirmOpen(false);
     soundFx.playClick();
     studioAudio.stopMusic();
     await setActiveProjectId(null);
     const all = await listProjectRecords();
     setExistingProjects(all);
     setProject(null);
+  };
+
+  const handleSwitchProfile = async () => {
+    if (!project) return;
+    const hasWork =
+      Boolean(project.gameBrief.title.trim()) ||
+      Boolean(project.gameBrief.world.trim()) ||
+      project.assets.length > 0 ||
+      Object.keys(project.missions['mission-01']?.steps || {}).length > 1;
+    const zipUpToDate =
+      Boolean(project.lastZipExportAt) &&
+      project.lastZipExportAt! >= project.updatedAt;
+
+    if (hasWork && !zipUpToDate) {
+      soundFx.playClick();
+      setSwitchProfileConfirmOpen(true);
+      return;
+    }
+    await executeSwitchProfile();
   };
 
   const handleStartNewProjectSameStudent = async () => {
@@ -476,6 +501,56 @@ export default function App() {
     markTaskTitle = activeStep.title;
     markHint = activeStep.hintText;
     markBonus = activeStepDone ? activeStep.fastFinisherTask : undefined;
+
+    if (activeStep.interactionType === 'start-screen-pipeline') {
+      const stage = project.startScreenPipeline?.activeStage ?? 1;
+      const layout = project.runnerGame.startScreen.layoutPreset;
+      const layoutSpaceHint =
+        layout === 'hero-right'
+          ? 'герой стоит справа, поэтому слева должно оставаться свободное пространство для названия и кнопки'
+          : layout === 'hero-left'
+            ? 'герой стоит слева, поэтому справа должно оставаться свободное пространство для названия и кнопки'
+            : layout === 'hero-center'
+              ? 'герой в центре, поэтому сверху и снизу оставь спокойное место для текста и кнопки'
+              : 'герой внизу, поэтому верхняя и центральная часть фона должна быть открытой и спокойной';
+
+      if (stage === 1) {
+        markEmotion = 'explaining';
+        markTaskTitle = 'Этап 1 · Композиция экрана';
+        markMessage =
+          'Сначала решим, где на стартовом экране будут стоять герой, название и кнопка, чтобы они не мешали друг другу!';
+        markHint = 'Изучи пример «Плохо и Хорошо», пройди мини-проверку и выбери одну из 4 схем.';
+      } else if (stage === 2) {
+        markEmotion = 'speaking';
+        markTaskTitle = 'Этап 2 · Фон для игры';
+        markMessage = `Отличный выбор композиции! Помни: ${layoutSpaceHint}. Формат 16:9 выбери в настройках генератора — в сам промпт цифры не вставляем.`;
+        markHint = 'Скопируй промпт, сгенерируй фон в Flow/Qwen/Dola в формате 16:9, скачай и загрузи сюда (или выбери готовую иллюстрацию).';
+      } else if (stage === 3) {
+        markEmotion = 'interested';
+        markTaskTitle = 'Этап 3 · Герой и PhotoRoom';
+        markMessage =
+          'Время создать главного героя! Собери его из визуальных карточек, сгенерируй на белом фоне в вертикальном формате 3:4 и убери фон через PhotoRoom.';
+        markHint = 'После PhotoRoom нажми Download («Скачать») и загрузи сюда прозрачный PNG без белого квадрата.';
+      } else if (stage === 4) {
+        markEmotion = 'explaining';
+        markTaskTitle = 'Этап 4 · Заголовок игры';
+        markMessage =
+          'Сделай так, чтобы название игры читалось с первой секунды на твоём фоне: подбери шрифт с кириллицей, контрастный цвет и лёгкий контур или подложку.';
+        markHint = 'Если текст сливается с фоном, не затемняй всю картинку — включи аккуратную подложку под самим текстом.';
+      } else if (stage === 5) {
+        markEmotion = 'thinking';
+        markTaskTitle = 'Этап 5 · Кнопка старта';
+        markMessage =
+          'Кнопка старта — главный призыв к игре! Игрок должен сразу её заметить и захотеть нажать.';
+        markHint = 'Подбери яркий цвет, чёткий текст и заметную форму кнопки отдельно от фона.';
+      } else if (stage === 6) {
+        markEmotion = 'approved';
+        markTaskTitle = 'Этап 6 · Сборка с Мишей и запуск';
+        markMessage =
+          '«Отличная работа! Визуальная часть готова. Я отправил твой проект нашему разработчику Мише — он уже собирает игру в коде, чтобы ты мог её запустить!»';
+        markHint = 'Сначала нажми «Собрать игру с Мишей», посмотри конфиг кода и затем нажми «Запустить игру».';
+      }
+    }
   } else if (section === 'achievements') {
     markEmotion = 'celebrating';
     markTaskTitle = 'Стена достижений';
@@ -770,7 +845,12 @@ export default function App() {
             />
           )}
 
-          {section === 'achievements' && <AchievementWallView project={project} />}
+          {section === 'achievements' && (
+            <AchievementWallView
+              project={project}
+              onBackToStudio={() => requestNavigateSection('studio')}
+            />
+          )}
 
           {section === 'portfolio' && (
             <PortfolioView
@@ -833,6 +913,53 @@ export default function App() {
                 className="btn-game btn-game-primary min-h-[44px] px-5 py-2 text-xs"
               >
                 Сохранить и выйти
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation dialog before switching profile with unexported progress */}
+      {switchProfileConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#182E34]/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setSwitchProfileConfirmOpen(false)}
+        >
+          <div
+            className="bg-white rounded-3xl border border-[#DFE9E7] max-w-lg w-full p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-display font-extrabold text-xl text-[#263D45]">
+              Сменить сотрудника или создать новый пропуск?
+            </h3>
+            <p className="text-sm text-[#667D82] leading-relaxed">
+              Твой текущий проект <strong className="text-[#263D45]">{project.gameBrief.title || project.studentDisplayName}</strong> сохраняется в этом браузере, но свежий переносимый ZIP-архив ещё не скачан.
+            </p>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setSwitchProfileConfirmOpen(false)}
+                className="btn-game btn-game-ghost min-h-[42px] px-4 py-2 text-xs"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeSwitchProfile()}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-xs font-bold text-[#263D45] cursor-pointer"
+              >
+                Выйти без ZIP (останется в сохранениях)
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleExportZip();
+                  await executeSwitchProfile();
+                }}
+                className="btn-game btn-game-primary min-h-[42px] px-4 py-2 text-xs"
+              >
+                <Download className="w-4 h-4" />
+                <span>Скачать ZIP и выйти</span>
               </button>
             </div>
           </div>

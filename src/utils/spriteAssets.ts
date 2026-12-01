@@ -1,11 +1,12 @@
+import markExpressionsExtraUrl from '../assets/images/mark_3d_expressions_extra_1796057912068.png';
+import markExpressionsPrimaryUrl from '../assets/images/mark_3d_expressions_primary_1796057912492.png';
 import type { AssetPurpose, MarkEmotion } from '../types/project';
 
 export const GENERATED_IMAGES = {
   studioBackground: '/src/assets/images/studio_background_1796050065217.jpg',
   markPortrait: '/src/assets/images/mark_art_director_1796050066488.jpg',
-  markFullbody: '/src/assets/images/mark_director_fullbody_1796063903244.jpg',
-  markExpressionsPrimary: '/src/assets/images/mark_3d_expressions_primary_1796057912492.jpg',
-  markExpressionsExtra: '/src/assets/images/mark_3d_expressions_extra_1796057912068.jpg',
+  markExpressionsPrimary: markExpressionsPrimaryUrl,
+  markExpressionsExtra: markExpressionsExtraUrl,
   rewardsSheet: '/src/assets/images/casual_rewards_pack_1796050067671.jpg',
   caveBackground: '/src/assets/images/backup_game_cave_bg_1796050068185.jpg',
   heroAndItemsSheet: '/src/assets/images/backup_game_hero_and_items_1796050069029.jpg',
@@ -13,79 +14,133 @@ export const GENERATED_IMAGES = {
   worldsGalleryB: '/src/assets/images/worlds_gallery_b_1796057914967.jpg',
   visualStylesShowcase: '/src/assets/images/visual_styles_showcase_1796057916114.jpg',
   gameSplashScene: '/src/assets/images/casual_game_splash_scene_1796057915451.jpg',
+  compExampleBad: '/src/assets/images/comp_example_bad_1796094528435.jpg',
+  compExampleGood: '/src/assets/images/comp_example_good_1796094527891.jpg',
+  objectsCollectiblesGrid: '/src/assets/images/objects_collectibles_grid_1796094528361.jpg',
+  objectsHazardsGrid: '/src/assets/images/objects_hazards_grid_1796094527869.jpg',
+  objectsEnemiesGrid: '/src/assets/images/objects_enemies_grid_1796094527848.jpg',
 } as const;
 
-interface QuadrantSpec {
+interface SpriteSliceSpec {
   src: string;
-  col: 0 | 1;
-  row: 0 | 1;
+  col: number;
+  row: number;
+  gridCols?: number;
+  gridRows?: number;
   removeWhiteBg: boolean;
   fullImage?: boolean;
+  squareCrop?: boolean;
+  alignBottom?: boolean;
+  cropHeightRatio?: number;
+  edgePadPx?: number;
+  padTopPx?: number;
 }
 
-const SPRITE_SPECS: Record<string, QuadrantSpec> = {
-  // Unified 3D Mark (full-body standing + studio director emotions)
+const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
+  // Unified 3D Mark 1:1 transparent RGBA PNG sheets (2x2 grid, native alpha preserved)
   'mark-fullbody': {
-    src: GENERATED_IMAGES.markFullbody,
+    src: GENERATED_IMAGES.markExpressionsPrimary,
     col: 0,
     row: 0,
-    fullImage: true,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
   },
   'mark-welcome': {
-    src: GENERATED_IMAGES.markFullbody,
+    src: GENERATED_IMAGES.markExpressionsPrimary,
     col: 0,
     row: 0,
-    fullImage: true,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
   },
   'mark-speaking': {
     src: GENERATED_IMAGES.markExpressionsPrimary,
     col: 1,
     row: 0,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
   },
   'mark-explaining': {
     src: GENERATED_IMAGES.markExpressionsPrimary,
     col: 1,
     row: 0,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
   },
   'mark-thinking': {
     src: GENERATED_IMAGES.markExpressionsPrimary,
     col: 0,
     row: 1,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
+    padTopPx: 2,
   },
   'mark-approved': {
     src: GENERATED_IMAGES.markExpressionsPrimary,
     col: 1,
     row: 1,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
+    padTopPx: 2,
   },
   'mark-interested': {
     src: GENERATED_IMAGES.markExpressionsExtra,
     col: 0,
     row: 0,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
   },
   'mark-waiting': {
     src: GENERATED_IMAGES.markExpressionsExtra,
     col: 1,
     row: 0,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
   },
   'mark-concerned': {
     src: GENERATED_IMAGES.markExpressionsExtra,
     col: 0,
     row: 1,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
+    padTopPx: 2,
+  },
+  'mark-revision': {
+    src: GENERATED_IMAGES.markExpressionsExtra,
+    col: 0,
+    row: 1,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
+    padTopPx: 2,
   },
   'mark-celebrating': {
     src: GENERATED_IMAGES.markExpressionsExtra,
     col: 1,
     row: 1,
-    removeWhiteBg: true,
+    removeWhiteBg: false,
+    squareCrop: true,
+    alignBottom: true,
+    edgePadPx: 0,
+    padTopPx: 2,
   },
   // Rewards
   recoin: {
@@ -211,6 +266,36 @@ const SPRITE_SPECS: Record<string, QuadrantSpec> = {
     row: 1,
     removeWhiteBg: false,
   },
+  // Raster transparent PNG object sheets (3x3 grids)
+  'obj-coin-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-coin-silver': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-crystal-green': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-crystal-red': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-berry-magic': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-star-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-key-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-chest-treasure': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-heart-gem': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+
+  'obj-spikes-wood': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-spikes-ice': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-bomb-classic': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-mine-space': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-cactus': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-laser-gate': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-trap-jaw': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-boulder-moss': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-storm-cloud': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+
+  'obj-enemy-slime': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-enemy-drone': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-enemy-crab': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-enemy-ghost': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-enemy-spark': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-enemy-beetle': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-enemy-bot': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-enemy-bat': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-enemy-golem': { src: GENERATED_IMAGES.objectsEnemiesGrid, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
 };
 
 const cachedDataUrls = new Map<string, Promise<string>>();
@@ -232,8 +317,8 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Flood-fill near-white background connected to quadrant edges so interior white details
- * (like Mark's t-shirt or eyes) stay intact while outer white backdrop becomes transparent.
+ * Flood-fill near-white background connected to cell edges so interior white details
+ * (like Mark's t-shirt, eyes, or crystal highlights) stay intact while outer backdrop becomes transparent.
  */
 function keyOuterWhiteBackground(ctx: CanvasRenderingContext2D, width: number, height: number): void {
   const imageData = ctx.getImageData(0, 0, width, height);
@@ -250,7 +335,7 @@ function keyOuterWhiteBackground(ctx: CanvasRenderingContext2D, width: number, h
     const b = data[p + 2];
     const maxC = Math.max(r, g, b);
     const minC = Math.min(r, g, b);
-    return r > 235 && g > 235 && b > 235 && maxC - minC < 22;
+    return r > 232 && g > 232 && b > 232 && maxC - minC < 24;
   };
 
   const pushIfBg = (x: number, y: number) => {
@@ -305,7 +390,7 @@ function keyOuterWhiteBackground(ctx: CanvasRenderingContext2D, width: number, h
   ctx.putImageData(imageData, 0, 0);
 }
 
-async function sliceSpriteCanvas(spec: QuadrantSpec): Promise<HTMLCanvasElement> {
+async function sliceSpriteCanvas(spec: SpriteSliceSpec): Promise<HTMLCanvasElement> {
   const img = await loadHtmlImage(spec.src);
   const canvas = document.createElement('canvas');
 
@@ -318,30 +403,61 @@ async function sliceSpriteCanvas(spec: QuadrantSpec): Promise<HTMLCanvasElement>
     if (spec.removeWhiteBg) {
       keyOuterWhiteBackground(ctx, canvas.width, canvas.height);
     }
+    if (spec.cropHeightRatio && spec.cropHeightRatio > 0 && spec.cropHeightRatio < 1) {
+      const cropped = document.createElement('canvas');
+      cropped.width = canvas.width;
+      cropped.height = Math.max(1, Math.floor(canvas.height * spec.cropHeightRatio));
+      const cCtx = cropped.getContext('2d');
+      if (!cCtx) throw new Error('Canvas 2D недоступен');
+      cCtx.drawImage(
+        canvas,
+        0,
+        0,
+        canvas.width,
+        cropped.height,
+        0,
+        0,
+        cropped.width,
+        cropped.height,
+      );
+      return cropped;
+    }
     return canvas;
   }
 
-  const quadW = Math.floor(img.naturalWidth / 2);
-  const quadH = Math.floor(img.naturalHeight / 2);
-  const pad = spec.removeWhiteBg ? Math.floor(Math.min(quadW, quadH) * 0.02) : 2;
+  const cols = spec.gridCols ?? 2;
+  const rows = spec.gridRows ?? 2;
+  const cellW = Math.floor(img.naturalWidth / cols);
+  const cellH = Math.floor(img.naturalHeight / rows);
+  const pad = spec.edgePadPx ?? (spec.removeWhiteBg ? Math.floor(Math.min(cellW, cellH) * 0.015) : 2);
+  const padTop = spec.padTopPx ?? 0;
 
-  canvas.width = quadW - pad * 2;
-  canvas.height = quadH - pad * 2;
+  const srcW = Math.max(1, cellW - pad * 2);
+  const srcH = Math.max(1, cellH - pad * 2 - padTop);
+  const srcX = spec.col * cellW + pad;
+  const srcY = spec.row * cellH + pad + padTop;
 
+  if (spec.squareCrop) {
+    const side = Math.max(srcW, srcH);
+    canvas.width = side;
+    canvas.height = side;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D недоступен');
+    const drawX = Math.floor((side - srcW) / 2);
+    const drawY = spec.alignBottom ? side - srcH : Math.floor((side - srcH) / 2);
+    ctx.drawImage(img, srcX, srcY, srcW, srcH, drawX, drawY, srcW, srcH);
+    if (spec.removeWhiteBg) {
+      keyOuterWhiteBackground(ctx, side, side);
+    }
+    return canvas;
+  }
+
+  canvas.width = srcW;
+  canvas.height = srcH;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D недоступен');
 
-  ctx.drawImage(
-    img,
-    spec.col * quadW + pad,
-    spec.row * quadH + pad,
-    canvas.width,
-    canvas.height,
-    0,
-    0,
-    canvas.width,
-    canvas.height,
-  );
+  ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, srcW, srcH);
 
   if (spec.removeWhiteBg) {
     keyOuterWhiteBackground(ctx, canvas.width, canvas.height);
@@ -359,18 +475,36 @@ export function getExtractedSpriteUrl(spriteKey: string): Promise<string> {
   if (spriteKey === 'game-splash-scene') {
     return Promise.resolve(GENERATED_IMAGES.gameSplashScene);
   }
+  if (spriteKey === 'comp-example-bad') {
+    return Promise.resolve(GENERATED_IMAGES.compExampleBad);
+  }
+  if (spriteKey === 'comp-example-good') {
+    return Promise.resolve(GENERATED_IMAGES.compExampleGood);
+  }
 
   const existing = cachedDataUrls.get(spriteKey);
   if (existing) return existing;
 
   const spec = SPRITE_SPECS[spriteKey];
   if (!spec) {
-    return Promise.resolve(GENERATED_IMAGES.markFullbody);
+    const error = new Error(`Неизвестный spriteKey "${spriteKey}" — ассет не зарегистрирован.`);
+    if (import.meta.env.DEV) {
+      console.error('[spriteAssets]', error.message);
+    }
+    return Promise.reject(error);
   }
 
   const promise = sliceSpriteCanvas(spec)
     .then((canvas) => canvas.toDataURL('image/png'))
-    .catch(() => spec.src);
+    .catch((err) => {
+      if (import.meta.env.DEV) {
+        console.error(
+          `[spriteAssets] Не удалось загрузить или подготовить спрайт "${spriteKey}" (${spec.src}):`,
+          err,
+        );
+      }
+      throw err;
+    });
 
   cachedDataUrls.set(spriteKey, promise);
   return promise;
@@ -379,12 +513,12 @@ export function getExtractedSpriteUrl(spriteKey: string): Promise<string> {
 export function getMarkSpriteKey(emotion: MarkEmotion): string {
   switch (emotion) {
     case 'portrait':
-      return 'mark-fullbody';
+      return 'mark-portrait';
     case 'welcome':
       return 'mark-welcome';
     case 'speaking':
     case 'explaining':
-      return 'mark-speaking';
+      return 'mark-explaining';
     case 'thinking':
       return 'mark-thinking';
     case 'interested':
@@ -392,7 +526,7 @@ export function getMarkSpriteKey(emotion: MarkEmotion): string {
     case 'waiting':
       return 'mark-waiting';
     case 'concerned':
-      return 'mark-concerned';
+      return 'mark-revision';
     case 'approved':
       return 'mark-approved';
     case 'celebrating':

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -90,7 +90,30 @@ export function MissionRunner({
   const [playtesterNote, setPlaytesterNote] = useState('');
   const [playtestSaved, setPlaytestSaved] = useState(false);
   const [introSlideIdx, setIntroSlideIdx] = useState(0);
-  const [whyOpen, setWhyOpen] = useState(false);
+  const [whyOpen, setWhyOpen] = useState(true);
+  const [navWarning, setNavWarning] = useState<string | null>(null);
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const lastScrolledStepRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!currentStep) return;
+    setWhyOpen(true);
+    if (lastScrolledStepRef.current === null) {
+      lastScrolledStepRef.current = currentStep.id;
+      return;
+    }
+    if (lastScrolledStepRef.current !== currentStep.id) {
+      lastScrolledStepRef.current = currentStep.id;
+      setNavWarning(null);
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+      window.setTimeout(() => {
+        stepHeadingRef.current?.focus({ preventScroll: true });
+      }, 60);
+    }
+  }, [currentStep?.id]);
 
   if (!currentStep) {
     return (
@@ -116,7 +139,7 @@ export function MissionRunner({
   const goToStep = (targetStep: MissionStepConfig) => {
     soundFx.playClick();
     setIntroSlideIdx(0);
-    setWhyOpen(false);
+    setWhyOpen(true);
     onUpdateProject((prev) => {
       const mId = mission.id;
       const prevM = prev.missions[mId] ?? {
@@ -439,44 +462,6 @@ export function MissionRunner({
               </div>
             </div>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                setMoodboardOpen(true);
-              }}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <LayoutGrid className="w-4 h-4 text-[#20B5A7]" />
-              <span>Мой мудборд</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onOpenBuilder('start-screen', {
-                  missionId: mission.id,
-                  stepId: currentStep.id,
-                })
-              }
-              className="btn-game btn-game-accent min-h-[40px] px-3.5 py-1.5 text-xs"
-            >
-              <Gamepad2 className="w-4 h-4" />
-              <span>Конструктор</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                onExportZip();
-              }}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#20B5A7] text-[#168E86] hover:text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>ZIP</span>
-            </button>
-          </div>
         </div>
 
         {/* Progress Bar */}
@@ -498,17 +483,29 @@ export function MissionRunner({
                 <button
                   key={s.id}
                   type="button"
-                  disabled={!canJumpToStep}
-                  onClick={() => goToStep(s)}
+                  aria-disabled={!canJumpToStep}
+                  onClick={() => {
+                    if (canJumpToStep) {
+                      setNavWarning(null);
+                      goToStep(s);
+                    } else {
+                      soundFx.playError();
+                      const reason =
+                        gating.missingItems.length > 0
+                          ? `Сначала выполни: ${gating.missingItems.join(', ')}`
+                          : 'Сначала заверши текущий шаг и нажми «Далее»';
+                      setNavWarning(`Шаг ${idx + 1} («${s.title}») пока закрыт. ${reason}.`);
+                    }
+                  }}
                   title={canJumpToStep ? s.title : 'Сначала заверши текущий шаг'}
-                  className={`min-w-[36px] h-9 px-2.5 rounded-lg text-xs font-bold tabular-nums transition-colors shrink-0 ${
+                  className={`min-w-[36px] h-9 px-2.5 rounded-lg text-xs font-bold tabular-nums transition-colors shrink-0 cursor-pointer ${
                     isCurrent
-                      ? 'bg-[#20B5A7] text-white cursor-pointer'
+                      ? 'bg-[#20B5A7] text-white'
                       : isDone
-                        ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40 cursor-pointer'
+                        ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40'
                         : canJumpToStep
-                          ? 'bg-[#F4F8F7] text-[#667D82] hover:bg-[#E7EFEF] cursor-pointer'
-                          : 'bg-[#F4F8F7] text-[#B4C4C7] opacity-70 cursor-not-allowed'
+                          ? 'bg-[#F4F8F7] text-[#667D82] hover:bg-[#E7EFEF]'
+                          : 'bg-[#F4F8F7] text-[#9EB2B6] border border-dashed border-[#D3E0DE] hover:border-[#F3C54A]'
                   }`}
                 >
                   {idx + 1}
@@ -516,6 +513,24 @@ export function MissionRunner({
               );
             })}
           </div>
+          {navWarning && (
+            <div
+              role="status"
+              className="px-3.5 py-2.5 rounded-xl bg-[#FFF9E8] border border-[#F3C54A] text-xs font-semibold text-[#6E5109] flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-[#D99B16] shrink-0" />
+                <span>{navWarning}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNavWarning(null)}
+                className="text-[11px] font-bold text-[#8A6108] underline cursor-pointer shrink-0"
+              >
+                Понятно
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -525,7 +540,11 @@ export function MissionRunner({
         <div className="space-y-3 pb-4 border-b border-[#EDF3F2]">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
-              <h1 className="font-display font-extrabold text-2xl text-[#263D45]">
+              <h1
+                ref={stepHeadingRef}
+                tabIndex={-1}
+                className="font-display font-extrabold text-2xl text-[#263D45] focus:outline-none"
+              >
                 {currentStep.order}. {currentStep.title}
               </h1>
               <p className="text-sm text-[#667D82]">{currentStep.goalSummary}</p>

@@ -5,6 +5,7 @@ import {
   CURRENT_SCHEMA_VERSION,
   generateProjectId,
   migrateProjectV2ToV3,
+  normalizeLoadedProject,
 } from './projectFactory';
 import type { ZipManifest } from './zipExport';
 
@@ -134,13 +135,14 @@ export async function inspectProjectZip(file: File): Promise<ParsedZipPreview> {
     });
   }
 
-  const migratedFromV2 = manifest.schemaVersion < CURRENT_SCHEMA_VERSION;
+  const isLegacyV2 = manifest.schemaVersion < 2 || !rawProject.runnerGame;
   let cleanProject: Project;
-  if (migratedFromV2) {
-    cleanProject = migrateProjectV2ToV3(rawProject);
+  if (isLegacyV2) {
+    cleanProject = normalizeLoadedProject(migrateProjectV2ToV3(rawProject));
   } else {
-    cleanProject = { ...(rawProject as unknown as Project) };
-    delete (cleanProject as { assetRelativePaths?: unknown }).assetRelativePaths;
+    const draftProject = { ...(rawProject as unknown as Project) };
+    delete (draftProject as { assetRelativePaths?: unknown }).assetRelativePaths;
+    cleanProject = normalizeLoadedProject(draftProject);
   }
 
   const existing = await getProjectRecord(cleanProject.projectId);
@@ -153,7 +155,7 @@ export async function inspectProjectZip(file: File): Promise<ParsedZipPreview> {
     missingAssets,
     checksumWarnings,
     alreadyExistsLocally: Boolean(existing),
-    migratedFromV2,
+    migratedFromV2: isLegacyV2,
   };
 }
 

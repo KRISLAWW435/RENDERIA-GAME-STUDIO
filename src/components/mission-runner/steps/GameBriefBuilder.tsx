@@ -3,21 +3,28 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Sparkles } from 'lucide-react';
 import { STAGE_REWARDS } from '../../../data/rewardsConfig';
 import {
   awardCoinsIdempotent,
+  buildPrimaryGoalFromLegacy,
   createDefaultGameRules,
+  createDefaultStartScreenPipeline,
+  migrateGameRulesToV5,
   unlockAchievementOnce,
 } from '../../../storage/projectFactory';
-import type { GameBrief, GameGoalTemplateId, Project } from '../../../types/project';
+import type { GameBrief, GameGoalTemplateId, HeroAppearanceConfig, Project } from '../../../types/project';
+import {
+  appearanceToLegacyHeroDesign,
+  resolveHeroAppearance,
+  summarizeHeroAppearance,
+} from '../../../utils/heroPromptBuilder';
 import { soundFx } from '../../../utils/soundFx';
 import { GENERATED_IMAGES } from '../../../utils/spriteAssets';
 import { SpriteImage } from '../../common/SpriteImage';
 import { GOAL_TEMPLATES } from './GameRulesStep';
+import { HeroAppearanceEditor } from './HeroAppearanceEditor';
 
 interface GameBriefBuilderProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
 }
-
-const GENRE_OPTIONS = ['Приключение', 'Загадка', 'Фантастика', 'Фэнтези', 'Комедия', 'Свой вариант'];
 
 const VISUAL_STYLE_CARDS: Array<{
   id: string;
@@ -66,10 +73,12 @@ const VISUAL_STYLE_CARDS: Array<{
 ];
 
 const MOOD_OPTIONS = [
-  'Светлая и приключенческая',
-  'Весёлая и солнечная',
-  'Волшебная и яркая',
-  'Загадочная и уютная',
+  'Приключение',
+  'Загадка',
+  'Фантастика',
+  'Фэнтези',
+  'Комедия',
+  'Светлая и уютная',
   'Свой вариант',
 ];
 
@@ -80,13 +89,13 @@ const HERO_CHIPS = [
   'Космический пилот в шлеме',
 ];
 
-const ITEM_CHIPS = ['Светящиеся кристаллы', 'Золотые монеты', 'Волшебные ягоды', 'Звёздные ключи'];
-const OBSTACLE_CHIPS = ['Древние корни и шипы', 'Лазерные ворота', 'Каменные валуны', 'Острые кораллы'];
+const ITEM_CHIPS = ['Золотые монеты', 'Изумрудные кристаллы', 'Волшебные ягоды', 'Звёздные ключи'];
+const OBSTACLE_CHIPS = ['Древние корни и шипы', 'Лазерные ворота', 'Каменные валуны', 'Классические бомбы'];
 const FINALE_CHIPS = ['Открывается светящийся портал домой', 'Герой зажигает древний маяк', 'Запуск звездолёта к победе'];
 
 const WIZARD_TABS = [
-  { id: 0, label: '1. Стиль, жанр и настроение' },
-  { id: 1, label: '2. Герой и мир' },
+  { id: 0, label: '1. Стиль, формат и атмосфера' },
+  { id: 1, label: '2. Внешность героя и мир' },
   { id: 2, label: '3. Цель, предметы и название' },
 ] as const;
 
@@ -115,7 +124,13 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
 
   const selectGoalTemplate = (tplId: GameGoalTemplateId, goalText: string) => {
     onUpdateProject((prev) => {
-      const prevRules = prev.runnerGame.gameRules || createDefaultGameRules();
+      const prevRules = migrateGameRulesToV5(prev.runnerGame.gameRules || createDefaultGameRules());
+      const nextPrimary = buildPrimaryGoalFromLegacy(
+        tplId,
+        prevRules.goalTargetCount,
+        prevRules.timerSeconds,
+        prevRules.customGoalNote,
+      );
       return {
         ...prev,
         gameBrief: {
@@ -128,15 +143,43 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
           gameRules: {
             ...prevRules,
             goalTemplateId: tplId,
+            primaryGoal: nextPrimary,
           },
         },
       };
     });
   };
 
+  const heroAppearance = resolveHeroAppearance(brief, project.startScreenPipeline?.heroDesign);
+
+  const updateHeroAppearance = (nextAppearance: HeroAppearanceConfig) => {
+    onUpdateProject((prev) => {
+      const pipe = prev.startScreenPipeline || createDefaultStartScreenPipeline();
+      const summary = summarizeHeroAppearance(prev.gameBrief.hero, nextAppearance);
+      const nextHeroText = prev.gameBrief.hero.trim().length >= 2 ? prev.gameBrief.hero : summary;
+      return {
+        ...prev,
+        gameBrief: {
+          ...prev.gameBrief,
+          genre: '2D-раннер',
+          gameplayGenre: '2d-auto-runner',
+          heroAppearance: nextAppearance,
+          hero: nextHeroText,
+        },
+        startScreenPipeline: {
+          ...pipe,
+          heroDesign: appearanceToLegacyHeroDesign(nextAppearance),
+        },
+      };
+    });
+  };
+
+  const hasHeroReady =
+    brief.hero.trim().length >= 2 || Boolean(heroAppearance.creatureType?.trim());
+
   const missingFields: string[] = [];
   if (brief.title.trim().length < 2) missingFields.push('Название игры');
-  if (brief.hero.trim().length < 2) missingFields.push('Герой');
+  if (!hasHeroReady) missingFields.push('Герой');
   if (brief.world.trim().length < 2) missingFields.push('Мир');
   if (brief.goal.trim().length < 2) missingFields.push('Цель');
   if (brief.item.trim().length < 2) missingFields.push('Что собираем');
@@ -275,52 +318,27 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-[#263D45]">Жанр игры</label>
-              <div className="flex flex-wrap gap-1.5">
-                {GENRE_OPTIONS.map((g) => {
-                  const isCustomBtn = g === 'Свой вариант';
-                  const active = isCustomBtn
-                    ? Boolean(brief.isCustomGenre)
-                    : !brief.isCustomGenre && brief.genre === g;
-                  return (
-                    <button
-                      key={g}
-                      type="button"
-                      onClick={() => {
-                        soundFx.playClick();
-                        if (isCustomBtn) {
-                          updateField('genre', brief.isCustomGenre ? brief.genre : '', {
-                            isCustomGenre: true,
-                          });
-                        } else {
-                          updateField('genre', g, { isCustomGenre: false });
-                        }
-                      }}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-[#20B5A7] text-white border-[#20B5A7]'
-                          : 'bg-white text-[#263D45] border-[#DFE9E7] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      {g}
-                    </button>
-                  );
-                })}
+            <div className="space-y-2 p-3.5 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#263D45]">Игровой жанр (механика):</span>
+                <span className="px-2.5 py-0.5 rounded-lg bg-[#20B5A7] text-white text-xs font-extrabold">
+                  2D-раннер
+                </span>
               </div>
-              {brief.isCustomGenre && (
-                <input
-                  type="text"
-                  value={brief.genre}
-                  onChange={(e) => updateField('genre', e.target.value, { isCustomGenre: true })}
-                  placeholder="Напиши свой жанр игры..."
-                  className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#20B5A7] bg-white text-sm"
-                />
+              <p className="text-xs text-[#4C656C] leading-relaxed">
+                В нашей студии мы делаем именно <strong>2D-раннер</strong> — герой сам бежит вперёд, а игрок перепрыгивает опасности и собирает сокровища. А атмосферу приключения ты выбираешь сам справа!
+              </p>
+              {brief.legacyGenreTag && (
+                <div className="text-[11px] font-semibold text-[#168E86]">
+                  Твоя прежняя тема «{brief.legacyGenreTag}» сохранена в атмосфере приключения.
+                </div>
               )}
             </div>
 
             <div className="space-y-2">
-              <label className="block text-xs font-bold text-[#263D45]">Настроение игры</label>
+              <label className="block text-xs font-extrabold text-[#263D45]">
+                Какая атмосфера будет у твоего приключения?
+              </label>
               <div className="flex flex-wrap gap-1.5">
                 {MOOD_OPTIONS.map((m) => {
                   const isCustomBtn = m === 'Свой вариант';
@@ -331,7 +349,10 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
                       type="button"
                       onClick={() => {
                         soundFx.playClick();
-                        updateField('moodPalette', isCustomBtn ? '' : m);
+                        updateField('moodPalette', isCustomBtn ? '' : m, {
+                          genre: '2D-раннер',
+                          gameplayGenre: '2d-auto-runner',
+                        });
                       }}
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
                         active
@@ -348,8 +369,13 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
                 <input
                   type="text"
                   value={brief.moodPalette}
-                  onChange={(e) => updateField('moodPalette', e.target.value)}
-                  placeholder="Напиши своё настроение и цвета..."
+                  onChange={(e) =>
+                    updateField('moodPalette', e.target.value, {
+                      genre: '2D-раннер',
+                      gameplayGenre: '2d-auto-runner',
+                    })
+                  }
+                  placeholder="Опиши атмосферу и настроение приключения..."
                   className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#20B5A7] bg-white text-sm"
                 />
               )}
@@ -358,52 +384,61 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
         </div>
       )}
 
-      {/* Step 2: Independent Hero & World */}
+      {/* Step 2: Independent Hero Appearance & World */}
       {wizardStep === 1 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <div className="space-y-2.5">
-            <label className="block text-xs font-bold text-[#263D45]">
-              Кто твой главный герой? (не зависит от мира — выбери или впиши своего!)
-            </label>
-            <input
-              type="text"
-              value={brief.hero}
-              onChange={(e) => updateField('hero', e.target.value)}
-              placeholder="Например: кот-изобретатель в лётных очках"
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#20B5A7] text-sm"
-            />
-            <div className="flex flex-wrap gap-1.5">
-              {HERO_CHIPS.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() => {
-                    soundFx.playClick();
-                    updateField('hero', chip);
-                  }}
-                  className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-[11px] font-semibold text-[#263D45] cursor-pointer"
-                >
-                  + {chip}
-                </button>
-              ))}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-[#263D45]">
+                Кто твой главный герой? (идея в одной фразе, не зависит от мира)
+              </label>
+              <input
+                type="text"
+                value={brief.hero}
+                onChange={(e) => updateField('hero', e.target.value)}
+                placeholder="Например: кот-изобретатель в лётных очках"
+                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#20B5A7] text-sm"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {HERO_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      updateField('hero', chip);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-[11px] font-semibold text-[#263D45] cursor-pointer"
+                  >
+                    + {chip}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-[#263D45]">
+                Мир игры (выбран на предыдущем шаге — можно уточнить деталями):
+              </label>
+              <input
+                type="text"
+                value={brief.world}
+                onChange={(e) => updateField('world', e.target.value)}
+                placeholder="Например: древний лес с летающими фонарями"
+                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#20B5A7] text-sm"
+              />
+              <p className="text-[11px] text-[#667D82]">
+                Смена мира не сбрасывает внешность героя — оба описания сохраняются отдельно.
+              </p>
             </div>
           </div>
 
-          <div className="space-y-2.5">
-            <label className="block text-xs font-bold text-[#263D45]">
-              Мир игры (выбран на предыдущем шаге — можно уточнить деталями):
-            </label>
-            <input
-              type="text"
-              value={brief.world}
-              onChange={(e) => updateField('world', e.target.value)}
-              placeholder="Например: древний лес с летающими фонарями"
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#20B5A7] text-sm"
-            />
-            <p className="text-[11px] text-[#667D82]">
-              Твоя формулировка героя и мира сохраняется и не сбрасывается при переходах.
-            </p>
-          </div>
+          <HeroAppearanceEditor
+            appearance={heroAppearance}
+            heroIdeaText={brief.hero}
+            onChange={updateHeroAppearance}
+            compact
+          />
         </div>
       )}
 
@@ -537,7 +572,7 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
           <div className="p-4 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-[#168E86]">
-                Мудборд-резюме ({brief.visualStyle || 'Стиль'} · {brief.genre || 'Жанр'}):
+                Мудборд-резюме ({brief.visualStyle || 'Стиль'} · 2D-раннер · {brief.moodPalette || 'Атмосфера'}):
               </span>
               {isBriefReady ? (
                 <span className="text-xs font-bold text-[#168E86] inline-flex items-center gap-1">
@@ -551,7 +586,7 @@ export function GameBriefBuilder({ project, onUpdateProject }: GameBriefBuilderP
               )}
             </div>
             <p className="text-sm text-[#263D45] leading-relaxed">
-              «<strong>{brief.hero || '[Герой]'}</strong> отправляется в{' '}
+              «<strong>{summarizeHeroAppearance(brief.hero, heroAppearance) || brief.hero || '[Герой]'}</strong> отправляется в{' '}
               <strong>{brief.world || '[мир]'}</strong>. Цель: <strong>{brief.goal || '[цель]'}</strong>,
               перепрыгивая <strong>{brief.obstacle || '[преграды]'}</strong> и собирая{' '}
               <strong>{brief.item || '[сокровища]'}</strong>. В финале —{' '}

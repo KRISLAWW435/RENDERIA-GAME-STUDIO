@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -22,18 +23,23 @@ import {
   RotateCcw,
   Scissors,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Type,
   Upload,
   User,
+  X,
 } from 'lucide-react';
 import {
+  ALL_OBJECT_REFS,
   BACKGROUND_PRESETS,
   CHARACTER_PRESETS,
   OBJECT_PRESETS,
   THEME_PACKS,
+  preloadStarterRasterAssets,
   resolvePresetAssetDataUrl,
+  resolvePresetAssetDataUrlAsync,
 } from '../../assets/starterLibrary';
 import { saveAssetBlob } from '../../storage/indexeddb';
 import {
@@ -48,6 +54,7 @@ import type {
   DensityPreset,
   JumpPreset,
   LayoutPresetId,
+  ObjectItemSettings,
   PatternPreset,
   PoseKey,
   Project,
@@ -56,9 +63,12 @@ import type {
   SaveStatus,
   SpeedPreset,
   ThemeId,
+  TitleFontId,
   TitleStyle,
 } from '../../types/project';
+import { runTechnicalImageCheck } from '../../utils/imageTechnicalCheck';
 import { soundFx } from '../../utils/soundFx';
+import { GENERATED_IMAGES } from '../../utils/spriteAssets';
 import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
 import { GameRulesStep } from '../mission-runner/steps/GameRulesStep';
 import { MoodboardModal, MoodboardSidebar } from '../studio/MoodboardPanel';
@@ -199,10 +209,13 @@ export function GameBuilderView({
   const [moodboardOpen, setMoodboardOpen] = useState(false);
   const [guidedMoodboardMobile, setGuidedMoodboardMobile] = useState(false);
 
-  const [customObjOpen, setCustomObjOpen] = useState(false);
+  const [customObjOpen, setCustomObjOpen] = useState<'collectible' | 'hazard' | 'enemy' | null>(null);
   const [customObjKind, setCustomObjKind] = useState<'collectible' | 'hazard' | 'enemy'>('collectible');
   const [customObjName, setCustomObjName] = useState('');
   const [customObjPromptCopied, setCustomObjPromptCopied] = useState(false);
+  const [alphaWarning, setAlphaWarning] = useState<string | null>(null);
+  const [editingObjRef, setEditingObjRef] = useState<string | null>(null);
+  const [rasterUrls, setRasterUrls] = useState<Record<string, string>>({});
 
   const [renamingLevelId, setRenamingLevelId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -220,6 +233,29 @@ export function GameBuilderView({
   const [assetUploadKind, setAssetUploadKind] = useState<
     'background' | 'obstacle' | 'collectible' | 'hazard' | 'enemy'
   >('background');
+
+  useEffect(() => {
+    let active = true;
+    const targetRefs = Array.from(
+      new Set([...ALL_OBJECT_REFS, ...BACKGROUND_PRESETS.map((b) => b.ref)]),
+    );
+    preloadStarterRasterAssets(targetRefs)
+      .then(async () => {
+        const pairs = await Promise.all(
+          targetRefs.map(async (ref) => [ref, await resolvePresetAssetDataUrlAsync(ref)] as const),
+        );
+        if (!active) return;
+        const map: Record<string, string> = {};
+        for (const [k, v] of pairs) {
+          if (v) map[k] = v;
+        }
+        setRasterUrls(map);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSection(initialSection);
@@ -288,6 +324,20 @@ export function GameBuilderView({
     });
   };
 
+  const summarizeObjectRefs = (refs: string[], projectAssets: typeof project.assets) => {
+    const labels: string[] = [];
+    for (const r of refs) {
+      if (r.startsWith('blob:')) {
+        const asset = projectAssets.find((a) => `blob:${a.assetId}` === r);
+        if (asset) labels.push(asset.label);
+      } else {
+        const preset = OBJECT_PRESETS.find((o) => o.ref === r);
+        if (preset) labels.push(preset.title);
+      }
+    }
+    return labels.join(', ');
+  };
+
   const updateCurrentLevel = (
     patch: Partial<RunnerLevelConfig>,
     eventLabel?: string,
@@ -295,17 +345,96 @@ export function GameBuilderView({
     unlockAchId?: string,
   ) => {
     if (!currentLevel) return;
-    updateRunner(
-      (prevCfg) => ({
-        ...prevCfg,
-        levels: prevCfg.levels.map((lvl, i) =>
-          i === activeLevelIdx ? { ...lvl, ...patch } : lvl,
-        ),
-      }),
-      eventLabel,
-      eventDetail,
-      unlockAchId,
-    );
+    onUpdateProject((prev) => {
+      const nextLevels = prev.runnerGame.levels.map((lvl, i) =>
+        i === activeLevelIdx ? { ...lvl, ...patch } : lvl,
+      );
+      const allCols = Array.from(new Set(nextLevels.flatMap((l) => l.collectibleRefs)));
+      const allObs = Array.from(new Set(nextLevels.flatMap((l) => l.obstacleRefs)));
+      const allEnemies = Array.from(new Set(nextLevels.flatMap((l) => l.enemyRefs ?? [])));
+
+      let nextAch = prev.achievements;
+      if (unlockAchId) {
+        nextAch = unlockAchievementOnce(nextAch, unlockAchId, prev.activeMissionId);
+      }
+      const nextBrief = { ...prev.gameBrief };
+      if (patch.collectibleRefs !== undefined) {
+        nextBrief.collectibleIds = allCols;
+        const summary = summarizeObjectRefs(allCols, prev.assets);
+        if (summary) nextBrief.item = summary;
+      }
+      if (patch.obstacleRefs !== undefined) {
+        nextBrief.hazardIds = allObs;
+        const summary = summarizeObjectRefs(allObs, prev.assets);
+        if (summary) nextBrief.obstacle = summary;
+      }
+      if (patch.enemyRefs !== undefined) {
+        nextBrief.enemyIds = allEnemies;
+      }
+      return {
+        ...prev,
+        gameBrief: nextBrief,
+        runnerGame: {
+          ...prev.runnerGame,
+          levels: nextLevels,
+        },
+        achievements: nextAch,
+        buildEvents:
+          eventLabel && eventDetail
+            ? appendBuildEvent(prev.buildEvents, eventLabel, eventDetail)
+            : prev.buildEvents,
+      };
+    });
+  };
+
+  const toggleObjectOnLevel = (
+    levelIdx: number,
+    kind: 'collectible' | 'obstacle' | 'enemy',
+    ref: string,
+  ) => {
+    onUpdateProject((prev) => {
+      const nextLevels = prev.runnerGame.levels.map((lvl, i) => {
+        if (i !== levelIdx) return lvl;
+        if (kind === 'collectible') {
+          return { ...lvl, collectibleRefs: toggleMultiRef(lvl.collectibleRefs, ref, true) };
+        }
+        if (kind === 'obstacle') {
+          return { ...lvl, obstacleRefs: toggleMultiRef(lvl.obstacleRefs, ref, true) };
+        }
+        return { ...lvl, enemyRefs: toggleMultiRef(lvl.enemyRefs ?? [], ref, true) };
+      });
+      const allCols = Array.from(new Set(nextLevels.flatMap((l) => l.collectibleRefs)));
+      const allObs = Array.from(new Set(nextLevels.flatMap((l) => l.obstacleRefs)));
+      const allEnemies = Array.from(new Set(nextLevels.flatMap((l) => l.enemyRefs ?? [])));
+      return {
+        ...prev,
+        gameBrief: {
+          ...prev.gameBrief,
+          collectibleIds: allCols,
+          hazardIds: allObs,
+          enemyIds: allEnemies,
+          item: summarizeObjectRefs(allCols, prev.assets) || prev.gameBrief.item,
+          obstacle: summarizeObjectRefs(allObs, prev.assets) || prev.gameBrief.obstacle,
+        },
+        runnerGame: {
+          ...prev.runnerGame,
+          levels: nextLevels,
+        },
+      };
+    });
+  };
+
+  const updateObjectSetting = (ref: string, patch: Partial<ObjectItemSettings>) => {
+    updateRunner((c) => ({
+      ...c,
+      objectSettings: {
+        ...(c.objectSettings ?? {}),
+        [ref]: {
+          ...(c.objectSettings?.[ref] ?? {}),
+          ...patch,
+        },
+      },
+    }));
   };
 
   const handleSelectTheme = (themeId: ThemeId, rebuildLevels: boolean) => {
@@ -465,31 +594,70 @@ export function GameBuilderView({
     if (!file.type.startsWith('image/')) return;
     const purpose: AssetPurpose = assetUploadKind;
     const assetId = `${purpose}-${Date.now()}`;
+    const check = await runTechnicalImageCheck(
+      file,
+      purpose === 'background' ? 'background' : 'character',
+    );
     await saveAssetBlob(project.projectId, assetId, file, file.name);
     const ref = `blob:${assetId}`;
+
+    if (purpose !== 'background' && !check.hasAlpha) {
+      setAlphaWarning(
+        `Файл «${file.name}» загружен без прозрачного фона (alpha-канала). Он добавлен в проект, но если вокруг объекта есть прямоугольный фон — удали его через PhotoRoom и загрузи PNG с прозрачностью.`,
+      );
+    } else {
+      setAlphaWarning(null);
+    }
+
     onUpdateProject((prev) => {
       const nextLevels = prev.runnerGame.levels.map((l, idx) => {
         if (idx !== activeLevelIdx) return l;
         if (purpose === 'background') return { ...l, backgroundRef: ref };
-        if (purpose === 'obstacle' || purpose === 'hazard') return { ...l, obstacleRefs: [ref] };
-        if (purpose === 'enemy') return { ...l, enemyRefs: [ref] };
-        return { ...l, collectibleRefs: [ref] };
+        if (purpose === 'obstacle' || purpose === 'hazard') {
+          return { ...l, obstacleRefs: [...l.obstacleRefs, ref] };
+        }
+        if (purpose === 'enemy') {
+          return { ...l, enemyRefs: [...(l.enemyRefs ?? []), ref] };
+        }
+        return { ...l, collectibleRefs: [...l.collectibleRefs, ref] };
       });
+      const allCols = Array.from(new Set(nextLevels.flatMap((l) => l.collectibleRefs)));
+      const allObs = Array.from(new Set(nextLevels.flatMap((l) => l.obstacleRefs)));
+      const allEnemies = Array.from(new Set(nextLevels.flatMap((l) => l.enemyRefs ?? [])));
+      const label = customObjName.trim() || file.name.replace(/\.[^.]+$/, '');
+      const nextAssets = [
+        {
+          assetId,
+          fileName: file.name,
+          mimeType: file.type,
+          size: file.size,
+          width: check.width,
+          height: check.height,
+          hasAlpha: check.hasAlpha,
+          alphaRatio: check.alphaRatio,
+          purpose,
+          label,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev.assets,
+      ];
       return {
         ...prev,
-        assets: [
-          {
-            assetId,
-            fileName: file.name,
-            mimeType: file.type,
-            size: file.size,
-            hasAlpha: file.type === 'image/png' || file.type === 'image/webp',
-            purpose,
-            label: customObjName.trim() || file.name.replace(/\.[^.]+$/, ''),
-            createdAt: new Date().toISOString(),
-          },
-          ...prev.assets,
-        ],
+        assets: nextAssets,
+        gameBrief: {
+          ...prev.gameBrief,
+          collectibleIds: allCols,
+          hazardIds: allObs,
+          enemyIds: allEnemies,
+          item:
+            purpose === 'collectible'
+              ? summarizeObjectRefs(allCols, nextAssets) || prev.gameBrief.item
+              : prev.gameBrief.item,
+          obstacle:
+            purpose === 'obstacle' || purpose === 'hazard'
+              ? summarizeObjectRefs(allObs, nextAssets) || prev.gameBrief.obstacle
+              : prev.gameBrief.obstacle,
+        },
         runnerGame: {
           ...prev.runnerGame,
           startScreen:
@@ -497,6 +665,17 @@ export function GameBuilderView({
               ? { ...prev.runnerGame.startScreen, backgroundRef: ref }
               : prev.runnerGame.startScreen,
           levels: nextLevels,
+          objectSettings:
+            purpose !== 'background'
+              ? {
+                  ...(prev.runnerGame.objectSettings ?? {}),
+                  [ref]: {
+                    ...(prev.runnerGame.objectSettings?.[ref] ?? {}),
+                    title: label,
+                    hasAlphaWarning: !check.hasAlpha,
+                  },
+                }
+              : prev.runnerGame.objectSettings,
         },
         buildEvents: appendBuildEvent(
           prev.buildEvents,
@@ -516,7 +695,16 @@ export function GameBuilderView({
   const customEnemies = project.assets.filter((a) => a.purpose === 'enemy');
 
   const resolveThumb = (ref: string) =>
-    ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : '';
+    rasterUrls[ref] || (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : '');
+
+  const resolveObjectTitle = (ref: string) => {
+    const customTitle = cfg.objectSettings?.[ref]?.title;
+    if (customTitle) return customTitle;
+    if (ref.startsWith('blob:')) {
+      return project.assets.find((a) => `blob:${a.assetId}` === ref)?.label || 'Свой объект';
+    }
+    return OBJECT_PRESETS.find((o) => o.ref === ref)?.title || ref;
+  };
 
   const MINI_TASKS = [
     {
@@ -636,6 +824,39 @@ export function GameBuilderView({
       </div>
 
       <div>
+        <div className="text-xs font-bold text-[#263D45] mb-1.5">Шрифт заголовка (кириллица)</div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'rubik', label: 'Rubik' },
+              { id: 'nunito', label: 'Nunito' },
+              { id: 'onest', label: 'Onest' },
+              { id: 'manrope', label: 'Manrope' },
+              { id: 'jetbrains', label: 'JetBrains' },
+            ] as Array<{ id: TitleFontId; label: string }>
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() =>
+                updateRunner((c) => ({
+                  ...c,
+                  startScreen: { ...c.startScreen, titleFont: f.id },
+                }))
+              }
+              className={`min-h-[34px] px-2 rounded-xl border text-xs font-bold cursor-pointer font-title-${f.id} ${
+                (cfg.startScreen.titleFont ?? 'rubik') === f.id
+                  ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
         <div className="text-xs font-bold text-[#263D45] mb-1.5">Стиль заголовка</div>
         <div className="grid grid-cols-3 gap-2">
           {(
@@ -739,12 +960,13 @@ export function GameBuilderView({
 
       <div>
         <div className="text-xs font-bold text-[#263D45] mb-1.5">Форма кнопки</div>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {(
             [
-              { id: 'rounded', label: 'Скруглённая' },
+              { id: 'rounded', label: 'Мягкая' },
               { id: 'pill', label: 'Капсула' },
-              { id: 'chunky', label: 'Объёмная' },
+              { id: 'chunky', label: '3D-аркада' },
+              { id: 'square', label: 'Квадрат' },
             ] as Array<{ id: ButtonSkin; label: string }>
           ).map((skin) => (
             <button
@@ -868,27 +1090,36 @@ export function GameBuilderView({
       : customObjKind === 'hazard'
         ? 'шипастая бомба'
         : 'весёлый мини-дрон')
-  }». Стиль: «${project.gameBrief.visualStyle || 'Стилизованная 3D-графика'}». Чёткий читаемый силуэт по центру кадра, полностью помещается в рамку, на чистом белом фоне для удаления в PhotoRoom. Без текста, без рамок и без земли.`;
+  }». Стиль: «${project.gameBrief.visualStyle || 'Стилизованная 3D-графика'}». Чёткий читаемый силуэт по центру кадра, полностью помещается в рамку, на ровном чистом белом фоне. Без текста, без рамок и без земли.`;
 
-  const renderCustomObjectBox = (defaultKind: 'collectible' | 'hazard' | 'enemy') => (
+  const renderCustomObjectBox = (defaultKind: 'collectible' | 'hazard' | 'enemy') => {
+    const isOpen = customObjOpen === defaultKind;
+    const categoryHeading =
+      defaultKind === 'collectible'
+        ? 'Создать свой предмет'
+        : defaultKind === 'hazard'
+          ? 'Создать своё препятствие или опасность'
+          : 'Создать своего врага';
+
+    return (
     <div className="p-3 rounded-2xl bg-[#F8F5FD] border border-[#9679DD]/40 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-extrabold text-[#6E52B8]">
-          Создать свой объект (генератор + PhotoRoom + PNG)
+          {categoryHeading} (генератор + PhotoRoom + PNG)
         </span>
         <button
           type="button"
           onClick={() => {
             setCustomObjKind(defaultKind);
-            setCustomObjOpen((v) => !v);
+            setCustomObjOpen((prev) => (prev === defaultKind ? null : defaultKind));
           }}
-          className="text-[11px] font-bold text-[#6E52B8] underline cursor-pointer"
+          className="px-2.5 py-1 rounded-lg bg-white border border-[#9679DD]/40 text-[11px] font-bold text-[#6E52B8] cursor-pointer"
         >
-          {customObjOpen ? 'Свернуть' : 'Открыть форму'}
+          {isOpen ? 'Свернуть' : '+ Создать свой вариант'}
         </button>
       </div>
 
-      {customObjOpen && (
+      {isOpen && (
         <div className="space-y-2.5 text-xs">
           <div className="flex flex-wrap gap-1.5">
             {(
@@ -996,78 +1227,191 @@ export function GameBuilderView({
         </div>
       )}
     </div>
+    );
+  };
+
+  const toggleMultiRef = (list: string[], ref: string, allowEmpty = true): string[] => {
+    if (list.includes(ref)) {
+      if (!allowEmpty && list.length <= 1) return list;
+      return list.filter((x) => x !== ref);
+    }
+    return [...list, ref];
+  };
+
+  const renderObjectThumbChip = (ref: string) => {
+    if (ref.startsWith('blob:')) {
+      return (
+        <AssetBlobImage
+          projectId={project.projectId}
+          assetId={ref.slice(5)}
+          alt={resolveObjectTitle(ref)}
+          className="w-8 h-8 object-contain shrink-0"
+        />
+      );
+    }
+    return (
+      <img
+        src={resolveThumb(ref)}
+        alt={resolveObjectTitle(ref)}
+        className="w-8 h-8 object-contain shrink-0"
+      />
+    );
+  };
+
+  const renderLevelScopeSwitcher = () => (
+    <div className="flex flex-wrap items-center gap-1.5 pb-1">
+      <span className="text-[11px] font-bold text-[#667D82]">Уровень:</span>
+      {cfg.levels.map((lvl, idx) => (
+        <button
+          key={lvl.id}
+          type="button"
+          onClick={() => {
+            soundFx.playClick();
+            setActiveLevelIdx(idx);
+          }}
+          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+            idx === activeLevelIdx
+              ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+              : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+          }`}
+        >
+          Ур. {idx + 1}
+        </button>
+      ))}
+    </div>
   );
+
+  const renderAlphaWarningBanner = () =>
+    alphaWarning ? (
+      <div className="p-3 rounded-2xl bg-[#FFF8E6] border border-[#F3C54A] text-[11px] text-[#6E5109] space-y-1.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2 font-semibold leading-relaxed">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#D98B14] mt-0.5" />
+            <span>{alphaWarning}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Закрыть предупреждение"
+            onClick={() => setAlphaWarning(null)}
+            className="p-0.5 rounded hover:bg-black/5 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <a
+          href="https://www.photoroom.com/tools/background-remover"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 font-bold text-[#6E52B8] underline"
+        >
+          <span>Открыть PhotoRoom для удаления фона</span>
+          <ExternalLink className="w-3 h-3" />
+        </a>
+      </div>
+    ) : null;
 
   const renderCollectiblesControlBlock = () => {
     if (!currentLevel) return null;
     const effect = currentLevel.collectibleEffect ?? 'points';
+    const selectedCols = currentLevel.collectibleRefs;
+    const allSelectedCols = Array.from(new Set(cfg.levels.flatMap((l) => l.collectibleRefs)));
+
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-extrabold text-[#263D45]">
-            1. Собираемые предметы (бонусы, очки, жизни)
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setAssetUploadKind('collectible');
-              assetUploadRef.current?.click();
-            }}
-            className="px-2.5 py-1 rounded-lg bg-[#EAF8F6] text-[#168E86] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-          >
-            <Upload className="w-3 h-3" />
-            <span>Свой PNG</span>
-          </button>
+        {renderLevelScopeSwitcher()}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-extrabold text-[#263D45]">
+              1. Собираемые предметы (можно выбрать несколько)
+            </span>
+            <span className="px-2 py-0.5 rounded-lg bg-[#EAF8F6] text-[#168E86] text-[11px] font-bold tabular-nums">
+              На уровне {activeLevelIdx + 1}: {selectedCols.length}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setCustomObjKind('collectible');
+                setCustomObjOpen('collectible');
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#F8F5FD] border border-[#9679DD]/40 text-[#6E52B8] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Добавить ещё один</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAssetUploadKind('collectible');
+                assetUploadRef.current?.click();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#EAF8F6] text-[#168E86] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Upload className="w-3 h-3" />
+              <span>Свой PNG</span>
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-1">
+        <div className="grid grid-cols-2 gap-2 max-h-[230px] overflow-y-auto pr-1">
           {OBJECT_PRESETS.filter((o) => o.kind === 'collectible').map((col) => {
-            const selected = currentLevel.collectibleRefs.includes(col.ref);
+            const selected = selectedCols.includes(col.ref);
             return (
               <button
                 key={col.ref}
                 type="button"
                 onClick={() => {
                   soundFx.playClick();
+                  const nextRefs = toggleMultiRef(selectedCols, col.ref, true);
                   updateCurrentLevel(
                     {
-                      collectibleRefs: [col.ref],
+                      collectibleRefs: nextRefs,
                       collectibleEffect:
                         (col.effect as 'points' | 'bonus' | 'life' | undefined) ??
                         currentLevel.collectibleEffect ??
                         'points',
                     },
-                    'Выбран предмет',
-                    `На уровень ${activeLevelIdx + 1} добавлен «${col.title}».`,
+                    selected ? 'Предмет убран' : 'Добавлен предмет',
+                    `Уровень ${activeLevelIdx + 1}: выбрано предметов (${nextRefs.length}).`,
                     'collector',
                   );
                 }}
-                className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
+                className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer relative ${
                   selected
-                    ? 'bg-[#EAF8F6] border-[#20B5A7]'
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] ring-1 ring-[#20B5A7]/40'
                     : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
                 }`}
               >
                 <img src={resolveThumb(col.ref)} alt={col.title} className="w-9 h-9 object-contain shrink-0" />
-                <span className="text-xs font-bold text-[#263D45] leading-tight">
-                  {col.title}
+                <span className="text-xs font-bold text-[#263D45] leading-tight flex-1">
+                  {resolveObjectTitle(col.ref)}
                 </span>
+                {selected && <Check className="w-4 h-4 text-[#168E86] shrink-0" />}
               </button>
             );
           })}
 
           {customCols.map((a) => {
             const ref = `blob:${a.assetId}`;
-            const selected = currentLevel.collectibleRefs.includes(ref);
+            const selected = selectedCols.includes(ref);
             return (
               <button
                 key={a.assetId}
                 type="button"
-                onClick={() =>
-                  updateCurrentLevel({ collectibleRefs: [ref] }, 'Свой предмет', a.label, 'collector')
-                }
+                onClick={() => {
+                  soundFx.playClick();
+                  const nextRefs = toggleMultiRef(selectedCols, ref, true);
+                  updateCurrentLevel(
+                    { collectibleRefs: nextRefs },
+                    selected ? 'Свой предмет убран' : 'Добавлен свой предмет',
+                    a.label,
+                    'collector',
+                  );
+                }}
                 className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
-                  selected ? 'bg-[#EAF8F6] border-[#20B5A7]' : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                  selected ? 'bg-[#EAF8F6] border-[#20B5A7] ring-1 ring-[#20B5A7]/40' : 'bg-[#F8FBFA] border-[#DFE9E7]'
                 }`}
               >
                 <div
@@ -1086,15 +1430,119 @@ export function GameBuilderView({
                     className="w-8 h-8 object-contain"
                   />
                 </div>
-                <span className="text-xs font-bold text-[#263D45] truncate">{a.label}</span>
+                <span className="text-xs font-bold text-[#263D45] truncate flex-1">
+                  {resolveObjectTitle(ref)}
+                </span>
+                {selected && <Check className="w-4 h-4 text-[#168E86] shrink-0" />}
               </button>
             );
           })}
         </div>
 
+        {/* Selected items summary, per-level assignment & per-item settings */}
+        {allSelectedCols.length > 0 && (
+          <div className="p-3 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2">
+            <div className="text-[11px] font-extrabold text-[#263D45]">
+              Выбранные предметы и уровни появления
+            </div>
+            <div className="space-y-2">
+              {allSelectedCols.map((ref) => {
+                const setting = cfg.objectSettings?.[ref] ?? {};
+                const presetMeta = OBJECT_PRESETS.find((o) => o.ref === ref);
+                const isEditing = editingObjRef === ref;
+                const itemEffect = (setting.effect ?? presetMeta?.effect ?? currentLevel.collectibleEffect ?? 'points') as 'points' | 'bonus' | 'life';
+                const itemPts = setting.points ?? currentLevel.collectiblePoints ?? 1;
+                return (
+                  <div key={ref} className="p-2 rounded-xl bg-white border border-[#DFE9E7] space-y-2">
+                    <div className="flex items-center gap-2">
+                      {renderObjectThumbChip(ref)}
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-bold text-[#263D45] truncate">
+                          {resolveObjectTitle(ref)}
+                        </div>
+                        <div className="text-[10px] text-[#667D82]">
+                          {itemEffect === 'life' ? '+1 жизнь' : itemEffect === 'bonus' ? `Бонус +${itemPts * 2}` : `+${itemPts} очк.`}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {cfg.levels.map((lvl, lIdx) => {
+                          const onLvl = lvl.collectibleRefs.includes(ref);
+                          return (
+                            <button
+                              key={lvl.id}
+                              type="button"
+                              onClick={() => toggleObjectOnLevel(lIdx, 'collectible', ref)}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                onLvl
+                                  ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                                  : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#667D82]'
+                              }`}
+                            >
+                              Ур.{lIdx + 1}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => setEditingObjRef(isEditing ? null : ref)}
+                          title="Настроить предмет"
+                          className={`p-1 rounded-lg border cursor-pointer ${
+                            isEditing
+                              ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
+                              : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#667D82]'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <div className="pt-2 border-t border-[#EDF3F2] grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                        <input
+                          type="text"
+                          value={setting.title ?? resolveObjectTitle(ref)}
+                          onChange={(e) => updateObjectSetting(ref, { title: e.target.value })}
+                          placeholder="Название предмета"
+                          className="px-2 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-semibold text-[#263D45]"
+                        />
+                        <select
+                          value={itemEffect}
+                          onChange={(e) =>
+                            updateObjectSetting(ref, {
+                              effect: e.target.value as 'points' | 'bonus' | 'life',
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-semibold text-[#263D45]"
+                        >
+                          <option value="points">Очки</option>
+                          <option value="bonus">Бонус ×2</option>
+                          <option value="life">+1 жизнь</option>
+                        </select>
+                        <select
+                          value={itemPts}
+                          onChange={(e) =>
+                            updateObjectSetting(ref, { points: Number(e.target.value) })
+                          }
+                          className="px-2 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-semibold text-[#263D45]"
+                        >
+                          <option value={1}>+1 очко</option>
+                          <option value={5}>+5 очков</option>
+                          <option value={10}>+10 очков</option>
+                          <option value={25}>+25 очков</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <div className="text-xs font-bold text-[#263D45] mb-1.5">Эффект предмета</div>
+            <div className="text-xs font-bold text-[#263D45] mb-1.5">Эффект по умолчанию на уровне</div>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
@@ -1120,7 +1568,7 @@ export function GameBuilderView({
           </div>
 
           <div>
-            <div className="text-xs font-bold text-[#263D45] mb-1.5">Очки за предмет</div>
+            <div className="text-xs font-bold text-[#263D45] mb-1.5">Очки по умолчанию</div>
             <div className="grid grid-cols-3 gap-1.5">
               {([1, 5, 10] as const).map((pts) => (
                 <button
@@ -1140,6 +1588,7 @@ export function GameBuilderView({
           </div>
         </div>
 
+        {renderAlphaWarningBanner()}
         {renderCustomObjectBox('collectible')}
       </div>
     );
@@ -1149,76 +1598,103 @@ export function GameBuilderView({
     if (!currentLevel) return null;
     const hazardEffect = currentLevel.hazardEffect ?? 'lose_life';
     const enemyBehavior = currentLevel.enemyBehavior ?? 'patrol';
+    const activeHazards = currentLevel.obstacleRefs;
     const activeEnemies = currentLevel.enemyRefs ?? [];
+    const allSelectedHazards = Array.from(new Set(cfg.levels.flatMap((l) => l.obstacleRefs)));
+    const allSelectedEnemies = Array.from(new Set(cfg.levels.flatMap((l) => l.enemyRefs ?? [])));
 
     return (
       <div className="space-y-4">
-        {/* Category 2: Hazards & Bombs */}
+        {renderLevelScopeSwitcher()}
+
+        {/* Category 2: Hazards & Bombs (multi-select) */}
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-extrabold text-[#263D45]">
-              2. Опасности, преграды и бомбы
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setAssetUploadKind('hazard');
-                assetUploadRef.current?.click();
-              }}
-              className="px-2.5 py-1 rounded-lg bg-[#FFF3EF] text-[#B54325] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Upload className="w-3 h-3" />
-              <span>Свой PNG</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-extrabold text-[#263D45]">
+                2. Опасности, преграды и бомбы (можно несколько)
+              </span>
+              <span className="px-2 py-0.5 rounded-lg bg-[#FFF3EF] text-[#B54325] text-[11px] font-bold tabular-nums">
+                На Ур. {activeLevelIdx + 1}: {activeHazards.length}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomObjKind('hazard');
+                  setCustomObjOpen('hazard');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#F8F5FD] border border-[#9679DD]/40 text-[#6E52B8] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Добавить ещё один</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAssetUploadKind('hazard');
+                  assetUploadRef.current?.click();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#FFF3EF] text-[#B54325] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Upload className="w-3 h-3" />
+                <span>Свой PNG</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 max-h-[200px] overflow-y-auto pr-1">
+          <div className="grid grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-1">
             {OBJECT_PRESETS.filter((o) => o.kind === 'obstacle').map((obs) => {
-              const selected = currentLevel.obstacleRefs.includes(obs.ref);
+              const selected = activeHazards.includes(obs.ref);
               return (
                 <button
                   key={obs.ref}
                   type="button"
                   onClick={() => {
                     soundFx.playClick();
+                    const nextRefs = toggleMultiRef(activeHazards, obs.ref, true);
                     updateCurrentLevel(
                       {
-                        obstacleRefs: [obs.ref],
+                        obstacleRefs: nextRefs,
                         hazardEffect:
                           obs.effect === 'lose_points'
                             ? 'lose_points'
                             : currentLevel.hazardEffect ?? 'lose_life',
                       },
-                      'Выбрана опасность',
-                      `На уровень ${activeLevelIdx + 1} добавлено «${obs.title}».`,
+                      selected ? 'Опасность убрана' : 'Добавлена опасность',
+                      `Уровень ${activeLevelIdx + 1}: опасностей (${nextRefs.length}).`,
                     );
                   }}
                   className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
                     selected
-                      ? 'bg-[#FFF3EF] border-[#F28C69]'
+                      ? 'bg-[#FFF3EF] border-[#F28C69] ring-1 ring-[#F28C69]/40'
                       : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#F28C69]'
                   }`}
                 >
                   <img src={resolveThumb(obs.ref)} alt={obs.title} className="w-9 h-9 object-contain shrink-0" />
-                  <span className="text-xs font-bold text-[#263D45] leading-tight">
-                    {obs.title}
+                  <span className="text-xs font-bold text-[#263D45] leading-tight flex-1">
+                    {resolveObjectTitle(obs.ref)}
                   </span>
+                  {selected && <Check className="w-4 h-4 text-[#B54325] shrink-0" />}
                 </button>
               );
             })}
 
             {customObs.map((a) => {
               const ref = `blob:${a.assetId}`;
-              const selected = currentLevel.obstacleRefs.includes(ref);
+              const selected = activeHazards.includes(ref);
               return (
                 <button
                   key={a.assetId}
                   type="button"
-                  onClick={() =>
-                    updateCurrentLevel({ obstacleRefs: [ref] }, 'Своя опасность', a.label)
-                  }
+                  onClick={() => {
+                    soundFx.playClick();
+                    const nextRefs = toggleMultiRef(activeHazards, ref, true);
+                    updateCurrentLevel({ obstacleRefs: nextRefs }, 'Своя опасность', a.label);
+                  }}
                   className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
-                    selected ? 'bg-[#FFF3EF] border-[#F28C69]' : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                    selected ? 'bg-[#FFF3EF] border-[#F28C69] ring-1 ring-[#F28C69]/40' : 'bg-[#F8FBFA] border-[#DFE9E7]'
                   }`}
                 >
                   <AssetBlobImage
@@ -1227,14 +1703,107 @@ export function GameBuilderView({
                     alt={a.label}
                     className="w-9 h-9 object-contain shrink-0"
                   />
-                  <span className="text-xs font-bold text-[#263D45] truncate">{a.label}</span>
+                  <span className="text-xs font-bold text-[#263D45] truncate flex-1">
+                    {resolveObjectTitle(ref)}
+                  </span>
+                  {selected && <Check className="w-4 h-4 text-[#B54325] shrink-0" />}
                 </button>
               );
             })}
           </div>
 
+          {allSelectedHazards.length > 0 && (
+            <div className="p-2.5 rounded-2xl bg-[#FFF8F6] border border-[#F28C69]/30 space-y-1.5">
+              <div className="text-[11px] font-extrabold text-[#263D45]">
+                Выбранные опасности и уровни появления
+              </div>
+              {allSelectedHazards.map((ref) => {
+                const setting = cfg.objectSettings?.[ref] ?? {};
+                const isEditing = editingObjRef === ref;
+                const itemEffect = (setting.effect ?? currentLevel.hazardEffect ?? 'lose_life') as 'lose_life' | 'lose_points';
+                return (
+                  <div key={ref} className="p-2 rounded-xl bg-white border border-[#DFE9E7] space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      {renderObjectThumbChip(ref)}
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-bold text-[#263D45] truncate">
+                          {resolveObjectTitle(ref)}
+                        </div>
+                        <div className="text-[10px] text-[#667D82]">
+                          {itemEffect === 'lose_points' ? 'Потеря 5 очков' : 'Минус 1 жизнь'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {cfg.levels.map((lvl, lIdx) => {
+                          const onLvl = lvl.obstacleRefs.includes(ref);
+                          return (
+                            <button
+                              key={lvl.id}
+                              type="button"
+                              onClick={() => toggleObjectOnLevel(lIdx, 'obstacle', ref)}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                onLvl
+                                  ? 'bg-[#F28C69] border-[#F28C69] text-white'
+                                  : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#667D82]'
+                              }`}
+                            >
+                              Ур.{lIdx + 1}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => setEditingObjRef(isEditing ? null : ref)}
+                          title="Настроить опасность"
+                          className="p-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] text-[#667D82] cursor-pointer"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <div className="pt-1.5 border-t border-[#EDF3F2] grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                        <input
+                          type="text"
+                          value={setting.title ?? resolveObjectTitle(ref)}
+                          onChange={(e) => updateObjectSetting(ref, { title: e.target.value })}
+                          placeholder="Название опасности"
+                          className="px-2 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-semibold text-[#263D45]"
+                        />
+                        <select
+                          value={itemEffect}
+                          onChange={(e) =>
+                            updateObjectSetting(ref, {
+                              effect: e.target.value as 'lose_life' | 'lose_points',
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-semibold text-[#263D45]"
+                        >
+                          <option value="lose_life">Минус 1 жизнь</option>
+                          <option value="lose_points">Потеря 5 очков</option>
+                        </select>
+                        <select
+                          value={setting.hitboxScale ?? 1}
+                          onChange={(e) =>
+                            updateObjectSetting(ref, { hitboxScale: Number(e.target.value) })
+                          }
+                          className="px-2 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-semibold text-[#263D45]"
+                        >
+                          <option value={0.8}>Хитбокс: компактный</option>
+                          <option value={1}>Хитбокс: обычный</option>
+                          <option value={1.15}>Хитбокс: широкий</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-[#263D45]">Эффект столкновения:</span>
+            <span className="text-xs font-bold text-[#263D45]">Эффект по умолчанию:</span>
             {(
               [
                 { id: 'lose_life', label: 'Минус 1 жизнь ❤️' },
@@ -1255,26 +1824,45 @@ export function GameBuilderView({
               </button>
             ))}
           </div>
+
+          {renderAlphaWarningBanner()}
+          {renderCustomObjectBox('hazard')}
         </div>
 
-        {/* Category 3: Enemies (1-2 per level) */}
+        {/* Category 3: Enemies (multi-select supported across both modes) */}
         <div className="pt-3 border-t border-[#EDF3F2] space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-extrabold text-[#263D45]">
-              3. Враги (1–2 на уровень)
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-extrabold text-[#263D45]">
+                3. Враги (можно несколько)
+              </span>
+              <span className="px-2 py-0.5 rounded-lg bg-[#F5F2FC] text-[#6E52B8] text-[11px] font-bold tabular-nums">
+                На Ур. {activeLevelIdx + 1}: {activeEnemies.length}
+              </span>
+            </div>
             <div className="flex items-center gap-1.5">
               {activeEnemies.length > 0 && (
                 <button
                   type="button"
-                  onClick={() =>
-                    updateCurrentLevel({ enemyRefs: [] }, 'Враг убран', 'Уровень без врага.')
-                  }
+                  onClick={() => {
+                    updateCurrentLevel({ enemyRefs: [] }, 'Враги убраны', 'Уровень без врагов.');
+                  }}
                   className="px-2 py-1 rounded-lg bg-[#F4F8F7] text-[#667D82] text-[11px] font-bold cursor-pointer"
                 >
-                  Без врага
+                  Убрать всех
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomObjKind('enemy');
+                  setCustomObjOpen('enemy');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#F8F5FD] border border-[#9679DD]/40 text-[#6E52B8] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Добавить</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1289,7 +1877,7 @@ export function GameBuilderView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-1">
             {OBJECT_PRESETS.filter((o) => o.kind === 'enemy').map((en) => {
               const selected = activeEnemies.includes(en.ref);
               return (
@@ -1298,25 +1886,27 @@ export function GameBuilderView({
                   type="button"
                   onClick={() => {
                     soundFx.playClick();
+                    const nextRefs = toggleMultiRef(activeEnemies, en.ref, true);
                     updateCurrentLevel(
                       {
-                        enemyRefs: [en.ref],
+                        enemyRefs: nextRefs,
                         enemyBehavior: en.behavior ?? currentLevel.enemyBehavior ?? 'patrol',
                       },
-                      'Добавлен враг',
-                      `На уровень ${activeLevelIdx + 1} добавлен «${en.title}».`,
+                      selected ? 'Враг убран' : 'Добавлен враг',
+                      `Уровень ${activeLevelIdx + 1}: врагов (${nextRefs.length}).`,
                     );
                   }}
                   className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
                     selected
-                      ? 'bg-[#F5F2FC] border-[#9679DD]'
+                      ? 'bg-[#F5F2FC] border-[#9679DD] ring-1 ring-[#9679DD]/40'
                       : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#9679DD]'
                   }`}
                 >
                   <img src={resolveThumb(en.ref)} alt={en.title} className="w-9 h-9 object-contain shrink-0" />
-                  <span className="text-xs font-bold text-[#263D45] leading-tight">
-                    {en.title}
+                  <span className="text-xs font-bold text-[#263D45] leading-tight flex-1">
+                    {resolveObjectTitle(en.ref)}
                   </span>
+                  {selected && <Check className="w-4 h-4 text-[#6E52B8] shrink-0" />}
                 </button>
               );
             })}
@@ -1328,9 +1918,13 @@ export function GameBuilderView({
                 <button
                   key={a.assetId}
                   type="button"
-                  onClick={() => updateCurrentLevel({ enemyRefs: [ref] }, 'Свой враг', a.label)}
+                  onClick={() => {
+                    soundFx.playClick();
+                    const nextRefs = toggleMultiRef(activeEnemies, ref, true);
+                    updateCurrentLevel({ enemyRefs: nextRefs }, 'Свой враг', a.label);
+                  }}
                   className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
-                    selected ? 'bg-[#F5F2FC] border-[#9679DD]' : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                    selected ? 'bg-[#F5F2FC] border-[#9679DD] ring-1 ring-[#9679DD]/40' : 'bg-[#F8FBFA] border-[#DFE9E7]'
                   }`}
                 >
                   <AssetBlobImage
@@ -1339,14 +1933,122 @@ export function GameBuilderView({
                     alt={a.label}
                     className="w-9 h-9 object-contain shrink-0"
                   />
-                  <span className="text-xs font-bold text-[#263D45] truncate">{a.label}</span>
+                  <span className="text-xs font-bold text-[#263D45] truncate flex-1">
+                    {resolveObjectTitle(ref)}
+                  </span>
+                  {selected && <Check className="w-4 h-4 text-[#6E52B8] shrink-0" />}
                 </button>
               );
             })}
           </div>
 
+          {allSelectedEnemies.length > 0 && (
+            <div className="p-2.5 rounded-2xl bg-[#F8F5FD] border border-[#9679DD]/30 space-y-1.5">
+              <div className="text-[11px] font-extrabold text-[#263D45]">
+                Выбранные враги, поведение и уровни появления
+              </div>
+              {allSelectedEnemies.map((ref) => {
+                const setting = cfg.objectSettings?.[ref] ?? {};
+                const presetMeta = OBJECT_PRESETS.find((o) => o.ref === ref);
+                const isEditing = editingObjRef === ref;
+                const itemBehavior = setting.behavior ?? presetMeta?.behavior ?? enemyBehavior;
+                const itemEffect = (setting.effect ?? 'lose_life') as 'lose_life' | 'lose_points';
+                return (
+                  <div key={ref} className="p-2 rounded-xl bg-white border border-[#DFE9E7] space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      {renderObjectThumbChip(ref)}
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-bold text-[#263D45] truncate">
+                          {resolveObjectTitle(ref)}
+                        </div>
+                        <div className="text-[10px] text-[#667D82]">
+                          {itemBehavior === 'fly'
+                            ? 'Полёт'
+                            : itemBehavior === 'guard'
+                              ? 'Прыжок-охрана'
+                              : 'Патруль'}{' '}
+                          · {itemEffect === 'lose_points' ? '-5 очков' : '-1 жизнь'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {cfg.levels.map((lvl, lIdx) => {
+                          const onLvl = (lvl.enemyRefs ?? []).includes(ref);
+                          return (
+                            <button
+                              key={lvl.id}
+                              type="button"
+                              onClick={() => toggleObjectOnLevel(lIdx, 'enemy', ref)}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                onLvl
+                                  ? 'bg-[#9679DD] border-[#9679DD] text-white'
+                                  : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#667D82]'
+                              }`}
+                            >
+                              Ур.{lIdx + 1}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => setEditingObjRef(isEditing ? null : ref)}
+                          title="Настроить врага"
+                          className="p-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] text-[#667D82] cursor-pointer"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <div className="pt-1.5 border-t border-[#EDF3F2] grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                        <input
+                          type="text"
+                          value={setting.title ?? resolveObjectTitle(ref)}
+                          onChange={(e) => updateObjectSetting(ref, { title: e.target.value })}
+                          placeholder="Имя врага"
+                          className="px-2 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-semibold text-[#263D45]"
+                        />
+                        <select
+                          value={itemBehavior}
+                          onChange={(e) =>
+                            updateObjectSetting(ref, {
+                              behavior: e.target.value as 'patrol' | 'fly' | 'guard',
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-semibold text-[#263D45]"
+                        >
+                          <option value="patrol">Патруль ↔</option>
+                          <option value="fly">Полёт 〰</option>
+                          <option value="guard">Прыжок-охрана ↕</option>
+                        </select>
+                        <select
+                          value={itemEffect}
+                          onChange={(e) =>
+                            updateObjectSetting(ref, {
+                              effect: e.target.value as 'lose_life' | 'lose_points',
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-semibold text-[#263D45]"
+                        >
+                          <option value="lose_life">Минус 1 жизнь</option>
+                          <option value="lose_points">Потеря 5 очков</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {builderMode === 'guided' && activeEnemies.length > 2 && (
+            <div className="p-2.5 rounded-xl bg-[#F5F2FC] border border-[#9679DD]/35 text-[11px] text-[#43346D]">
+              Совет: на одном уровне уже {activeEnemies.length} вида врагов — проверь в предпросмотре, что игроку удобно их перепрыгивать.
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-bold text-[#263D45]">Поведение:</span>
+            <span className="text-xs font-bold text-[#263D45]">Поведение в движке:</span>
             {(
               [
                 { id: 'patrol', label: 'Патруль ↔' },
@@ -1368,8 +2070,12 @@ export function GameBuilderView({
               </button>
             ))}
           </div>
+          <p className="text-[11px] text-[#667D82]">
+            Движок поддерживает три режима движения врагов: <strong>Патруль</strong>, <strong>Полёт</strong> и <strong>Прыжок-охрана</strong> — их можно задать отдельно для каждого врага кнопкой настройки.
+          </p>
         </div>
 
+        {renderAlphaWarningBanner()}
         {renderCustomObjectBox('enemy')}
       </div>
     );
@@ -1844,11 +2550,22 @@ export function GameBuilderView({
               {markOpen && (
                 <div className="p-4 space-y-3 text-xs">
                   <div className="flex items-start gap-3">
-                    <div className="w-16 h-20 rounded-xl bg-[#EAF8F6] border border-[#DFE9E7] flex items-end justify-center shrink-0 overflow-hidden px-1 pt-1">
+                    <div className="w-20 h-20 aspect-square rounded-xl bg-[#182B31] border border-[#DFE9E7] flex items-end justify-center shrink-0 overflow-hidden relative">
+                      <img
+                        src={GENERATED_IMAGES.studioBackground}
+                        alt=""
+                        aria-hidden="true"
+                        referrerPolicy="no-referrer"
+                        className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none select-none"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-0 bg-[#102127]/35 pointer-events-none"
+                      />
                       <SpriteImage
                         spriteKey="mark-explaining"
                         alt="Марк — наставник"
-                        className="max-h-[74px] w-auto object-contain object-bottom select-none"
+                        className="relative z-10 w-[92%] h-[92%] object-contain object-bottom select-none"
                       />
                     </div>
                     <div className="flex-1 space-y-2">

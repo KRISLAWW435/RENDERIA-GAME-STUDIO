@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, Pause, Play, RotateCcw } from 'lucide-react';
-import { resolvePresetAssetDataUrl } from '../../assets/starterLibrary';
+import { AlertTriangle, Eye, Pause, Play, RotateCcw } from 'lucide-react';
+import {
+  resolvePresetAssetDataUrl,
+  resolvePresetAssetDataUrlAsync,
+} from '../../assets/starterLibrary';
 import {
   createRunnerEngineInstance,
   type RunnerEngineInstance,
@@ -35,6 +38,8 @@ export function PlayPreviewStage({
   const [showSafeZones, setShowSafeZones] = useState(defaultShowSafeZones);
   const [showHitboxes, setShowHitboxes] = useState(false);
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+  const [blobsLoaded, setBlobsLoaded] = useState(false);
+  const [presetUrls, setPresetUrls] = useState<Record<string, string>>({});
   const [snap, setSnap] = useState<RunnerEngineSnapshot>({
     mode: 'menu',
     levelIndex: 0,
@@ -63,6 +68,7 @@ export function PlayPreviewStage({
   useEffect(() => {
     let active = true;
     const created: string[] = [];
+    setBlobsLoaded(false);
     getAllProjectBlobs(project.projectId)
       .then((records) => {
         if (!active) return;
@@ -73,14 +79,60 @@ export function PlayPreviewStage({
           map[`blob:${r.assetId}`] = url;
         }
         setBlobUrls(map);
+        setBlobsLoaded(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setBlobsLoaded(true);
+      });
 
     return () => {
       active = false;
       created.forEach((u) => URL.revokeObjectURL(u));
     };
   }, [project.projectId, project.assets.length]);
+
+  // Resolve high-resolution raster preset URLs asynchronously
+  useEffect(() => {
+    let active = true;
+    const cfg = project.runnerGame;
+    const presetRefs = Array.from(
+      new Set(
+        [
+          cfg.startScreen.backgroundRef,
+          ...Object.values(cfg.character.poses),
+          ...cfg.levels.flatMap((l) => [
+            l.backgroundRef,
+            ...l.obstacleRefs,
+            ...l.collectibleRefs,
+            ...(l.enemyRefs || []),
+          ]),
+        ].filter((r): r is string => Boolean(r && r.startsWith('preset:'))),
+      ),
+    );
+    if (presetRefs.length === 0) return;
+
+    Promise.all(
+      presetRefs.map(async (ref) => {
+        const url = await resolvePresetAssetDataUrlAsync(ref);
+        return [ref, url] as const;
+      }),
+    )
+      .then((pairs) => {
+        if (!active) return;
+        setPresetUrls((prev) => {
+          const next = { ...prev };
+          for (const [k, v] of pairs) {
+            if (v) next[k] = v;
+          }
+          return next;
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [project.runnerGame]);
 
   const assetUrlMap = useMemo(() => {
     const map: Record<string, string> = { ...blobUrls };
@@ -97,13 +149,28 @@ export function PlayPreviewStage({
     ];
     for (const ref of refs) {
       if (ref && ref.startsWith('preset:')) {
-        map[ref] = resolvePresetAssetDataUrl(ref);
+        map[ref] = presetUrls[ref] || resolvePresetAssetDataUrl(ref);
       }
     }
     return map;
-  }, [blobUrls, project.runnerGame]);
+  }, [blobUrls, presetUrls, project.runnerGame]);
 
-  // Mount Canvas 2D engine once
+  // Verify explicitly that uploaded user assets exist (never silently mask broken blob refs)
+  const missingUserAssets = useMemo(() => {
+    if (!blobsLoaded) return [];
+    const missing: string[] = [];
+    const bgRef = project.runnerGame.startScreen.backgroundRef;
+    const heroRef = project.runnerGame.character.poses.idle;
+    if (bgRef?.startsWith('blob:') && !blobUrls[bgRef]) {
+      missing.push('файл фона стартового экрана');
+    }
+    if (heroRef?.startsWith('blob:') && !blobUrls[heroRef]) {
+      missing.push('файл спрайта героя');
+    }
+    return missing;
+  }, [blobsLoaded, blobUrls, project.runnerGame.startScreen.backgroundRef, project.runnerGame.character.poses.idle]);
+
+  // Mount Canvas 2D engine once per project
   useEffect(() => {
     if (!canvasRef.current) return;
     const engine = createRunnerEngineInstance({
@@ -148,9 +215,26 @@ export function PlayPreviewStage({
   const sc = cfg.startScreen;
   const btnBg = sc.buttonColor || '#F3C54A';
   const btnFg = sc.buttonTextColor || '#263D45';
+  const btnSkinClass =
+    sc.buttonSkin === 'pill'
+      ? 'rounded-full'
+      : sc.buttonSkin === 'chunky'
+        ? 'rounded-2xl border-2 border-black/15'
+        : sc.buttonSkin === 'square'
+          ? 'rounded-md'
+          : 'rounded-xl';
 
   return (
     <div className="space-y-3">
+      {missingUserAssets.length > 0 && (
+        <div className="p-3 rounded-2xl bg-[#FFF3EF] border border-[#F28C69] text-xs text-[#8E351B] flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-[#C64528]" />
+          <span>
+            Не найден {missingUserAssets.join(' и ')} в хранилище проекта. Пожалуйста, выбери или загрузи изображение заново.
+          </span>
+        </div>
+      )}
+
       {/* Stage Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -247,7 +331,7 @@ export function PlayPreviewStage({
           <div className="pointer-events-none absolute inset-6 border-2 border-dashed border-white/45 rounded-xl" />
         )}
 
-        {/* Start Screen HTML Button (matches buttonSkin, colors & scale 1:1 with htmlExport.ts) */}
+        {/* Start Screen HTML Button (matches buttonSkin, outline, colors & scale 1:1 with htmlExport.ts) */}
         {snap.mode === 'menu' && (
           <div
             className={`absolute z-10 ${
@@ -272,12 +356,8 @@ export function PlayPreviewStage({
                 color: btnFg,
                 boxShadow: '0 5px 0 rgba(25, 42, 48, 0.34)',
               }}
-              className={`px-7 py-3 font-display font-extrabold text-base cursor-pointer transition-transform hover:brightness-105 ${
-                sc.buttonSkin === 'pill'
-                  ? 'rounded-full'
-                  : sc.buttonSkin === 'chunky'
-                    ? 'rounded-2xl border-2 border-black/15'
-                    : 'rounded-xl'
+              className={`px-7 py-3 font-display font-extrabold text-base cursor-pointer transition-transform hover:brightness-105 ${btnSkinClass} ${
+                sc.buttonOutline ? 'ring-2 ring-white/85' : ''
               }`}
             >
               {sc.buttonText || 'Начать игру'}
@@ -303,11 +383,16 @@ export function PlayPreviewStage({
                     : 'Победа! Все уровни пройдены!'}
             </h3>
             {snap.mode === 'paused' ? (
-              <p className="text-sm text-[#E4F4F2]">
-                {snap.levelName} · Игровые очки: {snap.score}
-              </p>
+              <div className="space-y-1">
+                <p className="text-sm text-[#E4F4F2]">
+                  {snap.levelName} · Игровые очки: {snap.score}
+                </p>
+                {snap.primaryGoalLabel && (
+                  <p className="text-xs text-[#C7F2EC]">Цель: {snap.primaryGoalLabel}</p>
+                )}
+              </div>
             ) : (
-              <div className="bg-white/10 border border-white/20 rounded-2xl px-5 py-3 text-sm text-[#E4F4F2] space-y-1">
+              <div className="bg-white/10 border border-white/20 rounded-2xl px-5 py-3 text-sm text-[#E4F4F2] space-y-1.5 max-w-md">
                 {snap.levelCompleteReason && (
                   <div className="font-bold text-[#F3C54A]">{snap.levelCompleteReason}</div>
                 )}
@@ -320,6 +405,25 @@ export function PlayPreviewStage({
                     Бонус уровня: +{snap.bonusPoints} игр. очков
                     {snap.earnedStar ? ' · ★ Бонусная звезда выполнена!' : ''}
                     {snap.timeElapsed > 0 ? ` · Время: ${snap.timeElapsed}с` : ''}
+                  </div>
+                )}
+                {snap.bonusGoalsResults && snap.bonusGoalsResults.length > 0 && (
+                  <div className="pt-1.5 border-t border-white/15 space-y-1 text-left text-xs">
+                    {snap.bonusGoalsResults.map((bg, i) => (
+                      <div
+                        key={i}
+                        className={`flex items-center justify-between gap-2 ${
+                          bg.achieved ? 'text-[#A6F4C5] font-semibold' : 'text-white/70'
+                        }`}
+                      >
+                        <span>
+                          {bg.isNote ? '•' : bg.achieved ? '✓' : '○'} {bg.label}
+                        </span>
+                        {bg.achieved && bg.rewardPoints > 0 && (
+                          <span>+{bg.rewardPoints} очк.</span>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>

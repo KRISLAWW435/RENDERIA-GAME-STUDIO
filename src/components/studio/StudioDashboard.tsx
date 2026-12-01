@@ -124,7 +124,10 @@ export function StudioDashboard({
               <span>В студии с {enrolledDate}</span>
               <span>·</span>
               <span>
-                Твоя игра: <strong className="text-[#263D45]">{project.gameBrief.title}</strong>
+                Твоя игра:{' '}
+                <strong className="text-[#263D45]">
+                  {project.gameBrief.title || 'Пока не названа'}
+                </strong>
               </span>
               <span className="text-[#168E86] font-semibold underline decoration-dotted">
                 Открыть бейдж

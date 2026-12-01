@@ -1,4 +1,5 @@
 import type { PoseKey, ThemeId } from '../types/project';
+import { GENERATED_IMAGES, getExtractedSpriteUrl } from '../utils/spriteAssets';
 
 export interface ThemeMeta {
   id: ThemeId;
@@ -24,6 +25,7 @@ export interface BackgroundPresetMeta {
   ref: string;
   themeId: ThemeId;
   title: string;
+  spriteKey?: string;
   groundColor: string;
   groundAccentColor: string;
 }
@@ -213,63 +215,149 @@ export const CHARACTER_PRESETS: CharacterPresetMeta[] = [
 ];
 
 export const BACKGROUND_PRESETS: BackgroundPresetMeta[] = [
-  { ref: 'preset:bg:forest-1', themeId: 'forest', title: 'Вход в лес', groundColor: '#3E6B48', groundAccentColor: '#66B05E' },
-  { ref: 'preset:bg:forest-2', themeId: 'forest', title: 'Лесная тропа', groundColor: '#365C43', groundAccentColor: '#56A36B' },
-  { ref: 'preset:bg:forest-3', themeId: 'forest', title: 'Древний лесной портал', groundColor: '#2E4944', groundAccentColor: '#38B2AC' },
-  { ref: 'preset:bg:space-1', themeId: 'space', title: 'Орбитальная платформа', groundColor: '#2E3A59', groundAccentColor: '#56CFE1' },
-  { ref: 'preset:bg:space-2', themeId: 'space', title: 'Астероидное поле', groundColor: '#26294A', groundAccentColor: '#9679DD' },
-  { ref: 'preset:bg:space-3', themeId: 'space', title: 'Космический портал', groundColor: '#1E2845', groundAccentColor: '#F3C54A' },
-  { ref: 'preset:bg:desert-1', themeId: 'desert', title: 'Песчаная долина', groundColor: '#C57B42', groundAccentColor: '#F3C54A' },
-  { ref: 'preset:bg:desert-2', themeId: 'desert', title: 'Древние руины', groundColor: '#A9663B', groundAccentColor: '#E9A84C' },
-  { ref: 'preset:bg:desert-3', themeId: 'desert', title: 'Храмовый каньон', groundColor: '#8B4D36', groundAccentColor: '#F28C69' },
-  { ref: 'preset:bg:underwater-1', themeId: 'underwater', title: 'Коралловая лагуна', groundColor: '#1F5C6E', groundAccentColor: '#48CAE4' },
-  { ref: 'preset:bg:underwater-2', themeId: 'underwater', title: 'Затонувший храм', groundColor: '#174859', groundAccentColor: '#20B5A7' },
-  { ref: 'preset:bg:underwater-3', themeId: 'underwater', title: 'Жемчужный грот', groundColor: '#14394B', groundAccentColor: '#90E0EF' },
-  { ref: 'preset:bg:cyber-1', themeId: 'cyber', title: 'Неоновый проспект', groundColor: '#24224A', groundAccentColor: '#38BDF8' },
-  { ref: 'preset:bg:cyber-2', themeId: 'cyber', title: 'Голографический мост', groundColor: '#1F1B3D', groundAccentColor: '#9679DD' },
-  { ref: 'preset:bg:cyber-3', themeId: 'cyber', title: 'Центр данных', groundColor: '#171530', groundAccentColor: '#20B5A7' },
-  { ref: 'preset:bg:ice-1', themeId: 'ice', title: 'Заснеженный берег', groundColor: '#3B6E8C', groundAccentColor: '#A5F3FC' },
-  { ref: 'preset:bg:ice-2', themeId: 'ice', title: 'Арка сияния', groundColor: '#2D5875', groundAccentColor: '#67E8F9' },
-  { ref: 'preset:bg:ice-3', themeId: 'ice', title: 'Хрустальный пик', groundColor: '#23445E', groundAccentColor: '#C4B5FD' },
-  { ref: 'preset:bg:clouds-1', themeId: 'clouds', title: 'Мельница в облаках', groundColor: '#568F6B', groundAccentColor: '#F3C54A' },
-  { ref: 'preset:bg:clouds-2', themeId: 'clouds', title: 'Радужный мост', groundColor: '#4A7F6B', groundAccentColor: '#F28C69' },
-  { ref: 'preset:bg:clouds-3', themeId: 'clouds', title: 'Закатный остров', groundColor: '#516A8A', groundAccentColor: '#FCD34D' },
+  { ref: 'preset:bg:forest-1', themeId: 'forest', title: 'Волшебный лес', spriteKey: 'world-forest', groundColor: '#3E6B48', groundAccentColor: '#66B05E' },
+  { ref: 'preset:bg:forest-2', themeId: 'forest', title: 'Сказочная долина', spriteKey: 'style-fairytale', groundColor: '#365C43', groundAccentColor: '#56A36B' },
+  { ref: 'preset:bg:forest-3', themeId: 'forest', title: 'Кристальная пещера', spriteKey: 'backup-cave', groundColor: '#2E4944', groundAccentColor: '#38B2AC' },
+  { ref: 'preset:bg:space-1', themeId: 'space', title: 'Космическая станция', spriteKey: 'world-space', groundColor: '#2E3A59', groundAccentColor: '#56CFE1' },
+  { ref: 'preset:bg:space-2', themeId: 'space', title: 'Галактический закат', spriteKey: 'game-splash-scene', groundColor: '#26294A', groundAccentColor: '#9679DD' },
+  { ref: 'preset:bg:space-3', themeId: 'space', title: 'Космический портал', spriteKey: 'world-space', groundColor: '#1E2845', groundAccentColor: '#F3C54A' },
+  { ref: 'preset:bg:desert-1', themeId: 'desert', title: 'Солнечный каньон и дюны', spriteKey: 'world-desert', groundColor: '#C57B42', groundAccentColor: '#F3C54A' },
+  { ref: 'preset:bg:desert-2', themeId: 'desert', title: 'Древние руины', spriteKey: 'style-2d', groundColor: '#A9663B', groundAccentColor: '#E9A84C' },
+  { ref: 'preset:bg:desert-3', themeId: 'desert', title: 'Храмовый каньон', spriteKey: 'world-desert', groundColor: '#8B4D36', groundAccentColor: '#F28C69' },
+  { ref: 'preset:bg:underwater-1', themeId: 'underwater', title: 'Подводный риф и кристаллы', spriteKey: 'world-underwater', groundColor: '#1F5C6E', groundAccentColor: '#48CAE4' },
+  { ref: 'preset:bg:underwater-2', themeId: 'underwater', title: 'Затонувший храм', spriteKey: 'world-underwater', groundColor: '#174859', groundAccentColor: '#20B5A7' },
+  { ref: 'preset:bg:underwater-3', themeId: 'underwater', title: 'Жемчужный грот', spriteKey: 'backup-cave', groundColor: '#14394B', groundAccentColor: '#90E0EF' },
+  { ref: 'preset:bg:cyber-1', themeId: 'cyber', title: 'Неоновый кибергород', spriteKey: 'world-cyber', groundColor: '#24224A', groundAccentColor: '#38BDF8' },
+  { ref: 'preset:bg:cyber-2', themeId: 'cyber', title: 'Ночной парк аттракционов', spriteKey: 'world-amusement', groundColor: '#1F1B3D', groundAccentColor: '#9679DD' },
+  { ref: 'preset:bg:cyber-3', themeId: 'cyber', title: 'Центр данных', spriteKey: 'world-cyber', groundColor: '#171530', groundAccentColor: '#20B5A7' },
+  { ref: 'preset:bg:ice-1', themeId: 'ice', title: 'Северное сияние и горы', spriteKey: 'world-ice', groundColor: '#3B6E8C', groundAccentColor: '#A5F3FC' },
+  { ref: 'preset:bg:ice-2', themeId: 'ice', title: 'Арка сияния', spriteKey: 'world-ice', groundColor: '#2D5875', groundAccentColor: '#67E8F9' },
+  { ref: 'preset:bg:ice-3', themeId: 'ice', title: 'Хрустальный пик', spriteKey: 'backup-cave', groundColor: '#23445E', groundAccentColor: '#C4B5FD' },
+  { ref: 'preset:bg:clouds-1', themeId: 'clouds', title: 'Остров в облаках и мельница', spriteKey: 'world-clouds', groundColor: '#568F6B', groundAccentColor: '#F3C54A' },
+  { ref: 'preset:bg:clouds-2', themeId: 'clouds', title: 'Яркий сказочный город', spriteKey: 'style-3d', groundColor: '#4A7F6B', groundAccentColor: '#F28C69' },
+  { ref: 'preset:bg:clouds-3', themeId: 'clouds', title: 'Закатный остров', spriteKey: 'world-clouds', groundColor: '#516A8A', groundAccentColor: '#FCD34D' },
+];
+
+export const STUDIO_RASTER_BACKGROUNDS: Array<{
+  ref: string;
+  spriteKey: string;
+  title: string;
+  mood: string;
+  themeId: ThemeId;
+}> = [
+  { ref: 'preset:bg:forest-1', spriteKey: 'world-forest', title: 'Волшебный лес', mood: 'Светлая зелёная поляна со светлячками', themeId: 'forest' },
+  { ref: 'preset:bg:space-1', spriteKey: 'world-space', title: 'Космическая станция', mood: 'Планеты, звёзды и сияющие мосты', themeId: 'space' },
+  { ref: 'preset:bg:underwater-1', spriteKey: 'world-underwater', title: 'Подводный океан', mood: 'Чистая вода, кораллы и кристаллы', themeId: 'underwater' },
+  { ref: 'preset:bg:cyber-1', spriteKey: 'world-cyber', title: 'Неоновый кибергород', mood: 'Вечерние огни и футуристические башни', themeId: 'cyber' },
+  { ref: 'preset:bg:desert-1', spriteKey: 'world-desert', title: 'Закат в каньоне', mood: 'Тёплый золотой свет и арки', themeId: 'desert' },
+  { ref: 'preset:bg:ice-1', spriteKey: 'world-ice', title: 'Горы и сияние', mood: 'Свежая холодная палитра и снег', themeId: 'ice' },
+  { ref: 'preset:bg:clouds-1', spriteKey: 'world-clouds', title: 'Остров в облаках', mood: 'Лёгкое дневное небо и радуга', themeId: 'clouds' },
+  { ref: 'preset:bg:cyber-2', spriteKey: 'world-amusement', title: 'Сказочный вечерний парк', mood: 'Огоньки, колесо обозрения и праздник', themeId: 'cyber' },
+  { ref: 'preset:bg:forest-3', spriteKey: 'backup-cave', title: 'Кристальная пещера', mood: 'Тайный грот с мягким свечением', themeId: 'forest' },
+];
+
+export interface NeutralHeroPreset {
+  id: string;
+  name: string;
+  tagline: string;
+  spriteKey?: string;
+  poses: Record<PoseKey, string>;
+}
+
+export const NEUTRAL_HERO_PRESETS: NeutralHeroPreset[] = [
+  {
+    id: 'backup-hero',
+    name: 'Исследователь с рюкзаком',
+    tagline: 'Универсальный 3D-герой для приключений',
+    spriteKey: 'backup-hero',
+    poses: {
+      idle: 'preset:char:backup-hero:idle',
+      runA: 'preset:char:forest-explorer:runA',
+      runB: 'preset:char:forest-explorer:runB',
+      jump: 'preset:char:forest-explorer:jump',
+      fall: 'preset:char:forest-explorer:fall',
+    },
+  },
+  {
+    id: 'backup-robot',
+    name: 'Дрон-помощник Пиксель',
+    tagline: 'Нейтральный технологичный герой без привязки к сюжету',
+    spriteKey: 'backup-robot',
+    poses: {
+      idle: 'preset:char:backup-robot:idle',
+      runA: 'preset:char:space-robot:runA',
+      runB: 'preset:char:space-robot:runB',
+      jump: 'preset:char:space-robot:jump',
+      fall: 'preset:char:space-robot:fall',
+    },
+  },
+  {
+    id: 'forest-explorer',
+    name: 'Путешественник в кедах',
+    tagline: 'Лёгкий базовый персонаж-бегун',
+    poses: CHARACTER_PRESETS[0].poses,
+  },
+  {
+    id: 'space-robot',
+    name: 'Мини-робот с антенной',
+    tagline: 'Контрастный силуэт, заметный на тёмном и светлом фоне',
+    poses: CHARACTER_PRESETS[1].poses,
+  },
+  {
+    id: 'cyber-courier',
+    name: 'Ловкий курьер в визоре',
+    tagline: 'Динамичный персонаж в фиолетово-бирюзовых тонах',
+    poses: CHARACTER_PRESETS[4].poses,
+  },
+  {
+    id: 'cloud-pilot',
+    name: 'Пилот в лётных очках',
+    tagline: 'Яркий оранжевый шарф и лёгкий силуэт',
+    poses: CHARACTER_PRESETS[6].poses,
+  },
 ];
 
 export const OBJECT_PRESETS: ObjectPresetMeta[] = [
-  // Obstacles & Hazards / Bombs
-  { ref: 'preset:obs:forest-roots', themeId: 'forest', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Корни дерева' },
-  { ref: 'preset:obs:forest-thorns', themeId: 'forest', kind: 'obstacle', subtype: 'trap', effect: 'lose_life', title: 'Шипастый куст' },
-  { ref: 'preset:obs:forest-bomb', themeId: 'forest', kind: 'obstacle', subtype: 'bomb', effect: 'lose_life', title: 'Лесная бомба' },
+  // Obstacles & Hazards / Bombs (13 variants)
+  { ref: 'preset:obs:forest-roots', themeId: 'forest', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Корни и валун' },
+  { ref: 'preset:obs:forest-thorns', themeId: 'forest', kind: 'obstacle', subtype: 'trap', effect: 'lose_life', title: 'Деревянные шипы' },
+  { ref: 'preset:obs:forest-bomb', themeId: 'forest', kind: 'obstacle', subtype: 'bomb', effect: 'lose_life', title: 'Классическая бомба' },
   { ref: 'preset:obs:space-laser', themeId: 'space', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Лазерный барьер' },
-  { ref: 'preset:obs:space-meteor', themeId: 'space', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Метеорит' },
+  { ref: 'preset:obs:space-meteor', themeId: 'space', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Метеоритный камень' },
   { ref: 'preset:obs:space-mine', themeId: 'space', kind: 'obstacle', subtype: 'bomb', effect: 'lose_life', title: 'Космическая мина' },
   { ref: 'preset:obs:desert-cactus', themeId: 'desert', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Колючий кактус' },
   { ref: 'preset:obs:desert-rock', themeId: 'desert', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Древний валун' },
-  { ref: 'preset:obs:desert-trap', themeId: 'desert', kind: 'obstacle', subtype: 'trap', effect: 'lose_points', title: 'Песчаная ловушка' },
+  { ref: 'preset:obs:desert-trap', themeId: 'desert', kind: 'obstacle', subtype: 'trap', effect: 'lose_points', title: 'Ловушка-капкан' },
   { ref: 'preset:obs:underwater-coral', themeId: 'underwater', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Острый коралл' },
   { ref: 'preset:obs:cyber-barrier', themeId: 'cyber', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Энерго-барьер' },
-  { ref: 'preset:obs:ice-spike', themeId: 'ice', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Ледяной шип' },
+  { ref: 'preset:obs:ice-spike', themeId: 'ice', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Ледяные шипы' },
   { ref: 'preset:obs:clouds-storm', themeId: 'clouds', kind: 'obstacle', subtype: 'hazard', effect: 'lose_life', title: 'Грозовая туча' },
-  // Collectibles (points, bonus, life)
-  { ref: 'preset:col:forest-berry', themeId: 'forest', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Волшебная ягода' },
-  { ref: 'preset:col:forest-crystal', themeId: 'forest', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Лесной кристалл' },
-  { ref: 'preset:col:space-orb', themeId: 'space', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Энергоорб' },
-  { ref: 'preset:col:space-star', themeId: 'space', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Космическая звезда' },
+  // Collectibles (15 variants including multiple coins & crystals)
   { ref: 'preset:col:desert-coin', themeId: 'desert', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Золотая монета' },
+  { ref: 'preset:col:silver-coin', themeId: 'ice', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Серебряная монета' },
+  { ref: 'preset:col:forest-crystal', themeId: 'forest', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Изумрудный кристалл' },
+  { ref: 'preset:col:ruby-crystal', themeId: 'cyber', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Рубиновый кристалл' },
+  { ref: 'preset:col:forest-berry', themeId: 'forest', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Волшебная ягода' },
+  { ref: 'preset:col:space-star', themeId: 'space', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Золотая звезда' },
+  { ref: 'preset:col:gold-key', themeId: 'desert', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Золотой ключ' },
+  { ref: 'preset:col:bonus-chest', themeId: 'desert', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Сундук сокровищ' },
+  { ref: 'preset:col:bonus-heart', themeId: 'forest', kind: 'collectible', subtype: 'life', effect: 'life', title: 'Сердечко (+1 жизнь)' },
+  { ref: 'preset:col:space-orb', themeId: 'space', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Энергоорб' },
   { ref: 'preset:col:desert-relic', themeId: 'desert', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Древняя реликвия' },
   { ref: 'preset:col:underwater-pearl', themeId: 'underwater', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Морская жемчужина' },
   { ref: 'preset:col:cyber-chip', themeId: 'cyber', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Неоновый чип' },
   { ref: 'preset:col:ice-gem', themeId: 'ice', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Ледяной самоцвет' },
-  { ref: 'preset:col:clouds-feather', themeId: 'clouds', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Золотое крыло' },
-  { ref: 'preset:col:bonus-heart', themeId: 'forest', kind: 'collectible', subtype: 'life', effect: 'life', title: 'Сердечко (+1 жизнь)' },
-  { ref: 'preset:col:bonus-chest', themeId: 'desert', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Сундук бонусов' },
-  // Enemies (simple arcade behaviors)
+  { ref: 'preset:col:clouds-feather', themeId: 'clouds', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Крылатая звезда' },
+  // Enemies (9 raster variants)
   { ref: 'preset:enemy:slime', themeId: 'forest', kind: 'enemy', subtype: 'patrol', behavior: 'patrol', title: 'Лесной слизень' },
   { ref: 'preset:enemy:drone', themeId: 'space', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Патрульный дрон' },
   { ref: 'preset:enemy:crab', themeId: 'underwater', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Коралловый краб' },
   { ref: 'preset:enemy:ghost', themeId: 'ice', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Ледяной дух' },
   { ref: 'preset:enemy:spark', themeId: 'cyber', kind: 'enemy', subtype: 'patrol', behavior: 'patrol', title: 'Кибер-искра' },
+  { ref: 'preset:enemy:beetle', themeId: 'desert', kind: 'enemy', subtype: 'patrol', behavior: 'patrol', title: 'Рогатый жук' },
+  { ref: 'preset:enemy:bot', themeId: 'cyber', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Робот-страж' },
+  { ref: 'preset:enemy:bat', themeId: 'clouds', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Пещерная летучая мышь' },
+  { ref: 'preset:enemy:golem', themeId: 'forest', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Каменный голем' },
 ];
 
 const presetDataUrlCache = new Map<string, string>();
@@ -1107,10 +1195,133 @@ function renderObjectPreset(key: string): string {
   return canvas.toDataURL('image/png');
 }
 
+const BG_SPRITE_LOOKUP: Record<string, string> = Object.fromEntries(
+  BACKGROUND_PRESETS.filter((b) => b.spriteKey).map((b) => [b.ref, b.spriteKey!]),
+);
+
+export const OBJECT_SPRITE_LOOKUP: Record<string, string> = {
+  // Collectibles -> crisp 3x3 raster PNGs
+  'preset:col:desert-coin': 'obj-coin-gold',
+  'preset:col:silver-coin': 'obj-coin-silver',
+  'preset:col:forest-crystal': 'obj-crystal-green',
+  'preset:col:ruby-crystal': 'obj-crystal-red',
+  'preset:col:forest-berry': 'obj-berry-magic',
+  'preset:col:space-star': 'obj-star-gold',
+  'preset:col:gold-key': 'obj-key-gold',
+  'preset:col:bonus-chest': 'obj-chest-treasure',
+  'preset:col:bonus-heart': 'obj-heart-gem',
+  'preset:col:space-orb': 'obj-coin-silver',
+  'preset:col:desert-relic': 'obj-key-gold',
+  'preset:col:underwater-pearl': 'obj-coin-silver',
+  'preset:col:cyber-chip': 'obj-crystal-red',
+  'preset:col:ice-gem': 'obj-crystal-green',
+  'preset:col:clouds-feather': 'obj-star-gold',
+  // Obstacles & Hazards -> crisp 3x3 raster PNGs
+  'preset:obs:forest-roots': 'obj-boulder-moss',
+  'preset:obs:forest-thorns': 'obj-spikes-wood',
+  'preset:obs:forest-bomb': 'obj-bomb-classic',
+  'preset:obs:space-laser': 'obj-laser-gate',
+  'preset:obs:space-meteor': 'obj-boulder-moss',
+  'preset:obs:space-mine': 'obj-mine-space',
+  'preset:obs:desert-cactus': 'obj-cactus',
+  'preset:obs:desert-rock': 'obj-boulder-moss',
+  'preset:obs:desert-trap': 'obj-trap-jaw',
+  'preset:obs:underwater-coral': 'obj-spikes-ice',
+  'preset:obs:cyber-barrier': 'obj-laser-gate',
+  'preset:obs:ice-spike': 'obj-spikes-ice',
+  'preset:obs:clouds-storm': 'obj-storm-cloud',
+  // Enemies -> crisp 3x3 raster PNGs
+  'preset:enemy:slime': 'obj-enemy-slime',
+  'preset:enemy:drone': 'obj-enemy-drone',
+  'preset:enemy:crab': 'obj-enemy-crab',
+  'preset:enemy:ghost': 'obj-enemy-ghost',
+  'preset:enemy:spark': 'obj-enemy-spark',
+  'preset:enemy:beetle': 'obj-enemy-beetle',
+  'preset:enemy:bot': 'obj-enemy-bot',
+  'preset:enemy:bat': 'obj-enemy-bat',
+  'preset:enemy:golem': 'obj-enemy-golem',
+};
+
+export const ALL_OBJECT_REFS = OBJECT_PRESETS.map((o) => o.ref);
+
+const rasterPreloadStarted = new Set<string>();
+
+function resolveSpriteKeyForRef(ref: string): string | null {
+  if (BG_SPRITE_LOOKUP[ref]) return BG_SPRITE_LOOKUP[ref];
+  if (OBJECT_SPRITE_LOOKUP[ref]) return OBJECT_SPRITE_LOOKUP[ref];
+  if (ref.startsWith('preset:char:backup-hero:')) return 'backup-hero';
+  if (ref.startsWith('preset:char:backup-robot:')) return 'backup-robot';
+  return null;
+}
+
+export async function preloadStarterRasterAssets(refs?: string[]): Promise<void> {
+  const targets = refs ?? [
+    ...STUDIO_RASTER_BACKGROUNDS.map((b) => b.ref),
+    ...ALL_OBJECT_REFS,
+    'preset:char:backup-hero:idle',
+    'preset:char:backup-robot:idle',
+  ];
+  await Promise.all(
+    targets.map(async (ref) => {
+      await resolvePresetAssetDataUrlAsync(ref);
+    }),
+  );
+}
+
+export async function resolvePresetAssetDataUrlAsync(ref: string): Promise<string> {
+  if (!ref || !ref.startsWith('preset:')) return ref;
+  const cached = presetDataUrlCache.get(ref);
+  if (cached && cached.startsWith('data:')) return cached;
+
+  const spriteKey = resolveSpriteKeyForRef(ref);
+  if (spriteKey) {
+    try {
+      const extracted = await getExtractedSpriteUrl(spriteKey);
+      if (extracted) {
+        if (extracted.startsWith('data:')) {
+          presetDataUrlCache.set(ref, extracted);
+          return extracted;
+        }
+        // If static path (like backup-cave), turn into dataUrl for offline HTML export safety
+        const res = await fetch(extracted);
+        const blob = await res.blob();
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(String(reader.result || extracted));
+          reader.readAsDataURL(blob);
+        });
+        presetDataUrlCache.set(ref, dataUrl);
+        return dataUrl;
+      }
+    } catch {
+      // fall through to sync resolver
+    }
+  }
+  return resolvePresetAssetDataUrl(ref);
+}
+
 export function resolvePresetAssetDataUrl(ref: string): string {
-  if (!ref.startsWith('preset:')) return ref;
+  if (!ref || !ref.startsWith('preset:')) return ref;
   const cached = presetDataUrlCache.get(ref);
   if (cached) return cached;
+
+  const spriteKey = resolveSpriteKeyForRef(ref);
+  if (spriteKey) {
+    if (spriteKey === 'backup-cave') {
+      presetDataUrlCache.set(ref, GENERATED_IMAGES.caveBackground);
+      return GENERATED_IMAGES.caveBackground;
+    }
+    if (spriteKey === 'game-splash-scene') {
+      presetDataUrlCache.set(ref, GENERATED_IMAGES.gameSplashScene);
+      return GENERATED_IMAGES.gameSplashScene;
+    }
+    if (!rasterPreloadStarted.has(ref)) {
+      rasterPreloadStarted.add(ref);
+      void getExtractedSpriteUrl(spriteKey).then((url) => {
+        if (url) presetDataUrlCache.set(ref, url);
+      });
+    }
+  }
 
   let dataUrl = '';
   if (ref.startsWith('preset:bg:')) {
@@ -1125,7 +1336,7 @@ export function resolvePresetAssetDataUrl(ref: string): string {
     dataUrl = renderObjectPreset(ref);
   }
 
-  if (dataUrl) {
+  if (dataUrl && !spriteKey) {
     presetDataUrlCache.set(ref, dataUrl);
   }
   return dataUrl;

@@ -19,7 +19,10 @@ export function SpriteImage({ spriteKey, alt, className = '' }: SpriteImageProps
       .then((url) => {
         if (active) setSrc(url);
       })
-      .catch(() => {
+      .catch((err) => {
+        if (import.meta.env.DEV) {
+          console.error(`[SpriteImage] Ошибка подготовки спрайта "${spriteKey}":`, err);
+        }
         if (active) setFailed(true);
       });
     return () => {
@@ -43,7 +46,12 @@ export function SpriteImage({ spriteKey, alt, className = '' }: SpriteImageProps
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => {
+        if (import.meta.env.DEV) {
+          console.error(`[SpriteImage] Не удалось отобразить изображение "${spriteKey}" (${src})`);
+        }
+        setFailed(true);
+      }}
       className={className}
     />
   );

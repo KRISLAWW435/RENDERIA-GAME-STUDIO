@@ -18,7 +18,14 @@ export function CodeLabModal({ isOpen, project, onClose }: CodeLabModalProps) {
     startScreen: {
       title: cfg.startScreen.title,
       layoutPreset: cfg.startScreen.layoutPreset,
+      titleFont: cfg.startScreen.titleFont || 'rubik',
+      titleEffect: cfg.startScreen.titleEffect || 'shadow-3d',
+      titleColor: cfg.startScreen.titleColor,
+      titleBacking: Boolean(cfg.startScreen.titleBacking),
+      buttonText: cfg.startScreen.buttonText,
       buttonSkin: cfg.startScreen.buttonSkin,
+      buttonColor: cfg.startScreen.buttonColor,
+      buttonOutline: Boolean(cfg.startScreen.buttonOutline),
     },
     character: {
       name: cfg.character.name,
@@ -31,6 +38,9 @@ export function CodeLabModal({ isOpen, project, onClose }: CodeLabModalProps) {
       jumpPreset: l.jumpPreset,
       density: l.density,
       pattern: l.pattern,
+      collectibleRefs: l.collectibleRefs,
+      obstacleRefs: l.obstacleRefs,
+      enemyRefs: l.enemyRefs || [],
       collectiblePoints: l.collectiblePoints,
     })),
     audio: {

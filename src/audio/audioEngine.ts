@@ -118,6 +118,12 @@ class StudioAudioEngine {
     }
   }
 
+  removeCustomUrl(ref: string) {
+    if (this.customAudioUrls[ref]) {
+      delete this.customAudioUrls[ref];
+    }
+  }
+
   private ensureContext(): AudioContext | null {
     if (!this.config.enabled || typeof window === 'undefined') return null;
     if (!this.ctx) {

@@ -3938,16 +3938,29 @@ export function StartScreenPipelineStep({
                 logLabel: string,
                 logDetail: string,
               ) => {
-                const nextLevels = project.runnerGame.levels.map((lvl, idx) =>
-                  idx === 0 ? { ...lvl, ...patch } : lvl,
-                );
-                patchPipeline(
-                  { mishaBuildDone: false },
-                  { ...project.runnerGame, levels: nextLevels },
-                  undefined,
-                  logLabel,
-                  logDetail,
-                );
+                onUpdateProject((prev) => {
+                  const currentP = prev.startScreenPipeline || createDefaultStartScreenPipeline();
+                  const nextLevels = prev.runnerGame.levels.map((lvl, idx) =>
+                    idx === 0 ? { ...lvl, ...patch } : lvl,
+                  );
+                  const nextBrief =
+                    patch.obstacleRefs !== undefined
+                      ? {
+                          ...prev.gameBrief,
+                          hazardIds: Array.from(
+                            new Set(nextLevels.flatMap((l) => l.obstacleRefs)),
+                          ),
+                          obstacle: logDetail || prev.gameBrief.obstacle,
+                        }
+                      : prev.gameBrief;
+                  return {
+                    ...prev,
+                    gameBrief: nextBrief,
+                    startScreenPipeline: { ...currentP, mishaBuildDone: false },
+                    runnerGame: { ...prev.runnerGame, levels: nextLevels },
+                    buildEvents: appendBuildEvent(prev.buildEvents, logLabel, logDetail),
+                  };
+                });
               };
 
               return (

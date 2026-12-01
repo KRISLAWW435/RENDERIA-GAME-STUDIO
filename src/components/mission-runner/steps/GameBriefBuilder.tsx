@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Sparkles } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, Sparkles } from 'lucide-react';
+import { THEME_PACKS } from '../../../assets/starterLibrary';
 import { STAGE_REWARDS } from '../../../data/rewardsConfig';
 import {
   awardCoinsIdempotent,
@@ -9,13 +10,24 @@ import {
   migrateGameRulesToV5,
   unlockAchievementOnce,
 } from '../../../storage/projectFactory';
-import type { GameBrief, GameGoalTemplateId, HeroAppearanceConfig, Project } from '../../../types/project';
+import type {
+  GameBrief,
+  GameGoalTemplateId,
+  HeroAppearanceConfig,
+  Project,
+  ThemeId,
+} from '../../../types/project';
 import {
   appearanceToLegacyHeroDesign,
   doesHeroTextConflictWithCreature,
   resolveHeroAppearance,
   summarizeHeroAppearance,
 } from '../../../utils/heroPromptBuilder';
+import {
+  validateBriefTab1,
+  validateBriefTab2,
+  validateFullGameBrief,
+} from '../../../utils/gameBriefValidation';
 import { soundFx } from '../../../utils/soundFx';
 import { GENERATED_IMAGES } from '../../../utils/spriteAssets';
 import { SpriteImage } from '../../common/SpriteImage';
@@ -26,6 +38,8 @@ interface GameBriefBuilderProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   initialWizardStep?: 0 | 1 | 2;
+  onCompleteBrief?: () => void;
+  onExitBack?: () => void;
   onReturnToStartScreen?: () => void;
 }
 
@@ -102,19 +116,45 @@ const WIZARD_TABS = [
   { id: 2, label: '3. Цель, предметы и название' },
 ] as const;
 
+function toggleMultiChipValue(currentValue: string, chip: string): string {
+  const parts = currentValue
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const exists = parts.some((p) => p.toLowerCase() === chip.toLowerCase());
+  const nextParts = exists
+    ? parts.filter((p) => p.toLowerCase() !== chip.toLowerCase())
+    : [...parts, chip];
+  return nextParts.join(', ');
+}
+
+function hasChipSelected(currentValue: string, chip: string): boolean {
+  return currentValue
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .includes(chip.toLowerCase());
+}
+
 export function GameBriefBuilder({
   project,
   onUpdateProject,
   initialWizardStep = 0,
+  onCompleteBrief,
+  onExitBack,
   onReturnToStartScreen,
 }: GameBriefBuilderProps) {
   const [wizardStep, setWizardStep] = useState<0 | 1 | 2>(initialWizardStep);
+  const [tabErrorItems, setTabErrorItems] = useState<string[]>([]);
+
   useEffect(() => {
     setWizardStep(initialWizardStep);
+    setTabErrorItems([]);
   }, [initialWizardStep]);
+
   const brief = project.gameBrief;
 
   const updateField = (key: keyof GameBrief, value: string, extraPatch?: Partial<GameBrief>) => {
+    setTabErrorItems([]);
     onUpdateProject((prev) => ({
       ...prev,
       gameBrief: {
@@ -133,7 +173,26 @@ export function GameBriefBuilder({
     }));
   };
 
+  const selectWorldPreset = (themeId: ThemeId, title: string) => {
+    setTabErrorItems([]);
+    onUpdateProject((prev) => ({
+      ...prev,
+      gameBrief: {
+        ...prev.gameBrief,
+        world: title,
+        isCustomWorld: false,
+      },
+      runnerGame: !prev.runnerGame.startScreen.backgroundRef
+        ? {
+            ...prev.runnerGame,
+            themeId,
+          }
+        : prev.runnerGame,
+    }));
+  };
+
   const selectGoalTemplate = (tplId: GameGoalTemplateId, goalText: string) => {
+    setTabErrorItems([]);
     onUpdateProject((prev) => {
       const prevRules = migrateGameRulesToV5(prev.runnerGame.gameRules || createDefaultGameRules());
       const nextPrimary = buildPrimaryGoalFromLegacy(
@@ -164,6 +223,7 @@ export function GameBriefBuilder({
   const heroAppearance = resolveHeroAppearance(brief, project.startScreenPipeline?.heroDesign);
 
   const updateHeroAppearance = (nextAppearance: HeroAppearanceConfig) => {
+    setTabErrorItems([]);
     onUpdateProject((prev) => {
       const pipe = prev.startScreenPipeline || createDefaultStartScreenPipeline();
       const prevAppearance = resolveHeroAppearance(prev.gameBrief, pipe.heroDesign);
@@ -197,17 +257,8 @@ export function GameBriefBuilder({
     });
   };
 
-  const hasHeroReady =
-    brief.hero.trim().length >= 2 || Boolean(heroAppearance.creatureType?.trim());
-
-  const missingFields: string[] = [];
-  if (brief.title.trim().length < 2) missingFields.push('Название игры');
-  if (!hasHeroReady) missingFields.push('Герой');
-  if (brief.world.trim().length < 2) missingFields.push('Мир');
-  if (brief.goal.trim().length < 2) missingFields.push('Цель');
-  if (brief.item.trim().length < 2) missingFields.push('Что собираем');
-
-  const isBriefReady = missingFields.length === 0;
+  const fullValidation = validateFullGameBrief(project);
+  const isBriefReady = fullValidation.isValid;
 
   useEffect(() => {
     if (isBriefReady) {
@@ -232,29 +283,90 @@ export function GameBriefBuilder({
     }
   }, [isBriefReady, onUpdateProject, project.achievements, project.coins.transactions]);
 
-  const isKnownMood = MOOD_OPTIONS.slice(0, -1).includes(brief.moodPalette);
+  const knownMoodPresets = MOOD_OPTIONS.slice(0, -1);
+  const isCustomMoodActive =
+    Boolean(brief.isCustomMood) ||
+    (Boolean((brief.moodPalette || '').trim()) && !knownMoodPresets.includes(brief.moodPalette));
+
+  const handlePrimaryNext = () => {
+    if (wizardStep === 0) {
+      const tab1Res = validateBriefTab1(brief);
+      if (!tab1Res.isValid) {
+        soundFx.playError();
+        setTabErrorItems(tab1Res.missingItems);
+        return;
+      }
+      soundFx.playClick();
+      setTabErrorItems([]);
+      setWizardStep(1);
+      return;
+    }
+
+    if (wizardStep === 1) {
+      const tab2Res = validateBriefTab2(project);
+      if (!tab2Res.isValid) {
+        soundFx.playError();
+        setTabErrorItems(tab2Res.missingItems);
+        return;
+      }
+      soundFx.playClick();
+      setTabErrorItems([]);
+      setWizardStep(2);
+      return;
+    }
+
+    if (!fullValidation.isValid) {
+      soundFx.playError();
+      setTabErrorItems(fullValidation.missingItems);
+      return;
+    }
+
+    soundFx.playSuccess();
+    setTabErrorItems([]);
+    onCompleteBrief?.();
+  };
+
+  const handleBack = () => {
+    soundFx.playClick();
+    setTabErrorItems([]);
+    if (wizardStep > 0) {
+      setWizardStep((s) => (s > 0 ? ((s - 1) as 0 | 1 | 2) : 0));
+      return;
+    }
+    onExitBack?.();
+  };
 
   return (
     <div className="space-y-5">
-      {/* 3-Step Wizard Stepper */}
+      {/* 3-Step Free Wizard Stepper */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {WIZARD_TABS.map((tab) => {
           const active = wizardStep === tab.id;
+          const tabDone =
+            tab.id === 0
+              ? fullValidation.tab1.isValid
+              : tab.id === 1
+                ? fullValidation.tab2.isValid
+                : fullValidation.tab3.isValid;
           return (
             <button
               key={tab.id}
               type="button"
               onClick={() => {
                 soundFx.playClick();
+                setTabErrorItems([]);
                 setWizardStep(tab.id);
               }}
-              className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+              className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                 active
                   ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-sm'
-                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                  : tabDone
+                    ? 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#168E86] hover:border-[#20B5A7]'
+                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
               }`}
             >
-              {tab.label}
+              {tabDone && !active && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+              <span>{tab.label}</span>
             </button>
           );
         })}
@@ -365,17 +477,30 @@ export function GameBriefBuilder({
               <div className="flex flex-wrap gap-1.5">
                 {MOOD_OPTIONS.map((m) => {
                   const isCustomBtn = m === 'Свой вариант';
-                  const active = isCustomBtn ? !isKnownMood : brief.moodPalette === m;
+                  const active = isCustomBtn ? isCustomMoodActive : !isCustomMoodActive && brief.moodPalette === m;
                   return (
                     <button
                       key={m}
                       type="button"
                       onClick={() => {
                         soundFx.playClick();
-                        updateField('moodPalette', isCustomBtn ? '' : m, {
-                          genre: '2D-раннер',
-                          gameplayGenre: '2d-auto-runner',
-                        });
+                        if (isCustomBtn) {
+                          updateField(
+                            'moodPalette',
+                            isCustomMoodActive ? brief.moodPalette : '',
+                            {
+                              genre: '2D-раннер',
+                              gameplayGenre: '2d-auto-runner',
+                              isCustomMood: true,
+                            },
+                          );
+                        } else {
+                          updateField('moodPalette', m, {
+                            genre: '2D-раннер',
+                            gameplayGenre: '2d-auto-runner',
+                            isCustomMood: false,
+                          });
+                        }
                       }}
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
                         active
@@ -388,7 +513,7 @@ export function GameBriefBuilder({
                   );
                 })}
               </div>
-              {!isKnownMood && (
+              {isCustomMoodActive && (
                 <input
                   type="text"
                   value={brief.moodPalette}
@@ -396,6 +521,7 @@ export function GameBriefBuilder({
                     updateField('moodPalette', e.target.value, {
                       genre: '2D-раннер',
                       gameplayGenre: '2d-auto-runner',
+                      isCustomMood: true,
                     })
                   }
                   placeholder="Опиши атмосферу и настроение приключения..."
@@ -441,15 +567,57 @@ export function GameBriefBuilder({
 
             <div className="space-y-2">
               <label className="block text-xs font-bold text-[#263D45]">
-                Мир игры (выбран на предыдущем шаге — можно уточнить деталями):
+                Игровой мир (выбери готовый вариант или опиши свой):
               </label>
               <input
                 type="text"
                 value={brief.world}
-                onChange={(e) => updateField('world', e.target.value)}
+                onChange={(e) =>
+                  updateField('world', e.target.value, {
+                    isCustomWorld: !THEME_PACKS.some((t) => t.title === e.target.value.trim()),
+                  })
+                }
                 placeholder="Например: древний лес с летающими фонарями"
                 className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#20B5A7] text-sm"
               />
+              <div className="flex flex-wrap gap-1.5">
+                {THEME_PACKS.map((t) => {
+                  const active = !brief.isCustomWorld && brief.world.trim() === t.title;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        selectWorldPreset(t.id, t.title);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        active
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                          : 'bg-[#F4F8F7] hover:bg-[#EAF8F6] border-[#DFE9E7] text-[#263D45]'
+                      }`}
+                    >
+                      {t.title}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    updateField('world', brief.isCustomWorld ? brief.world : '', {
+                      isCustomWorld: true,
+                    });
+                  }}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                    brief.isCustomWorld
+                      ? 'bg-[#9679DD] border-[#9679DD] text-white'
+                      : 'bg-[#F5F2FC] hover:bg-[#EAE3FA] border-[#9679DD]/40 text-[#6E52B8]'
+                  }`}
+                >
+                  Свой вариант
+                </button>
+              </div>
               <p className="text-[11px] text-[#667D82]">
                 Смена мира не сбрасывает внешность героя — оба описания сохраняются отдельно.
               </p>
@@ -475,7 +643,7 @@ export function GameBriefBuilder({
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               {GOAL_TEMPLATES.slice(0, 4).map((tpl) => {
-                const selected = (brief.goalTemplateId || 'collect_and_portal') === tpl.id;
+                const selected = brief.goalTemplateId === tpl.id;
                 return (
                   <button
                     key={tpl.id}
@@ -522,7 +690,9 @@ export function GameBriefBuilder({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-[#263D45]">Что собирает герой</label>
+              <label className="block text-xs font-bold text-[#263D45]">
+                Что собирает герой (можно выбрать один или несколько вариантов)
+              </label>
               <input
                 type="text"
                 value={brief.item}
@@ -531,21 +701,33 @@ export function GameBriefBuilder({
                 className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm"
               />
               <div className="flex flex-wrap gap-1">
-                {ITEM_CHIPS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => updateField('item', c)}
-                    className="px-2 py-0.5 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] text-[10px] font-semibold text-[#263D45] cursor-pointer"
-                  >
-                    {c}
-                  </button>
-                ))}
+                {ITEM_CHIPS.map((c) => {
+                  const active = hasChipSelected(brief.item, c);
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        updateField('item', toggleMultiChipValue(brief.item, c));
+                      }}
+                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                        active
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                          : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                      }`}
+                    >
+                      {active ? `✓ ${c}` : c}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-[#263D45]">Что мешает на пути</label>
+              <label className="block text-xs font-bold text-[#263D45]">
+                Что мешает на пути (можно выбрать один или несколько вариантов)
+              </label>
               <input
                 type="text"
                 value={brief.obstacle}
@@ -554,16 +736,26 @@ export function GameBriefBuilder({
                 className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm"
               />
               <div className="flex flex-wrap gap-1">
-                {OBSTACLE_CHIPS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => updateField('obstacle', c)}
-                    className="px-2 py-0.5 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] text-[10px] font-semibold text-[#263D45] cursor-pointer"
-                  >
-                    {c}
-                  </button>
-                ))}
+                {OBSTACLE_CHIPS.map((c) => {
+                  const active = hasChipSelected(brief.obstacle, c);
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        updateField('obstacle', toggleMultiChipValue(brief.obstacle, c));
+                      }}
+                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                        active
+                          ? 'bg-[#9679DD] border-[#9679DD] text-white'
+                          : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
+                      }`}
+                    >
+                      {active ? `✓ ${c}` : c}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -577,16 +769,26 @@ export function GameBriefBuilder({
                 className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm"
               />
               <div className="flex flex-wrap gap-1.5">
-                {FINALE_CHIPS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => updateField('finale', c)}
-                    className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] text-[11px] font-semibold text-[#263D45] cursor-pointer"
-                  >
-                    + {c}
-                  </button>
-                ))}
+                {FINALE_CHIPS.map((c) => {
+                  const active = brief.finale.trim() === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        updateField('finale', c);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        active
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                          : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                      }`}
+                    >
+                      + {c}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -604,7 +806,7 @@ export function GameBriefBuilder({
                 </span>
               ) : (
                 <span className="text-xs font-semibold text-[#B54325]">
-                  Осталось заполнить: {missingFields.join(', ')}
+                  Не заполнено: {fullValidation.missingItems.join(', ')}
                 </span>
               )}
             </div>
@@ -619,34 +821,62 @@ export function GameBriefBuilder({
         </div>
       )}
 
-      {/* Wizard Prev/Next Bar */}
-      <div className="flex items-center justify-between gap-2 pt-1">
+      {/* Explicit missing fields notice for active tab or full passport */}
+      {wizardStep < 2 && tabErrorItems.length > 0 && (
+        <div className="rounded-2xl bg-[#FFF4F1] border border-[#E05232]/40 p-3.5 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#B54325]">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>Чтобы перейти к следующему разделу, заполни обязательные поля:</span>
+          </div>
+          <ul className="list-disc pl-5 text-xs text-[#7E2D18] space-y-0.5">
+            {tabErrorItems.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {wizardStep === 2 && !fullValidation.isValid && (
+        <div className="rounded-2xl bg-[#FFF9E8] border border-[#F3C54A]/70 p-4 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#6E5109]">
+            <AlertCircle className="w-4 h-4 text-[#D99B16] shrink-0" />
+            <span>Чтобы завершить паспорт игры, осталось заполнить:</span>
+          </div>
+          <ul className="list-disc pl-5 text-xs text-[#4C3A0D] space-y-0.5">
+            {fullValidation.missingItems.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Single Navigation Bar: 1 Small Secondary Back + 1 Large Primary Action */}
+      <div className="pt-3 border-t border-[#EDF3F2] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
         <button
           type="button"
-          disabled={wizardStep === 0}
-          onClick={() => {
-            soundFx.playClick();
-            setWizardStep((s) => (s > 0 ? ((s - 1) as 0 | 1 | 2) : 0));
-          }}
-          className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+          disabled={wizardStep === 0 && !onExitBack}
+          onClick={handleBack}
+          className="min-h-[42px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:bg-[#F4F8F7] text-xs font-bold text-[#4C656C] inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Назад к шагу</span>
+          <span>Назад</span>
         </button>
 
-        {wizardStep < 2 && (
-          <button
-            type="button"
-            onClick={() => {
-              soundFx.playClick();
-              setWizardStep((s) => (s < 2 ? ((s + 1) as 0 | 1 | 2) : 2));
-            }}
-            className="btn-game btn-game-accent min-h-[38px] px-4 py-1.5 text-xs"
-          >
-            <span>Следующий шаг</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        )}
+        <button
+          type="button"
+          disabled={wizardStep === 2 && !fullValidation.isValid}
+          onClick={handlePrimaryNext}
+          className="btn-game btn-game-primary w-full sm:w-auto min-h-[48px] px-6 py-2.5 text-sm font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed"
+        >
+          <span>
+            {wizardStep === 0
+              ? 'Далее: герой и мир'
+              : wizardStep === 1
+                ? 'Далее: цель и название'
+                : 'Завершить паспорт и продолжить'}
+          </span>
+          <ArrowRight className="w-4 h-4 shrink-0" />
+        </button>
       </div>
 
       {onReturnToStartScreen && (

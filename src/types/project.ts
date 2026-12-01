@@ -291,6 +291,7 @@ export interface GameBrief {
   isCustomWorld?: boolean;
   isCustomGenre?: boolean;
   isCustomStyle?: boolean;
+  isCustomMood?: boolean;
   collectibleIds?: string[];
   hazardIds?: string[];
   enemyIds?: string[];

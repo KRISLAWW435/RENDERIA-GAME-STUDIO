@@ -1,6 +1,7 @@
 import { evaluateStartScreenPipelineStages } from '../data/startScreenStages';
 import type { MissionConfig, MissionStepConfig, Project } from '../types/project';
 import type { DirectorChecklistItem } from '../components/director/DirectorPanel';
+import { validateFullGameBrief } from './gameBriefValidation';
 
 export interface StepRequirementEvaluation {
   canAdvance: boolean;
@@ -85,32 +86,27 @@ export function evaluateStepRequirements(
   }
 
   if (step.interactionType === 'brief-form') {
-    const b = project.gameBrief;
-    const hasMood =
-      (b.moodPalette || '').trim().length >= 2 || (b.genre || '').trim().length >= 2;
+    const validation = validateFullGameBrief(project);
     const items: DirectorChecklistItem[] = [
       {
         id: 'brief-style',
-        label: 'Выбран стиль и атмосфера игры',
-        done: b.visualStyle.trim().length >= 2 && hasMood,
+        label: 'Стиль и атмосфера игры (Вкладка 1)',
+        done: validation.tab1.isValid,
       },
       {
         id: 'brief-hero',
-        label: 'Описан главный герой',
-        done:
-          b.hero.trim().length >= 2 ||
-          Boolean(b.heroAppearance?.creatureType?.trim()),
+        label: 'Внешность героя и мир (Вкладка 2)',
+        done: validation.tab2.isValid,
       },
       {
         id: 'brief-title',
-        label: 'Придумано название, цель и сокровища',
-        done: b.title.trim().length >= 2 && b.goal.trim().length >= 2 && b.item.trim().length >= 2,
+        label: 'Цель, предметы, финал и название (Вкладка 3)',
+        done: validation.tab3.isValid,
       },
     ];
-    const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {
-      canAdvance: missing.length === 0,
-      missingItems: missing,
+      canAdvance: validation.isValid,
+      missingItems: validation.missingItems,
       checklistItems: items,
     };
   }
@@ -223,6 +219,78 @@ export function evaluateStepRequirements(
         },
       ],
     };
+  }
+
+  if (step.interactionType === 'builder-action') {
+    const builderSection = step.content.builderSection as string | undefined;
+
+    if (builderSection === 'obstacles') {
+      const lvl1 = project.runnerGame.levels[0];
+      const hasObs = Boolean(lvl1 && lvl1.obstacleRefs.length >= 1);
+      const hasCol = Boolean(lvl1 && lvl1.collectibleRefs.length >= 1);
+      const tested =
+        Boolean(stepState?.interactionData?.level1Tested) ||
+        manualChecked.includes('Пройден тестовый забег по Уровню 1');
+      const items: DirectorChecklistItem[] = [
+        {
+          id: 'Подключено хотя бы 1 препятствие',
+          label: 'Подключено хотя бы 1 препятствие',
+          done: hasObs,
+        },
+        {
+          id: 'Подключён хотя бы 1 собираемый предмет',
+          label: 'Подключён хотя бы 1 собираемый предмет',
+          done: hasCol,
+        },
+        {
+          id: 'Пройден тестовый забег по Уровню 1',
+          label: 'Пройден тестовый забег по Уровню 1',
+          done: tested,
+          manual: true,
+        },
+      ];
+      const missing = items.filter((i) => !i.done).map((i) => i.label);
+      return {
+        canAdvance: missing.length === 0,
+        missingItems: missing,
+        checklistItems: items,
+      };
+    }
+
+    if (builderSection === 'levels') {
+      const levels = project.runnerGame.levels;
+      const hasThreeLevels = levels.length >= 3;
+      const distinctBgs = new Set(levels.map((l) => l.backgroundRef)).size;
+      const distinctObs = new Set(levels.map((l) => l.obstacleRefs.join(','))).size;
+      const hasVariety = hasThreeLevels && (distinctBgs >= 2 || distinctObs >= 2);
+      const configured =
+        Boolean(stepState?.interactionData?.levelsConfigured) ||
+        manualChecked.includes('Настроены скорость, высота прыжка и плотность');
+      const items: DirectorChecklistItem[] = [
+        {
+          id: 'В игре есть минимум 3 уровня',
+          label: 'В игре есть минимум 3 уровня',
+          done: hasThreeLevels,
+        },
+        {
+          id: 'У уровней выбраны разные фоны и/или препятствия',
+          label: 'У уровней выбраны разные фоны и/или препятствия',
+          done: hasVariety,
+        },
+        {
+          id: 'Настроены скорость, высота прыжка и плотность',
+          label: 'Настроены скорость, высота прыжка и плотность',
+          done: configured,
+          manual: true,
+        },
+      ];
+      const missing = items.filter((i) => !i.done).map((i) => i.label);
+      return {
+        canAdvance: missing.length === 0,
+        missingItems: missing,
+        checklistItems: items,
+      };
+    }
   }
 
   if (step.interactionType === 'builder-action' || step.interactionType === 'self-check') {

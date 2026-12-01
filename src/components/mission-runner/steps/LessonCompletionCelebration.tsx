@@ -250,7 +250,7 @@ export function LessonCompletionCelebration({
             </span>
           </div>
           <h3 className="font-display font-extrabold text-xl text-[#263D45]">
-            Отличная работа, {project.student.firstName}! Твой старт и тестовый уровень ожили
+            Отличная работа, {project.studentFirstName}! Твой старт и тестовый уровень ожили
           </h3>
           <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
             Марк: «Ты прошёл все 8 этапов дизайна заставки и собрал свой первый играбельный уровень! Ответь на 3 коротких вопроса, чтобы закрепить опыт и открыть праздничный салют».

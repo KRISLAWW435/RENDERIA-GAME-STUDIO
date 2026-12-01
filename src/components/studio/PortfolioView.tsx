@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
+  Compass,
   Download,
   FileCode2,
   FolderUp,
-  Gamepad2,
   Image as ImageIcon,
   LayoutTemplate,
   MessageSquare,
@@ -22,7 +22,7 @@ interface PortfolioViewProps {
   project: Project;
   saveStatus: SaveStatus;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
-  onOpenBuilder: () => void;
+  onReturnToLessons: () => void;
   onExportZip: () => void;
   onOpenZipImport: () => void;
   onStartNewProject: () => void;
@@ -32,7 +32,7 @@ export function PortfolioView({
   project,
   saveStatus,
   onUpdateProject,
-  onOpenBuilder,
+  onReturnToLessons,
   onExportZip,
   onOpenZipImport,
   onStartNewProject,
@@ -127,11 +127,14 @@ export function PortfolioView({
 
             <button
               type="button"
-              onClick={onOpenBuilder}
+              onClick={() => {
+                soundFx.playClick();
+                onReturnToLessons();
+              }}
               className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#F3C54A] hover:bg-[#F7D166] text-[#263D45] font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
             >
-              <Gamepad2 className="w-4 h-4" />
-              <span>Открыть конструктор</span>
+              <Compass className="w-4 h-4" />
+              <span>Вернуться к урокам</span>
             </button>
 
             <button

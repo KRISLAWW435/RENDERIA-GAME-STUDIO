@@ -6,6 +6,7 @@ import {
   Clock,
   Download,
   FolderUp,
+  Gamepad2,
   HardDrive,
   KeyRound,
   LayoutTemplate,
@@ -33,6 +34,7 @@ interface StudioDashboardProps {
   saveStatus: SaveStatus;
   onOpenMission: (missionId: string) => void;
   onUnlockMissionEarly: (missionId: string) => void;
+  onOpenMentorBuilder?: () => void;
   onExportZip: () => void;
   onOpenZipImport: () => void;
   onOpenAchievements: () => void;
@@ -50,6 +52,7 @@ export function StudioDashboard({
   saveStatus,
   onOpenMission,
   onUnlockMissionEarly,
+  onOpenMentorBuilder,
   onExportZip,
   onOpenZipImport,
   onOpenAchievements,
@@ -730,6 +733,31 @@ export function StudioDashboard({
                   </div>
                   {pinUpdateMsg && <p className="text-[11px] font-bold text-[#168E86]">{pinUpdateMsg}</p>}
                 </div>
+
+                {onOpenMentorBuilder && (
+                  <div className="pt-3 border-t border-[#EDF3F2] flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-extrabold text-[#263D45]">
+                        Временный режим диагностики (QA / Наставник)
+                      </div>
+                      <div className="text-[11px] text-[#667D82]">
+                        Открывает полный конструктор напрямую. Для учеников режим скрыт.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setMentorModalOpen(false);
+                        onOpenMentorBuilder();
+                      }}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#263D45] hover:bg-[#1A2B31] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Gamepad2 className="w-3.5 h-3.5" />
+                      <span>Полный конструктор</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

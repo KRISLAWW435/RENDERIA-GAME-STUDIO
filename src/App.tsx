@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Compass,
   Download,
-  Gamepad2,
   Home,
   LogOut,
   Maximize2,
@@ -527,7 +526,6 @@ export default function App() {
   const navItems: Array<{ id: AppSection; label: string; icon: typeof Home }> = [
     { id: 'studio', label: 'Студия', icon: Home },
     { id: 'mission', label: 'Уроки', icon: Compass },
-    { id: 'builder', label: 'Конструктор', icon: Gamepad2 },
     { id: 'achievements', label: 'Награды', icon: Award },
     { id: 'portfolio', label: 'Портфолио', icon: Briefcase },
   ];
@@ -776,6 +774,12 @@ export default function App() {
               saveStatus={saveStatus}
               onOpenMission={handleOpenMission}
               onUnlockMissionEarly={handleUnlockMissionEarly}
+              onOpenMentorBuilder={() =>
+                handleOpenBuilderSection('start-screen', {
+                  missionId: project.activeMissionId,
+                  stepId: project.activeStepId,
+                })
+              }
               onExportZip={() => void handleExportZip()}
               onOpenZipImport={() => setZipModalOpen(true)}
               onOpenAchievements={() => requestNavigateSection('achievements')}
@@ -787,7 +791,6 @@ export default function App() {
               project={project}
               saveStatus={saveStatus}
               onUpdateProject={handleUpdateProject}
-              onOpenBuilder={handleOpenBuilderSection}
               onExportZip={() => void handleExportZip()}
               onBackToDashboard={() => requestNavigateSection('studio')}
             />
@@ -818,7 +821,7 @@ export default function App() {
               project={project}
               saveStatus={saveStatus}
               onUpdateProject={handleUpdateProject}
-              onOpenBuilder={() => handleOpenBuilderSection('start-screen')}
+              onReturnToLessons={() => requestNavigateSection('mission')}
               onExportZip={() => void handleExportZip()}
               onOpenZipImport={() => setZipModalOpen(true)}
               onStartNewProject={() => void handleStartNewProjectSameStudent()}

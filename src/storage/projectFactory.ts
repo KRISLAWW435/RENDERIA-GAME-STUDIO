@@ -214,6 +214,7 @@ export function migrateLegacyBriefGenreAndMood(brief: Partial<GameBrief> | undef
     isCustomWorld: brief?.isCustomWorld,
     isCustomGenre: brief?.isCustomGenre,
     isCustomStyle: brief?.isCustomStyle,
+    isCustomMood: brief?.isCustomMood,
     collectibleIds: brief?.collectibleIds || [],
     hazardIds: brief?.hazardIds || [],
     enemyIds: brief?.enemyIds || [],

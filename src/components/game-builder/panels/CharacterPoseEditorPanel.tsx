@@ -28,11 +28,11 @@ import { AssetBlobImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 
 export const POSE_SLOTS: Array<{ key: PoseKey; label: string; shortLabel: string }> = [
-  { key: 'idle', label: 'Idle (стоит)', shortLabel: 'Покой' },
-  { key: 'runA', label: 'Run A (шаг 1)', shortLabel: 'Шаг 1' },
-  { key: 'runB', label: 'Run B (шаг 2)', shortLabel: 'Шаг 2' },
-  { key: 'jump', label: 'Jump (прыжок)', shortLabel: 'Прыжок' },
-  { key: 'fall', label: 'Fall (вниз)', shortLabel: 'Падение' },
+  { key: 'idle', label: 'Idle (спокойная)', shortLabel: 'Idle' },
+  { key: 'runA', label: 'Run A (шаг 1)', shortLabel: 'Run A' },
+  { key: 'runB', label: 'Run B (шаг 2)', shortLabel: 'Run B' },
+  { key: 'jump', label: 'Jump (прыжок)', shortLabel: 'Jump' },
+  { key: 'fall', label: 'Fall (бонус)', shortLabel: 'Fall' },
 ];
 
 interface CharacterPoseEditorPanelProps {
@@ -102,10 +102,15 @@ export function CharacterPoseEditorPanel({
 
   const hasCustomPose = Object.values(cfg.character.poses).some((v) => v.startsWith('blob:'));
 
-  const saveValidatedPoseFile = async (file: File, targetPose: PoseKey) => {
+  const saveValidatedPoseFile = async (
+    file: File,
+    targetPose: PoseKey,
+    technicalCheck?: Awaited<ReturnType<typeof runTechnicalImageCheck>>,
+  ) => {
     const assetId = `pose-${targetPose}-${Date.now()}`;
     await saveAssetBlob(project.projectId, assetId, file, file.name);
     const ref = `blob:${assetId}`;
+    const now = new Date().toISOString();
     onUpdateProject((prev) => ({
       ...prev,
       assets: [
@@ -114,10 +119,12 @@ export function CharacterPoseEditorPanel({
           fileName: file.name,
           mimeType: file.type || 'image/png',
           size: file.size,
+          hasAlpha: technicalCheck?.hasAlpha,
+          alphaRatio: technicalCheck?.alphaRatio,
           poseSlot: targetPose,
           purpose: 'character',
           label: `Поза ${targetPose}: ${file.name}`,
-          createdAt: new Date().toISOString(),
+          createdAt: now,
         },
         ...prev.assets,
       ],
@@ -125,9 +132,19 @@ export function CharacterPoseEditorPanel({
         ...prev.runnerGame,
         character: {
           ...prev.runnerGame.character,
+          singlePoseMode: false,
           poses: {
             ...prev.runnerGame.character.poses,
             [targetPose]: ref,
+          },
+          poseWorkflow: {
+            ...(prev.runnerGame.character.poseWorkflow || {}),
+            [targetPose]: {
+              status: 'verified',
+              technicalCheck,
+              updatedAt: now,
+              source: 'upload',
+            },
           },
         },
       },
@@ -152,20 +169,40 @@ export function CharacterPoseEditorPanel({
     if (!check.passed) {
       soundFx.playError();
       setRejectedPoseFile(file);
-      setAlphaWarning(
+      const errText =
         check.warnings[0] ||
-          `Файл «${file.name}» не прошёл проверку прозрачности/размера. Удали белый фон в PhotoRoom или нажми кнопку очистки ниже.`,
-      );
+        `Файл «${file.name}» не прошёл проверку прозрачности/размера. Удали белый фон в PhotoRoom или нажми кнопку очистки ниже.`;
+      setAlphaWarning(errText);
+      onUpdateProject((prev) => ({
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            poseWorkflow: {
+              ...(prev.runnerGame.character.poseWorkflow || {}),
+              [uploadPoseTarget]: {
+                ...(prev.runnerGame.character.poseWorkflow?.[uploadPoseTarget] || {}),
+                status: !check.hasAlpha && !check.isClipped ? 'needs_bg_removal' : 'error',
+                technicalCheck: check,
+                errorMessage: errText,
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          },
+        },
+      }));
       return;
     }
     setAlphaWarning(null);
     setRejectedPoseFile(null);
-    await saveValidatedPoseFile(file, uploadPoseTarget);
+    await saveValidatedPoseFile(file, uploadPoseTarget, check);
   };
 
   const handleApplyIdleToAllPoses = () => {
     const idleRef = cfg.character.poses.idle;
     if (!idleRef) return;
+    const now = new Date().toISOString();
     soundFx.playSuccess();
     onUpdateProject((prev) => ({
       ...prev,
@@ -173,12 +210,20 @@ export function CharacterPoseEditorPanel({
         ...prev.runnerGame,
         character: {
           ...prev.runnerGame.character,
+          singlePoseMode: true,
           poses: {
             idle: idleRef,
             runA: idleRef,
             runB: idleRef,
             jump: idleRef,
             fall: idleRef,
+          },
+          poseWorkflow: {
+            idle: { status: 'verified', identityConfirmed: true, source: 'single-pose', updatedAt: now },
+            runA: { status: 'verified', identityConfirmed: true, source: 'single-pose', updatedAt: now },
+            runB: { status: 'verified', identityConfirmed: true, source: 'single-pose', updatedAt: now },
+            jump: { status: 'verified', identityConfirmed: true, source: 'single-pose', updatedAt: now },
+            fall: { status: 'verified', identityConfirmed: true, source: 'single-pose', updatedAt: now },
           },
         },
       },
@@ -329,6 +374,7 @@ export function CharacterPoseEditorPanel({
                 type="button"
                 onClick={() => {
                   soundFx.playClick();
+                  const now = new Date().toISOString();
                   onUpdateProject((prev) => ({
                     ...prev,
                     runnerGame: {
@@ -337,7 +383,15 @@ export function CharacterPoseEditorPanel({
                         ...prev.runnerGame.character,
                         presetId: cp.id,
                         name: cp.name,
+                        singlePoseMode: false,
                         poses: { ...cp.poses },
+                        poseWorkflow: {
+                          idle: { status: 'verified', identityConfirmed: true, source: 'studio-preset', updatedAt: now },
+                          runA: { status: 'verified', identityConfirmed: true, source: 'studio-preset', updatedAt: now },
+                          runB: { status: 'verified', identityConfirmed: true, source: 'studio-preset', updatedAt: now },
+                          jump: { status: 'verified', identityConfirmed: true, source: 'studio-preset', updatedAt: now },
+                          fall: { status: 'verified', identityConfirmed: true, source: 'studio-preset', updatedAt: now },
+                        },
                       },
                     },
                     achievements: unlockAchievementOnce(

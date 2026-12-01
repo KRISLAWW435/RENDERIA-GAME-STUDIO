@@ -221,10 +221,24 @@ export function SpriteSheetCutterModal({
           ...prev.runnerGame,
           character: {
             ...prev.runnerGame.character,
+            singlePoseMode: false,
             poses: {
               ...prev.runnerGame.character.poses,
               ...nextPoses,
               idle: nextPoses.runA || prev.runnerGame.character.poses.idle,
+            },
+            poseWorkflow: {
+              ...(prev.runnerGame.character.poseWorkflow || {}),
+              idle: {
+                status: 'verified',
+                identityConfirmed: true,
+                source: 'sprite-cutter',
+                updatedAt: now,
+              },
+              runA: { status: 'verified', identityConfirmed: true, source: 'sprite-cutter', updatedAt: now },
+              runB: { status: 'verified', identityConfirmed: true, source: 'sprite-cutter', updatedAt: now },
+              jump: { status: 'verified', identityConfirmed: true, source: 'sprite-cutter', updatedAt: now },
+              fall: { status: 'verified', identityConfirmed: true, source: 'sprite-cutter', updatedAt: now },
             },
           },
         },

@@ -15,9 +15,12 @@ import type {
   GameBrief,
   GameGoalTemplateId,
   GameRulesConfig,
+  PoseKey,
+  PoseSlotMeta,
   PrimaryGoalConfig,
   PrimaryGoalType,
   Project,
+  RunnerCharacterConfig,
   RunnerGameConfig,
   RunnerLevelConfig,
   StartScreenPipelineState,
@@ -786,6 +789,53 @@ export function unlockAchievementOnce(
   ];
 }
 
+const POSE_KEYS: PoseKey[] = ['idle', 'runA', 'runB', 'jump', 'fall'];
+
+export function normalizeCharacterPoseWorkflow(
+  character?: RunnerCharacterConfig,
+): RunnerCharacterConfig {
+  const safePoses: Record<PoseKey, string> = {
+    idle: character?.poses?.idle || '',
+    runA: character?.poses?.runA || '',
+    runB: character?.poses?.runB || '',
+    jump: character?.poses?.jump || '',
+    fall: character?.poses?.fall || '',
+  };
+  const existingWorkflow = character?.poseWorkflow || {};
+  const nextWorkflow: Partial<Record<PoseKey, PoseSlotMeta>> = {};
+
+  for (const slot of POSE_KEYS) {
+    const existingMeta = existingWorkflow[slot];
+    const ref = safePoses[slot];
+    if (existingMeta) {
+      nextWorkflow[slot] = { ...existingMeta };
+    } else if (ref) {
+      if (ref.startsWith('blob:')) {
+        nextWorkflow[slot] = {
+          status: 'verified',
+          source: 'upload',
+        };
+      } else if (ref.startsWith('preset:char:') && character?.presetId) {
+        nextWorkflow[slot] = {
+          status: 'verified',
+          source: 'studio-preset',
+        };
+      }
+    }
+  }
+
+  return {
+    presetId: character?.presetId || '',
+    name: character?.name || '',
+    scale: typeof character?.scale === 'number' ? character.scale : 1,
+    baselineOffset: typeof character?.baselineOffset === 'number' ? character.baselineOffset : 0,
+    poses: safePoses,
+    poseWorkflow: nextWorkflow,
+    singlePoseMode: Boolean(character?.singlePoseMode),
+    lastPromptSignature: character?.lastPromptSignature,
+  };
+}
+
 export function normalizeLoadedProject(project: Project): Project {
   const fallbackThemeId = project.runnerGame?.themeId || 'forest';
   const levels = (project.runnerGame?.levels || []).map((lvl) => {
@@ -886,7 +936,8 @@ export function normalizeLoadedProject(project: Project): Project {
         },
       },
       levels,
-      gameRules: migratedRules,
+      character: normalizeCharacterPoseWorkflow(project.runnerGame?.character),
+      gameRules: migrateGameRulesToV5(project.runnerGame?.gameRules),
       objectSettings: project.runnerGame?.objectSettings || {},
     },
     startScreenPipeline: {

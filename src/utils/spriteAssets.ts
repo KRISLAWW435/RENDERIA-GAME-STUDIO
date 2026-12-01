@@ -20,7 +20,20 @@ import worldGroundsStripBUrl from '../assets/images/world_grounds_strip_b_179612
 import worldPortalsSheetUrl from '../assets/images/world_portals_sheet_1796121296808.jpg';
 import worldsGalleryAUrl from '../assets/images/worlds_gallery_a_1796057913315.jpg';
 import worldsGalleryBUrl from '../assets/images/worlds_gallery_b_1796057914967.jpg';
-import type { AssetPurpose, MarkEmotion } from '../types/project';
+import poseExampleIdleUrl from '../assets/images/pose_example_idle_1796125598490.jpg';
+import poseExampleRunAUrl from '../assets/images/pose_example_run_a_1796125577825.jpg';
+import poseExampleRunBUrl from '../assets/images/pose_example_run_b_1796125615996.jpg';
+import poseExampleJumpUrl from '../assets/images/pose_example_jump_1796125577362.jpg';
+import poseExampleFallUrl from '../assets/images/pose_example_fall_1796125578995.jpg';
+import type { AssetPurpose, MarkEmotion, PoseKey } from '../types/project';
+
+export const POSE_EXAMPLE_IMAGES: Record<PoseKey, string> = {
+  idle: poseExampleIdleUrl,
+  runA: poseExampleRunAUrl,
+  runB: poseExampleRunBUrl,
+  jump: poseExampleJumpUrl,
+  fall: poseExampleFallUrl,
+};
 
 export const GENERATED_IMAGES = {
   studioBackground: studioBackgroundUrl,
@@ -45,6 +58,11 @@ export const GENERATED_IMAGES = {
   worldGroundsStripA: worldGroundsStripAUrl,
   worldGroundsStripB: worldGroundsStripBUrl,
   worldPortalsSheet: worldPortalsSheetUrl,
+  poseExampleIdle: poseExampleIdleUrl,
+  poseExampleRunA: poseExampleRunAUrl,
+  poseExampleRunB: poseExampleRunBUrl,
+  poseExampleJump: poseExampleJumpUrl,
+  poseExampleFall: poseExampleFallUrl,
 } as const;
 
 interface SpriteSliceSpec {

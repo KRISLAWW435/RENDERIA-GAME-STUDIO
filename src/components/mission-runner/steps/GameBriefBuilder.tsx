@@ -41,6 +41,7 @@ interface GameBriefBuilderProps {
   onCompleteBrief?: () => void;
   onExitBack?: () => void;
   onReturnToStartScreen?: () => void;
+  returnActionLabel?: string;
 }
 
 const VISUAL_STYLE_CARDS: Array<{
@@ -142,6 +143,7 @@ export function GameBriefBuilder({
   onCompleteBrief,
   onExitBack,
   onReturnToStartScreen,
+  returnActionLabel,
 }: GameBriefBuilderProps) {
   const [wizardStep, setWizardStep] = useState<0 | 1 | 2>(initialWizardStep);
   const [tabErrorItems, setTabErrorItems] = useState<string[]>([]);
@@ -882,7 +884,9 @@ export function GameBriefBuilder({
       {onReturnToStartScreen && (
         <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/50 flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-semibold text-[#168E86]">
-            Закончил править внешность героя? Вернись на стартовый экран — Stage 3 покажет подсказку для обновления промпта.
+            {returnActionLabel
+              ? 'Закончил править внешность героя? Вернись в Урок 2 — промпты и карточка героя обновятся автоматически без потери прогресса.'
+              : 'Закончил править внешность героя? Вернись на стартовый экран — Stage 3 покажет подсказку для обновления промпта.'}
           </div>
           <button
             type="button"
@@ -893,7 +897,7 @@ export function GameBriefBuilder({
             className="btn-game btn-game-primary min-h-[38px] px-4 py-1.5 text-xs"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Вернуться к стартовому экрану (Этап 3)</span>
+            <span>{returnActionLabel || 'Вернуться к стартовому экрану (Этап 3)'}</span>
           </button>
         </div>
       )}

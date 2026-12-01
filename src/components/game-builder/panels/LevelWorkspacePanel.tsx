@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   Copy,
   Eraser,
@@ -51,6 +52,7 @@ import type {
 } from '../../../types/project';
 import { analyzeLevelBalance } from '../../../utils/balanceCheck';
 import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
+import { buildLevel1AssetPlan } from '../../../utils/levelAssetPlan';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
@@ -891,7 +893,7 @@ export function LevelWorkspacePanel({
               ))}
             </div>
           </div>
-          {!compactForLesson2 && (
+          {(!compactForLesson2 || selectedCols.length >= 2) && (
             <div>
               <div className="text-[11px] font-bold text-[#263D45] mb-1">Эффект по умолчанию:</div>
               <div className="grid grid-cols-3 gap-1.5">
@@ -920,7 +922,7 @@ export function LevelWorkspacePanel({
           )}
         </div>
 
-        {!compactForLesson2 && allSelectedCols.length > 0 && (
+        {(!compactForLesson2 || selectedCols.length >= 2) && allSelectedCols.length > 0 && (
           <div className="p-2.5 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-1.5">
             <div className="text-[11px] font-extrabold text-[#263D45]">
               Выбранные предметы по уровням (тонкая настройка через ⚙)
@@ -1021,7 +1023,7 @@ export function LevelWorkspacePanel({
     );
   };
 
-  const renderObstaclesSection = (includeEnemies: boolean) => {
+  const renderObstaclesSection = (includeEnemies: boolean, includeHazards = true) => {
     const activeHazards = currentLevel.obstacleRefs;
     const activeEnemies = currentLevel.enemyRefs ?? [];
     const hazardEffect = currentLevel.hazardEffect ?? 'lose_life';
@@ -1031,7 +1033,8 @@ export function LevelWorkspacePanel({
 
     return (
       <div className="space-y-4">
-        <div className="space-y-2.5">
+        {includeHazards && (
+          <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-[#F28C69]" />
@@ -1213,7 +1216,8 @@ export function LevelWorkspacePanel({
               })}
             </div>
           )}
-        </div>
+          </div>
+        )}
 
         {/* Enemies (for Lesson 3 & Builder Obstacles) */}
         {includeEnemies && (
@@ -1442,6 +1446,115 @@ export function LevelWorkspacePanel({
     );
   };
 
+  const renderGroundAndPortalPickers = () => {
+    const sortedGrounds = [...GROUND_PRESETS].sort(
+      (a, b) => (b.themeId === cfg.themeId ? 1 : 0) - (a.themeId === cfg.themeId ? 1 : 0),
+    );
+    const sortedPortals = [...PORTAL_PRESETS].sort(
+      (a, b) => (b.themeId === cfg.themeId ? 1 : 0) - (a.themeId === cfg.themeId ? 1 : 0),
+    );
+
+    return (
+      <div className="space-y-4">
+        {/* Ground surface */}
+        <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-[#263D45]">
+              Игровая поверхность / земля ({currentLevel.name}):
+            </span>
+            <span className="text-[11px] font-semibold text-[#168E86]">
+              Подходит под мир «{THEME_PACKS.find((t) => t.id === cfg.themeId)?.title || cfg.themeId}»
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 max-h-[160px] overflow-y-auto pr-1">
+            {sortedGrounds.map((g) => {
+              const active =
+                (currentLevel.groundRef || getDefaultGroundRefForTheme(cfg.themeId)) === g.ref;
+              const matchesTheme = g.themeId === cfg.themeId;
+              return (
+                <button
+                  key={g.ref}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    updateCurrentLevel(
+                      {
+                        groundRef: g.ref,
+                        groundColor: g.groundColor,
+                        groundAccentColor: g.groundAccentColor,
+                      },
+                      'Покрытие земли',
+                      g.title,
+                    );
+                  }}
+                  className={`p-1.5 rounded-xl border text-left space-y-1 cursor-pointer ${
+                    active
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] ring-1 ring-[#20B5A7]/40'
+                      : matchesTheme
+                        ? 'bg-[#F3FBF9] border-[#20B5A7]/45'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                  }`}
+                >
+                  <SpriteImage
+                    spriteKey={g.spriteKey}
+                    alt={g.title}
+                    className="w-full h-7 rounded-md object-cover"
+                  />
+                  <div className="text-[10px] font-bold text-[#263D45] truncate">
+                    {g.title}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Portal */}
+        <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-[#263D45]">
+              Финишный портал ({currentLevel.name}):
+            </span>
+            <span className="text-[11px] font-semibold text-[#6E52B8]">
+              Точка финиша уровня
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-[160px] overflow-y-auto pr-1">
+            {sortedPortals.map((p) => {
+              const active =
+                (currentLevel.portalRef || getDefaultPortalRefForTheme(cfg.themeId)) === p.ref;
+              const matchesTheme = p.themeId === cfg.themeId;
+              return (
+                <button
+                  key={p.ref}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    updateCurrentLevel({ portalRef: p.ref }, 'Финишный портал', p.title);
+                  }}
+                  className={`p-1.5 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
+                    active
+                      ? 'bg-[#F5F2FC] border-[#9679DD] ring-1 ring-[#9679DD]/40'
+                      : matchesTheme
+                        ? 'bg-[#FAF8FE] border-[#9679DD]/45'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                  }`}
+                >
+                  <SpriteImage
+                    spriteKey={p.spriteKey}
+                    alt={p.title}
+                    className="w-8 h-8 rounded bg-[#162930] object-contain shrink-0"
+                  />
+                  <div className="text-[10px] font-bold text-[#263D45] leading-tight">{p.title}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const renderWorldBackgroundSection = () => (
     <div className="space-y-4">
       <div className="space-y-2">
@@ -1526,79 +1639,7 @@ export function LevelWorkspacePanel({
         </div>
       </div>
 
-      {/* Ground surface */}
-      <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
-        <div className="text-xs font-bold text-[#263D45]">Поверхность земли ({currentLevel.name}):</div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 max-h-[150px] overflow-y-auto pr-1">
-          {GROUND_PRESETS.map((g) => {
-            const active =
-              (currentLevel.groundRef || getDefaultGroundRefForTheme(cfg.themeId)) === g.ref;
-            return (
-              <button
-                key={g.ref}
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  updateCurrentLevel(
-                    {
-                      groundRef: g.ref,
-                      groundColor: g.groundColor,
-                      groundAccentColor: g.groundAccentColor,
-                    },
-                    'Покрытие земли',
-                    g.title,
-                  );
-                }}
-                className={`p-1.5 rounded-xl border text-left space-y-1 cursor-pointer ${
-                  active
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] ring-1 ring-[#20B5A7]/40'
-                    : 'bg-[#F8FBFA] border-[#DFE9E7]'
-                }`}
-              >
-                <SpriteImage
-                  spriteKey={g.spriteKey}
-                  alt={g.title}
-                  className="w-full h-7 rounded-md object-cover"
-                />
-                <div className="text-[10px] font-bold text-[#263D45] truncate">{g.title}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Portal */}
-      <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
-        <div className="text-xs font-bold text-[#263D45]">Финишный портал ({currentLevel.name}):</div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-[150px] overflow-y-auto pr-1">
-          {PORTAL_PRESETS.map((p) => {
-            const active =
-              (currentLevel.portalRef || getDefaultPortalRefForTheme(cfg.themeId)) === p.ref;
-            return (
-              <button
-                key={p.ref}
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  updateCurrentLevel({ portalRef: p.ref }, 'Финишный портал', p.title);
-                }}
-                className={`p-1.5 rounded-xl border flex items-center gap-2 text-left cursor-pointer ${
-                  active
-                    ? 'bg-[#F5F2FC] border-[#9679DD] ring-1 ring-[#9679DD]/40'
-                    : 'bg-[#F8FBFA] border-[#DFE9E7]'
-                }`}
-              >
-                <SpriteImage
-                  spriteKey={p.spriteKey}
-                  alt={p.title}
-                  className="w-8 h-8 rounded bg-[#162930] object-contain shrink-0"
-                />
-                <div className="text-[10px] font-bold text-[#263D45] leading-tight">{p.title}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {renderGroundAndPortalPickers()}
 
       {/* Collapsible theme switcher + brightness */}
       <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
@@ -1963,13 +2004,208 @@ export function LevelWorkspacePanel({
     );
   };
 
+  const renderLevel1AssetChecklistCard = () => {
+    const plan = buildLevel1AssetPlan(project);
+    const doneCount = plan.mandatoryTasks.filter((t) => t.done).length;
+    const recCol = plan.recommendedCollectibles[0];
+    const recObs = plan.recommendedObstacles[0];
+    const recEnemy = plan.recommendedEnemies[0];
+    const hasRecEnemy = Boolean(recEnemy && (currentLevel.enemyRefs ?? []).includes(recEnemy.ref));
+
+    return (
+      <div className="p-4 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-display font-extrabold text-sm text-[#263D45]">
+              Что нужно подготовить для твоего уровня
+            </div>
+            <div className="text-[11px] text-[#667D82]">
+              Собрано по твоему Game Brief · мир «{plan.themeTitle}»
+            </div>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-xl text-xs font-extrabold tabular-nums ${
+              plan.allMandatoryReady
+                ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40'
+                : 'bg-[#FFF9E8] text-[#8A6108] border border-[#F3C54A]'
+            }`}
+          >
+            Обязательное: {doneCount} из {plan.mandatoryTasks.length}
+          </span>
+        </div>
+
+        {/* Dynamic contextual guidance matching Марк */}
+        <div className="p-2.5 rounded-xl bg-white border border-[#20B5A7]/30 text-xs text-[#263D45] flex items-start gap-2">
+          <Sparkles className="w-4 h-4 text-[#20B5A7] shrink-0 mt-0.5" />
+          <span>{plan.nextContextualHint}</span>
+        </div>
+
+        {/* Mandatory 5 tasks */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#168E86]">
+            Обязательное для запуска уровня 1
+          </div>
+          <div className="grid grid-cols-1 gap-1.5">
+            {plan.mandatoryTasks.map((task) => {
+              const canQuickPickCol = task.id === 'collectible' && !task.done && recCol;
+              const canQuickPickObs = task.id === 'obstacle' && !task.done && recObs;
+              return (
+                <div
+                  key={task.id}
+                  className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                    task.done
+                      ? 'bg-[#EAF8F6] border-[#20B5A7]/45'
+                      : 'bg-white border-[#DFE9E7]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    {task.done ? (
+                      <CheckCircle2 className="w-4 h-4 text-[#168E86] shrink-0" />
+                    ) : (
+                      <span className="w-4 h-4 rounded-full border-2 border-[#C7D8D6] shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-[#263D45] truncate">
+                        {task.title}
+                      </div>
+                      <div className="text-[11px] text-[#4F686E] truncate">
+                        По идее: <strong>{task.briefValue}</strong> · {task.helperText}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {canQuickPickCol && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playClick();
+                          updateCurrentLevel(
+                            {
+                              collectibleRefs: [recCol.ref],
+                              collectibleEffect:
+                                (recCol.effect as 'points' | 'bonus' | 'life' | undefined) ??
+                                'points',
+                            },
+                            'Выбран предмет',
+                            recCol.title,
+                            'collector',
+                          );
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#20B5A7] hover:bg-[#168E86] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Взять «{recCol.title}»
+                      </button>
+                    )}
+                    {canQuickPickObs && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playClick();
+                          updateCurrentLevel(
+                            {
+                              obstacleRefs: [recObs.ref],
+                              hazardEffect: recObs.effect === 'lose_points' ? 'lose_points' : 'lose_life',
+                            },
+                            'Выбрано препятствие',
+                            recObs.title,
+                          );
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#F28C69] hover:bg-[#DC7350] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Взять «{recObs.title}»
+                      </button>
+                    )}
+                    <span
+                      className={`text-[11px] font-extrabold px-2 py-0.5 rounded-lg ${
+                        task.done
+                          ? 'bg-white text-[#168E86]'
+                          : 'bg-[#FFF9E8] text-[#8A6108]'
+                      }`}
+                    >
+                      {task.done ? 'Готово' : 'Нужно выбрать'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bonus tasks for fast finishers */}
+        <div className="pt-2 border-t border-[#DFE9E7] space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#6E52B8]">
+              Бонус для быстрых (по желанию)
+            </span>
+            <span className="text-[10px] text-[#667D82]">
+              Не блокирует урок и не добавляет лишних ReCoins
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {plan.bonusTasks.map((bt) => (
+              <div
+                key={bt.id}
+                className={`p-2 rounded-xl border text-[11px] flex items-start justify-between gap-2 ${
+                  bt.done
+                    ? 'bg-[#F5F2FC] border-[#9679DD]/50 text-[#43346D]'
+                    : 'bg-white border-[#DFE9E7] text-[#4C656C]'
+                }`}
+              >
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <CheckCircle2
+                    className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                      bt.done ? 'text-[#6E52B8]' : 'text-[#CBD9D7]'
+                    }`}
+                  />
+                  <div>
+                    <div className="font-bold text-[#263D45]">{bt.title}</div>
+                    <div className="text-[10px] text-[#667D82]">{bt.helperText}</div>
+                  </div>
+                </div>
+                {bt.id === 'simple_enemy' && recEnemy && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      const currentEnemies = currentLevel.enemyRefs ?? [];
+                      const nextEnemies = hasRecEnemy
+                        ? currentEnemies.filter((r) => r !== recEnemy.ref)
+                        : [...currentEnemies, recEnemy.ref];
+                      updateCurrentLevel(
+                        {
+                          enemyRefs: nextEnemies,
+                          enemyBehavior: recEnemy.behavior ?? 'patrol',
+                        },
+                        hasRecEnemy ? 'Бонусный враг убран' : 'Добавлен бонусный враг',
+                        recEnemy.title,
+                      );
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer ${
+                      hasRecEnemy
+                        ? 'bg-[#6E52B8] text-white'
+                        : 'bg-[#F5F2FC] border border-[#9679DD]/40 text-[#6E52B8]'
+                    }`}
+                  >
+                    {hasRecEnemy ? 'Убрать врага' : `+ ${recEnemy.title}`}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-4">
-      {/* Mode: Lesson 2 Basic (Level 1 Objects, Jump & Speed) */}
+      {/* Mode: Lesson 2 Basic (Level 1 Objects, Ground, Portal, Jump & Speed) */}
       {mode === 'lesson2-basic' && (
         <div className="space-y-4">
+          {renderLevel1AssetChecklistCard()}
           {renderCollectiblesSection(true)}
           <div className="pt-3 border-t border-[#EDF3F2]">{renderObstaclesSection(false)}</div>
+          {renderGroundAndPortalPickers()}
           <div className="pt-3 border-t border-[#EDF3F2]">{renderDifficultySection(true)}</div>
 
           {renderAlphaWarningBanner()}
@@ -1981,7 +2217,7 @@ export function LevelWorkspacePanel({
               onClick={() => setAdvancedOpen((v) => !v)}
               className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
             >
-              <span>Дополнительные настройки (плотность, паттерн, свои объекты)</span>
+              <span>Дополнительные настройки (плотность, паттерн, бонусный враг и свои PNG)</span>
               <ChevronDown
                 className={`w-4 h-4 text-[#667D82] transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
               />
@@ -1989,9 +2225,11 @@ export function LevelWorkspacePanel({
             {advancedOpen && (
               <div className="p-4 space-y-4 border-t border-[#EDF3F2]">
                 {renderDifficultySection(false)}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {renderObstaclesSection(true, false)}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   {renderCustomObjectBox('collectible')}
                   {renderCustomObjectBox('hazard')}
+                  {renderCustomObjectBox('enemy')}
                 </div>
               </div>
             )}

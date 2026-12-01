@@ -5,6 +5,7 @@ import type {
   HeroDesignState,
   HeroGenderOption,
   LayoutPresetId,
+  PoseKey,
   StartScreenSceneConfig,
   Project,
 } from '../types/project';
@@ -885,4 +886,242 @@ export function buildCleanRussianStartScreenArtworkPrompt(params: {
     .filter(Boolean)
     .join(' ');
 }
+
+export interface HeroPassportSummary {
+  summary: string;
+  creatureType: string;
+  roleTrait: string;
+  faceAndTraits: string;
+  clothing: string;
+  accessories: string;
+  colors: string;
+  visualStyle: string;
+  world: string;
+  mood: string;
+}
+
+export interface PoseGuideMeta {
+  key: PoseKey;
+  order: number;
+  title: string;
+  shortTitle: string;
+  usage: string;
+  promptDescription: string;
+  requiredInBase: boolean;
+}
+
+export const POSE_GUIDE_META: Record<PoseKey, PoseGuideMeta> = {
+  idle: {
+    key: 'idle',
+    order: 1,
+    title: 'Спокойная поза (Idle)',
+    shortTitle: 'Idle · Покой',
+    usage: 'Герой стоит и ожидает перед началом забега и в паузах на старте.',
+    promptDescription:
+      'Спокойная поза (Idle) — герой уверенно стоит на месте в профиль вправо, корпус ровный, ноги устойчиво на земле, руки расслаблены и слегка согнуты по бокам, взгляд устремлён вперёд вправо.',
+    requiredInBase: true,
+  },
+  runA: {
+    key: 'runA',
+    order: 2,
+    title: 'Бег — кадр A (Run A)',
+    shortTitle: 'Run A · Шаг 1',
+    usage: 'Первая фаза бега: одна нога/лапа вынесена далеко вперёд, другая оттолкнулась сзади, руки помогают движению.',
+    promptDescription:
+      'Бег — кадр A (Run A) — первая широкая фаза бега вправо: одна нога или передняя лапа вынесена далеко вперёд, другая оттолкнулась назад, корпус слегка наклонён вперёд, противоположная рука вынесена вперёд, другая отведена назад.',
+    requiredInBase: true,
+  },
+  runB: {
+    key: 'runB',
+    order: 3,
+    title: 'Бег — кадр B (Run B)',
+    shortTitle: 'Run B · Шаг 2',
+    usage: 'Противоположная фаза шага: ноги и руки меняют положение относительно кадра A, чтобы бег выглядел живым.',
+    promptDescription:
+      'Бег — кадр B (Run B) — заметно отличающаяся противоположная фаза шага вправо: ноги и руки поменяли положение относительно кадра A — передняя нога/колено высоко подтянута в проходящем шаге, опорная нога толкается сзади под корпусом, передняя и задняя руки поменялись местами.',
+    requiredInBase: true,
+  },
+  jump: {
+    key: 'jump',
+    order: 4,
+    title: 'Прыжок (Jump)',
+    shortTitle: 'Jump · Прыжок',
+    usage: 'Герой оторван от земли, тело и конечности показывают стремительное движение вверх.',
+    promptDescription:
+      'Прыжок (Jump) — герой находится в воздухе в момент отрыва вверх вправо: переднее колено или лапы подтянуты, руки/крылья подняты вверх для импульса, поза энергичная и лёгкая.',
+    requiredInBase: true,
+  },
+  fall: {
+    key: 'fall',
+    order: 5,
+    title: 'Падение / приземление (Fall / Land)',
+    shortTitle: 'Fall · Приземление',
+    usage: 'Дополнительная поза для плавного приземления. В базовом маршруте можно пропустить — движок безопасно использует кадр прыжка.',
+    promptDescription:
+      'Падение и подготовка к приземлению (Fall/Land) — герой опускается в воздухе лицом вправо, колени слегка согнуты для мягкого приземления, руки/крылья расставлены для баланса.',
+    requiredInBase: false,
+  },
+};
+
+export const POSE_GUIDE_ORDER: PoseKey[] = ['idle', 'runA', 'runB', 'jump', 'fall'];
+
+export function extractHeroPassport(
+  brief: GameBrief,
+  appInput?: HeroAppearanceConfig,
+): HeroPassportSummary {
+  const app = appInput || resolveHeroAppearance(brief);
+  const creatureRaw =
+    app.creatureType === 'Свой вариант'
+      ? (app.customCreatureType || '').trim()
+      : (app.creatureType || '').trim();
+  const creatureType = creatureRaw || 'оригинальный игровой герой';
+
+  const roleTrait =
+    app.roleTrait === 'Свой вариант'
+      ? (app.customRole || '').trim()
+      : (app.roleTrait || '').trim();
+
+  const rawHeroText = (brief.hero || '').trim();
+  const safeHeroText = doesHeroTextConflictWithCreature(rawHeroText, creatureType)
+    ? ''
+    : rawHeroText;
+
+  const faceBits: string[] = [
+    ...(app.faceFeatures || []),
+    ...(app.customFaceFeature?.trim() ? [app.customFaceFeature.trim()] : []),
+  ];
+  const head =
+    app.hairOrHead === 'Свой вариант'
+      ? (app.customHairOrHead || '').trim()
+      : (app.hairOrHead || '').trim();
+  if (head) faceBits.push(head);
+  const standout =
+    app.standoutDetail === 'Свой вариант'
+      ? (app.customStandoutDetail || '').trim()
+      : (app.standoutDetail || '').trim();
+  if (standout) faceBits.push(standout);
+  if (app.moodExpression?.trim()) faceBits.push(`выражение: ${app.moodExpression.trim()}`);
+  if (app.customNotes?.trim()) faceBits.push(app.customNotes.trim());
+
+  const clothingRaw =
+    app.clothing === 'Свой вариант'
+      ? (app.customClothing || '').trim()
+      : (app.clothing || '').trim();
+
+  const accList = [
+    ...(app.accessories || []),
+    ...(app.customAccessories?.trim() ? [app.customAccessories.trim()] : []),
+  ];
+
+  const colors =
+    (app.palette || '').trim() ||
+    formatPaletteText(app.primaryColor || '#20B5A7', app.secondaryColor || '#F3C54A');
+
+  const visualStyle =
+    (brief.visualStyle || '').trim() ||
+    'аккуратная стилизованная 3D-графика для семейной приключенческой игры';
+
+  const humanoid = isHumanoidCreatureType(creatureType);
+  const summaryParts: string[] = [];
+  if (safeHeroText) summaryParts.push(safeHeroText);
+  else if (creatureType) summaryParts.push(creatureType);
+  if (humanoid && app.genderOption) summaryParts.push(app.genderOption.toLowerCase());
+  if (humanoid && app.ageFeel) summaryParts.push(app.ageFeel.toLowerCase());
+  if (roleTrait && !summaryParts.join(' ').toLowerCase().includes(roleTrait.toLowerCase())) {
+    summaryParts.push(roleTrait.toLowerCase());
+  }
+
+  return {
+    summary: summaryParts.join(' · ') || summarizeHeroAppearance(brief.hero, app) || 'Главный герой игры',
+    creatureType,
+    roleTrait: roleTrait || 'отважный путешественник',
+    faceAndTraits:
+      faceBits.length > 0
+        ? faceBits.join(', ')
+        : safeHeroText || 'дружелюбный выразительный облик и узнаваемый силуэт',
+    clothing:
+      clothingRaw ||
+      (creatureType.toLowerCase().includes('робот')
+        ? 'гладкий защитный корпус со светящимися элементами'
+        : creatureType.toLowerCase().includes('животн') || creatureType.toLowerCase().includes('птиц')
+          ? 'аккуратный жилет или естественный узор шерсти/оперения'
+          : 'удобный приключенческий костюм и прочная обувь'),
+    accessories:
+      accList.length > 0 ? accList.join(', ') : 'без лишних предметов, только характерные детали героя',
+    colors,
+    visualStyle,
+    world: (brief.world || '').trim() || 'приключенческий игровой мир',
+    mood: (brief.moodPalette || '').trim() || 'яркое приключенческое настроение',
+  };
+}
+
+export function computeHeroPromptSignature(
+  brief: GameBrief,
+  appInput?: HeroAppearanceConfig,
+): string {
+  const passport = extractHeroPassport(brief, appInput);
+  return [
+    passport.summary,
+    passport.creatureType,
+    passport.roleTrait,
+    passport.faceAndTraits,
+    passport.clothing,
+    passport.accessories,
+    passport.colors,
+    passport.visualStyle,
+  ]
+    .map((part) => part.trim().toLowerCase())
+    .join('|');
+}
+
+export function buildSinglePoseRussianPrompt(
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  poseKey: PoseKey,
+  hasHeroReference = true,
+): string {
+  const passport = extractHeroPassport(brief, appInput);
+  const poseMeta = POSE_GUIDE_META[poseKey];
+
+  const identityPrefix = hasHeroReference
+    ? 'Создай одно изображение того же игрового героя, что на прикреплённом референсе. Сохрани его внешность без изменений:'
+    : 'Создай одно изображение оригинального игрового героя с постоянной узнаваемой внешностью:';
+
+  const creatureLower = passport.creatureType.toLowerCase();
+  const isWinged =
+    creatureLower.includes('птиц') ||
+    creatureLower.includes('крыл') ||
+    creatureLower.includes('дракон');
+  const isRobot = creatureLower.includes('робот') || creatureLower.includes('дрон');
+  const isAnimal = creatureLower.includes('животн') || creatureLower.includes('лис') || creatureLower.includes('кот');
+
+  const framingDetail = isWinged
+    ? 'Покажи персонажа целиком от головы и крыльев до лап и хвоста, не обрезай ни одну часть тела или аксессуары.'
+    : isRobot
+      ? 'Покажи робота целиком от антенны/головы до колёс или опор и манипуляторов, не обрезай детали корпуса.'
+      : isAnimal
+        ? 'Покажи персонажа целиком от ушек до кончиков лап и хвоста, не обрезай ни одну часть тела или аксессуары.'
+        : 'Покажи персонажа целиком с головы до ног и обуви, не обрезай ни одну часть тела или аксессуары.';
+
+  const traitsChunk = [
+    passport.creatureType.toLowerCase(),
+    passport.roleTrait.toLowerCase(),
+    passport.faceAndTraits.toLowerCase(),
+    `одежда/корпус: ${passport.clothing.toLowerCase()}`,
+    `аксессуары: ${passport.accessories.toLowerCase()}`,
+    `основные цвета: ${passport.colors.toLowerCase()}`,
+    `стиль: ${passport.visualStyle}`,
+  ].join(', ');
+
+  return [
+    `${identityPrefix} ${traitsChunk}.`,
+    `Сейчас нужна только одна поза: ${poseMeta.promptDescription}`,
+    'Ракурс сбоку, герой смотрит и движется вправо.',
+    framingDetail,
+    'Сохрани тот же масштаб персонажа, расстояние камеры и пропорции, чтобы все позы совпадали по росту.',
+    'Один персонаж, одна поза, одно изображение. Чистый однотонный светлый фон для лёгкого вырезания.',
+    'Не создавать лист поз, сетку 2×2, коллаж, несколько вариантов или дополнительные фигуры. Строго без текста, рамок, логотипов и декораций.',
+  ].join(' ');
+}
+
 

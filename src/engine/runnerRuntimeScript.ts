@@ -1690,7 +1690,10 @@ export const STANDALONE_RUNNER_JS = `
       var charScale = (projectConfig.character && projectConfig.character.scale) || 1;
       var pMaxW = 118 * charScale;
       var pTargetH = 115 * charScale;
-      var poseRef = projectConfig.character.poses[poseKey] || projectConfig.character.poses.idle;
+      var poseRef =
+        projectConfig.character.poses[poseKey] ||
+        (poseKey === 'fall' ? projectConfig.character.poses.jump : '') ||
+        projectConfig.character.poses.idle;
       var pImg = getImg(poseRef);
 
       var blinkSkip = state.invulnTimer > 0 && Math.floor(state.invulnTimer * 14) % 2 === 0;

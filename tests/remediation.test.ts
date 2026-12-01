@@ -344,28 +344,41 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
 
   const promptStep = getStep(MISSION_02_V3, 'm2-s2-prompt');
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, promptStep).canAdvance, false);
+  // Copying or skipping a prompt alone must NOT mark the hero pose workshop step done
   project.missions['mission-02'].steps[promptStep.id] = {
     stepId: promptStep.id,
     status: 'in_progress',
     completedChecklist: [],
-    interactionData: { promptSkipped: true },
+    interactionData: { promptCopied: true, promptSkipped: true },
     updatedAt: new Date().toISOString(),
+  };
+  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, promptStep).canAdvance, false);
+
+  // Adding all 4 verified mandatory poses (Idle, Run A, Run B, Jump) in Base mode unlocks m2-s2-prompt
+  project.runnerGame.character.poses = {
+    idle: 'blob:hero-idle',
+    runA: 'blob:hero-runA',
+    runB: 'blob:hero-runB',
+    jump: 'blob:hero-jump',
+    fall: '',
   };
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, promptStep).canAdvance, true);
 
+  // Reset to empty poses for m2-s3-poses studio preset check
+  const poseProject = createNewProject('Егор', 'Волков');
   const poseStep = getStep(MISSION_02_V3, 'm2-s3-poses');
-  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, poseStep).canAdvance, false);
-  project.runnerGame.character.poses = { ...CHARACTER_PRESETS[0].poses };
+  assert.equal(evaluateStepRequirements(poseProject, MISSION_02_V3, poseStep).canAdvance, false);
+  poseProject.runnerGame.character.poses = { ...CHARACTER_PRESETS[0].poses };
   // Default preset poses alone without explicit confirmation still stay blocked until posesConfirmed or custom blob
-  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, poseStep).canAdvance, false);
-  project.missions['mission-02'].steps[poseStep.id] = {
+  assert.equal(evaluateStepRequirements(poseProject, MISSION_02_V3, poseStep).canAdvance, false);
+  poseProject.missions['mission-02'].steps[poseStep.id] = {
     stepId: poseStep.id,
     status: 'in_progress',
     completedChecklist: [],
     interactionData: { posesConfirmed: true },
     updatedAt: new Date().toISOString(),
   };
-  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, poseStep).canAdvance, true);
+  assert.equal(evaluateStepRequirements(poseProject, MISSION_02_V3, poseStep).canAdvance, true);
 
   const rulesStep = getStep(MISSION_02_V3, 'm2-s4b-rules');
   // Default gameRules must NOT count as completed without explicit confirmation
@@ -785,13 +798,18 @@ test('BUG-05 & P1 Audio: runTechnicalImageCheck rejects opaque sprites and audio
           return {
             clearRect() {},
             drawImage() {},
-            getImageData(x: number, y: number, w: number, h: number) {
+            getImageData(_x: number, _y: number, w: number, h: number) {
               const arr = new Uint8ClampedArray(w * h * 4);
-              for (let i = 0; i < w * h; i++) {
-                arr[i * 4] = 255;
-                arr[i * 4 + 1] = 255;
-                arr[i * 4 + 2] = 255;
-                arr[i * 4 + 3] = i < w * h * 0.4 ? currentAlpha : 255;
+              for (let py = 0; py < h; py++) {
+                for (let px = 0; px < w; px++) {
+                  const i = py * w + px;
+                  const inside =
+                    px >= w * 0.2 && px < w * 0.8 && py >= h * 0.15 && py < h * 0.85;
+                  arr[i * 4] = 255;
+                  arr[i * 4 + 1] = 255;
+                  arr[i * 4 + 2] = 255;
+                  arr[i * 4 + 3] = inside ? 255 : currentAlpha;
+                }
               }
               return { data: arr };
             },

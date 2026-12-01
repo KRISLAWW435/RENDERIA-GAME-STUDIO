@@ -48,8 +48,13 @@ import type {
   Project,
   SaveStatus,
 } from './types/project';
+import { POSE_GUIDE_META } from './utils/heroPromptBuilder';
+import { buildLevel1AssetPlan } from './utils/levelAssetPlan';
 import { soundFx } from './utils/soundFx';
-import { evaluateStepRequirements } from './utils/stepGating';
+import {
+  evaluateCharacterPosesReadiness,
+  evaluateStepRequirements,
+} from './utils/stepGating';
 
 async function ensureProjectV3(raw: Project): Promise<Project> {
   if (raw.runnerGame && (raw.schemaVersion ?? 1) >= 2) {
@@ -510,6 +515,28 @@ export default function App() {
       markTaskTitle = stageMeta.directorTask;
       markMessage = stageMeta.getDirectorMessage(layout);
       markHint = stageMeta.directorHint;
+    } else if (activeStep.id === 'm2-s2-prompt' || activeStep.id === 'm2-s3-poses') {
+      const readiness = evaluateCharacterPosesReadiness(project, activeStepState);
+      if (readiness.canAdvance) {
+        markEmotion = 'celebrating';
+        markHint =
+          'Все обязательные позы готовы! Нажми «Играть» в Play Preview, чтобы проверить анимацию героя, или добавь позу Fall (бонус).';
+      } else if (project.runnerGame.character.singlePoseMode) {
+        markHint =
+          'Включён запасной режим «1 поза»: проверь, что поза Idle загружена с прозрачным фоном без белого квадрата.';
+      } else {
+        const nextMissing = readiness.requiredSlots.find((s) => !readiness.slotReady[s]);
+        if (nextMissing) {
+          const guide = POSE_GUIDE_META[nextMissing];
+          markHint = `Следующая поза (${readiness.readyCount} из ${readiness.requiredCount}): ${guide.title} — ${guide.shortTitle}. Скопируй промпт, открой генератор, прикрепи референс и загрузи PNG без фона.`;
+        }
+      }
+    } else if (activeStep.id === 'm2-s4-level1-gameplay') {
+      const assetPlan = buildLevel1AssetPlan(project);
+      markHint = assetPlan.nextContextualHint;
+      if (assetPlan.allMandatoryReady) {
+        markEmotion = 'approved';
+      }
     }
   } else if (section === 'achievements') {
     markEmotion = 'celebrating';

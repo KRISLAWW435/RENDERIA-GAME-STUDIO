@@ -59,6 +59,7 @@ import { AssetLibraryStep } from './steps/AssetLibraryStep';
 import { DesignDetectiveStep } from './steps/DesignDetectiveStep';
 import { GameBriefBuilder } from './steps/GameBriefBuilder';
 import { GameRulesStep } from './steps/GameRulesStep';
+import { HeroPoseWorkshopStep } from './steps/HeroPoseWorkshopStep';
 import { PromptBuilder } from './steps/PromptBuilder';
 import { RolesSortStep } from './steps/RolesSortStep';
 import { StartScreenPipelineStep } from './steps/StartScreenPipelineStep';
@@ -111,7 +112,10 @@ export function MissionRunner({
   const [navWarning, setNavWarning] = useState<string | null>(null);
   const [pendingThemeConfirm, setPendingThemeConfirm] = useState<ThemeId | null>(null);
   const [briefInitialStep, setBriefInitialStep] = useState<0 | 1 | 2>(0);
-  const [briefReturnStepId, setBriefReturnStepId] = useState<string | null>(null);
+  const [briefReturnTarget, setBriefReturnTarget] = useState<{
+    missionId: string;
+    stepId: string;
+  } | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const lastScrolledStepRef = useRef<string | null>(null);
 
@@ -1028,16 +1032,25 @@ export function MissionRunner({
             initialWizardStep={briefInitialStep}
             onCompleteBrief={handleNext}
             onExitBack={activeIndex > 0 ? handlePrev : undefined}
+            returnActionLabel={
+              briefReturnTarget?.missionId === 'mission-02'
+                ? 'Вернуться к позам героя (Урок 2)'
+                : undefined
+            }
             onReturnToStartScreen={
-              briefReturnStepId
+              briefReturnTarget
                 ? () => {
-                    const target = steps.find((s) => s.id === briefReturnStepId);
-                    setBriefReturnStepId(null);
+                    const target = briefReturnTarget;
+                    setBriefReturnTarget(null);
                     setBriefInitialStep(0);
-                    if (target) {
+                    if (
+                      target.missionId === 'mission-01' &&
+                      target.stepId === 'm1-s6-start-screen'
+                    ) {
                       onUpdateProject((prev) => ({
                         ...prev,
-                        activeStepId: target.id,
+                        activeMissionId: target.missionId,
+                        activeStepId: target.stepId,
                         startScreenPipeline: {
                           ...(prev.startScreenPipeline || {
                             compositionChosen: true,
@@ -1051,6 +1064,12 @@ export function MissionRunner({
                           }),
                           activeStage: 3,
                         },
+                      }));
+                    } else {
+                      onUpdateProject((prev) => ({
+                        ...prev,
+                        activeMissionId: target.missionId,
+                        activeStepId: target.stepId,
                       }));
                     }
                   }
@@ -1069,7 +1088,7 @@ export function MissionRunner({
               const briefStep = steps.find((s) => s.interactionType === 'brief-form');
               if (briefStep) {
                 setBriefInitialStep(1);
-                setBriefReturnStepId(currentStep.id);
+                setBriefReturnTarget({ missionId: mission.id, stepId: currentStep.id });
                 goToStep(briefStep);
               }
             }}
@@ -1086,26 +1105,46 @@ export function MissionRunner({
           />
         )}
 
-        {/* 6. PROMPT BUILDER */}
-        {currentStep.interactionType === 'prompt-builder' && (
-          <PromptBuilder
-            project={project}
-            missionId={mission.id}
-            defaultTarget={
-              (currentStep.content.defaultTarget as 'background' | 'character' | 'object') ??
-              'character'
-            }
-            availableTargets={
-              (currentStep.content.availableTargets as Array<
-                'background' | 'character' | 'object'
-              >) ?? ['character', 'background', 'object']
-            }
-            onUpdateProject={onUpdateProject}
-            promptSkipped={Boolean(stepState?.interactionData?.promptSkipped)}
-            onMarkCopied={() => markStepInteraction('promptCopied', true)}
-            onMarkSkipped={() => markStepInteraction('promptSkipped', true)}
-          />
-        )}
+        {/* 6. HERO POSE WORKSHOP (Lesson 2 single-pose generator) OR GENERIC PROMPT BUILDER */}
+        {currentStep.interactionType === 'prompt-builder' &&
+          (currentStep.id === 'm2-s2-prompt' ||
+          currentStep.content.defaultTarget === 'character' ? (
+            <HeroPoseWorkshopStep
+              project={project}
+              missionId={mission.id}
+              onUpdateProject={onUpdateProject}
+              onOpenSpriteCutter={() => setCutterOpen(true)}
+              onPosesReadyConfirmed={() => markStepInteraction('posesConfirmed', true)}
+              onEditHeroInBrief={() => {
+                setBriefInitialStep(1);
+                setBriefReturnTarget({ missionId: mission.id, stepId: currentStep.id });
+                soundFx.playClick();
+                onUpdateProject((prev) => ({
+                  ...prev,
+                  activeMissionId: 'mission-01',
+                  activeStepId: 'm1-s5-brief',
+                }));
+              }}
+            />
+          ) : (
+            <PromptBuilder
+              project={project}
+              missionId={mission.id}
+              defaultTarget={
+                (currentStep.content.defaultTarget as 'background' | 'character' | 'object') ??
+                'background'
+              }
+              availableTargets={
+                (currentStep.content.availableTargets as Array<
+                  'background' | 'character' | 'object'
+                >) ?? ['background', 'object']
+              }
+              onUpdateProject={onUpdateProject}
+              promptSkipped={Boolean(stepState?.interactionData?.promptSkipped)}
+              onMarkCopied={() => markStepInteraction('promptCopied', true)}
+              onMarkSkipped={() => markStepInteraction('promptSkipped', true)}
+            />
+          ))}
 
         {/* 7. CHARACTER POSE STEP (Inline Pose Editor + Live Play Preview) */}
         {currentStep.interactionType === 'character-pose-step' && (

@@ -9,6 +9,115 @@ export interface StepRequirementEvaluation {
   checklistItems: DirectorChecklistItem[];
 }
 
+export interface CharacterPoseReadiness {
+  canAdvance: boolean;
+  readyCount: number;
+  requiredCount: number;
+  requiredSlots: Array<'idle' | 'runA' | 'runB' | 'jump' | 'fall'>;
+  slotReady: Record<'idle' | 'runA' | 'runB' | 'jump' | 'fall', boolean>;
+  missingItems: string[];
+  checklistItems: DirectorChecklistItem[];
+}
+
+const BASE_MANDATORY_POSE_SLOTS = ['idle', 'runA', 'runB', 'jump'] as const;
+const PRO_MANDATORY_POSE_SLOTS = ['idle', 'runA', 'runB', 'jump', 'fall'] as const;
+
+const POSE_SLOT_TITLE: Record<'idle' | 'runA' | 'runB' | 'jump' | 'fall', string> = {
+  idle: 'Спокойная поза (Idle)',
+  runA: 'Бег — кадр A (Run A)',
+  runB: 'Бег — кадр B (Run B)',
+  jump: 'Прыжок (Jump)',
+  fall: 'Падение / приземление (Fall)',
+};
+
+export function evaluateCharacterPosesReadiness(
+  project: Project,
+  stepState?: { interactionData?: Record<string, unknown> },
+): CharacterPoseReadiness {
+  const character = project.runnerGame.character;
+  const poses = character.poses;
+  const workflow = character.poseWorkflow;
+  const isSinglePose = Boolean(character.singlePoseMode);
+  const isPro = project.experienceMode === 'pro' && !isSinglePose;
+  const requiredSlots = isPro
+    ? ([...PRO_MANDATORY_POSE_SLOTS] as Array<'idle' | 'runA' | 'runB' | 'jump' | 'fall'>)
+    : ([...BASE_MANDATORY_POSE_SLOTS] as Array<'idle' | 'runA' | 'runB' | 'jump' | 'fall'>);
+
+  const posesConfirmed = Boolean(stepState?.interactionData?.posesConfirmed);
+  const allSlots: Array<'idle' | 'runA' | 'runB' | 'jump' | 'fall'> = [
+    'idle',
+    'runA',
+    'runB',
+    'jump',
+    'fall',
+  ];
+
+  const slotReady: Record<'idle' | 'runA' | 'runB' | 'jump' | 'fall', boolean> = {
+    idle: false,
+    runA: false,
+    runB: false,
+    jump: false,
+    fall: false,
+  };
+
+  const missingItems: string[] = [];
+
+  for (const slot of allSlots) {
+    const ref = poses[slot] || '';
+    const meta = workflow?.[slot];
+    let ready = false;
+
+    if (ref) {
+      if (meta) {
+        ready =
+          meta.status === 'verified' &&
+          (!ref.startsWith('blob:') || meta.technicalCheck?.passed !== false);
+      } else if (ref.startsWith('blob:')) {
+        ready = true;
+      } else if (ref.startsWith('preset:char:')) {
+        ready = posesConfirmed;
+      }
+    }
+
+    slotReady[slot] = ready;
+
+    if (requiredSlots.includes(slot) && !ready) {
+      if (meta?.status === 'needs_bg_removal') {
+        missingItems.push(`${POSE_SLOT_TITLE[slot]}: фон не прозрачный — удали фон`);
+      } else if (meta?.status === 'error') {
+        missingItems.push(
+          `${POSE_SLOT_TITLE[slot]}: ${meta.errorMessage || 'ошибка проверки — загрузи корректный PNG'}`,
+        );
+      } else if (ref.startsWith('preset:char:') && !meta && !posesConfirmed) {
+        missingItems.push(`${POSE_SLOT_TITLE[slot]}: подтверди выбранного героя студии`);
+      } else {
+        missingItems.push(
+          `${POSE_SLOT_TITLE[slot]}: создай или загрузи проверенный PNG (либо выбери готового героя студии)`,
+        );
+      }
+    }
+  }
+
+  const readyCount = requiredSlots.filter((s) => slotReady[s]).length;
+  const canAdvance = readyCount === requiredSlots.length;
+
+  const checklistItems: DirectorChecklistItem[] = requiredSlots.map((slot) => ({
+    id: `pose-${slot}`,
+    label: POSE_SLOT_TITLE[slot],
+    done: slotReady[slot],
+  }));
+
+  return {
+    canAdvance,
+    readyCount,
+    requiredCount: requiredSlots.length,
+    requiredSlots,
+    slotReady,
+    missingItems,
+    checklistItems,
+  };
+}
+
 export function evaluateStepRequirements(
   project: Project,
   mission: MissionConfig,
@@ -121,19 +230,27 @@ export function evaluateStepRequirements(
   }
 
   if (step.interactionType === 'prompt-builder') {
+    const isHeroPoseWorkshop =
+      step.id === 'm2-s2-prompt' || step.content?.defaultTarget === 'character';
+    if (isHeroPoseWorkshop) {
+      const readiness = evaluateCharacterPosesReadiness(project, stepState);
+      return {
+        canAdvance: readiness.canAdvance,
+        missingItems: readiness.missingItems,
+        checklistItems: readiness.checklistItems,
+      };
+    }
+
     const promptCopied = Boolean(stepState?.interactionData?.promptCopied);
-    const promptSkipped = Boolean(stepState?.interactionData?.promptSkipped);
     const hasSavedPrompt = project.prompts.some((p) => p.missionId === mission.id);
-    const done = promptCopied || promptSkipped || hasSavedPrompt;
+    const done = promptCopied || hasSavedPrompt;
     return {
       canAdvance: done,
-      missingItems: done
-        ? []
-        : ['Скопируй или сохрани промпт либо выбери вариант с готовым героем'],
+      missingItems: done ? [] : ['Собери и скопируй или сохрани промпт в проект'],
       checklistItems: [
         {
           id: 'prompt-done',
-          label: 'Промпт скопирован/сохранён или выбран готовый герой студии',
+          label: 'Промпт подготовлен и сохранён',
           done,
         },
       ],
@@ -141,25 +258,11 @@ export function evaluateStepRequirements(
   }
 
   if (step.interactionType === 'character-pose-step') {
-    const poses = project.runnerGame.character.poses;
-    const allPosesFilled = Boolean(
-      poses.idle && poses.runA && poses.runB && poses.jump && poses.fall,
-    );
-    const hasCustomPose = Object.values(poses).some((v) => v.startsWith('blob:'));
-    const posesConfirmed = Boolean(stepState?.interactionData?.posesConfirmed);
-    const done = allPosesFilled && (hasCustomPose || posesConfirmed);
+    const readiness = evaluateCharacterPosesReadiness(project, stepState);
     return {
-      canAdvance: done,
-      missingItems: done
-        ? []
-        : ['Загрузи/нарежь кадры героя или подтверди текущего персонажа студии'],
-      checklistItems: [
-        {
-          id: 'poses-done',
-          label: 'Состояние поз героя подтверждено для игры',
-          done,
-        },
-      ],
+      canAdvance: readiness.canAdvance,
+      missingItems: readiness.missingItems,
+      checklistItems: readiness.checklistItems,
     };
   }
 

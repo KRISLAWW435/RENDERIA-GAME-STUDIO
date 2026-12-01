@@ -138,6 +138,15 @@ export interface GameRulesConfig {
   bonusGoals?: BonusGoalConfig[];
 }
 
+export interface TechnicalImageCheckBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  widthRatio: number;
+  heightRatio: number;
+}
+
 export interface TechnicalImageCheckResult {
   passed: boolean;
   fileName?: string;
@@ -147,6 +156,10 @@ export interface TechnicalImageCheckResult {
   hasAlpha?: boolean;
   alphaRatio?: number;
   aspectOk?: boolean;
+  bounds?: TechnicalImageCheckBounds;
+  isClipped?: boolean;
+  nonEmptyPixels?: number;
+  scaleWarning?: string;
   warnings: string[];
   checkedAt: string;
 }
@@ -332,12 +345,34 @@ export interface RunnerStartScreenConfig {
   decorativeEffects?: StartScreenDecorativeEffectsConfig;
 }
 
+export type PoseWorkflowStatus =
+  | 'todo'
+  | 'prompt_ready'
+  | 'checking'
+  | 'needs_bg_removal'
+  | 'verified'
+  | 'error';
+
+export interface PoseSlotMeta {
+  status: PoseWorkflowStatus;
+  identityConfirmed?: boolean;
+  technicalCheck?: TechnicalImageCheckResult;
+  promptSignature?: string;
+  promptCopiedAt?: string;
+  updatedAt?: string;
+  errorMessage?: string;
+  source?: 'upload' | 'studio-preset' | 'single-pose' | 'sprite-cutter';
+}
+
 export interface RunnerCharacterConfig {
   presetId: string;
   name: string;
   scale: number;
   baselineOffset: number;
   poses: Record<PoseKey, string>;
+  poseWorkflow?: Partial<Record<PoseKey, PoseSlotMeta>>;
+  singlePoseMode?: boolean;
+  lastPromptSignature?: string;
 }
 
 export interface RunnerLevelConfig {

@@ -5,6 +5,7 @@ import {
   THEME_PACKS,
   getDefaultGroundRefForTheme,
   getDefaultPortalRefForTheme,
+  getDefaultSurfaceTileRefForTheme,
 } from '../assets/starterLibrary';
 import type {
   AchievementRecord,
@@ -15,6 +16,7 @@ import type {
   GameBrief,
   GameGoalTemplateId,
   GameRulesConfig,
+  PlatformerDifficultyPreset,
   PoseKey,
   PoseSlotMeta,
   PrimaryGoalConfig,
@@ -25,6 +27,8 @@ import type {
   RunnerLevelConfig,
   StartScreenPipelineState,
   ThemeId,
+  TilemapCell,
+  TilemapLevelData,
 } from '../types/project';
 import { createDefaultStartScreenSceneConfig } from '../utils/heroPromptBuilder';
 
@@ -267,9 +271,9 @@ export function hasCustomizedLevels(runnerGame: RunnerGameConfig): boolean {
   if (levels.length !== 1 && levels.length !== 3) return true;
   if (Object.keys(runnerGame.objectSettings || {}).length > 0) return true;
   if (runnerGame.startScreen?.backgroundRef?.startsWith('blob:')) return true;
-  const anyPoseBlob = Object.values(runnerGame.character?.poses || {}).some((p) =>
-    p.startsWith('blob:'),
-  );
+  const anyPoseBlob =
+    Object.values(runnerGame.character?.poses || {}).some((p) => p.startsWith('blob:')) ||
+    Boolean(runnerGame.character?.runFrames?.some((p) => p.startsWith('blob:')));
   if (anyPoseBlob) return true;
 
   const defaultLevels =
@@ -287,6 +291,7 @@ export function hasCustomizedLevels(runnerGame: RunnerGameConfig): boolean {
     // Empty blank state from createEmptyRunnerGame shouldn't trigger destructive warning
     const isBlankEmpty = !lvl.backgroundRef && lvl.obstacleRefs.length === 0 && lvl.collectibleRefs.length === 0;
     if (isBlankEmpty) return false;
+    if (lvl.gameplayMode === 'platformer' || lvl.tilemap) return true;
     return (
       lvl.speedPreset !== def.speedPreset ||
       lvl.jumpPreset !== def.jumpPreset ||
@@ -399,6 +404,94 @@ export function buildDefaultLevelsForTheme(themeId: ThemeId): RunnerLevelConfig[
 
 export function buildLesson1TestLevelForTheme(themeId: ThemeId): RunnerLevelConfig[] {
   return [buildDefaultLevelsForTheme(themeId)[0]];
+}
+
+export function buildDefaultPlatformerTilemap(
+  themeId: ThemeId = 'forest',
+  preset: PlatformerDifficultyPreset = 'easy',
+  options?: {
+    collectibleRef?: string;
+    bonusRef?: string;
+    hazardRef?: string;
+    enemyRef?: string;
+  },
+): TilemapLevelData {
+  const { topRef, fillRef } = getDefaultSurfaceTileRefForTheme(themeId);
+  const cols = 48;
+  const rows = 12;
+  const tileSize = 45;
+  const cells: TilemapCell[] = [];
+
+  const put = (
+    col: number,
+    row: number,
+    ref: string,
+    category: TilemapCell['category'],
+    kind: TilemapCell['kind'],
+  ) => {
+    cells.push({ col, row, ref, category, kind });
+  };
+
+  // Ground segments with 2-tile navigable gaps over abyss (cols 11..12, 23..24, 37..38)
+  for (let c = 0; c < cols; c++) {
+    const isPit =
+      (c >= 11 && c <= 12) ||
+      (c >= 23 && c <= 24) ||
+      (c >= 37 && c <= 38);
+    if (isPit) continue;
+    put(c, 10, topRef, 'surface', 'solid');
+    put(c, 11, fillRef, 'surface', 'solid');
+  }
+
+  // Raised starter platforms & staircase route
+  for (let c = 5; c <= 7; c++) put(c, 7, 'preset:tile:plat-medium', 'platform', 'solid');
+  for (let c = 15; c <= 16; c++) put(c, 8, 'preset:tile:plat-steps', 'platform', 'solid');
+  for (let c = 18; c <= 20; c++) put(c, 6, 'preset:tile:plat-floating', 'platform', 'solid');
+  for (let c = 30; c <= 33; c++) put(c, 5, 'preset:tile:plat-floating', 'platform', 'solid');
+  for (let c = 40; c <= 41; c++) put(c, 8, 'preset:tile:plat-small', 'platform', 'solid');
+
+  // Non-blocking decorative props
+  put(1, 9, 'preset:tile:decor-sign', 'decor', 'decor');
+  put(4, 9, 'preset:tile:decor-plant', 'decor', 'decor');
+  put(14, 9, 'preset:tile:decor-rock', 'decor', 'decor');
+  put(26, 9, 'preset:tile:decor-glow', 'decor', 'decor');
+  put(42, 9, 'preset:tile:decor-crystals', 'decor', 'decor');
+
+  // Collectibles (coins + bonus crystal/star)
+  const colRef = options?.collectibleRef || 'preset:col:desert-coin';
+  const bonusRef = options?.bonusRef || 'preset:col:forest-crystal';
+  [5, 6, 15, 19, 31, 32, 41].forEach((c, idx) => {
+    const row =
+      c === 6 ? 6 :
+      c === 15 ? 7 :
+      c === 19 ? 5 :
+      c === 31 || c === 32 ? 4 :
+      c === 41 ? 7 : 9;
+    put(c, row, idx % 3 === 2 ? bonusRef : colRef, 'object', 'collectible');
+  });
+
+  // Hazards, spring jump pad, checkpoint flag & optional guard
+  const hazRef = options?.hazardRef || 'preset:obs:forest-thorns';
+  put(9, 9, hazRef, 'object', 'hazard');
+  put(32, 9, hazRef, 'object', 'hazard');
+  put(25, 9, 'preset:tile:obj-checkpoint', 'object', 'checkpoint');
+  put(28, 9, 'preset:tile:obj-spring', 'object', 'spring');
+  if (preset !== 'easy' && options?.enemyRef) {
+    put(20, 9, options.enemyRef, 'object', 'enemy');
+  }
+
+  return {
+    cols,
+    rows,
+    tileSize,
+    cells,
+    spawn: { col: 2, row: 9 },
+    portal: { col: 44, row: 9 },
+    moveSpeedPxSec: preset === 'hard' ? 320 : preset === 'medium' ? 290 : 265,
+    jumpVelocityPxSec: preset === 'hard' ? 680 : 720,
+    animFps: 10,
+    difficultyPreset: preset,
+  };
 }
 
 export function createDefaultRunnerGame(
@@ -824,15 +917,95 @@ export function normalizeCharacterPoseWorkflow(
     }
   }
 
+  const normalizedRunFrames = Array.isArray(character?.runFrames)
+    ? character.runFrames.filter((r): r is string => typeof r === 'string' && r.length > 0)
+    : undefined;
+
   return {
     presetId: character?.presetId || '',
     name: character?.name || '',
     scale: typeof character?.scale === 'number' ? character.scale : 1,
     baselineOffset: typeof character?.baselineOffset === 'number' ? character.baselineOffset : 0,
     poses: safePoses,
+    ...(normalizedRunFrames && normalizedRunFrames.length > 0
+      ? { runFrames: normalizedRunFrames }
+      : {}),
+    ...(character?.runVideoMeta ? { runVideoMeta: { ...character.runVideoMeta } } : {}),
     poseWorkflow: nextWorkflow,
     singlePoseMode: Boolean(character?.singlePoseMode),
     lastPromptSignature: character?.lastPromptSignature,
+  };
+}
+
+const LEGACY_MISSION2_STEP_MAP: Record<string, string> = {
+  'm2-s1-intro': 'm2-s1-intro',
+  'm2-s2-prompt': 'm2-s2-video-prompt',
+  'm2-s3-poses': 'm2-s5-motion-check',
+  'm2-s4-level1-gameplay': 'm2-s7-items-hazards',
+  'm2-s4b-rules': 'm2-s8-finish-play',
+  'm2-s5-sound': 'm2-s8-finish-play',
+  'm2-s6-mentor': 'm2-s8-finish-play',
+};
+
+const STEP_STATUS_PRIORITY: Record<string, number> = {
+  not_started: 0,
+  in_progress: 1,
+  ready_for_check: 2,
+  needs_revision: 3,
+  awaiting_mentor: 4,
+  self_checked: 5,
+  approved: 6,
+};
+
+function migrateLegacyMission2Steps(
+  rawMission?: Project['missions'][string],
+): Project['missions'][string] | undefined {
+  if (!rawMission) return undefined;
+  const oldSteps = rawMission.steps || {};
+  const hasLegacyKeys = Object.keys(oldSteps).some(
+    (k) =>
+      k === 'm2-s2-prompt' ||
+      k === 'm2-s3-poses' ||
+      k === 'm2-s4-level1-gameplay' ||
+      k === 'm2-s4b-rules' ||
+      k === 'm2-s5-sound' ||
+      k === 'm2-s6-mentor',
+  );
+  if (!hasLegacyKeys) return rawMission;
+
+  const nextSteps: Project['missions'][string]['steps'] = {};
+  for (const [oldId, state] of Object.entries(oldSteps)) {
+    const newId = LEGACY_MISSION2_STEP_MAP[oldId] || oldId;
+    const prev = nextSteps[newId];
+    if (!prev) {
+      nextSteps[newId] = {
+        ...state,
+        stepId: newId,
+        interactionData: { ...(state.interactionData || {}) },
+        completedChecklist: [...(state.completedChecklist || [])],
+      };
+    } else {
+      const prevRank = STEP_STATUS_PRIORITY[prev.status] ?? 0;
+      const nextRank = STEP_STATUS_PRIORITY[state.status] ?? 0;
+      nextSteps[newId] = {
+        stepId: newId,
+        status: nextRank >= prevRank ? state.status : prev.status,
+        completedChecklist: Array.from(
+          new Set([...(prev.completedChecklist || []), ...(state.completedChecklist || [])]),
+        ),
+        interactionData: {
+          ...(prev.interactionData || {}),
+          ...(state.interactionData || {}),
+        },
+        updatedAt:
+          (state.updatedAt || '') > (prev.updatedAt || '') ? state.updatedAt : prev.updatedAt,
+      };
+    }
+  }
+
+  return {
+    ...rawMission,
+    steps: nextSteps,
   };
 }
 
@@ -841,14 +1014,32 @@ export function normalizeLoadedProject(project: Project): Project {
   const levels = (project.runnerGame?.levels || []).map((lvl) => {
     const lvlTheme = lvl.themeId || fallbackThemeId;
     const hasScene = Boolean(lvl.backgroundRef || lvl.obstacleRefs?.length || lvl.collectibleRefs?.length);
+    const normalizedTilemap: TilemapLevelData | undefined = lvl.tilemap
+      ? {
+          cols: Math.max(24, Math.min(120, Number(lvl.tilemap.cols) || 48)),
+          rows: Math.max(8, Math.min(20, Number(lvl.tilemap.rows) || 12)),
+          tileSize: Math.max(32, Math.min(72, Number(lvl.tilemap.tileSize) || 45)),
+          cells: Array.isArray(lvl.tilemap.cells)
+            ? lvl.tilemap.cells.map((c) => ({ ...c }))
+            : [],
+          spawn: lvl.tilemap.spawn ? { ...lvl.tilemap.spawn } : { col: 2, row: 9 },
+          portal: lvl.tilemap.portal ? { ...lvl.tilemap.portal } : { col: 44, row: 9 },
+          moveSpeedPxSec: lvl.tilemap.moveSpeedPxSec,
+          jumpVelocityPxSec: lvl.tilemap.jumpVelocityPxSec,
+          animFps: lvl.tilemap.animFps,
+          difficultyPreset: lvl.tilemap.difficultyPreset,
+        }
+      : undefined;
     return {
       ...lvl,
+      gameplayMode: lvl.gameplayMode || (normalizedTilemap ? 'platformer' : 'auto-runner'),
       groundRef: lvl.groundRef || (hasScene ? getDefaultGroundRefForTheme(lvlTheme) : ''),
       portalRef: lvl.portalRef || (hasScene ? getDefaultPortalRefForTheme(lvlTheme) : ''),
       enemyRefs: Array.isArray(lvl.enemyRefs) ? lvl.enemyRefs : [],
       enemyBehavior: lvl.enemyBehavior || 'patrol',
       collectibleEffect: lvl.collectibleEffect || 'points',
       hazardEffect: lvl.hazardEffect || 'lose_life',
+      ...(normalizedTilemap ? { tilemap: normalizedTilemap } : {}),
     };
   });
   const sc = project.runnerGame?.startScreen;
@@ -884,9 +1075,19 @@ export function normalizeLoadedProject(project: Project): Project {
   ) as StartScreenPipelineState['activeStage'];
   const migratedBrief = migrateLegacyBriefGenreAndMood(project.gameBrief);
   const migratedRules = migrateGameRulesToV5(project.runnerGame?.gameRules);
+  const migratedMission2 = migrateLegacyMission2Steps(project.missions?.['mission-02']);
+  const nextMissions = migratedMission2
+    ? { ...project.missions, 'mission-02': migratedMission2 }
+    : project.missions;
+  const nextActiveStepId =
+    project.activeMissionId === 'mission-02' && LEGACY_MISSION2_STEP_MAP[project.activeStepId]
+      ? LEGACY_MISSION2_STEP_MAP[project.activeStepId]
+      : project.activeStepId;
 
   return {
     ...project,
+    activeStepId: nextActiveStepId,
+    missions: nextMissions,
     schemaVersion: Math.max(project.schemaVersion || 1, CURRENT_SCHEMA_VERSION),
     gameBrief: {
       ...migratedBrief,

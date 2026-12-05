@@ -25,6 +25,8 @@ import poseExampleRunAUrl from '../assets/images/pose_example_run_a_179612557782
 import poseExampleRunBUrl from '../assets/images/pose_example_run_b_1796125615996.jpg';
 import poseExampleJumpUrl from '../assets/images/pose_example_jump_1796125577362.jpg';
 import poseExampleFallUrl from '../assets/images/pose_example_fall_1796125578995.jpg';
+import tilemapTerrainPlatformsUrl from '../assets/images/tilemap_terrain_platforms_1796390157759.jpg';
+import tilemapDecorPropsUrl from '../assets/images/tilemap_decor_props_1796390157152.jpg';
 import type { AssetPurpose, MarkEmotion, PoseKey } from '../types/project';
 
 export const POSE_EXAMPLE_IMAGES: Record<PoseKey, string> = {
@@ -63,6 +65,8 @@ export const GENERATED_IMAGES = {
   poseExampleRunB: poseExampleRunBUrl,
   poseExampleJump: poseExampleJumpUrl,
   poseExampleFall: poseExampleFallUrl,
+  tilemapTerrainPlatforms: tilemapTerrainPlatformsUrl,
+  tilemapDecorProps: tilemapDecorPropsUrl,
 } as const;
 
 interface SpriteSliceSpec {
@@ -388,6 +392,29 @@ const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
   'portal-clouds': { src: GENERATED_IMAGES.worldPortalsSheet, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
   'portal-victory': { src: GENERATED_IMAGES.worldPortalsSheet, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
   'portal-crystal': { src: GENERATED_IMAGES.worldPortalsSheet, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 10 },
+
+  // Raster 2D platformer tilemap terrain & platforms (3x3 sheet on solid white)
+  'tile-dirt': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+  'tile-grass': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+  'tile-stone': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+  'tile-ice': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+  'tile-wood': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+  'plat-small': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+  'plat-medium': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+  'plat-long': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+  'plat-floating': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+  'plat-steps': { src: GENERATED_IMAGES.tilemapTerrainPlatforms, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 2 },
+
+  // Raster 2D platformer decor & gameplay props (3x3 sheet on solid white)
+  'decor-plant': { src: GENERATED_IMAGES.tilemapDecorProps, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
+  'decor-rock': { src: GENERATED_IMAGES.tilemapDecorProps, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
+  'decor-glow': { src: GENERATED_IMAGES.tilemapDecorProps, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
+  'decor-lantern': { src: GENERATED_IMAGES.tilemapDecorProps, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 4 },
+  'obj-spring-pad': { src: GENERATED_IMAGES.tilemapDecorProps, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
+  'obj-checkpoint-flag': { src: GENERATED_IMAGES.tilemapDecorProps, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
+  'decor-crystals': { src: GENERATED_IMAGES.tilemapDecorProps, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
+  'decor-sign': { src: GENERATED_IMAGES.tilemapDecorProps, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
+  'obj-thorns-strip': { src: GENERATED_IMAGES.tilemapDecorProps, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
 };
 
 const cachedDataUrls = new Map<string, Promise<string>>();

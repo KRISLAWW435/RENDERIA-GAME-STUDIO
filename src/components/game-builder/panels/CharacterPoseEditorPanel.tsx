@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Eraser,
   ExternalLink,
+  Film,
   Scissors,
   Sparkles,
   Upload,
@@ -26,6 +27,7 @@ import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
+import { VideoRunAnimationPanel } from '../../mission-runner/steps/VideoRunAnimationPanel';
 
 export const POSE_SLOTS: Array<{ key: PoseKey; label: string; shortLabel: string }> = [
   { key: 'idle', label: 'Idle (спокойная)', shortLabel: 'Idle' },
@@ -61,15 +63,22 @@ export function CharacterPoseEditorPanel({
   const [alphaWarning, setAlphaWarning] = useState<string | null>(null);
   const [rejectedPoseFile, setRejectedPoseFile] = useState<File | null>(null);
   const [whiteBgOpen, setWhiteBgOpen] = useState(false);
+  const [videoRunOpen, setVideoRunOpen] = useState(false);
   const [advancedSlotsOpen, setAdvancedSlotsOpen] = useState(() => project.experienceMode === 'pro' || !compact);
   const [localRasterUrls, setLocalRasterUrls] = useState<Record<string, string>>({});
 
   const rasterUrls = externalRasterUrls ?? localRasterUrls;
+  const multiRunFrames = cfg.character.runFrames && cfg.character.runFrames.length >= 2
+    ? cfg.character.runFrames
+    : null;
+  const runFps = cfg.character.runVideoMeta?.fps || 10;
 
   useEffect(() => {
-    const id = window.setInterval(() => setRunPreviewTick((t) => (t + 1) % 2), 280);
+    const count = multiRunFrames ? multiRunFrames.length : 2;
+    const ms = multiRunFrames ? Math.max(60, Math.round(1000 / runFps)) : 280;
+    const id = window.setInterval(() => setRunPreviewTick((t) => (t + 1) % count), ms);
     return () => window.clearInterval(id);
-  }, []);
+  }, [multiRunFrames, runFps]);
 
   useEffect(() => {
     if (externalRasterUrls) return;
@@ -211,6 +220,8 @@ export function CharacterPoseEditorPanel({
         character: {
           ...prev.runnerGame.character,
           singlePoseMode: true,
+          runFrames: undefined,
+          runVideoMeta: undefined,
           poses: {
             idle: idleRef,
             runA: idleRef,
@@ -257,14 +268,15 @@ export function CharacterPoseEditorPanel({
     );
   };
 
-  const activeRunRef =
-    runPreviewTick === 0
+  const activeRunRef = multiRunFrames
+    ? multiRunFrames[runPreviewTick % multiRunFrames.length]
+    : runPreviewTick % 2 === 0
       ? cfg.character.poses.runA || cfg.character.poses.idle
       : cfg.character.poses.runB || cfg.character.poses.idle;
 
   return (
     <div className="space-y-4">
-      {/* 1. Kid-friendly 2-frame animation formula + live preview */}
+      {/* 1. Kid-friendly run animation formula + live preview */}
       <div className="p-4 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -272,11 +284,30 @@ export function CharacterPoseEditorPanel({
               Текущий герой: {cfg.character.name}
             </div>
             <p className="text-xs text-[#667D82] mt-0.5">
-              Когда кадры <strong className="text-[#263D45]">Шаг 1</strong> и{' '}
-              <strong className="text-[#263D45]">Шаг 2</strong> быстро меняются, герой оживает и бежит по трассе!
+              {multiRunFrames
+                ? `Подключена плавная анимация из ${multiRunFrames.length} кадров бега из видео.`
+                : (
+                  <>
+                    Когда кадры <strong className="text-[#263D45]">Шаг 1</strong> и{' '}
+                    <strong className="text-[#263D45]">Шаг 2</strong> быстро меняются, герой оживает и бежит по трассе!
+                  </>
+                )}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setVideoRunOpen((v) => !v);
+              }}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#9679DD] hover:bg-[#7D60C5] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>
+                {videoRunOpen ? 'Скрыть мастер видео' : 'Создать анимацию бега из видео'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={onOpenSpriteCutter}
@@ -320,7 +351,11 @@ export function CharacterPoseEditorPanel({
                 Живой цикл бега
               </div>
               <div className="text-xs font-bold text-[#263D45]">
-                {runPreviewTick === 0 ? 'Кадр Run A (Шаг 1)' : 'Кадр Run B (Шаг 2)'}
+                {multiRunFrames
+                  ? `Видео-кадр ${(runPreviewTick % multiRunFrames.length) + 1} из ${multiRunFrames.length}`
+                  : runPreviewTick % 2 === 0
+                    ? 'Кадр Run A (Шаг 1)'
+                    : 'Кадр Run B (Шаг 2)'}
               </div>
               <p className="text-[11px] text-[#667D82] leading-snug mt-0.5">
                 Проверяй в Play Preview, как герой прыгает и не висит над землёй.
@@ -349,6 +384,18 @@ export function CharacterPoseEditorPanel({
           </div>
         </div>
       </div>
+
+      {videoRunOpen && (
+        <VideoRunAnimationPanel
+          project={project}
+          onUpdateProject={onUpdateProject}
+          onSaved={() => {
+            setVideoRunOpen(false);
+            onPosesConfirmed?.();
+          }}
+          onCancel={() => setVideoRunOpen(false)}
+        />
+      )}
 
       {/* 2. Ready Studio Raster Presets */}
       <div className="space-y-2">
@@ -384,6 +431,8 @@ export function CharacterPoseEditorPanel({
                         presetId: cp.id,
                         name: cp.name,
                         singlePoseMode: false,
+                        runFrames: undefined,
+                        runVideoMeta: undefined,
                         poses: { ...cp.poses },
                         poseWorkflow: {
                           idle: { status: 'verified', identityConfirmed: true, source: 'studio-preset', updatedAt: now },

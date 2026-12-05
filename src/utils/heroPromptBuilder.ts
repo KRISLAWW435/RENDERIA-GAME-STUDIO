@@ -1124,4 +1124,178 @@ export function buildSinglePoseRussianPrompt(
   ].join(' ');
 }
 
+export interface VideoBgColorOption {
+  id: 'bright-green' | 'bright-blue' | 'bright-pink' | 'clean-white' | 'bright-yellow';
+  label: string;
+  hex: string;
+  rgb: [number, number, number];
+  promptDesc: string;
+  colorKeywords: string[];
+}
+
+export const VIDEO_BG_COLOR_OPTIONS: VideoBgColorOption[] = [
+  {
+    id: 'bright-green',
+    label: 'Ярко-зелёный',
+    hex: '#18D848',
+    rgb: [24, 216, 72],
+    promptDesc: 'чистый ярко-зелёный однотонный фон',
+    colorKeywords: ['зелён', 'зелен', 'изумруд', 'салат', 'бирюз'],
+  },
+  {
+    id: 'bright-blue',
+    label: 'Ярко-синий',
+    hex: '#1E78FF',
+    rgb: [30, 120, 255],
+    promptDesc: 'чистый ярко-синий однотонный фон',
+    colorKeywords: ['син', 'голуб', 'небесн', 'графит', 'бирюз'],
+  },
+  {
+    id: 'bright-pink',
+    label: 'Ярко-розовый',
+    hex: '#E635A8',
+    rgb: [230, 53, 168],
+    promptDesc: 'чистый ярко-розовый однотонный фон',
+    colorKeywords: ['розов', 'малинов', 'фиолет', 'магическ', 'рубин', 'красн'],
+  },
+  {
+    id: 'clean-white',
+    label: 'Чистый белый (#FFFFFF)',
+    hex: '#FFFFFF',
+    rgb: [255, 255, 255],
+    promptDesc: 'чистый ровный белый однотонный фон (#FFFFFF)',
+    colorKeywords: ['бел', 'белоснеж', 'серебр', 'снежн', 'светл'],
+  },
+  {
+    id: 'bright-yellow',
+    label: 'Ярко-жёлтый',
+    hex: '#F5D236',
+    rgb: [245, 210, 54],
+    promptDesc: 'чистый ярко-жёлтый однотонный фон',
+    colorKeywords: ['жёлт', 'желт', 'золот', 'оранж', 'коралл'],
+  },
+];
+
+function parseHexToRgb(hex = ''): [number, number, number] | null {
+  const clean = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function rgbDistanceWeighted(a: [number, number, number], b: [number, number, number]): number {
+  const dr = a[0] - b[0];
+  const dg = a[1] - b[1];
+  const db = a[2] - b[2];
+  return Math.sqrt(2 * dr * dr + 4 * dg * dg + 3 * db * db);
+}
+
+/**
+ * Picks a solid background color that maximizes contrast against the hero's colors/palette
+ * so the character stands out cleanly and doesn't blend into the background.
+ */
+export function recommendVideoBgColor(
+  appInput?: HeroAppearanceConfig,
+  brief?: GameBrief,
+): VideoBgColorOption {
+  const primaryRgb = parseHexToRgb(appInput?.primaryColor) || [32, 181, 167];
+  const secondaryRgb = parseHexToRgb(appInput?.secondaryColor) || [243, 197, 74];
+  const heroColorText = [
+    appInput?.palette || '',
+    appInput?.clothing || '',
+    appInput?.customClothing || '',
+    appInput?.customNotes || '',
+    brief?.hero || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  let best = VIDEO_BG_COLOR_OPTIONS[0];
+  let bestScore = -Infinity;
+
+  for (const opt of VIDEO_BG_COLOR_OPTIONS) {
+    const minDist = Math.min(
+      rgbDistanceWeighted(opt.rgb, primaryRgb),
+      rgbDistanceWeighted(opt.rgb, secondaryRgb),
+    );
+    const hasKeywordConflict = opt.colorKeywords.some((kw) => heroColorText.includes(kw));
+    // Prefer vibrant solid greens/blues or clean white when contrast is high; penalize white only if hero has light/white elements
+    const whitePenalty = opt.id === 'clean-white' ? 45 : 0;
+    const keywordPenalty = hasKeywordConflict ? 220 : 0;
+    const score = minDist - keywordPenalty - whitePenalty;
+    if (score > bestScore) {
+      bestScore = score;
+      best = opt;
+    }
+  }
+
+  return best;
+}
+
+export function buildHeroRunVideoPrompt(
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  bgColorOption?: VideoBgColorOption,
+  hasHeroReference = true,
+): string {
+  const app = appInput || resolveHeroAppearance(brief);
+  const passport = extractHeroPassport(brief, app);
+  const bgOption = bgColorOption || recommendVideoBgColor(app, brief);
+
+  const identityPrefix = hasHeroReference
+    ? 'Используй загруженного героя на прикреплённом изображении как главный визуальный референс: создай короткое видео бега с тем же игровым персонажем, полностью сохраняя его внешность, одежду, цвета, пропорции и отличительные детали:'
+    : 'Создай короткое видео бега (3–5 секунд) с одним узнаваемым игровым персонажем, полностью сохраняя его внешность, одежду, цвета, пропорции и отличительные детали на всём протяжении ролика:';
+
+  const creatureLower = passport.creatureType.toLowerCase();
+  const isHumanoid = isHumanoidCreatureType(passport.creatureType);
+  const isWinged =
+    creatureLower.includes('птиц') ||
+    creatureLower.includes('крыл') ||
+    creatureLower.includes('дракон');
+  const isRobot = creatureLower.includes('робот') || creatureLower.includes('дрон');
+  const isAnimal =
+    creatureLower.includes('животн') ||
+    creatureLower.includes('лис') ||
+    creatureLower.includes('кот');
+
+  const framingDetail = isWinged
+    ? 'Персонаж полностью и целиком помещается в кадре от головы и крыльев до лап и хвоста, со свободным отступом до краёв кадра.'
+    : isRobot
+      ? 'Робот полностью и целиком помещается в кадре от верхней части головы/антенны до опор, без обрезанных деталей и со свободным отступом до краёв.'
+      : isAnimal
+        ? 'Персонаж полностью и целиком помещается в кадре от ушек до лап и хвоста, со свободным отступом до краёв кадра.'
+        : 'Персонаж полностью и целиком помещается в кадре с головы до обуви, со свободным отступом до краёв кадра.';
+
+  const traitsList: string[] = [passport.creatureType.toLowerCase()];
+  if (isHumanoid && app.genderOption) {
+    traitsList.push(app.genderOption.toLowerCase());
+  }
+  if (app.ageFeel) {
+    traitsList.push(app.ageFeel.toLowerCase());
+  }
+  traitsList.push(
+    passport.roleTrait.toLowerCase(),
+    passport.faceAndTraits.toLowerCase(),
+    `одежда/корпус: ${passport.clothing.toLowerCase()}`,
+    `аксессуары: ${passport.accessories.toLowerCase()}`,
+    `основные цвета: ${passport.colors.toLowerCase()}`,
+    `стиль: ${passport.visualStyle}`,
+  );
+  const traitsChunk = traitsList.join(', ');
+
+  return [
+    `${identityPrefix} ${traitsChunk}.`,
+    'Действие: персонаж бодро бежит на месте в центре кадра, не перемещается по экрану и не уходит за границы.',
+    'Движения рук и ног естественные, плавные и ритмичные, как в чистом игровом цикле бега.',
+    'Ракурс: строго вид сбоку (side view), в профиль, герой смотрит и бежит вправо, не поворачивается к зрителю и не меняет ракурс.',
+    framingDetail,
+    'Камера: неподвижная, без приближения, без тряски и без смены ракурса, персонаж всё время одинакового размера.',
+    `Фон: ${bgOption.promptDesc}, однотонный контрастный фон без декораций, теней и посторонних объектов. Не добавлять текст, логотипы, надписи и водяные знаки.`,
+  ].join(' ');
+}
+
+
 

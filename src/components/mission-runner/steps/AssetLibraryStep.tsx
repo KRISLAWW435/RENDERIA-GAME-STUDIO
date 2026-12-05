@@ -32,6 +32,7 @@ const PURPOSE_LABELS: Record<AssetPurpose, string> = {
   audio: 'Аудио',
   poster: 'Афиша',
   preview: 'Превью экрана',
+  video: 'Видео',
   other: 'Другое',
 };
 

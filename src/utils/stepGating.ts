@@ -2,6 +2,7 @@ import { evaluateStartScreenPipelineStages } from '../data/startScreenStages';
 import type { MissionConfig, MissionStepConfig, Project } from '../types/project';
 import type { DirectorChecklistItem } from '../components/director/DirectorPanel';
 import { validateFullGameBrief } from './gameBriefValidation';
+import { analyzePlatformerPassability } from './platformerPassability';
 
 export interface StepRequirementEvaluation {
   canAdvance: boolean;
@@ -30,6 +31,18 @@ const POSE_SLOT_TITLE: Record<'idle' | 'runA' | 'runB' | 'jump' | 'fall', string
   fall: 'Падение / приземление (Fall)',
 };
 
+export function hasSavedVideoRunAnimation(project: Project): boolean {
+  const char = project.runnerGame.character;
+  const runFrames = char.runFrames || [];
+  if (runFrames.length < 2 || char.runVideoMeta?.source !== 'video') {
+    return false;
+  }
+  const runAMeta = char.poseWorkflow?.runA;
+  const runBMeta = char.poseWorkflow?.runB;
+  const hasBadError = runAMeta?.status === 'error' || runBMeta?.status === 'error';
+  return !hasBadError;
+}
+
 export function evaluateCharacterPosesReadiness(
   project: Project,
   stepState?: { interactionData?: Record<string, unknown> },
@@ -44,6 +57,7 @@ export function evaluateCharacterPosesReadiness(
     : ([...BASE_MANDATORY_POSE_SLOTS] as Array<'idle' | 'runA' | 'runB' | 'jump' | 'fall'>);
 
   const posesConfirmed = Boolean(stepState?.interactionData?.posesConfirmed);
+  const videoRunReady = hasSavedVideoRunAnimation(project);
   const allSlots: Array<'idle' | 'runA' | 'runB' | 'jump' | 'fall'> = [
     'idle',
     'runA',
@@ -98,6 +112,35 @@ export function evaluateCharacterPosesReadiness(
     }
   }
 
+  if (videoRunReady) {
+    return {
+      canAdvance: true,
+      readyCount: requiredSlots.length,
+      requiredCount: requiredSlots.length,
+      requiredSlots,
+      slotReady: {
+        idle: Boolean(poses.idle) || slotReady.idle || true,
+        runA: true,
+        runB: true,
+        jump: slotReady.jump || true,
+        fall: slotReady.fall,
+      },
+      missingItems: [],
+      checklistItems: [
+        {
+          id: 'video-run-saved',
+          label: `Анимация бега из видео сохранена (${character.runFrames?.length || 0} кадров)`,
+          done: true,
+        },
+        {
+          id: 'hero-idle-linked',
+          label: 'Герой подключён к игровому движку',
+          done: Boolean(poses.idle || character.runFrames?.[0]),
+        },
+      ],
+    };
+  }
+
   const readyCount = requiredSlots.filter((s) => slotReady[s]).length;
   const canAdvance = readyCount === requiredSlots.length;
 
@@ -126,6 +169,280 @@ export function evaluateStepRequirements(
   const mProg = project.missions[mission.id];
   const stepState = mProg?.steps?.[step.id];
   const manualChecked = stepState?.completedChecklist ?? [];
+  const introMethod =
+    (mProg?.steps?.['m2-s1-intro']?.interactionData?.animationMethod as string | undefined) ||
+    project.runnerGame.character.runVideoMeta?.animationMethod ||
+    'video';
+  const isManualMethod = introMethod === 'manual-png';
+
+  if (step.id === 'm2-s1-intro') {
+    const hasHero = Boolean(
+      project.runnerGame.character.poses.idle ||
+        project.runnerGame.character.presetId ||
+        project.gameBrief.hero.trim().length >= 2,
+    );
+    const methodPicked = Boolean(
+      mProg?.steps?.['m2-s1-intro']?.interactionData?.animationMethod || hasHero,
+    );
+    return {
+      canAdvance: hasHero && methodPicked,
+      missingItems: hasHero
+        ? []
+        : ['Подготовь героя из Урока 1 или выбери готового героя студии ниже'],
+      checklistItems: [
+        {
+          id: 'm2-hero-present',
+          label: 'Подключён герой из Урока 1 (или выбран совместимый герой)',
+          done: hasHero,
+        },
+        {
+          id: 'm2-method-picked',
+          label: 'Выбран способ оживления героя',
+          done: methodPicked,
+        },
+      ],
+    };
+  }
+
+  if (step.id === 'm2-s2-video-prompt') {
+    if (isManualMethod) {
+      const readiness = evaluateCharacterPosesReadiness(project, stepState);
+      const manualContinued = Boolean(stepState?.interactionData?.videoPromptReviewed);
+      const done = readiness.canAdvance || manualContinued;
+      return {
+        canAdvance: done,
+        missingItems: done
+          ? []
+          : ['Загрузи готовые кадры PNG или нажми «Продолжить к проверке»'],
+        checklistItems: [
+          {
+            id: 'manual-frames-or-next',
+            label: 'Подготовлены кадры или выбран переход к следующему шагу',
+            done,
+          },
+        ],
+      };
+    }
+
+    const promptCopied = Boolean(stepState?.interactionData?.promptCopied);
+    const promptReviewed = Boolean(stepState?.interactionData?.videoPromptReviewed);
+    const hasVideoAsset = project.assets.some((a) => a.purpose === 'video');
+    const done = promptCopied || promptReviewed || hasVideoAsset || hasSavedVideoRunAnimation(project);
+    return {
+      canAdvance: done,
+      missingItems: done
+        ? []
+        : ['Скопируй промпт для видео или нажми «Перейти к загрузке видео»'],
+      checklistItems: [
+        {
+          id: 'm2-video-prompt-ready',
+          label: 'Промпт для видео бега подготовлен / открыт генератор',
+          done,
+        },
+      ],
+    };
+  }
+
+  if (step.id === 'm2-s3-video-trim') {
+    if (isManualMethod) {
+      return {
+        canAdvance: true,
+        missingItems: [],
+        checklistItems: [
+          {
+            id: 'm2-manual-trim-skip',
+            label: 'Выбран режим готовых PNG-кадров (шаг обрезки видео пропущен)',
+            done: true,
+          },
+        ],
+      };
+    }
+    const extracted = Boolean(stepState?.interactionData?.framesExtracted);
+    const hasSavedVideo = hasSavedVideoRunAnimation(project);
+    const done = extracted || hasSavedVideo;
+    return {
+      canAdvance: done,
+      missingItems: done
+        ? []
+        : ['Загрузи видео, настрой границы обрезки и нажми «Извлечь кадры»'],
+      checklistItems: [
+        {
+          id: 'm2-video-uploaded-extracted',
+          label: 'Видео загружено, обрезано и извлечены кадры бега',
+          done,
+        },
+      ],
+    };
+  }
+
+  if (step.id === 'm2-s4-frames') {
+    if (isManualMethod) {
+      const readiness = evaluateCharacterPosesReadiness(project, stepState);
+      return {
+        canAdvance: readiness.canAdvance,
+        missingItems: readiness.missingItems,
+        checklistItems: readiness.checklistItems,
+      };
+    }
+    const deletedSlotsCount = Number(stepState?.interactionData?.deletedFrameSlotsCount ?? 0);
+    const hasBlockedFrame = Boolean(stepState?.interactionData?.hasBlockedFrame);
+    const framesReadyFlag = Boolean(stepState?.interactionData?.framesReady);
+    const savedReady =
+      hasSavedVideoRunAnimation(project) &&
+      (project.runnerGame.character.runFrames?.length ?? 0) >= 6 &&
+      deletedSlotsCount === 0 &&
+      !hasBlockedFrame;
+    const done = (framesReadyFlag || savedReady) && deletedSlotsCount === 0 && !hasBlockedFrame;
+    return {
+      canAdvance: done,
+      missingItems:
+        deletedSlotsCount > 0
+          ? [`Удалил кадр — выбери замену или нажми «Отменить удаление» (не хватает: ${deletedSlotsCount})`]
+          : hasBlockedFrame
+            ? ['Один из кадров повреждён или на непрозрачном фоне — замени его']
+            : done
+              ? []
+              : ['Проверь все 6 чистых кадров бега (при необходимости замени или переизвлеки)'],
+      checklistItems: [
+        {
+          id: 'm2-frames-six-clean',
+          label: 'Все 6 кадров бега чистые, без фона и готовы к анимации',
+          done,
+        },
+      ],
+    };
+  }
+
+  if (step.id === 'm2-s5-motion-check') {
+    const readiness = evaluateCharacterPosesReadiness(project, stepState);
+    return {
+      canAdvance: readiness.canAdvance,
+      missingItems: readiness.canAdvance
+        ? []
+        : ['Нажми «Сохранить анимацию героя», чтобы подключить кадры бега к игре'],
+      checklistItems: readiness.canAdvance
+        ? readiness.checklistItems
+        : [
+            {
+              id: 'm2-save-run-engine',
+              label: 'Анимация проверена в плеере и сохранена в проект',
+              done: false,
+            },
+          ],
+    };
+  }
+
+  if (step.id === 'm2-s6-level-build') {
+    const lvl1 = project.runnerGame.levels[0];
+    const tm = lvl1?.tilemap;
+    const solidCount = (tm?.cells || []).filter(
+      (c) => (c.kind ?? (c.category === 'decor' ? 'decor' : 'solid')) === 'solid',
+    ).length;
+    const hasPlatformsOrGround = Boolean(tm && solidCount >= 4 && tm.spawn && tm.portal);
+    const testedOrEdited = Boolean(
+      stepState?.interactionData?.level1Built ||
+        stepState?.interactionData?.level1Tested ||
+        manualChecked.includes('Основа уровня построена'),
+    );
+    const items: DirectorChecklistItem[] = [
+      {
+        id: 'm2-level-ground',
+        label: 'На сетке нарисованы земля, платформы, Старт и Портал',
+        done: hasPlatformsOrGround,
+      },
+      {
+        id: 'm2-level-built-confirm',
+        label: 'Проверен маршрут прыжков по платформам',
+        done: testedOrEdited,
+      },
+    ];
+    const missing = items.filter((i) => !i.done).map((i) => i.label);
+    return {
+      canAdvance: missing.length === 0,
+      missingItems: missing,
+      checklistItems: items,
+    };
+  }
+
+  if (step.id === 'm2-s7-items-hazards') {
+    const lvl1 = project.runnerGame.levels[0];
+    const hasObs = Boolean(
+      lvl1 &&
+        (lvl1.obstacleRefs.length >= 1 ||
+          Boolean(lvl1.tilemap?.cells?.some((c) => c.kind === 'hazard'))),
+    );
+    const hasCol = Boolean(
+      lvl1 &&
+        (lvl1.collectibleRefs.length >= 1 ||
+          Boolean(lvl1.tilemap?.cells?.some((c) => c.kind === 'collectible'))),
+    );
+    const passability = lvl1?.tilemap ? analyzePlatformerPassability(lvl1.tilemap) : null;
+    const portalReachable = passability ? passability.status !== 'unpassable' : true;
+    const tested =
+      Boolean(stepState?.interactionData?.level1Tested) ||
+      manualChecked.includes('Путь до портала проходим и проверен в игре');
+    const items: DirectorChecklistItem[] = [
+      {
+        id: 'На уровне есть хотя бы 1 преграда (опасность)',
+        label: 'На уровне есть хотя бы 1 преграда (опасность)',
+        done: hasObs,
+      },
+      {
+        id: 'На уровне есть хотя бы 1 монета или кристалл',
+        label: 'На уровне есть хотя бы 1 монета или кристалл',
+        done: hasCol,
+      },
+      {
+        id: 'Финишный портал достижим',
+        label: 'Путь до финишного портала проходим',
+        done: portalReachable,
+      },
+      {
+        id: 'Путь до портала проходим и проверен в игре',
+        label: 'Проверен тестовый забег по уровню в Play Preview',
+        done: tested,
+        manual: true,
+      },
+    ];
+    const missing = items.filter((i) => !i.done).map((i) => i.label);
+    return {
+      canAdvance: missing.length === 0,
+      missingItems: missing,
+      checklistItems: items,
+    };
+  }
+
+  if (step.id === 'm2-s8-finish-play') {
+    const approved = stepState?.status === 'approved';
+    const lvl1 = project.runnerGame.levels[0];
+    const difficultySet = Boolean(
+      stepState?.interactionData?.difficultyConfigured || lvl1?.tilemap?.difficultyPreset,
+    );
+    const levelVictory = Boolean(stepState?.interactionData?.level1Victory);
+    const items: DirectorChecklistItem[] = [
+      {
+        id: 'm2-s8-difficulty',
+        label: 'Выбрана сложность уровня (Лёгкий / Средний / Сложный)',
+        done: difficultySet || approved,
+      },
+      {
+        id: 'm2-s8-victory',
+        label: 'Уровень пройден героем от старта до финишного портала',
+        done: levelVictory || approved,
+      },
+      {
+        id: 'm2-s8-mentor',
+        label: 'Получено одобрение наставника (CP03 и ZIP)',
+        done: approved,
+      },
+    ];
+    const missing = items.filter((i) => !i.done).map((i) => i.label);
+    return {
+      canAdvance: approved,
+      missingItems: missing,
+      checklistItems: items,
+    };
+  }
 
   if (step.interactionType === 'intro') {
     return {
@@ -230,8 +547,7 @@ export function evaluateStepRequirements(
   }
 
   if (step.interactionType === 'prompt-builder') {
-    const isHeroPoseWorkshop =
-      step.id === 'm2-s2-prompt' || step.content?.defaultTarget === 'character';
+    const isHeroPoseWorkshop = step.content?.defaultTarget === 'character';
     if (isHeroPoseWorkshop) {
       const readiness = evaluateCharacterPosesReadiness(project, stepState);
       return {
@@ -329,8 +645,16 @@ export function evaluateStepRequirements(
 
     if (builderSection === 'obstacles') {
       const lvl1 = project.runnerGame.levels[0];
-      const hasObs = Boolean(lvl1 && lvl1.obstacleRefs.length >= 1);
-      const hasCol = Boolean(lvl1 && lvl1.collectibleRefs.length >= 1);
+      const hasObs = Boolean(
+        lvl1 &&
+          (lvl1.obstacleRefs.length >= 1 ||
+            Boolean(lvl1.tilemap?.cells?.some((c) => c.kind === 'hazard'))),
+      );
+      const hasCol = Boolean(
+        lvl1 &&
+          (lvl1.collectibleRefs.length >= 1 ||
+            Boolean(lvl1.tilemap?.cells?.some((c) => c.kind === 'collectible'))),
+      );
       const tested =
         Boolean(stepState?.interactionData?.level1Tested) ||
         manualChecked.includes('Пройден тестовый забег по Уровню 1');

@@ -35,6 +35,7 @@ import { saveAssetBlob } from '../../../storage/indexeddb';
 import {
   appendBuildEvent,
   buildDefaultLevelsForTheme,
+  buildDefaultPlatformerTilemap,
   hasCustomizedLevels,
   unlockAchievementOnce,
 } from '../../../storage/projectFactory';
@@ -42,6 +43,7 @@ import type {
   AssetPurpose,
   BackgroundBrightness,
   DensityPreset,
+  GamePlayMode,
   JumpPreset,
   ObjectItemSettings,
   PatternPreset,
@@ -49,6 +51,7 @@ import type {
   RunnerLevelConfig,
   SpeedPreset,
   ThemeId,
+  TileCategory,
 } from '../../../types/project';
 import { analyzeLevelBalance } from '../../../utils/balanceCheck';
 import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
@@ -57,6 +60,7 @@ import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { GameRulesStep } from '../../mission-runner/steps/GameRulesStep';
+import { TilemapEditor } from '../TilemapEditor';
 
 export type LevelWorkspaceMode =
   | 'lesson2-basic'
@@ -75,6 +79,7 @@ interface LevelWorkspacePanelProps {
   onLevelEdited?: () => void;
   rasterUrls?: Record<string, string>;
   includeRulesInLesson3?: boolean;
+  lesson2Stage?: 'level-build' | 'items-hazards' | 'finish-play';
 }
 
 function toggleMultiRef(list: string[], ref: string, allowEmpty = true): string[] {
@@ -94,6 +99,7 @@ export function LevelWorkspacePanel({
   onLevelEdited,
   rasterUrls: externalRasterUrls,
   includeRulesInLesson3 = true,
+  lesson2Stage,
 }: LevelWorkspacePanelProps) {
   const cfg = project.runnerGame;
   const safeLevelIdx = Math.min(Math.max(0, activeLevelIdx), Math.max(0, cfg.levels.length - 1));
@@ -151,6 +157,47 @@ export function LevelWorkspacePanel({
       active = false;
     };
   }, [externalRasterUrls]);
+
+  // Automatically enable 2D Platformer starter grid on fresh Lesson 2 entry while keeping legacy 'auto-runner' projects intact
+  useEffect(() => {
+    if (mode !== 'lesson2-basic' || !currentLevel) return;
+    if (currentLevel.gameplayMode === undefined) {
+      const tm =
+        currentLevel.tilemap ||
+        buildDefaultPlatformerTilemap(currentLevel.themeId, 'easy', {
+          collectibleRef: currentLevel.collectibleRefs[0],
+          hazardRef: currentLevel.obstacleRefs[0],
+          enemyRef: currentLevel.enemyRefs?.[0],
+        });
+      const placedCols = Array.from(
+        new Set(tm.cells.filter((c) => c.kind === 'collectible').map((c) => c.ref)),
+      );
+      const placedObs = Array.from(
+        new Set(tm.cells.filter((c) => c.kind === 'hazard').map((c) => c.ref)),
+      );
+      const placedEnemies = Array.from(
+        new Set(tm.cells.filter((c) => c.kind === 'enemy').map((c) => c.ref)),
+      );
+      onUpdateProject((prev) => ({
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          levels: prev.runnerGame.levels.map((l, idx) =>
+            idx === safeLevelIdx
+              ? {
+                  ...l,
+                  gameplayMode: 'platformer',
+                  tilemap: tm,
+                  collectibleRefs: placedCols.length ? placedCols : l.collectibleRefs,
+                  obstacleRefs: placedObs.length ? placedObs : l.obstacleRefs,
+                  enemyRefs: placedEnemies.length ? placedEnemies : l.enemyRefs,
+                }
+              : l,
+          ),
+        },
+      }));
+    }
+  }, [mode, currentLevel, safeLevelIdx, onUpdateProject]);
 
   const resolveThumb = (ref: string): string | undefined => {
     if (!ref) return undefined;
@@ -541,6 +588,102 @@ export function LevelWorkspacePanel({
   const handleCustomAssetUpload = async (file: File) => {
     if (!file.type.startsWith('image/')) return;
     await commitUploadedAsset(file, assetUploadKind);
+  };
+
+  const handleUploadCustomTile = async (
+    file: File,
+    category: TileCategory,
+  ): Promise<string | null> => {
+    if (!file.type.startsWith('image/')) return null;
+    const purpose: AssetPurpose = category === 'object' ? 'collectible' : 'other';
+    const assetId = `tile-${Date.now()}`;
+    const check = await runTechnicalImageCheck(file, 'character');
+    await saveAssetBlob(project.projectId, assetId, file, file.name);
+    const ref = `blob:${assetId}`;
+
+    if (!check.hasAlpha) {
+      setPendingRawAsset({ file, purpose });
+      setAlphaWarning(
+        `Спрайт «${file.name}» загружен без прозрачного фона. Можно очистить фон локально кнопкой ниже.`,
+      );
+    }
+
+    const label = file.name.replace(/\.[^.]+$/, '') || 'Свой тайл';
+    onUpdateProject((prev) => ({
+      ...prev,
+      assets: [
+        {
+          assetId,
+          fileName: file.name,
+          mimeType: file.type,
+          size: file.size,
+          width: check.width,
+          height: check.height,
+          hasAlpha: check.hasAlpha,
+          alphaRatio: check.alphaRatio,
+          purpose,
+          label,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev.assets,
+      ],
+      buildEvents: appendBuildEvent(
+        prev.buildEvents,
+        'Добавлен свой спрайт для уровня',
+        `Файл «${file.name}» добавлен в палитру редактора.`,
+      ),
+    }));
+    onLevelEdited?.();
+    soundFx.playSuccess();
+    return ref;
+  };
+
+  const handleSwitchGameplayMode = (nextMode: GamePlayMode) => {
+    if (!currentLevel) return;
+    soundFx.playClick();
+    if (nextMode === 'platformer') {
+      const tm =
+        currentLevel.tilemap ||
+        buildDefaultPlatformerTilemap(currentLevel.themeId, 'easy', {
+          collectibleRef: currentLevel.collectibleRefs[0],
+          hazardRef: currentLevel.obstacleRefs[0],
+          enemyRef: currentLevel.enemyRefs?.[0],
+        });
+      const placedCols = Array.from(
+        new Set(tm.cells.filter((c) => c.kind === 'collectible').map((c) => c.ref)),
+      );
+      const placedObs = Array.from(
+        new Set(tm.cells.filter((c) => c.kind === 'hazard').map((c) => c.ref)),
+      );
+      const placedEnemies = Array.from(
+        new Set(tm.cells.filter((c) => c.kind === 'enemy').map((c) => c.ref)),
+      );
+      updateCurrentLevel(
+        {
+          gameplayMode: 'platformer',
+          tilemap: tm,
+          collectibleRefs: placedCols.length ? placedCols : currentLevel.collectibleRefs,
+          obstacleRefs: placedObs.length ? placedObs : currentLevel.obstacleRefs,
+          enemyRefs: placedEnemies.length ? placedEnemies : currentLevel.enemyRefs,
+        },
+        'Включён режим 2D-платформера',
+        `Уровень ${safeLevelIdx + 1} переключён на редактор сетки и свободное управление.`,
+      );
+    } else {
+      updateCurrentLevel(
+        {
+          gameplayMode: 'auto-runner',
+          collectibleRefs: currentLevel.collectibleRefs.length
+            ? currentLevel.collectibleRefs
+            : ['preset:col:forest-berry'],
+          obstacleRefs: currentLevel.obstacleRefs.length
+            ? currentLevel.obstacleRefs
+            : ['preset:obs:forest-roots'],
+        },
+        'Включён режим Авто-раннер',
+        `Уровень ${safeLevelIdx + 1} переключён на классический бег вперёд.`,
+      );
+    }
   };
 
   if (!currentLevel) return null;
@@ -2199,41 +2342,119 @@ export function LevelWorkspacePanel({
 
   return (
     <div className="space-y-4">
-      {/* Mode: Lesson 2 Basic (Level 1 Objects, Ground, Portal, Jump & Speed) */}
+      {/* Mode: Lesson 2 Basic (Simplified 2D Platformer Tilemap Editor + Advanced Auto-Runner / World Drawer) */}
       {mode === 'lesson2-basic' && (
         <div className="space-y-4">
-          {renderLevel1AssetChecklistCard()}
-          {renderCollectiblesSection(true)}
-          <div className="pt-3 border-t border-[#EDF3F2]">{renderObstaclesSection(false)}</div>
-          {renderGroundAndPortalPickers()}
-          <div className="pt-3 border-t border-[#EDF3F2]">{renderDifficultySection(true)}</div>
-
-          {renderAlphaWarningBanner()}
-
-          {/* Collapsible Advanced Settings for Lesson 2 */}
-          <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setAdvancedOpen((v) => !v)}
-              className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
-            >
-              <span>Дополнительные настройки (плотность, паттерн, бонусный враг и свои PNG)</span>
-              <ChevronDown
-                className={`w-4 h-4 text-[#667D82] transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
+          {currentLevel.gameplayMode === 'platformer' ? (
+            <div className="space-y-3">
+              <TilemapEditor
+                project={project}
+                level={currentLevel}
+                levelIndex={safeLevelIdx}
+                onUpdateLevel={(patch, label, detail) => updateCurrentLevel(patch, label, detail)}
+                onUpdateLives={(lives) => updateRunner((c) => ({ ...c, lives }))}
+                onUploadCustomTile={handleUploadCustomTile}
+                simplifiedLesson2
+                lesson2Focus={lesson2Stage}
               />
-            </button>
-            {advancedOpen && (
-              <div className="p-4 space-y-4 border-t border-[#EDF3F2]">
-                {renderDifficultySection(false)}
-                {renderObstaclesSection(true, false)}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {renderCustomObjectBox('collectible')}
-                  {renderCustomObjectBox('hazard')}
-                  {renderCustomObjectBox('enemy')}
+
+              {renderAlphaWarningBanner()}
+
+              <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setAdvancedOpen((v) => !v)}
+                  className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#4C656C] cursor-pointer"
+                >
+                  <span>Дополнительные настройки (фон неба, портал и режим авто-раннер)</span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[#667D82] transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {advancedOpen && (
+                  <div className="p-4 border-t border-[#EDF3F2] space-y-4">
+                    <div className="p-3 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="text-xs font-extrabold text-[#263D45]">
+                        Механика уровня:
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchGameplayMode('platformer')}
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl border bg-[#20B5A7] border-[#20B5A7] text-white text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          2D-платформер
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchGameplayMode('auto-runner')}
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl border bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7] text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Авто-раннер (классика)
+                        </button>
+                      </div>
+                    </div>
+                    {renderWorldBackgroundSection()}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="p-3 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2.5">
+                <div className="text-xs font-extrabold text-[#263D45]">
+                  Механика уровня:
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchGameplayMode('platformer')}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7] text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Переключить в 2D-платформер
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchGameplayMode('auto-runner')}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border bg-[#263D45] border-[#263D45] text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Авто-раннер (классика)
+                  </button>
                 </div>
               </div>
-            )}
-          </div>
+              {renderLevel1AssetChecklistCard()}
+              {renderCollectiblesSection(true)}
+              <div className="pt-3 border-t border-[#EDF3F2]">{renderObstaclesSection(false)}</div>
+              {renderGroundAndPortalPickers()}
+              <div className="pt-3 border-t border-[#EDF3F2]">{renderDifficultySection(true)}</div>
+
+              {renderAlphaWarningBanner()}
+
+              <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setAdvancedOpen((v) => !v)}
+                  className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
+                >
+                  <span>Дополнительные настройки (плотность, паттерн, бонусный враг и свои PNG)</span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[#667D82] transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {advancedOpen && (
+                  <div className="p-4 space-y-4 border-t border-[#EDF3F2]">
+                    {renderDifficultySection(false)}
+                    {renderObstaclesSection(true, false)}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {renderCustomObjectBox('collectible')}
+                      {renderCustomObjectBox('hazard')}
+                      {renderCustomObjectBox('enemy')}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2242,95 +2463,149 @@ export function LevelWorkspacePanel({
         <div className="space-y-4">
           {renderLevelManagerBar()}
 
-          {/* Focused workspace sub-tabs */}
-          <div className="flex flex-wrap gap-2">
-            {(
-              [
-                { id: 'world', label: '1. Фон, земля и портал', icon: Mountain },
-                { id: 'objects', label: '2. Предметы, опасности и враги', icon: ShieldAlert },
-                { id: 'difficulty', label: '3. Сложность и баланс', icon: Layers },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = lesson3Tab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    soundFx.playClick();
-                    setLesson3Tab(tab.id);
-                  }}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-xs'
-                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+          <div className="p-3 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-[#263D45]">
+              Механика уровня «{currentLevel.name}»:
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleSwitchGameplayMode('platformer')}
+                className={`min-h-[34px] px-3 py-1 rounded-xl border text-[11px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 ${
+                  currentLevel.gameplayMode === 'platformer'
+                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                    : 'bg-white border-[#DFE9E7] text-[#263D45]'
+                }`}
+              >
+                2D-платформер
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchGameplayMode('auto-runner')}
+                className={`min-h-[34px] px-3 py-1 rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                  currentLevel.gameplayMode !== 'platformer'
+                    ? 'bg-[#263D45] border-[#263D45] text-white'
+                    : 'bg-white border-[#DFE9E7] text-[#4C656C]'
+                }`}
+              >
+                Авто-раннер
+              </button>
+            </div>
           </div>
 
-          <div className="p-4 rounded-2xl border border-[#DFE9E7] bg-white space-y-4">
-            {lesson3Tab === 'world' && renderWorldBackgroundSection()}
-            {lesson3Tab === 'objects' && (
-              <div className="space-y-4">
-                {renderCollectiblesSection(false)}
-                <div className="pt-3 border-t border-[#EDF3F2]">{renderObstaclesSection(true)}</div>
-                {renderAlphaWarningBanner()}
-                <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setAdvancedOpen((v) => !v)}
-                    className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
-                  >
-                    <span>Дополнительные настройки: создать свой предмет, опасность или врага</span>
-                    <ChevronDown
-                      className={`w-4 h-4 text-[#667D82] transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
-                    />
-                  </button>
-                  {advancedOpen && (
-                    <div className="p-3 space-y-2.5 border-t border-[#DFE9E7] bg-white">
-                      {renderCustomObjectBox('collectible')}
-                      {renderCustomObjectBox('hazard')}
-                      {renderCustomObjectBox('enemy')}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-            {lesson3Tab === 'difficulty' && (
-              <div className="space-y-4">
-                {renderDifficultySection(false)}
+          {currentLevel.gameplayMode === 'platformer' ? (
+            <div className="space-y-4">
+              <TilemapEditor
+                project={project}
+                level={currentLevel}
+                levelIndex={safeLevelIdx}
+                onUpdateLevel={(patch, label, detail) => updateCurrentLevel(patch, label, detail)}
+                onUpdateLives={(lives) => updateRunner((c) => ({ ...c, lives }))}
+                onUploadCustomTile={handleUploadCustomTile}
+              />
+              {renderAlphaWarningBanner()}
+              <div className="rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-4">
+                {renderWorldBackgroundSection()}
                 {includeRulesInLesson3 && (
-                  <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] overflow-hidden">
+                  <div className="pt-3 border-t border-[#EDF3F2]">
+                    <GameRulesStep compact project={project} onUpdateProject={onUpdateProject} />
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Focused workspace sub-tabs */}
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { id: 'world', label: '1. Фон, земля и портал', icon: Mountain },
+                    { id: 'objects', label: '2. Предметы, опасности и враги', icon: ShieldAlert },
+                    { id: 'difficulty', label: '3. Сложность и баланс', icon: Layers },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = lesson3Tab === tab.id;
+                  return (
                     <button
+                      key={tab.id}
                       type="button"
-                      onClick={() => setRulesOpen((v) => !v)}
-                      className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setLesson3Tab(tab.id);
+                      }}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-xs'
+                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                      }`}
                     >
-                      <span>Дополнительные настройки: цели и бонусы для каждого уровня</span>
-                      <ChevronDown
-                        className={`w-4 h-4 text-[#667D82] transition-transform ${rulesOpen ? 'rotate-180' : ''}`}
-                      />
+                      <Icon className="w-4 h-4" />
+                      <span>{tab.label}</span>
                     </button>
-                    {rulesOpen && (
-                      <div className="p-4 border-t border-[#DFE9E7] bg-white">
-                        <GameRulesStep
-                          compact
-                          project={project}
-                          onUpdateProject={onUpdateProject}
+                  );
+                })}
+              </div>
+
+              <div className="p-4 rounded-2xl border border-[#DFE9E7] bg-white space-y-4">
+                {lesson3Tab === 'world' && renderWorldBackgroundSection()}
+                {lesson3Tab === 'objects' && (
+                  <div className="space-y-4">
+                    {renderCollectiblesSection(false)}
+                    <div className="pt-3 border-t border-[#EDF3F2]">{renderObstaclesSection(true)}</div>
+                    {renderAlphaWarningBanner()}
+                    <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setAdvancedOpen((v) => !v)}
+                        className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
+                      >
+                        <span>Дополнительные настройки: создать свой предмет, опасность или врага</span>
+                        <ChevronDown
+                          className={`w-4 h-4 text-[#667D82] transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
                         />
+                      </button>
+                      {advancedOpen && (
+                        <div className="p-3 space-y-2.5 border-t border-[#DFE9E7] bg-white">
+                          {renderCustomObjectBox('collectible')}
+                          {renderCustomObjectBox('hazard')}
+                          {renderCustomObjectBox('enemy')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {lesson3Tab === 'difficulty' && (
+                  <div className="space-y-4">
+                    {renderDifficultySection(false)}
+                    {includeRulesInLesson3 && (
+                      <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setRulesOpen((v) => !v)}
+                          className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
+                        >
+                          <span>Дополнительные настройки: цели и бонусы для каждого уровня</span>
+                          <ChevronDown
+                            className={`w-4 h-4 text-[#667D82] transition-transform ${rulesOpen ? 'rotate-180' : ''}`}
+                          />
+                        </button>
+                        {rulesOpen && (
+                          <div className="p-4 border-t border-[#DFE9E7] bg-white">
+                            <GameRulesStep
+                              compact
+                              project={project}
+                              onUpdateProject={onUpdateProject}
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 )}
               </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
       )}
 

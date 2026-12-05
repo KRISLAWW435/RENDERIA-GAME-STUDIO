@@ -48,7 +48,6 @@ import type {
   Project,
   SaveStatus,
 } from './types/project';
-import { POSE_GUIDE_META } from './utils/heroPromptBuilder';
 import { buildLevel1AssetPlan } from './utils/levelAssetPlan';
 import { soundFx } from './utils/soundFx';
 import {
@@ -515,28 +514,51 @@ export default function App() {
       markTaskTitle = stageMeta.directorTask;
       markMessage = stageMeta.getDirectorMessage(layout);
       markHint = stageMeta.directorHint;
-    } else if (activeStep.id === 'm2-s2-prompt' || activeStep.id === 'm2-s3-poses') {
+    } else if (activeStep.id === 'm2-s1-intro') {
+      markEmotion = project.runnerGame.character.poses.idle ? 'welcome' : 'thinking';
+      markHint = project.runnerGame.character.poses.idle
+        ? 'Отлично! Твой герой из Урока 1 уже загружен. Выбери «Создать движение из видео» и нажми «Выбрать способ и начать».'
+        : 'Выбери готового героя студии прямо здесь или вернись в Урок 1, чтобы загрузить своего персонажа.';
+    } else if (activeStep.id === 'm2-s2-video-prompt') {
+      markEmotion = 'explaining';
+      markHint =
+        '1) Скачай картинку героя PNG, 2) Нажми «Скопировать промпт», 3) Нажми «Открыть Студию Яндекса», загрузи героя с промптом и скачай MP4.';
+    } else if (activeStep.id === 'm2-s3-video-trim') {
+      markEmotion = 'explaining';
+      markHint =
+        'Загрузи видео, при необходимости убери концовку с логотипом или лишние края на шкале времени и нажми «Извлечь кадры».';
+    } else if (activeStep.id === 'm2-s4-frames') {
+      const readiness = evaluateCharacterPosesReadiness(project, activeStepState);
+      markEmotion = readiness.canAdvance ? 'celebrating' : 'thinking';
+      markHint =
+        'Проверь 6 кадров: любой неудачный кадр можно удалить и заменить другим кадром из видео или картинкой PNG.';
+    } else if (activeStep.id === 'm2-s5-motion-check') {
       const readiness = evaluateCharacterPosesReadiness(project, activeStepState);
       if (readiness.canAdvance) {
         markEmotion = 'celebrating';
         markHint =
-          'Все обязательные позы готовы! Нажми «Играть» в Play Preview, чтобы проверить анимацию героя, или добавь позу Fall (бонус).';
-      } else if (project.runnerGame.character.singlePoseMode) {
-        markHint =
-          'Включён запасной режим «1 поза»: проверь, что поза Idle загружена с прозрачным фоном без белого квадрата.';
+          'Анимация бега подключена к игре! Можешь нажать «Запустить игру» и проверить бег или сразу перейти к строительству уровня.';
       } else {
-        const nextMissing = readiness.requiredSlots.find((s) => !readiness.slotReady[s]);
-        if (nextMissing) {
-          const guide = POSE_GUIDE_META[nextMissing];
-          markHint = `Следующая поза (${readiness.readyCount} из ${readiness.requiredCount}): ${guide.title} — ${guide.shortTitle}. Скопируй промпт, открой генератор, прикрепи референс и загрузи PNG без фона.`;
-        }
+        markEmotion = 'explaining';
+        markHint =
+          'Проверь бег в большом плеере, подбери скорость и нажми «Сохранить анимацию героя»!';
       }
-    } else if (activeStep.id === 'm2-s4-level1-gameplay') {
+    } else if (activeStep.id === 'm2-s6-level-build') {
+      markEmotion = 'explaining';
+      markHint =
+        'Выбери «Земля» или «Платформы», нарисуй дорожку от Старта до Портала и проверь прыжки кнопкой «Запустить игру».';
+    } else if (activeStep.id === 'm2-s7-items-hazards') {
       const assetPlan = buildLevel1AssetPlan(project);
       markHint = assetPlan.nextContextualHint;
       if (assetPlan.allMandatoryReady) {
         markEmotion = 'approved';
       }
+    } else if (activeStep.id === 'm2-s8-finish-play') {
+      const victory = Boolean(activeStepState?.interactionData?.level1Victory);
+      markEmotion = victory ? 'approved' : 'celebrating';
+      markHint = victory
+        ? 'Уровень пройден до портала! Теперь нажми «Позвать наставника» и сохрани свой ZIP.'
+        : 'Выбери сложность («Лёгкий», «Средний» или «Сложный»), запусти игру и дойди героем до финишного портала!';
     }
   } else if (section === 'achievements') {
     markEmotion = 'celebrating';

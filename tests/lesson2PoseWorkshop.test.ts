@@ -376,7 +376,7 @@ test('Pixel verification detects empty images, opaque backgrounds, clipped sprit
 });
 
 test('Lesson 2 step gating blocks copy-only, errors, and unverified presets; allows 4 verified base poses, verified studio preset, or explicit 1-pose mode', () => {
-  const step = MISSION_02_V3.steps.find((s) => s.id === 'm2-s2-prompt')!;
+  const step = MISSION_02_V3.steps.find((s) => s.id === 'm2-s5-motion-check')!;
   const project = createNewProject('Милана', 'Котова');
 
   // Empty -> false

@@ -37,6 +37,7 @@ interface PlayPreviewStageProps {
   defaultShowSafeZones?: boolean;
   onModeChange?: (isPlaying: boolean) => void;
   onPlayTested?: () => void;
+  onLevelCompleted?: () => void;
   onReturnToArtwork?: () => void;
 }
 
@@ -61,12 +62,16 @@ export function PlayPreviewStage({
   defaultShowSafeZones = true,
   onModeChange,
   onPlayTested,
+  onLevelCompleted,
   onReturnToArtwork,
 }: PlayPreviewStageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<RunnerEngineInstance | null>(null);
+  const onLevelCompletedRef = useRef(onLevelCompleted);
+  onLevelCompletedRef.current = onLevelCompleted;
+  const levelCompletedFiredRef = useRef(false);
 
   const [stageScale, setStageScale] = useState(1);
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(false);
@@ -204,6 +209,7 @@ export function PlayPreviewStage({
           cfg.startScreen.startScreenArtworkRef,
           cfg.startScreen.backgroundRef,
           ...Object.values(cfg.character.poses),
+          ...(cfg.character.runFrames || []),
           ...cfg.levels.flatMap((l) => [
             l.backgroundRef,
             l.groundRef,
@@ -211,6 +217,7 @@ export function PlayPreviewStage({
             ...l.obstacleRefs,
             ...l.collectibleRefs,
             ...(l.enemyRefs || []),
+            ...(l.tilemap?.cells?.map((c) => c.ref) || []),
           ]),
         ].filter((r): r is string => Boolean(r && r.startsWith('preset:'))),
       ),
@@ -247,6 +254,7 @@ export function PlayPreviewStage({
       cfg.startScreen.startScreenArtworkRef,
       cfg.startScreen.backgroundRef,
       ...Object.values(cfg.character.poses),
+      ...(cfg.character.runFrames || []),
       ...cfg.levels.flatMap((l) => [
         l.backgroundRef,
         l.groundRef,
@@ -254,6 +262,7 @@ export function PlayPreviewStage({
         ...l.obstacleRefs,
         ...l.collectibleRefs,
         ...(l.enemyRefs || []),
+        ...(l.tilemap?.cells?.map((c) => c.ref) || []),
       ]),
     ];
     for (const ref of refs) {
@@ -280,6 +289,12 @@ export function PlayPreviewStage({
     if (heroRef?.startsWith('blob:') && !blobUrls[heroRef]) {
       missing.push('файл спрайта героя');
     }
+    const runFramesMissing = (project.runnerGame.character.runFrames || []).some(
+      (ref) => ref.startsWith('blob:') && !blobUrls[ref],
+    );
+    if (runFramesMissing) {
+      missing.push('кадры анимации бега');
+    }
     return missing;
   }, [
     blobsLoaded,
@@ -287,6 +302,7 @@ export function PlayPreviewStage({
     project.runnerGame.startScreen.startScreenArtworkRef,
     project.runnerGame.startScreen.backgroundRef,
     project.runnerGame.character.poses.idle,
+    project.runnerGame.character.runFrames,
   ]);
 
   // Mount Canvas 2D engine once per project
@@ -305,6 +321,15 @@ export function PlayPreviewStage({
         const playing = nextSnap.mode === 'playing';
         setIsPlaying(playing);
         onModeChange?.(playing);
+        if (nextSnap.mode === 'playing' || nextSnap.mode === 'menu') {
+          levelCompletedFiredRef.current = false;
+        } else if (
+          (nextSnap.mode === 'levelComplete' || nextSnap.mode === 'victory') &&
+          !levelCompletedFiredRef.current
+        ) {
+          levelCompletedFiredRef.current = true;
+          onLevelCompletedRef.current?.();
+        }
       },
       onAssetStatusChange: (nextAssetStatus) => {
         setAssetStatus(nextAssetStatus);
@@ -335,6 +360,11 @@ export function PlayPreviewStage({
 
   const cfg = project.runnerGame;
   const sc = cfg.startScreen;
+  const activeLevel = cfg.levels[activeLevelIndex] || cfg.levels[0];
+  const isPlatformerMode =
+    snap.mode === 'menu'
+      ? activeLevel?.gameplayMode === 'platformer'
+      : (snap.gameplayMode || activeLevel?.gameplayMode) === 'platformer';
   const zones = useMemo(() => computeStartScreenZones(sc), [sc]);
   const btnMetrics = useMemo(() => resolveButtonMetrics(sc), [sc]);
 
@@ -764,20 +794,63 @@ export function PlayPreviewStage({
         }
       >
         <div className={isFullscreenPlay ? 'text-xs text-[#C7DCDD]' : 'text-xs text-[#667D82]'}>
-          Управление: <strong>Пробел</strong>, <strong>Стрелка вверх</strong> или{' '}
-          <strong>тап по экрану</strong> — прыжок · <strong>P</strong> — пауза
+          {isPlatformerMode ? (
+            <>
+              Управление: <strong>A / D</strong> или <strong>← / →</strong> — движение ·{' '}
+              <strong>Пробел / ↑</strong> — прыжок · <strong>P</strong> — пауза
+            </>
+          ) : (
+            <>
+              Управление: <strong>Пробел</strong>, <strong>Стрелка вверх</strong> или{' '}
+              <strong>тап по экрану</strong> — прыжок · <strong>P</strong> — пауза
+            </>
+          )}
         </div>
-        <button
-          type="button"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            engineRef.current?.jump();
-          }}
-          disabled={!isPlaying}
-          className="min-h-[48px] px-8 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] disabled:opacity-45 text-white font-display font-extrabold text-sm touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
-        >
-          ПРЫЖОК (Touch / Click)
-        </button>
+        <div className="flex flex-wrap items-center gap-2 ml-auto">
+          {isPlatformerMode && (
+            <>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  engineRef.current?.setControl?.('left', true);
+                }}
+                onPointerUp={() => engineRef.current?.setControl?.('left', false)}
+                onPointerLeave={() => engineRef.current?.setControl?.('left', false)}
+                onPointerCancel={() => engineRef.current?.setControl?.('left', false)}
+                disabled={!isPlaying}
+                className="min-h-[48px] min-w-[84px] px-4 py-2.5 rounded-2xl border border-[#BBD8D4] bg-white hover:bg-[#EAF8F6] disabled:opacity-45 text-[#1F373F] font-display font-extrabold text-sm touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
+              >
+                ← Влево
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  engineRef.current?.setControl?.('right', true);
+                }}
+                onPointerUp={() => engineRef.current?.setControl?.('right', false)}
+                onPointerLeave={() => engineRef.current?.setControl?.('right', false)}
+                onPointerCancel={() => engineRef.current?.setControl?.('right', false)}
+                disabled={!isPlaying}
+                className="min-h-[48px] min-w-[84px] px-4 py-2.5 rounded-2xl border border-[#BBD8D4] bg-white hover:bg-[#EAF8F6] disabled:opacity-45 text-[#1F373F] font-display font-extrabold text-sm touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
+              >
+                Вправо →
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              engineRef.current?.jump();
+            }}
+            disabled={!isPlaying}
+            className="min-h-[48px] px-7 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] disabled:opacity-45 text-white font-display font-extrabold text-sm touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
+          >
+            {isPlatformerMode ? 'ПРЫЖОК' : 'ПРЫЖОК (Touch / Click)'}
+          </button>
+        </div>
       </div>
     </div>
   );

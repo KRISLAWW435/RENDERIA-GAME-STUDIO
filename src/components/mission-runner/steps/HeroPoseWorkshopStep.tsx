@@ -8,6 +8,7 @@ import {
   Download,
   Eraser,
   ExternalLink,
+  Film,
   Gamepad2,
   Pencil,
   RefreshCw,
@@ -50,6 +51,7 @@ import { evaluateCharacterPosesReadiness } from '../../../utils/stepGating';
 import { AssetBlobImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
+import { VideoRunAnimationPanel } from './VideoRunAnimationPanel';
 
 interface HeroPoseWorkshopStepProps {
   project: Project;
@@ -141,6 +143,7 @@ export function HeroPoseWorkshopStep({
   const [whiteBgOpen, setWhiteBgOpen] = useState(false);
   const [presetRasterUrls, setPresetRasterUrls] = useState<Record<string, string>>({});
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [videoRunOpen, setVideoRunOpen] = useState(false);
   const [showStudioFallbacks, setShowStudioFallbacks] = useState(false);
 
   const hasHeroReferencePng = Boolean(cfg.character.poses.idle);
@@ -532,6 +535,8 @@ export function HeroPoseWorkshopStep({
           presetId: cp.id,
           name: cp.name,
           singlePoseMode: false,
+          runFrames: undefined,
+          runVideoMeta: undefined,
           poses: { ...cp.poses },
           poseWorkflow: {
             idle: { status: 'verified', identityConfirmed: true, source: 'studio-preset', updatedAt: now },
@@ -568,6 +573,8 @@ export function HeroPoseWorkshopStep({
         character: {
           ...prev.runnerGame.character,
           singlePoseMode: true,
+          runFrames: undefined,
+          runVideoMeta: undefined,
           poses: {
             idle: baseRef,
             runA: baseRef,
@@ -712,19 +719,35 @@ export function HeroPoseWorkshopStep({
         )}
       </section>
 
-      {/* 2. Progress Bar + Quick Live Preview Toggle */}
+      {/* 2. Progress Bar + Video-to-Run Mode Entry + Quick Live Preview Toggle */}
       <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-0.5">
           <div className="font-display font-extrabold text-sm text-[#263D45]">
             План подготовки поз: готово {readiness.readyCount} из {readiness.requiredCount} обязательных
           </div>
           <p className="text-xs text-[#667D82]">
-            Один промпт → одна поза → одно изображение → одна загрузка в свою карточку.
+            Один промпт → одна поза → одно изображение — или создай сразу 6 кадров бега из короткого видео.
             {project.experienceMode !== 'pro' && ' Пятая поза (Fall) — по желанию.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              setVideoRunOpen((v) => !v);
+            }}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#9679DD] hover:bg-[#7D60C5] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <Film className="w-4 h-4" />
+            <span>
+              {videoRunOpen
+                ? 'Скрыть мастер видео-бега'
+                : 'Создать анимацию бега из видео'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -750,6 +773,57 @@ export function HeroPoseWorkshopStep({
           </button>
         </div>
       </div>
+
+      {/* Saved 6-frame video run strip summary */}
+      {!videoRunOpen && cfg.character.runFrames && cfg.character.runFrames.length >= 2 && (
+        <div className="rounded-2xl border border-[#20B5A7]/40 bg-[#EAF8F6]/60 p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-1.5">
+              {cfg.character.runFrames.slice(0, 6).map((ref, idx) => (
+                <div
+                  key={ref + idx}
+                  className="w-10 h-12 rounded-lg bg-white border border-[#20B5A7]/30 flex items-end justify-center p-0.5 shrink-0"
+                >
+                  {renderRefPreview(ref, `Кадр бега ${idx + 1}`, 'max-h-10 w-auto object-contain')}
+                </div>
+              ))}
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold text-[#116E67]">
+                Анимация бега из видео подключена ({cfg.character.runFrames.length} кадров)
+              </div>
+              <div className="text-[11px] text-[#4C656C]">
+                Кадры бега автоматически работают в игре и обновлены в слотах Run A и Run B.
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              setVideoRunOpen(true);
+            }}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white border border-[#20B5A7] text-[#168E86] text-xs font-bold cursor-pointer"
+          >
+            Обновить из видео
+          </button>
+        </div>
+      )}
+
+      {videoRunOpen && (
+        <VideoRunAnimationPanel
+          project={project}
+          missionId={missionId}
+          onUpdateProject={onUpdateProject}
+          onSaved={() => {
+            setVideoRunOpen(false);
+            setPreviewOpen(true);
+            onPosesReadyConfirmed?.();
+          }}
+          onCancel={() => setVideoRunOpen(false)}
+        />
+      )}
 
       {previewOpen && (
         <div className="rounded-2xl border border-[#20B5A7]/40 bg-white p-4 space-y-2.5">

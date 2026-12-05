@@ -1,5 +1,5 @@
 import { STANDALONE_RUNNER_JS } from './runnerRuntimeScript';
-import type { RunnerGameConfig } from '../types/project';
+import type { GamePlayMode, RunnerGameConfig } from '../types/project';
 
 export interface BonusGoalSnapshotResult {
   label: string;
@@ -11,6 +11,7 @@ export interface BonusGoalSnapshotResult {
 
 export interface RunnerEngineSnapshot {
   mode: 'menu' | 'ready' | 'playing' | 'paused' | 'levelComplete' | 'gameOver' | 'victory';
+  gameplayMode?: GamePlayMode;
   levelIndex: number;
   totalLevels: number;
   levelName: string;
@@ -42,6 +43,8 @@ export interface RunnerEngineInstance {
   returnToMenu: () => void;
   nextLevel: () => void;
   jump: () => void;
+  setControl?: (dir: 'left' | 'right', active: boolean) => void;
+  respawnAtCheckpoint?: () => void;
   togglePause: () => void;
   setShowHitboxes: (val: boolean) => void;
   updateConfig: (
@@ -108,14 +111,18 @@ function triggerJump() {
     id: 'pose-animation',
     title: '2. Переключение поз персонажа',
     explanation:
-      'Во время бега по земле движок чередует позы runA и runB по таймеру, в полёте вверх показывает jump, а при снижении — fall.',
-    code: `let poseKey = 'runA';
+      'Во время бега по земле движок плавно пролистывает серию кадров бега (6 кадров из видео или позы runA/runB), в полёте вверх показывает jump, а при снижении — fall.',
+    code: `let sprite = character.poses.idle;
 if (!state.isGrounded) {
-  poseKey = state.playerVy < 0 ? 'jump' : 'fall';
+  const poseKey = state.playerVy < 0 ? 'jump' : 'fall';
+  sprite = character.poses[poseKey] || character.poses.jump || character.poses.idle;
+} else if (character.runFrames?.length >= 2) {
+  const idx = Math.floor(state.runTimer * 10) % character.runFrames.length;
+  sprite = character.runFrames[idx];
 } else {
-  poseKey = Math.floor(state.runTimer * 7) % 2 === 0 ? 'runA' : 'runB';
-}
-const sprite = character.poses[poseKey] || character.poses.idle;`,
+  const poseKey = Math.floor(state.runTimer * 7) % 2 === 0 ? 'runA' : 'runB';
+  sprite = character.poses[poseKey] || character.poses.idle;
+}`,
   },
   {
     id: 'safe-patterns',

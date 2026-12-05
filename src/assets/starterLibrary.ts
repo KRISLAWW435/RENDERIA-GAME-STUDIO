@@ -1,4 +1,4 @@
-import type { PoseKey, ThemeId } from '../types/project';
+import type { PoseKey, ThemeId, TileCategory } from '../types/project';
 import { GENERATED_IMAGES, getExtractedSpriteUrl } from '../utils/spriteAssets';
 
 export interface ThemeMeta {
@@ -55,6 +55,19 @@ export interface PortalPresetMeta {
   title: string;
   spriteKey: string;
   glowHex: string;
+}
+
+export interface TilePresetMeta {
+  ref: string;
+  category: TileCategory;
+  kind: 'solid' | 'decor' | 'collectible' | 'hazard' | 'enemy' | 'spring' | 'checkpoint';
+  title: string;
+  spriteKey?: string;
+  themeId?: ThemeId;
+  brushSpanCols?: number;
+  points?: number;
+  effect?: 'points' | 'bonus' | 'life' | 'lose_life' | 'lose_points';
+  behavior?: 'patrol' | 'fly' | 'guard';
 }
 
 export const THEME_PACKS: ThemeMeta[] = [
@@ -391,6 +404,72 @@ export function getDefaultGroundRefForTheme(themeId: ThemeId): string {
 
 export function getDefaultPortalRefForTheme(themeId: ThemeId): string {
   return PORTAL_PRESETS.find((p) => p.themeId === themeId)?.ref ?? PORTAL_PRESETS[0].ref;
+}
+
+export const TILE_PRESETS: TilePresetMeta[] = [
+  // 1. Поверхность (surface)
+  { ref: 'preset:tile:grass', category: 'surface', kind: 'solid', title: 'Трава', spriteKey: 'tile-grass', themeId: 'forest' },
+  { ref: 'preset:tile:dirt', category: 'surface', kind: 'solid', title: 'Земля', spriteKey: 'tile-dirt', themeId: 'forest' },
+  { ref: 'preset:tile:stone', category: 'surface', kind: 'solid', title: 'Камень', spriteKey: 'tile-stone', themeId: 'desert' },
+  { ref: 'preset:tile:ice', category: 'surface', kind: 'solid', title: 'Ледяная поверхность', spriteKey: 'tile-ice', themeId: 'ice' },
+  { ref: 'preset:tile:wood', category: 'surface', kind: 'solid', title: 'Деревянная платформа', spriteKey: 'tile-wood', themeId: 'clouds' },
+
+  // 2. Отдельные платформы (platform)
+  { ref: 'preset:tile:plat-small', category: 'platform', kind: 'solid', title: 'Небольшой блок', spriteKey: 'plat-small' },
+  { ref: 'preset:tile:plat-medium', category: 'platform', kind: 'solid', title: 'Средняя платформа', spriteKey: 'plat-medium', brushSpanCols: 2 },
+  { ref: 'preset:tile:plat-long', category: 'platform', kind: 'solid', title: 'Длинная платформа', spriteKey: 'plat-long', brushSpanCols: 3 },
+  { ref: 'preset:tile:plat-steps', category: 'platform', kind: 'solid', title: 'Ступени', spriteKey: 'plat-steps' },
+  { ref: 'preset:tile:plat-floating', category: 'platform', kind: 'solid', title: 'Парящая платформа', spriteKey: 'plat-floating', brushSpanCols: 2 },
+
+  // 3. Декоративные элементы (decor — non-blocking visual layer)
+  { ref: 'preset:tile:decor-plant', category: 'decor', kind: 'decor', title: 'Растения', spriteKey: 'decor-plant' },
+  { ref: 'preset:tile:decor-rock', category: 'decor', kind: 'decor', title: 'Камни', spriteKey: 'decor-rock' },
+  { ref: 'preset:tile:decor-glow', category: 'decor', kind: 'decor', title: 'Светящийся цветок', spriteKey: 'decor-glow' },
+  { ref: 'preset:tile:decor-lantern', category: 'decor', kind: 'decor', title: 'Фонарь-украшение', spriteKey: 'decor-lantern' },
+  { ref: 'preset:tile:decor-crystals', category: 'decor', kind: 'decor', title: 'Кристаллы мира', spriteKey: 'decor-crystals' },
+  { ref: 'preset:tile:decor-sign', category: 'decor', kind: 'decor', title: 'Указатель пути', spriteKey: 'decor-sign' },
+
+  // 4. Игровые объекты (object)
+  { ref: 'preset:col:desert-coin', category: 'object', kind: 'collectible', title: 'Золотая монета', points: 1, effect: 'points' },
+  { ref: 'preset:col:silver-coin', category: 'object', kind: 'collectible', title: 'Серебряная монета', points: 1, effect: 'points' },
+  { ref: 'preset:col:forest-crystal', category: 'object', kind: 'collectible', title: 'Изумрудный кристалл', points: 5, effect: 'bonus' },
+  { ref: 'preset:col:ruby-crystal', category: 'object', kind: 'collectible', title: 'Рубиновый кристалл', points: 5, effect: 'bonus' },
+  { ref: 'preset:col:space-star', category: 'object', kind: 'collectible', title: 'Бонус: звезда', points: 5, effect: 'bonus' },
+  { ref: 'preset:col:bonus-chest', category: 'object', kind: 'collectible', title: 'Бонус: сундук', points: 10, effect: 'bonus' },
+  { ref: 'preset:col:bonus-heart', category: 'object', kind: 'collectible', title: 'Сердечко (+1 жизнь)', points: 1, effect: 'life' },
+  { ref: 'preset:tile:obj-spring', category: 'object', kind: 'spring', title: 'Пружина-батут', spriteKey: 'obj-spring-pad' },
+  { ref: 'preset:tile:obj-checkpoint', category: 'object', kind: 'checkpoint', title: 'Контрольная точка', spriteKey: 'obj-checkpoint-flag' },
+  { ref: 'preset:tile:obj-thorns', category: 'object', kind: 'hazard', title: 'Колючая преграда', spriteKey: 'obj-thorns-strip', effect: 'lose_life' },
+  { ref: 'preset:obs:forest-thorns', category: 'object', kind: 'hazard', title: 'Деревянные шипы', effect: 'lose_life' },
+  { ref: 'preset:obs:ice-spike', category: 'object', kind: 'hazard', title: 'Ледяные шипы', effect: 'lose_life' },
+  { ref: 'preset:obs:desert-cactus', category: 'object', kind: 'hazard', title: 'Колючий кактус', effect: 'lose_life' },
+  { ref: 'preset:obs:forest-bomb', category: 'object', kind: 'hazard', title: 'Бомба-ловушка', effect: 'lose_life' },
+  { ref: 'preset:enemy:slime', category: 'object', kind: 'enemy', title: 'Лесной слизень', behavior: 'patrol', effect: 'lose_life' },
+  { ref: 'preset:enemy:drone', category: 'object', kind: 'enemy', title: 'Патрульный дрон', behavior: 'fly', effect: 'lose_life' },
+  { ref: 'preset:enemy:crab', category: 'object', kind: 'enemy', title: 'Страж-краб', behavior: 'guard', effect: 'lose_life' },
+  { ref: 'preset:enemy:ghost', category: 'object', kind: 'enemy', title: 'Летающий дух', behavior: 'fly', effect: 'lose_life' },
+];
+
+export function getDefaultSurfaceTileRefForTheme(themeId: ThemeId): {
+  topRef: string;
+  fillRef: string;
+} {
+  switch (themeId) {
+    case 'ice':
+      return { topRef: 'preset:tile:ice', fillRef: 'preset:tile:stone' };
+    case 'space':
+    case 'cyber':
+      return { topRef: 'preset:tile:stone', fillRef: 'preset:tile:stone' };
+    case 'desert':
+      return { topRef: 'preset:tile:stone', fillRef: 'preset:tile:dirt' };
+    case 'clouds':
+      return { topRef: 'preset:tile:wood', fillRef: 'preset:tile:plat-floating' };
+    case 'underwater':
+      return { topRef: 'preset:tile:grass', fillRef: 'preset:tile:stone' };
+    case 'forest':
+    default:
+      return { topRef: 'preset:tile:grass', fillRef: 'preset:tile:dirt' };
+  }
 }
 
 const presetDataUrlCache = new Map<string, string>();
@@ -1326,6 +1405,90 @@ export const OBJECT_SPRITE_LOOKUP: Record<string, string> = {
   'preset:enemy:golem': 'obj-enemy-golem',
 };
 
+export const TILE_SPRITE_LOOKUP: Record<string, string> = Object.fromEntries(
+  TILE_PRESETS.filter((t) => t.spriteKey).map((t) => [t.ref, t.spriteKey!]),
+);
+
+function renderTilePreset(key: string): string {
+  const meta = TILE_PRESETS.find((t) => t.ref === key);
+  const W = 96;
+  const H = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+  if (key.includes('grass')) {
+    ctx.fillStyle = '#734B30';
+    roundRectPath(ctx, 4, 8, 88, 80, 12);
+    ctx.fill();
+    ctx.fillStyle = '#56B870';
+    roundRectPath(ctx, 4, 6, 88, 28, 10);
+    ctx.fill();
+  } else if (key.includes('dirt')) {
+    ctx.fillStyle = '#7C5032';
+    roundRectPath(ctx, 4, 8, 88, 80, 12);
+    ctx.fill();
+    ctx.fillStyle = '#9C6842';
+    roundRectPath(ctx, 12, 16, 72, 20, 6);
+    ctx.fill();
+  } else if (key.includes('stone') || key.includes('steps')) {
+    ctx.fillStyle = '#64748B';
+    roundRectPath(ctx, 4, 8, 88, 80, 12);
+    ctx.fill();
+    ctx.fillStyle = '#94A3B8';
+    roundRectPath(ctx, 10, 12, 76, 20, 6);
+    ctx.fill();
+  } else if (key.includes('ice')) {
+    ctx.fillStyle = '#38BDF8';
+    roundRectPath(ctx, 4, 8, 88, 80, 12);
+    ctx.fill();
+    ctx.fillStyle = '#E0F2FE';
+    roundRectPath(ctx, 4, 6, 88, 24, 10);
+    ctx.fill();
+  } else if (key.includes('wood') || key.includes('plat')) {
+    ctx.fillStyle = '#B4723D';
+    roundRectPath(ctx, 4, 24, 88, 44, 10);
+    ctx.fill();
+    ctx.fillStyle = '#E2A368';
+    roundRectPath(ctx, 8, 26, 80, 16, 6);
+    ctx.fill();
+  } else if (key.includes('spring')) {
+    ctx.fillStyle = '#E11D48';
+    roundRectPath(ctx, 16, 26, 64, 20, 8);
+    ctx.fill();
+    ctx.fillStyle = '#FACC15';
+    roundRectPath(ctx, 24, 46, 48, 34, 6);
+    ctx.fill();
+  } else if (key.includes('checkpoint')) {
+    ctx.fillStyle = '#854D0E';
+    roundRectPath(ctx, 26, 14, 10, 72, 4);
+    ctx.fill();
+    ctx.fillStyle = '#20B5A7';
+    roundRectPath(ctx, 36, 16, 44, 28, 6);
+    ctx.fill();
+  } else if (key.includes('thorns')) {
+    ctx.fillStyle = '#7E22CE';
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(8 + i * 20, 84);
+      ctx.lineTo(18 + i * 20, 26);
+      ctx.lineTo(28 + i * 20, 84);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (meta?.category === 'decor') {
+    ctx.fillStyle = key.includes('lantern') || key.includes('glow') ? '#38BDF8' : '#4ADE80';
+    ctx.beginPath();
+    ctx.arc(48, 52, 26, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#20B5A7';
+    roundRectPath(ctx, 8, 8, 80, 80, 12);
+    ctx.fill();
+  }
+  return canvas.toDataURL('image/png');
+}
+
 export const ALL_OBJECT_REFS = OBJECT_PRESETS.map((o) => o.ref);
 
 const rasterPreloadStarted = new Set<string>();
@@ -1335,6 +1498,7 @@ function resolveSpriteKeyForRef(ref: string): string | null {
   if (OBJECT_SPRITE_LOOKUP[ref]) return OBJECT_SPRITE_LOOKUP[ref];
   if (GROUND_SPRITE_LOOKUP[ref]) return GROUND_SPRITE_LOOKUP[ref];
   if (PORTAL_SPRITE_LOOKUP[ref]) return PORTAL_SPRITE_LOOKUP[ref];
+  if (TILE_SPRITE_LOOKUP[ref]) return TILE_SPRITE_LOOKUP[ref];
   if (ref === STUDIO_SPLASH_ARTWORK_PRESET.ref) return STUDIO_SPLASH_ARTWORK_PRESET.spriteKey;
   if (ref.startsWith('preset:char:backup-hero:')) return 'backup-hero';
   if (ref.startsWith('preset:char:backup-robot:')) return 'backup-robot';
@@ -1347,6 +1511,7 @@ export async function preloadStarterRasterAssets(refs?: string[]): Promise<void>
     ...ALL_OBJECT_REFS,
     ...GROUND_PRESETS.map((g) => g.ref),
     ...PORTAL_PRESETS.map((p) => p.ref),
+    ...TILE_PRESETS.map((t) => t.ref),
     'preset:char:backup-hero:idle',
     'preset:char:backup-robot:idle',
     STUDIO_SPLASH_ARTWORK_PRESET.ref,
@@ -1424,6 +1589,8 @@ export function resolvePresetAssetDataUrl(ref: string): string {
     dataUrl = renderGroundPreset(ref);
   } else if (ref.startsWith('preset:portal:')) {
     dataUrl = renderPortalPreset(ref);
+  } else if (ref.startsWith('preset:tile:')) {
+    dataUrl = renderTilePreset(ref);
   } else if (
     ref.startsWith('preset:obs:') ||
     ref.startsWith('preset:col:') ||

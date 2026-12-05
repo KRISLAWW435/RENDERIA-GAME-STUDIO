@@ -44,6 +44,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   }
   refs.add(cfg.startScreen.backgroundRef);
   Object.values(cfg.character.poses).forEach((r) => refs.add(r));
+  if (Array.isArray(cfg.character.runFrames)) {
+    cfg.character.runFrames.forEach((r) => refs.add(r));
+  }
   cfg.levels.forEach((lvl) => {
     refs.add(lvl.backgroundRef);
     if (lvl.groundRef) refs.add(lvl.groundRef);
@@ -51,7 +54,12 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     lvl.obstacleRefs.forEach((r) => refs.add(r));
     lvl.collectibleRefs.forEach((r) => refs.add(r));
     (lvl.enemyRefs || []).forEach((r) => refs.add(r));
+    (lvl.tilemap?.cells || []).forEach((cell) => refs.add(cell.ref));
   });
+
+  const hasPlatformerLevel =
+    cfg.gameplayMode === 'platformer' ||
+    cfg.levels.some((l) => l.gameplayMode === 'platformer' && Boolean(l.tilemap));
 
   const assetUrls: Record<string, string> = {};
   for (const ref of refs) {
@@ -201,10 +209,18 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     }
     .touch-bar {
       width: 100%;
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
     }
+    .touch-dpad {
+      display: flex; align-items: center; gap: 8px;
+    }
+    .dir-btn {
+      min-width: 68px; min-height: 50px; font-size: 16px; background: #FFFFFF; color: #263D45;
+      border: 2px solid #DFE9E7; border-radius: 16px; touch-action: manipulation; user-select: none;
+    }
+    .dir-btn:active { background: #EAF8F6; border-color: #20B5A7; }
     .jump-btn {
-      flex: 1; min-height: 50px; font-size: 16px; background: #20B5A7; color: #FFFFFF;
+      flex: 1; min-width: 140px; min-height: 50px; font-size: 16px; background: #20B5A7; color: #FFFFFF;
       border-radius: 16px; touch-action: manipulation; user-select: none;
     }
     @media (max-height: 540px) and (orientation: landscape) {
@@ -247,7 +263,15 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     </div>
 
     <div class="touch-bar">
-      <span style="font-size:12px; color:#667D82;">Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P</span>
+      <div id="dpadWrap" class="touch-dpad" style="display:${hasPlatformerLevel ? 'flex' : 'none'};">
+        <button id="leftBtn" class="dir-btn" type="button">← Влево</button>
+        <button id="rightBtn" class="dir-btn" type="button">Вправо →</button>
+      </div>
+      <span id="controlsHint" style="font-size:12px; color:#667D82;">${
+        hasPlatformerLevel
+          ? 'Клавиатура: ←/→ или A/D — движение · Пробел/↑ — прыжок · Пауза: P'
+          : 'Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P'
+      }</span>
       <button id="jumpBtn" class="jump-btn" type="button">ПРЫЖОК</button>
     </div>
   </div>
@@ -279,6 +303,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var muteBtn = document.getElementById('muteBtn');
       var pauseBtn = document.getElementById('pauseBtn');
       var jumpBtn = document.getElementById('jumpBtn');
+      var leftBtn = document.getElementById('leftBtn');
+      var rightBtn = document.getElementById('rightBtn');
+      var dpadWrap = document.getElementById('dpadWrap');
+      var controlsHint = document.getElementById('controlsHint');
       var rotateHint = document.getElementById('rotateHint');
       var dismissRotateBtn = document.getElementById('dismissRotateBtn');
       var rotateDismissed = false;
@@ -320,6 +348,13 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         initialState: 'menu',
         onStateChange: function(snap) {
           currentMode = snap.mode;
+          if (dpadWrap && controlsHint) {
+            var isPlat = snap.gameplayMode === 'platformer';
+            dpadWrap.style.display = isPlat ? 'flex' : 'none';
+            controlsHint.textContent = isPlat
+              ? 'Клавиатура: ←/→ или A/D — движение · Пробел/↑ — прыжок · Пауза: P'
+              : 'Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P';
+          }
           menuSlot.style.display = snap.mode === 'menu' ? 'block' : 'none';
           if (snap.mode === 'paused') {
             ovTitle.textContent = 'Пауза';
@@ -383,6 +418,20 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         e.preventDefault();
         engine.jump();
       });
+      function bindHoldBtn(el, dir) {
+        if (!el) return;
+        el.addEventListener('pointerdown', function(e) {
+          e.preventDefault();
+          if (engine.setControl) engine.setControl(dir, true);
+        });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(function(evt) {
+          el.addEventListener(evt, function() {
+            if (engine.setControl) engine.setControl(dir, false);
+          });
+        });
+      }
+      bindHoldBtn(leftBtn, 'left');
+      bindHoldBtn(rightBtn, 'right');
 
       muteBtn.textContent = GAME_CONFIG.audio.enabled ? 'Звук: Вкл.' : 'Звук: Выкл.';
       muteBtn.addEventListener('click', function() {

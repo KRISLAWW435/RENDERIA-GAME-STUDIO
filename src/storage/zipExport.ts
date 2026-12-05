@@ -48,6 +48,8 @@ function getAssetFolder(purpose: string): string {
       return 'audio';
     case 'poster':
       return 'posters';
+    case 'video':
+      return 'video';
     case 'preview':
     case 'artwork':
       return 'ui';

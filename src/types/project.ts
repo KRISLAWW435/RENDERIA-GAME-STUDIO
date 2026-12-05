@@ -50,6 +50,7 @@ export type AssetPurpose =
   | 'audio'
   | 'poster'
   | 'preview'
+  | 'video'
   | 'other';
 
 export type ThemeId =
@@ -361,7 +362,23 @@ export interface PoseSlotMeta {
   promptCopiedAt?: string;
   updatedAt?: string;
   errorMessage?: string;
-  source?: 'upload' | 'studio-preset' | 'single-pose' | 'sprite-cutter';
+  source?: 'upload' | 'studio-preset' | 'single-pose' | 'sprite-cutter' | 'video-run';
+}
+
+export interface RunVideoMeta {
+  source: 'video';
+  fps: number;
+  bgColorHex?: string;
+  updatedAt: string;
+  warnings?: string[];
+  frameAssetIds?: string[];
+  sourceVideoAssetId?: string;
+  sourceVideoFileName?: string;
+  sourceVideoDurationSec?: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  animationMethod?: 'video' | 'manual-png';
+  confirmedInStage5?: boolean;
 }
 
 export interface RunnerCharacterConfig {
@@ -370,15 +387,43 @@ export interface RunnerCharacterConfig {
   scale: number;
   baselineOffset: number;
   poses: Record<PoseKey, string>;
+  runFrames?: string[];
+  runVideoMeta?: RunVideoMeta;
   poseWorkflow?: Partial<Record<PoseKey, PoseSlotMeta>>;
   singlePoseMode?: boolean;
   lastPromptSignature?: string;
+}
+
+export type GamePlayMode = 'auto-runner' | 'platformer';
+export type TileCategory = 'surface' | 'platform' | 'decor' | 'object';
+export type PlatformerDifficultyPreset = 'easy' | 'medium' | 'hard';
+
+export interface TilemapCell {
+  col: number;
+  row: number;
+  ref: string;
+  category: TileCategory;
+  kind?: 'solid' | 'decor' | 'collectible' | 'hazard' | 'enemy' | 'spring' | 'checkpoint';
+}
+
+export interface TilemapLevelData {
+  cols: number;
+  rows: number;
+  tileSize: number;
+  cells: TilemapCell[];
+  spawn: { col: number; row: number };
+  portal: { col: number; row: number };
+  moveSpeedPxSec?: number;
+  jumpVelocityPxSec?: number;
+  animFps?: number;
+  difficultyPreset?: PlatformerDifficultyPreset;
 }
 
 export interface RunnerLevelConfig {
   id: string;
   name: string;
   themeId: ThemeId;
+  gameplayMode?: GamePlayMode;
   backgroundRef: string;
   groundRef?: string;
   portalRef?: string;
@@ -399,6 +444,7 @@ export interface RunnerLevelConfig {
   targetScore: number;
   primaryGoal?: PrimaryGoalConfig;
   bonusGoals?: BonusGoalConfig[];
+  tilemap?: TilemapLevelData;
 }
 
 export interface AudioConfig {
@@ -424,6 +470,7 @@ export interface PosterConfig {
 
 export interface RunnerGameConfig {
   themeId: ThemeId;
+  gameplayMode?: GamePlayMode;
   lives: number;
   startScreen: RunnerStartScreenConfig;
   character: RunnerCharacterConfig;
@@ -448,7 +495,7 @@ export interface PromptRecord {
   title: string;
   fields: Record<string, string>;
   finalText: string;
-  generatorService: 'flow' | 'qwen' | 'dola' | 'flow-music' | 'backup';
+  generatorService: 'yandex-alice' | 'flow' | 'qwen' | 'dola' | 'flow-music' | 'backup';
   note: string;
   createdAt: string;
 }
@@ -596,6 +643,7 @@ export interface MissionStepConfig {
   interactionType: InteractionType;
   content: Record<string, unknown>;
   checklist?: string[];
+  helpSteps?: string[];
   requiresMentorApproval: boolean;
   checkpointId?: string;
   checkpointLabel?: string;

@@ -1,0 +1,423 @@
+import type {
+  PlatformerDifficultyPreset,
+  RunnerLevelConfig,
+  TilemapCell,
+  TilemapLevelData,
+} from '../types/project';
+
+export const PLATFORMER_ENGINE_GRAVITY = 1850;
+
+export interface PlatformerPresetConfig {
+  id: PlatformerDifficultyPreset;
+  label: string;
+  moveSpeedPxSec: number;
+  jumpVelocityPxSec: number;
+  animFps: number;
+  description: string;
+}
+
+export const PLATFORMER_PRESETS: Record<PlatformerDifficultyPreset, PlatformerPresetConfig> = {
+  easy: {
+    id: 'easy',
+    label: 'Легко',
+    moveSpeedPxSec: 265,
+    jumpVelocityPxSec: 730,
+    animFps: 9,
+    description: 'Спокойный темп и высокий прыжок — удобно знакомиться с управлением.',
+  },
+  medium: {
+    id: 'medium',
+    label: 'Средне',
+    moveSpeedPxSec: 295,
+    jumpVelocityPxSec: 710,
+    animFps: 10,
+    description: 'Классический ритм платформера с точными прыжками.',
+  },
+  hard: {
+    id: 'hard',
+    label: 'Сложно',
+    moveSpeedPxSec: 335,
+    jumpVelocityPxSec: 685,
+    animFps: 12,
+    description: 'Быстрый бег и испытания для опытных игроков.',
+  },
+};
+
+export type PassabilityStatus = 'passable' | 'risky' | 'unpassable';
+
+export interface PlatformerPassabilityReport {
+  status: PassabilityStatus;
+  label: string;
+  summary: string;
+  issues: string[];
+  hints: string[];
+  markTip: string;
+  portalReachable: boolean;
+  reachablePercent: number;
+  jumpHeightPx: number;
+  jumpReachPx: number;
+  jumpHeightTiles: number;
+  jumpReachTiles: number;
+  stats: {
+    solidCount: number;
+    collectibleCount: number;
+    hazardCount: number;
+    enemyCount: number;
+    checkpointCount: number;
+    springCount: number;
+    maxPitTiles: number;
+  };
+}
+
+function keyOf(col: number, row: number): string {
+  return `${col},${row}`;
+}
+
+function resolveCellKind(cell: TilemapCell): NonNullable<TilemapCell['kind']> {
+  if (cell.kind) return cell.kind;
+  if (cell.category === 'surface' || cell.category === 'platform') return 'solid';
+  if (cell.category === 'decor') return 'decor';
+  if (cell.ref.includes('spring')) return 'spring';
+  if (cell.ref.includes('checkpoint')) return 'checkpoint';
+  if (cell.ref.includes(':col:')) return 'collectible';
+  if (cell.ref.includes(':enm:')) return 'enemy';
+  if (cell.ref.includes(':obs:') || cell.ref.includes('thorns')) return 'hazard';
+  return 'decor';
+}
+
+export function analyzePlatformerPassability(
+  tilemap: TilemapLevelData,
+  levelConfig?: Pick<RunnerLevelConfig, 'speedPreset' | 'jumpPreset'>,
+): PlatformerPassabilityReport {
+  const cols = Math.max(16, tilemap.cols || 48);
+  const rows = Math.max(8, tilemap.rows || 12);
+  const ts = Math.max(24, tilemap.tileSize || 45);
+
+  const fallbackSpeed =
+    levelConfig?.speedPreset === 'fast' ? 330 : levelConfig?.speedPreset === 'normal' ? 295 : 265;
+  const fallbackJump =
+    levelConfig?.jumpPreset === 'high' ? 780 : levelConfig?.jumpPreset === 'low' ? 620 : 720;
+
+  const moveSpeedPxSec = Math.max(120, Math.min(520, Number(tilemap.moveSpeedPxSec) || fallbackSpeed));
+  const jumpVelocityPxSec = Math.max(420, Math.min(1050, Number(tilemap.jumpVelocityPxSec) || fallbackJump));
+
+  const jumpHeightPx = Math.round((jumpVelocityPxSec * jumpVelocityPxSec) / (2 * PLATFORMER_ENGINE_GRAVITY));
+  const flatAirTime = (2 * jumpVelocityPxSec) / PLATFORMER_ENGINE_GRAVITY;
+  const jumpReachPx = Math.round(moveSpeedPxSec * flatAirTime);
+  const jumpHeightTiles = Number((jumpHeightPx / ts).toFixed(1));
+  const jumpReachTiles = Number((jumpReachPx / ts).toFixed(1));
+
+  const solidSet = new Set<string>();
+  const hazardSet = new Set<string>();
+  const springSet = new Set<string>();
+  let collectibleCount = 0;
+  let hazardCount = 0;
+  let enemyCount = 0;
+  let checkpointCount = 0;
+  let springCount = 0;
+
+  for (const cell of tilemap.cells || []) {
+    if (!cell || !cell.ref) continue;
+    const c = Math.floor(cell.col);
+    const r = Math.floor(cell.row);
+    if (c < 0 || c >= cols || r < 0 || r >= rows) continue;
+    const kind = resolveCellKind(cell);
+    const k = keyOf(c, r);
+    if (kind === 'solid') solidSet.add(k);
+    else if (kind === 'hazard') {
+      hazardSet.add(k);
+      hazardCount += 1;
+    } else if (kind === 'spring') {
+      springSet.add(k);
+      springCount += 1;
+    } else if (kind === 'collectible') {
+      collectibleCount += 1;
+    } else if (kind === 'enemy') {
+      enemyCount += 1;
+    } else if (kind === 'checkpoint') {
+      checkpointCount += 1;
+    }
+  }
+
+  const sp = tilemap.spawn || { col: 2, row: rows - 3 };
+  const pr = tilemap.portal || { col: cols - 4, row: rows - 3 };
+
+  // Measure contiguous pits along the active route between spawn and finish portal
+  const routeStartCol = Math.max(0, Math.min(cols - 1, Math.min(sp.col, pr.col)));
+  const routeEndCol = Math.max(0, Math.min(cols - 1, Math.max(sp.col, pr.col)));
+  let currentPit = 0;
+  let maxPitTiles = 0;
+  for (let c = routeStartCol; c <= routeEndCol; c++) {
+    let colHasSolid = false;
+    for (let r = 0; r < rows; r++) {
+      if (solidSet.has(keyOf(c, r))) {
+        colHasSolid = true;
+        break;
+      }
+    }
+    if (!colHasSolid) {
+      currentPit += 1;
+      if (currentPit > maxPitTiles) maxPitTiles = currentPit;
+    } else {
+      currentPit = 0;
+    }
+  }
+
+  const issues: string[] = [];
+  const hints: string[] = [];
+
+  const inBounds = (c: number, r: number) => c >= 0 && c < cols && r >= 0 && r < rows;
+  const hasStandRoom = (c: number, r: number) =>
+    inBounds(c, r) && !solidSet.has(keyOf(c, r)) && (r === 0 || !solidSet.has(keyOf(c, r - 1)));
+
+  // Find actual landing spot under spawn if spawn hovers above a floor
+  let startNode: { col: number; row: number } | null = null;
+  if (!inBounds(sp.col, sp.row)) {
+    issues.push('Точка старта героя выходит за границы уровня.');
+  } else if (solidSet.has(keyOf(sp.col, sp.row))) {
+    issues.push('Герой на старте застрял внутри твёрдого блока — перенеси точку старта выше.');
+  } else if (hazardSet.has(keyOf(sp.col, sp.row))) {
+    issues.push('На клетке старта лежит опасное препятствие — убери шипы со старта.');
+  } else {
+    for (let r = sp.row; r < rows - 1; r++) {
+      if (solidSet.has(keyOf(sp.col, r))) break;
+      if (solidSet.has(keyOf(sp.col, r + 1)) && hasStandRoom(sp.col, r)) {
+        startNode = { col: sp.col, row: r };
+        break;
+      }
+    }
+    if (!startNode) {
+      issues.push('Под точкой старта нет твёрдой опоры — герой сразу упадёт в пропасть.');
+    }
+  }
+
+  // Validate portal tile & floor underneath
+  const portalValidBase = inBounds(pr.col, pr.row) && !solidSet.has(keyOf(pr.col, pr.row));
+  let portalHasFloor = false;
+  if (!inBounds(pr.col, pr.row)) {
+    issues.push('Финишный портал выходит за границы карты.');
+  } else if (solidSet.has(keyOf(pr.col, pr.row))) {
+    issues.push('Финишный портал замурован в твёрдом блоке — освободи для него место.');
+  } else {
+    for (let r = pr.row; r < Math.min(rows - 1, pr.row + 3); r++) {
+      if (solidSet.has(keyOf(pr.col, r + 1))) {
+        portalHasFloor = true;
+        break;
+      }
+    }
+    if (!portalHasFloor) {
+      issues.push('Финишный портал висит над пропастью — поставь платформу прямо под ним.');
+    }
+  }
+
+  // Standable graph nodes (c, r) where (c, r+1) is solid and headroom exists
+  const standableSet = new Set<string>();
+  for (let c = 0; c < cols; c++) {
+    for (let r = 0; r < rows - 1; r++) {
+      if (solidSet.has(keyOf(c, r + 1)) && hasStandRoom(c, r)) {
+        standableSet.add(keyOf(c, r));
+      }
+    }
+  }
+
+  // Ballistic arc clearance test matching runtime physics
+  const canJumpArc = (c1: number, r1: number, c2: number, r2: number, launchV: number): boolean => {
+    const dc = c2 - c1;
+    const absDc = Math.abs(dc);
+    if (absDc > 9) return false;
+    const dy = (r2 - r1) * ts; // negative = jumping higher
+    const disc = launchV * launchV + 2 * PLATFORMER_ENGINE_GRAVITY * dy;
+    if (disc < 0) return false;
+
+    const tLand = (launchV + Math.sqrt(disc)) / PLATFORMER_ENGINE_GRAVITY;
+    const startX = (c1 + 0.5) * ts;
+    const targetX = (c2 + 0.5) * ts;
+    const horizDist = Math.abs(targetX - startX);
+    const maxHorizReach = moveSpeedPxSec * 0.94 * tLand + ts * 0.48;
+    if (horizDist > maxHorizReach) return false;
+
+    const startY = (r1 + 1) * ts;
+    const steps = Math.max(10, absDc * 4);
+    const heroHalfW = 12;
+    const heroHitH = Math.min(64, ts * 1.42);
+
+    const testCurve = (easeX: (frac: number) => number): boolean => {
+      for (let s = 1; s < steps; s++) {
+        const frac = s / steps;
+        const t = tLand * frac;
+        const cx = startX + (targetX - startX) * easeX(frac);
+        const cy = startY - launchV * t + 0.5 * PLATFORMER_ENGINE_GRAVITY * t * t;
+
+        const minCol = Math.floor((cx - heroHalfW) / ts);
+        const maxCol = Math.floor((cx + heroHalfW) / ts);
+        const minRow = Math.floor((cy - heroHitH + 4) / ts);
+        const maxRow = Math.floor((cy - 4) / ts);
+
+        for (let col = minCol; col <= maxCol; col++) {
+          for (let row = minRow; row <= maxRow; row++) {
+            if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+            if (solidSet.has(keyOf(col, row))) return false;
+          }
+        }
+      }
+      return true;
+    };
+
+    // Linear, rise-then-steer (onto elevated ledges), and clear-then-drop
+    return (
+      testCurve((f) => f) ||
+      testCurve((f) => Math.pow(f, 1.8)) ||
+      testCurve((f) => 1 - Math.pow(1 - f, 1.8))
+    );
+  };
+
+  const visited = new Set<string>();
+  const queue: Array<{ col: number; row: number }> = [];
+
+  if (startNode) {
+    const sk = keyOf(startNode.col, startNode.row);
+    visited.add(sk);
+    queue.push(startNode);
+  }
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const hasSpringHere = springSet.has(keyOf(cur.col, cur.row));
+    const launchV = hasSpringHere ? jumpVelocityPxSec * 1.38 : jumpVelocityPxSec;
+    const maxUpTiles = Math.floor(((launchV * launchV) / (2 * PLATFORMER_ENGINE_GRAVITY) - 2) / ts);
+
+    // 1. Direct horizontal walk (-1, +1)
+    for (const stepDir of [-1, 1]) {
+      const nc = cur.col + stepDir;
+      const nk = keyOf(nc, cur.row);
+      if (standableSet.has(nk) && !hazardSet.has(nk) && !visited.has(nk)) {
+        visited.add(nk);
+        queue.push({ col: nc, row: cur.row });
+      }
+    }
+
+    // 2. Jumps & drops to nearby standable platforms
+    const minRow = Math.max(0, cur.row - maxUpTiles);
+    const maxRow = rows - 2;
+    const minCol = Math.max(0, cur.col - 8);
+    const maxCol = Math.min(cols - 1, cur.col + 8);
+
+    for (let nc = minCol; nc <= maxCol; nc++) {
+      for (let nr = minRow; nr <= maxRow; nr++) {
+        if (nc === cur.col && nr === cur.row) continue;
+        const nk = keyOf(nc, nr);
+        if (!standableSet.has(nk) || visited.has(nk)) continue;
+        // Don't finish a jump directly onto spikes unless it's unavoidable? Avoiding landing squarely on hazards keeps check honest!
+        if (hazardSet.has(nk)) continue;
+
+        if (canJumpArc(cur.col, cur.row, nc, nr, launchV)) {
+          visited.add(nk);
+          queue.push({ col: nc, row: nr });
+        }
+      }
+    }
+  }
+
+  // Check if portal hitbox overlaps any visited standable cell (portal is ~2 tiles tall & slightly wider than 1 col)
+  let portalReachable = false;
+  if (portalValidBase && portalHasFloor) {
+    for (const vk of visited) {
+      const [vcStr, vrStr] = vk.split(',');
+      const vc = Number(vcStr);
+      const vr = Number(vrStr);
+      if (Math.abs(vc - pr.col) <= 1 && vr >= pr.row - 1 && vr <= pr.row + 1) {
+        portalReachable = true;
+        break;
+      }
+    }
+    // Also check if hero can jump right through the portal air space from any visited cell
+    if (!portalReachable) {
+      for (const vk of visited) {
+        const [vcStr, vrStr] = vk.split(',');
+        const vc = Number(vcStr);
+        const vr = Number(vrStr);
+        if (Math.abs(vc - pr.col) <= 5) {
+          const launchV = springSet.has(vk) ? jumpVelocityPxSec * 1.38 : jumpVelocityPxSec;
+          if (canJumpArc(vc, vr, pr.col, pr.row, launchV)) {
+            portalReachable = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const reachablePercent =
+    standableSet.size > 0 ? Math.min(100, Math.round((visited.size / standableSet.size) * 100)) : 0;
+
+  if (startNode && portalValidBase && portalHasFloor && !portalReachable) {
+    issues.push(
+      `Герой не может добраться от старта до финишного портала (прыжок: ${jumpHeightTiles} кл. вверх, ${jumpReachTiles} кл. в длину).`,
+    );
+    hints.push('Сократи слишком широкие пропасти или поставь промежуточную платформу / пружину-батут.');
+  }
+
+  if (maxPitTiles > Math.max(3, Math.floor(jumpReachTiles))) {
+    issues.push(`Найдена пропасть шириной ${maxPitTiles} кл. — её нельзя перепрыгнуть с одного разбега.`);
+    hints.push('Добавь островок или уменьши ширину пропасти до 2–4 клеток.');
+  }
+
+  if (collectibleCount === 0) {
+    hints.push('Добавь хотя бы 2–3 монетки или кристалла на платформы — так маршрут станет интереснее.');
+  }
+
+  if (hazardCount === 0 && enemyCount === 0) {
+    hints.push('Поставь хотя бы 1 препятствие (шипы или стража), чтобы игроку было что преодолевать.');
+  }
+
+  let status: PassabilityStatus = 'passable';
+  let label = 'Уровень проходим';
+  if (issues.length > 0 && (!portalReachable || !startNode || !portalValidBase || !portalHasFloor)) {
+    status = 'unpassable';
+    label = 'Уровень непроходим';
+  } else if (issues.length > 0 || reachablePercent < 55 || jumpHeightTiles < 2.1) {
+    status = 'risky';
+    label = 'Есть сложные места';
+    if (jumpHeightTiles < 2.1) {
+      hints.push('Высота прыжка меньше 2.1 клетки — приподними параметр прыжка или используй пружину.');
+    }
+  }
+
+  const summary =
+    status === 'passable'
+      ? `Маршрут от старта до портала проверен! Прыжок героя: ~${jumpHeightTiles} кл. вверх и ~${jumpReachTiles} кл. вдаль.`
+      : status === 'risky'
+        ? issues[0] || 'Часть платформ труднодоступна — проверь расстояния перед тестом.'
+        : issues[0] || 'От старта до финиша нет проходимого пути.';
+
+  const markTip =
+    status === 'passable'
+      ? 'Отличный маршрут! Обязательно нажми «Запустить игру» и проверь уровень сам.'
+      : status === 'risky'
+        ? 'Уровень можно пройти, но некоторые прыжки впритык. Проверь высокие платформы.'
+        : 'Марк подсказывает: поставь недостающую платформу или подвинь портал ближе, чтобы герой точно допрыгнул!';
+
+  return {
+    status,
+    label,
+    summary,
+    issues,
+    hints,
+    markTip,
+    portalReachable,
+    reachablePercent,
+    jumpHeightPx,
+    jumpReachPx,
+    jumpHeightTiles,
+    jumpReachTiles,
+    stats: {
+      solidCount: solidSet.size,
+      collectibleCount,
+      hazardCount,
+      enemyCount,
+      checkpointCount,
+      springCount,
+      maxPitTiles,
+    },
+  };
+}

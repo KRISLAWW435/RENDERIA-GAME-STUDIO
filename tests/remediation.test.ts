@@ -342,9 +342,9 @@ test('BUG-04: hasCustomizedLevels distinguishes untouched default theme levels f
 test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, code-lab, playtest', () => {
   const project = createNewProject('Егор', 'Волков');
 
-  const promptStep = getStep(MISSION_02_V3, 'm2-s2-prompt');
+  const promptStep = getStep(MISSION_02_V3, 'm2-s5-motion-check');
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, promptStep).canAdvance, false);
-  // Copying or skipping a prompt alone must NOT mark the hero pose workshop step done
+  // Copying or skipping a prompt alone must NOT mark the hero animation step done
   project.missions['mission-02'].steps[promptStep.id] = {
     stepId: promptStep.id,
     status: 'in_progress',
@@ -354,7 +354,7 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
   };
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, promptStep).canAdvance, false);
 
-  // Adding all 4 verified mandatory poses (Idle, Run A, Run B, Jump) in Base mode unlocks m2-s2-prompt
+  // Adding all 4 verified mandatory poses (Idle, Run A, Run B, Jump) in Base mode unlocks m2-s5-motion-check
   project.runnerGame.character.poses = {
     idle: 'blob:hero-idle',
     runA: 'blob:hero-runA',
@@ -364,9 +364,9 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
   };
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, promptStep).canAdvance, true);
 
-  // Reset to empty poses for m2-s3-poses studio preset check
+  // Reset to empty poses for unconfirmed studio preset check
   const poseProject = createNewProject('Егор', 'Волков');
-  const poseStep = getStep(MISSION_02_V3, 'm2-s3-poses');
+  const poseStep = getStep(MISSION_02_V3, 'm2-s5-motion-check');
   assert.equal(evaluateStepRequirements(poseProject, MISSION_02_V3, poseStep).canAdvance, false);
   poseProject.runnerGame.character.poses = { ...CHARACTER_PRESETS[0].poses };
   // Default preset poses alone without explicit confirmation still stay blocked until posesConfirmed or custom blob
@@ -380,7 +380,11 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
   };
   assert.equal(evaluateStepRequirements(poseProject, MISSION_02_V3, poseStep).canAdvance, true);
 
-  const rulesStep = getStep(MISSION_02_V3, 'm2-s4b-rules');
+  const rulesStep = {
+    ...promptStep,
+    id: 'test-rules-step',
+    interactionType: 'game-rules' as const,
+  };
   // Default gameRules must NOT count as completed without explicit confirmation
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, rulesStep).canAdvance, false);
   project.missions['mission-02'].steps[rulesStep.id] = {
@@ -392,16 +396,16 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
   };
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, rulesStep).canAdvance, true);
 
-  const soundStep = getStep(MISSION_02_V3, 'm2-s5-sound');
-  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, soundStep).canAdvance, false);
-  project.missions['mission-02'].steps[soundStep.id] = {
+  const soundStep = getStep(MISSION_03_V3, 'm3-s4-sfx-states');
+  assert.equal(evaluateStepRequirements(project, MISSION_03_V3, soundStep).canAdvance, false);
+  project.missions['mission-03'].steps[soundStep.id] = {
     stepId: soundStep.id,
     status: 'in_progress',
     completedChecklist: [],
     interactionData: { soundConfigured: true },
     updatedAt: new Date().toISOString(),
   };
-  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, soundStep).canAdvance, true);
+  assert.equal(evaluateStepRequirements(project, MISSION_03_V3, soundStep).canAdvance, true);
 
   const codeLabStep = getStep(MISSION_04_V3, 'm4-s4-codelab');
   assert.equal(evaluateStepRequirements(project, MISSION_04_V3, codeLabStep).canAdvance, false);

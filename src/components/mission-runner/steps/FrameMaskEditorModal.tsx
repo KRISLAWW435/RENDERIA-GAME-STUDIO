@@ -168,9 +168,19 @@ export function FrameMaskEditorModal({
     ctx.putImageData(imgData, rect.x, rect.y);
   }, []);
 
-  // Initialize state whenever modal opens for a frame
+  const initializedForFrameRef = useRef<RgbaFrame | null>(null);
+
+  // Initialize state only when modal opens or switches to a different originalFrame
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedForFrameRef.current = null;
+      return;
+    }
+    if (initializedForFrameRef.current === originalFrame) {
+      return;
+    }
+    initializedForFrameRef.current = originalFrame;
+
     const st = createFrameMaskEditState(
       originalFrame,
       autoMask,

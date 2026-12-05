@@ -72,12 +72,12 @@ import {
   AI_GENERATOR_MOTION_DISCLAIMER,
   LESSON2_MARK_QUESTIONS,
   VIDEO_BG_COLOR_OPTIONS,
+  analyzeVideoBgRecommendation,
   buildHeroJumpVideoPrompt,
   buildHeroRunVideoPrompt,
   buildStage2IdlePngPrompt,
   buildStage8FallPngPrompt,
   extractHeroPassport,
-  recommendVideoBgColor,
   resolveHeroAppearance,
   type VideoBgColorOption,
 } from '../../../utils/heroPromptBuilder';
@@ -152,6 +152,20 @@ export interface PropagationUndoBatch {
   targetMotion: 'run' | 'jump';
   updatedCount: number;
   previousSnapshots: Map<number, MaskSnapshot>;
+}
+
+export interface StaticPoseMaskBundle {
+  originalFrame: RgbaFrame;
+  autoMask: Uint8Array;
+  effectiveMask: Uint8Array;
+  manualTouched: Uint8Array;
+  hasManualEdits: boolean;
+  status: FrameProcessingStatus;
+  reviewReasons: string[];
+  originalAssetId?: string;
+  autoMaskAssetId?: string;
+  effectiveMaskAssetId?: string;
+  manualTouchedAssetId?: string;
 }
 
 export interface Lesson2VideoSessionState {
@@ -741,37 +755,11 @@ export function Lesson2VideoWorkshop({
     };
   }, [cfg.character.poses.idle, l1HeroRef, project.projectId]);
 
-  const recommendedBgOption = useMemo(
-    () => recommendVideoBgColor(heroAppearance, brief, sampledHeroColors),
+  const bgRecommendation = useMemo(
+    () => analyzeVideoBgRecommendation(heroAppearance, brief, sampledHeroColors),
     [heroAppearance, brief, sampledHeroColors],
   );
-
-  const lightHeroDetected = useMemo(() => {
-    const txt = [
-      heroAppearance.palette,
-      heroAppearance.hairOrHead,
-      heroAppearance.customHairOrHead,
-      heroAppearance.clothing,
-      heroAppearance.customClothing,
-      brief.hero,
-    ]
-      .join(' ')
-      .toLowerCase();
-    return (
-      /(бел|серебр|сед|пепельн|светл|снеж|молочн|блондин|кремов)/.test(txt) ||
-      sampledHeroColors.some(
-        ([r, g, b]) => Math.min(r, g, b) >= 190 && Math.max(r, g, b) - Math.min(r, g, b) <= 45,
-      )
-    );
-  }, [heroAppearance, brief.hero, sampledHeroColors]);
-
-  const bgRecommendationReason = useMemo(
-    () =>
-      lightHeroDetected
-        ? `У твоего героя есть светлые детали или волосы, поэтому рекомендуем контрастный фон (${recommendedBgOption.label}), чтобы края не слились с фоном.`
-        : `Выбран ровный однотонный фон (${recommendedBgOption.label}), который заметно отличается от цветов героя.`,
-    [lightHeroDetected, recommendedBgOption.label],
-  );
+  const recommendedBgOption = bgRecommendation.recommended;
 
   const activePromptBgOption: VideoBgColorOption = useMemo(
     () =>
@@ -833,24 +821,7 @@ export function Lesson2VideoWorkshop({
     reviewReasons: string[];
   } | null>(null);
   const [staticPoseMasks, setStaticPoseMasks] = useState<
-    Partial<
-      Record<
-        'idle' | 'fall',
-        {
-          originalFrame: RgbaFrame;
-          autoMask: Uint8Array;
-          effectiveMask: Uint8Array;
-          manualTouched: Uint8Array;
-          hasManualEdits: boolean;
-          status: FrameProcessingStatus;
-          reviewReasons: string[];
-          originalAssetId?: string;
-          autoMaskAssetId?: string;
-          effectiveMaskAssetId?: string;
-          manualTouchedAssetId?: string;
-        }
-      >
-    >
+    Partial<Record<'idle' | 'fall', StaticPoseMaskBundle>>
   >({});
   const [replaceSlotIdx, setReplaceSlotIdx] = useState<number | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(true);
@@ -1060,7 +1031,7 @@ export function Lesson2VideoWorkshop({
       const f = new File([stored.blob], stored.fileName || `${assetId}.png`, {
         type: 'image/png',
       });
-      return imageFileToRgbaFrame(f);
+      return imageFileToRgbaFrame(f, 4096);
     };
 
     const hydrate = async () => {
@@ -1330,7 +1301,7 @@ export function Lesson2VideoWorkshop({
   );
 
   useEffect(() => {
-    if (!previewPlaying || activeStageFrames.length === 0) return;
+    if (!previewPlaying || activeStageFrames.length === 0 || editorSlotIdx !== null) return;
     const intervalMs = Math.max(55, Math.round(1000 / Math.max(4, session.previewFps)));
     const id = window.setInterval(() => {
       setPreviewFrameIdx((curr) => (curr + 1) % activeStageFrames.length);
@@ -1506,7 +1477,12 @@ export function Lesson2VideoWorkshop({
       height,
       `${poseTarget}_effmask.png`,
     );
-    const touchMaskOut = await rgbaFrameToRgbaPngOrFile(bundle.manualTouched, width, height, `${poseTarget}_touched.png`);
+    const touchMaskOut = await rgbaFrameToPngFile(
+      encodeSingleChannelMaskToRgba(bundle.manualTouched, width, height),
+      width,
+      height,
+      `${poseTarget}_touched.png`,
+    );
 
     await Promise.all([
       saveAssetBlob(project.projectId, assetId, composedOut.file, composedOut.file.name),
@@ -1537,7 +1513,7 @@ export function Lesson2VideoWorkshop({
     };
 
     const maskRecord: FrameMaskPersistenceRecord = {
-      frameIndex: 0,
+      slotIndex: 0,
       width,
       height,
       originalAssetId,
@@ -1733,13 +1709,73 @@ export function Lesson2VideoWorkshop({
       return;
     }
 
-    const ref =
-      poseTarget === 'idle'
-        ? cfg.character.idleFrames?.[0] || cfg.character.poses.idle
-        : cfg.character.fallFrames?.[0] || cfg.character.poses.fall;
-    if (!ref) return;
+    const loadStoredMaskRgba = async (assetId?: string): Promise<RgbaFrame | null> => {
+      if (!assetId) return null;
+      const stored = await getAssetBlob(project.projectId, assetId);
+      if (!stored) return null;
+      const f = new File([stored.blob], stored.fileName || `${assetId}.png`, {
+        type: 'image/png',
+      });
+      return imageFileToRgbaFrame(f, 4096);
+    };
 
     try {
+      const rec = getMotionVideoMeta(cfg.character, poseTarget)?.frameMaskRecords?.[0];
+      if (rec?.originalAssetId) {
+        const orig = await loadStoredMaskRgba(rec.originalAssetId);
+        if (orig) {
+          const total = orig.width * orig.height;
+          const [autoRgba, effRgba, touchRgba] = await Promise.all([
+            loadStoredMaskRgba(rec.autoMaskAssetId),
+            loadStoredMaskRgba(rec.effectiveMaskAssetId),
+            loadStoredMaskRgba(rec.manualTouchedAssetId),
+          ]);
+          const autoMask =
+            (autoRgba && autoRgba.width === orig.width && autoRgba.height === orig.height
+              ? decodeSingleChannelMaskFromRgba(autoRgba.rgba, total)
+              : null) || segmentCharacterSilhouetteMask(orig.rgba, orig.width, orig.height).mask;
+          const effectiveMask =
+            (effRgba && effRgba.width === orig.width && effRgba.height === orig.height
+              ? decodeSingleChannelMaskFromRgba(effRgba.rgba, total)
+              : null) || new Uint8Array(autoMask);
+          const manualTouched =
+            (touchRgba && touchRgba.width === orig.width && touchRgba.height === orig.height
+              ? decodeSingleChannelMaskFromRgba(touchRgba.rgba, total)
+              : null) || new Uint8Array(total);
+          const bundle: StaticPoseMaskBundle = {
+            originalFrame: orig,
+            autoMask,
+            effectiveMask,
+            manualTouched,
+            hasManualEdits: Boolean(rec.hasManualEdits),
+            status: rec.status || (rec.hasManualEdits ? 'manual' : 'processed'),
+            reviewReasons: rec.reviewReasons || [],
+            originalAssetId: rec.originalAssetId,
+            autoMaskAssetId: rec.autoMaskAssetId,
+            effectiveMaskAssetId: rec.effectiveMaskAssetId,
+            manualTouchedAssetId: rec.manualTouchedAssetId,
+          };
+          setStaticPoseMasks((prev) => ({ ...prev, [poseTarget]: bundle }));
+          setStaticEditorTarget({
+            poseTarget,
+            originalFrame: bundle.originalFrame,
+            autoMask: bundle.autoMask,
+            effectiveMask: bundle.effectiveMask,
+            manualTouched: bundle.manualTouched,
+            hasManualEdits: bundle.hasManualEdits,
+            status: bundle.status,
+            reviewReasons: bundle.reviewReasons,
+          });
+          return;
+        }
+      }
+
+      const ref =
+        poseTarget === 'idle'
+          ? cfg.character.idleFrames?.[0] || cfg.character.poses.idle
+          : cfg.character.fallFrames?.[0] || cfg.character.poses.fall;
+      if (!ref) return;
+
       let file: File | null = null;
       if (ref.startsWith('blob:')) {
         const stored = await getAssetBlob(project.projectId, ref.slice(5));
@@ -2298,6 +2334,329 @@ export function Lesson2VideoWorkshop({
     }));
   };
 
+  const persistMotionFramesToProject = async (
+    targetMotion: 'run' | 'jump',
+    slotsSource: EditableFrameSlot[],
+    normResult: NormalizeFramesResult,
+    previews: PreparedRunFramePreview[],
+    options?: {
+      nextStage?: Lesson2CharacterStage;
+      fps?: number;
+      customBgHex?: string | null;
+      sourceVideoAssetId?: string;
+      sourceVideoFileName?: string;
+      sourceVideoDurationSec?: number;
+      trimStartSec?: number;
+      trimEndSec?: number;
+      extractionDensity?: ExtractionDensity;
+      extractionWarnings?: string[];
+      globalVerticalOffset?: number;
+      appliedGlobalVerticalOffset?: number;
+      manualOffsets?: Array<{ dx: number; dy: number }>;
+      signalStep?: boolean;
+    },
+  ) => {
+    const now = new Date().toISOString();
+    const batchTs = Date.now();
+    const frameRefs: string[] = [];
+    const frameAssetIds: string[] = [];
+    const frameMaskRecords: FrameMaskPersistenceRecord[] = [];
+    const newAssetRecords: Project['assets'] = [];
+    const frameChecks: Array<ReturnType<typeof analyzeCharacterRasterPixels>> = [];
+    const activeSlots = slotsSource.filter((s) => !s.deleted && Boolean(s.frame));
+
+    for (let i = 0; i < previews.length; i++) {
+      const preview = previews[i];
+      const nf = normResult.frames[i];
+      const slot = activeSlots[i];
+      if (!nf) continue;
+
+      const assetId = `${targetMotion}-frame-${batchTs}-${i + 1}`;
+      await saveAssetBlob(project.projectId, assetId, preview.file, preview.file.name);
+
+      const techCheck = analyzeCharacterRasterPixels(
+        nf.rgba,
+        nf.width,
+        nf.height,
+        nf.width,
+        nf.height,
+        { fileName: preview.file.name, mimeType: 'image/png' },
+      );
+      frameChecks.push(techCheck);
+      frameRefs.push(`blob:${assetId}`);
+      frameAssetIds.push(assetId);
+      newAssetRecords.push({
+        assetId,
+        fileName: preview.file.name,
+        mimeType: 'image/png',
+        size: preview.file.size,
+        width: nf.width,
+        height: nf.height,
+        hasAlpha: techCheck.hasAlpha,
+        alphaRatio: techCheck.alphaRatio,
+        purpose: 'character',
+        label: `${MOTION_DEFINITIONS[targetMotion].fullTitle} · Кадр ${i + 1}`,
+        createdAt: now,
+      });
+
+      if (slot?.frame) {
+        const origW = slot.frame.width;
+        const origH = slot.frame.height;
+        const totalPx = origW * origH;
+        const autoMask =
+          slot.autoMask && slot.autoMask.length === totalPx
+            ? slot.autoMask
+            : nf.autoMask || new Uint8Array(totalPx).fill(255);
+        const effectiveMask =
+          slot.effectiveMask && slot.effectiveMask.length === totalPx
+            ? slot.effectiveMask
+            : autoMask;
+        const manualTouched =
+          slot.manualTouched && slot.manualTouched.length === totalPx
+            ? slot.manualTouched
+            : new Uint8Array(totalPx);
+
+        const originalAssetId = `${targetMotion}-orig-${batchTs}-${i + 1}`;
+        const autoMaskAssetId = `${targetMotion}-automask-${batchTs}-${i + 1}`;
+        const effectiveMaskAssetId = `${targetMotion}-effmask-${batchTs}-${i + 1}`;
+        const manualTouchedAssetId = `${targetMotion}-touchmask-${batchTs}-${i + 1}`;
+
+        const [origPng, autoPng, effPng, touchPng] = await Promise.all([
+          rgbaFrameToPngFile(slot.frame.rgba, origW, origH, `${targetMotion}_${i + 1}_orig.png`),
+          rgbaFrameToPngFile(
+            encodeSingleChannelMaskToRgba(autoMask, origW, origH),
+            origW,
+            origH,
+            `${targetMotion}_${i + 1}_automask.png`,
+          ),
+          rgbaFrameToPngFile(
+            encodeSingleChannelMaskToRgba(effectiveMask, origW, origH),
+            origW,
+            origH,
+            `${targetMotion}_${i + 1}_effmask.png`,
+          ),
+          rgbaFrameToPngFile(
+            encodeSingleChannelMaskToRgba(manualTouched, origW, origH),
+            origW,
+            origH,
+            `${targetMotion}_${i + 1}_touched.png`,
+          ),
+        ]);
+
+        await Promise.all([
+          saveAssetBlob(project.projectId, originalAssetId, origPng.file, origPng.file.name),
+          saveAssetBlob(project.projectId, autoMaskAssetId, autoPng.file, autoPng.file.name),
+          saveAssetBlob(project.projectId, effectiveMaskAssetId, effPng.file, effPng.file.name),
+          saveAssetBlob(project.projectId, manualTouchedAssetId, touchPng.file, touchPng.file.name),
+        ]);
+
+        const pushMaskRecord = (id: string, file: File, label: string) => {
+          newAssetRecords.push({
+            assetId: id,
+            fileName: file.name,
+            mimeType: 'image/png',
+            size: file.size,
+            width: origW,
+            height: origH,
+            hasAlpha: true,
+            purpose: 'other',
+            label,
+            createdAt: now,
+          });
+        };
+        pushMaskRecord(originalAssetId, origPng.file, `Исходник ${targetMotion} #${i + 1}`);
+        pushMaskRecord(autoMaskAssetId, autoPng.file, `Автоочистка ${targetMotion} #${i + 1}`);
+        pushMaskRecord(effectiveMaskAssetId, effPng.file, `Итоговый контур ${targetMotion} #${i + 1}`);
+        pushMaskRecord(manualTouchedAssetId, touchPng.file, `Правки кистью ${targetMotion} #${i + 1}`);
+
+        frameMaskRecords.push({
+          slotIndex: i,
+          width: origW,
+          height: origH,
+          originalAssetId,
+          autoMaskAssetId,
+          effectiveMaskAssetId,
+          manualTouchedAssetId,
+          hasManualEdits: Boolean(slot.hasManualEdits),
+          status: preview.status || slot.frameStatus || 'processed',
+          reviewReasons: preview.reviewReasons || slot.reviewReasons || [],
+        });
+      }
+    }
+
+    const firstRef = frameRefs[0];
+    const oppositeIdx = frameRefs.length >= 4 ? 3 : frameRefs.length - 1;
+    const secondRef = frameRefs[oppositeIdx] || firstRef;
+    const metaA: PoseSlotMeta = {
+      status: 'verified',
+      identityConfirmed: true,
+      technicalCheck: frameChecks[0],
+      updatedAt: now,
+      source: 'video-run',
+    };
+    const metaB: PoseSlotMeta = {
+      status: 'verified',
+      identityConfirmed: true,
+      technicalCheck: frameChecks[oppositeIdx] || frameChecks[0],
+      updatedAt: now,
+      source: 'video-run',
+    };
+
+    const existingMeta = getMotionVideoMeta(cfg.character, targetMotion);
+    const combinedWarnings = Array.from(
+      new Set([...(options?.extractionWarnings ?? session.extractionWarnings), ...(normResult.warnings || [])]),
+    );
+
+    const nextVideoMeta: RunVideoMeta = {
+      source: 'video',
+      fps: options?.fps ?? session.previewFps,
+      bgColorHex: (options?.customBgHex ?? session.customBgHex) || normResult.detectedBgHex,
+      recommendedBgHex: bgRecommendation.recommended.hex,
+      updatedAt: now,
+      warnings: combinedWarnings,
+      frameAssetIds,
+      frameMaskRecords,
+      sourceVideoAssetId: options?.sourceVideoAssetId ?? session.sourceVideoAssetId ?? existingMeta?.sourceVideoAssetId,
+      sourceVideoFileName: options?.sourceVideoFileName ?? session.sourceVideoFile?.name ?? existingMeta?.sourceVideoFileName,
+      sourceVideoDurationSec: options?.sourceVideoDurationSec ?? (session.videoDurationSec || existingMeta?.sourceVideoDurationSec),
+      trimStartSec: options?.trimStartSec ?? session.trimStartSec ?? existingMeta?.trimStartSec,
+      trimEndSec: options?.trimEndSec ?? session.trimEndSec ?? existingMeta?.trimEndSec,
+      extractionDensity: options?.extractionDensity ?? session.extractionDensity,
+      animationMethod: 'video',
+      confirmedInStage5: true,
+      footStatusLabel: normResult.footBaseline?.status,
+      globalVerticalOffset: options?.globalVerticalOffset ?? session.globalVerticalOffset,
+      appliedGlobalVerticalOffset: options?.appliedGlobalVerticalOffset ?? session.appliedGlobalVerticalOffset,
+      manualOffsets: (options?.manualOffsets ?? session.manualOffsets).map((o) => ({ dx: o.dx, dy: o.dy })),
+    };
+
+    onUpdateProject((prev) => {
+      const oldMeta = getMotionVideoMeta(prev.runnerGame.character, targetMotion);
+      const oldMotionIds = new Set<string>(oldMeta?.frameAssetIds || []);
+      for (const r of oldMeta?.frameMaskRecords || []) {
+        if (r.originalAssetId) oldMotionIds.add(r.originalAssetId);
+        if (r.autoMaskAssetId) oldMotionIds.add(r.autoMaskAssetId);
+        if (r.effectiveMaskAssetId) oldMotionIds.add(r.effectiveMaskAssetId);
+        if (r.manualTouchedAssetId) oldMotionIds.add(r.manualTouchedAssetId);
+      }
+      const keptAssets = prev.assets.filter((a) => !oldMotionIds.has(a.assetId));
+      const preservedL1Hero =
+        prev.runnerGame.character.lesson1HeroRef || prev.runnerGame.character.poses.idle || undefined;
+
+      const posePatch: Partial<Record<PoseKey, string>> =
+        targetMotion === 'run'
+          ? { runA: firstRef, runB: secondRef }
+          : { jump: frameRefs[Math.floor(frameRefs.length / 2)] || firstRef };
+
+      const workflowPatch: Partial<Record<PoseKey, PoseSlotMeta>> =
+        targetMotion === 'run'
+          ? { runA: metaA, runB: metaB }
+          : { jump: metaA };
+
+      const framesFieldPatch =
+        targetMotion === 'run'
+          ? { runFrames: frameRefs, runVideoMeta: nextVideoMeta }
+          : { jumpFrames: frameRefs };
+
+      return {
+        ...prev,
+        assets: [...newAssetRecords, ...keptAssets],
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            ...(preservedL1Hero ? { lesson1HeroRef: preservedL1Hero } : {}),
+            singlePoseMode: false,
+            ...(options?.nextStage ? { lesson2Stage: options.nextStage } : {}),
+            ...framesFieldPatch,
+            motionMethods: {
+              ...(prev.runnerGame.character.motionMethods || {}),
+              [targetMotion]: 'video',
+            },
+            motionVideoMeta: {
+              ...(prev.runnerGame.character.motionVideoMeta || {}),
+              [targetMotion]: nextVideoMeta,
+            },
+            motionStatuses: {
+              ...(prev.runnerGame.character.motionStatuses || {}),
+              [targetMotion]: 'ready',
+            },
+            poses: {
+              ...prev.runnerGame.character.poses,
+              ...posePatch,
+            },
+            poseWorkflow: {
+              ...(prev.runnerGame.character.poseWorkflow || {}),
+              ...workflowPatch,
+            },
+          },
+        },
+        achievements: unlockAchievementOnce(
+          unlockAchievementOnce(prev.achievements, 'my-hero', prev.activeMissionId),
+          'hero-alive',
+          'mission-02',
+        ),
+        buildEvents: appendBuildEvent(
+          prev.buildEvents,
+          `Сохранено движение «${MOTION_DEFINITIONS[targetMotion].fullTitle}»`,
+          `${frameRefs.length} кадр(ов) подключены к игровому движку.`,
+        ),
+      };
+    });
+
+    if (options?.signalStep) {
+      onStepSignal(
+        {
+          framesReady: true,
+          deletedFrameSlotsCount: 0,
+        },
+        'm2-s4-frames',
+      );
+    }
+  };
+
+  const buildPreviewsArrayFromNorm = async (
+    motion: 'run' | 'jump',
+    slotsList: EditableFrameSlot[],
+    normalized: NormalizeFramesResult,
+  ): Promise<PreparedRunFramePreview[]> => {
+    const activeIndexed = slotsList
+      .map((s, slotIdx) => ({ s, slotIdx }))
+      .filter(
+        (item): item is { s: EditableFrameSlot & { frame: RgbaFrame }; slotIdx: number } =>
+          !item.s.deleted && Boolean(item.s.frame),
+      );
+    return Promise.all(
+      normalized.frames.map(async (nf, activePos) => {
+        const item = activeIndexed[activePos];
+        const slotIdx = item.slotIdx;
+        const resolvedStatus: FrameProcessingStatus = item.s.hasManualEdits
+          ? 'manual'
+          : nf.quality.status;
+        const resolvedReasons = resolvedStatus === 'manual' ? [] : nf.quality.reviewReasons;
+        const { file, dataUrl } = await rgbaFrameToPngFile(
+          nf.rgba,
+          nf.width,
+          nf.height,
+          `hero_${motion}_${slotIdx + 1}.png`,
+        );
+        return {
+          index: slotIdx,
+          dataUrl,
+          file,
+          width: nf.width,
+          height: nf.height,
+          warnings: nf.quality.warnings,
+          deleted: false,
+          sourceTimeSec: item.s.sourceTimeSec,
+          status: resolvedStatus,
+          reviewReasons: resolvedReasons,
+          hasManualEdits: Boolean(item.s.hasManualEdits),
+        };
+      }),
+    );
+  };
+
   const handleSaveEditedFrameSlot = async (
     slotIdx: number,
     payload: FrameMaskSavePayload,
@@ -2307,29 +2666,49 @@ export function Lesson2VideoWorkshop({
     const editedSlot = currentSlots[slotIdx];
     if (!editedSlot?.frame) return;
 
-    let nextSlots = currentSlots.map((slot, idx) =>
+    const editedTotal = editedSlot.frame.width * editedSlot.frame.height;
+    const editedAutoMask =
+      editedSlot.autoMask && editedSlot.autoMask.length === editedTotal
+        ? editedSlot.autoMask
+        : segmentCharacterSilhouetteMask(
+            editedSlot.frame.rgba,
+            editedSlot.frame.width,
+            editedSlot.frame.height,
+          ).mask;
+
+    let nextSlots: EditableFrameSlot[] = currentSlots.map((slot, idx) =>
       idx === slotIdx
         ? {
             ...slot,
+            autoMask: editedAutoMask,
             effectiveMask: new Uint8Array(payload.effectiveMask),
             manualTouched: new Uint8Array(payload.manualTouched),
             hasManualEdits: payload.hasManualEdits,
             frameStatus: payload.status,
-            reviewReasons: payload.status === 'processed' || payload.status === 'manual' ? [] : slot.reviewReasons,
+            reviewReasons:
+              payload.status === 'processed' || payload.status === 'manual' ? [] : slot.reviewReasons,
           }
         : slot,
     );
 
     let propagationBatch: PropagationUndoBatch | null = null;
     if (payload.propagateToSimilar) {
-      const targets: Array<{
-        slotIndex: number;
-        frame: RgbaFrame;
-        autoMask: Uint8Array;
-        effectiveMask: Uint8Array;
-        manualTouched: Uint8Array;
-        hasManualEdits?: boolean;
-      }> = [];
+      const sourceState = createFrameMaskEditState(
+        editedSlot.frame,
+        editedAutoMask,
+        payload.effectiveMask,
+        payload.manualTouched,
+        {
+          hasManualEdits: payload.hasManualEdits,
+          status: payload.status,
+          reviewReasons:
+            payload.status === 'processed' || payload.status === 'manual'
+              ? []
+              : editedSlot.reviewReasons,
+        },
+      );
+
+      const targets: Array<{ frameIndex: number; state: FrameMaskEditState }> = [];
 
       nextSlots.forEach((slot, idx) => {
         if (idx === slotIdx || slot.deleted || !slot.frame) return;
@@ -2347,43 +2726,39 @@ export function Lesson2VideoWorkshop({
             ? slot.manualTouched
             : new Uint8Array(total);
         targets.push({
-          slotIndex: idx,
-          frame: slot.frame,
-          autoMask,
-          effectiveMask: effMask,
-          manualTouched: touched,
-          hasManualEdits: slot.hasManualEdits,
+          frameIndex: idx,
+          state: createFrameMaskEditState(slot.frame, autoMask, effMask, touched, {
+            hasManualEdits: slot.hasManualEdits,
+            status: slot.frameStatus,
+            reviewReasons: slot.reviewReasons,
+          }),
         });
       });
 
-      const propRes = propagateManualEditsToFrames({
-        sourceFrame: editedSlot.frame,
-        sourceEffectiveMask: payload.effectiveMask,
-        sourceManualTouched: payload.manualTouched,
-        targets,
-      });
+      const propRes = propagateManualEditsToFrames(sourceState, targets);
 
-      if (propRes.appliedCount > 0) {
-        const updatedMap = new Map(propRes.updatedTargets.map((u) => [u.slotIndex, u]));
+      if (propRes.updatedCount > 0) {
+        const updatedMap = new Map(propRes.updatedTargets.map((u) => [u.frameIndex, u.state]));
         nextSlots = nextSlots.map((slot, idx) => {
           const upd = updatedMap.get(idx);
           if (!upd) return slot;
           return {
             ...slot,
-            effectiveMask: upd.effectiveMask,
-            manualTouched: upd.manualTouched,
-            hasManualEdits: true,
-            frameStatus: 'manual',
+            autoMask: new Uint8Array(upd.autoMask),
+            effectiveMask: new Uint8Array(upd.effectiveMask),
+            manualTouched: new Uint8Array(upd.manualTouched),
+            hasManualEdits: upd.hasManualEdits,
+            frameStatus: upd.status,
             reviewReasons: [],
           };
         });
         propagationBatch = {
           targetMotion,
-          updatedCount: propRes.appliedCount,
+          updatedCount: propRes.updatedCount,
           previousSnapshots: propRes.previousSnapshots,
         };
         setNavNotice(
-          `Правка аккуратно перенесена ещё на ${propRes.appliedCount} похож(их) кадр(а). При желании её можно отменить одной кнопкой.`,
+          `Правка аккуратно перенесена ещё на ${propRes.updatedCount} похож(их) кадр(а). При желании её можно отменить одной кнопкой.`,
         );
       } else {
         setNavNotice('Кадр сохранён. Похожих кадров для автоматического переноса не нашлось.');
@@ -2395,9 +2770,8 @@ export function Lesson2VideoWorkshop({
       slots: nextSlots,
       lastPropagationBatch: propagationBatch,
     }));
-    setEditorSlotIdx(null);
 
-    await rebuildPreviewsForMotion(
+    const rebuiltNorm = await rebuildPreviewsForMotion(
       targetMotion,
       nextSlots,
       session.tolerance,
@@ -2406,17 +2780,37 @@ export function Lesson2VideoWorkshop({
       session.globalVerticalOffset,
       session.extractionWarnings,
     );
+
+    if (
+      rebuiltNorm &&
+      !rebuiltNorm.blockingError &&
+      cfg.character.motionStatuses?.[targetMotion] === 'ready'
+    ) {
+      const rebuiltPreviews = await buildPreviewsArrayFromNorm(targetMotion, nextSlots, rebuiltNorm);
+      await persistMotionFramesToProject(targetMotion, nextSlots, rebuiltNorm, rebuiltPreviews);
+    }
+    setEditorSlotIdx(null);
   };
 
   const handleUndoPropagationBatch = async () => {
     const batch = session.lastPropagationBatch;
-    if (!batch || batch.previousSnapshots.length === 0) return;
+    if (!batch || batch.previousSnapshots.size === 0) return;
     soundFx.playClick();
-    const prevMap = new Map(batch.previousSnapshots.map((p) => [p.slotIndex, p.snapshot]));
-    const restoredSlots = session.slots.map((slot, idx) => {
-      const snap = prevMap.get(idx);
-      if (!snap || !slot.autoMask) return slot;
-      const restored = restoreMaskSnapshot(snap, slot.autoMask);
+    const restoredSlots: EditableFrameSlot[] = session.slots.map((slot, idx) => {
+      const snap = batch.previousSnapshots.get(idx);
+      if (!snap || !slot.frame || !slot.autoMask) return slot;
+      const currentState = createFrameMaskEditState(
+        slot.frame,
+        slot.autoMask,
+        slot.effectiveMask,
+        slot.manualTouched,
+        {
+          hasManualEdits: slot.hasManualEdits,
+          status: slot.frameStatus,
+          reviewReasons: slot.reviewReasons,
+        },
+      );
+      const restored = restoreMaskSnapshot(currentState, snap);
       return {
         ...slot,
         effectiveMask: restored.effectiveMask,
@@ -2431,7 +2825,7 @@ export function Lesson2VideoWorkshop({
       lastPropagationBatch: null,
     }));
     setNavNotice('Перенос правки на похожие кадры отменён.');
-    await rebuildPreviewsForMotion(
+    const rebuiltNorm = await rebuildPreviewsForMotion(
       batch.targetMotion,
       restoredSlots,
       session.tolerance,
@@ -2440,6 +2834,24 @@ export function Lesson2VideoWorkshop({
       session.globalVerticalOffset,
       session.extractionWarnings,
     );
+
+    if (
+      rebuiltNorm &&
+      !rebuiltNorm.blockingError &&
+      cfg.character.motionStatuses?.[batch.targetMotion] === 'ready'
+    ) {
+      const rebuiltPreviews = await buildPreviewsArrayFromNorm(
+        batch.targetMotion,
+        restoredSlots,
+        rebuiltNorm,
+      );
+      await persistMotionFramesToProject(
+        batch.targetMotion,
+        restoredSlots,
+        rebuiltNorm,
+        rebuiltPreviews,
+      );
+    }
   };
 
   // Save extracted Run/Jump frames & advance linearly to next stage
@@ -2466,258 +2878,15 @@ export function Lesson2VideoWorkshop({
     setIsSaving(true);
     setErrorMsg(null);
     try {
-      const now = new Date().toISOString();
-      const batchTs = Date.now();
-      const frameRefs: string[] = [];
-      const frameAssetIds: string[] = [];
-      const frameMaskRecords: FrameMaskPersistenceRecord[] = [];
-      const newAssetRecords: Project['assets'] = [];
-      const frameChecks: Array<ReturnType<typeof analyzeCharacterRasterPixels>> = [];
-      const activeSlots = session.slots.filter((s) => !s.deleted && Boolean(s.frame));
-
-      for (let i = 0; i < activeStageFrames.length; i++) {
-        const preview = activeStageFrames[i];
-        const nf = session.normResult.frames[i];
-        const slot = activeSlots[i];
-        const assetId = `${targetMotion}-frame-${batchTs}-${i + 1}`;
-        await saveAssetBlob(project.projectId, assetId, preview.file, preview.file.name);
-
-        const techCheck = analyzeCharacterRasterPixels(
-          nf.rgba,
-          nf.width,
-          nf.height,
-          nf.width,
-          nf.height,
-          { fileName: preview.file.name, mimeType: 'image/png' },
-        );
-        frameChecks.push(techCheck);
-        frameRefs.push(`blob:${assetId}`);
-        frameAssetIds.push(assetId);
-        newAssetRecords.push({
-          assetId,
-          fileName: preview.file.name,
-          mimeType: 'image/png',
-          size: preview.file.size,
-          width: nf.width,
-          height: nf.height,
-          hasAlpha: techCheck.hasAlpha,
-          alphaRatio: techCheck.alphaRatio,
-          purpose: 'character',
-          label: `${MOTION_DEFINITIONS[targetMotion].fullTitle} · Кадр ${i + 1}`,
-          createdAt: now,
-        });
-
-        // Persist untouched original frame & non-destructive masks into IndexedDB + ZIP-exported assets
-        if (slot?.frame) {
-          const origW = slot.frame.width;
-          const origH = slot.frame.height;
-          const totalPx = origW * origH;
-          const autoMask =
-            slot.autoMask && slot.autoMask.length === totalPx
-              ? slot.autoMask
-              : nf.autoMask || new Uint8Array(totalPx).fill(255);
-          const effectiveMask =
-            slot.effectiveMask && slot.effectiveMask.length === totalPx
-              ? slot.effectiveMask
-              : autoMask;
-          const manualTouched =
-            slot.manualTouched && slot.manualTouched.length === totalPx
-              ? slot.manualTouched
-              : new Uint8Array(totalPx);
-
-          const originalAssetId = `${targetMotion}-orig-${batchTs}-${i + 1}`;
-          const autoMaskAssetId = `${targetMotion}-automask-${batchTs}-${i + 1}`;
-          const effectiveMaskAssetId = `${targetMotion}-effmask-${batchTs}-${i + 1}`;
-          const manualTouchedAssetId = `${targetMotion}-touchmask-${batchTs}-${i + 1}`;
-
-          const [origPng, autoPng, effPng, touchPng] = await Promise.all([
-            rgbaFrameToPngFile(slot.frame.rgba, origW, origH, `${targetMotion}_${i + 1}_orig.png`),
-            rgbaFrameToPngFile(
-              encodeSingleChannelMaskToRgba(autoMask),
-              origW,
-              origH,
-              `${targetMotion}_${i + 1}_automask.png`,
-            ),
-            rgbaFrameToPngFile(
-              encodeSingleChannelMaskToRgba(effectiveMask),
-              origW,
-              origH,
-              `${targetMotion}_${i + 1}_effmask.png`,
-            ),
-            rgbaFrameToPngFile(
-              encodeSingleChannelMaskToRgba(manualTouched),
-              origW,
-              origH,
-              `${targetMotion}_${i + 1}_touched.png`,
-            ),
-          ]);
-
-          await Promise.all([
-            saveAssetBlob(project.projectId, originalAssetId, origPng.file, origPng.file.name),
-            saveAssetBlob(project.projectId, autoMaskAssetId, autoPng.file, autoPng.file.name),
-            saveAssetBlob(project.projectId, effectiveMaskAssetId, effPng.file, effPng.file.name),
-            saveAssetBlob(project.projectId, manualTouchedAssetId, touchPng.file, touchPng.file.name),
-          ]);
-
-          const pushMaskRecord = (id: string, file: File, label: string) => {
-            newAssetRecords.push({
-              assetId: id,
-              fileName: file.name,
-              mimeType: 'image/png',
-              size: file.size,
-              width: origW,
-              height: origH,
-              hasAlpha: true,
-              purpose: 'other',
-              label,
-              createdAt: now,
-            });
-          };
-          pushMaskRecord(originalAssetId, origPng.file, `Исходник ${targetMotion} #${i + 1}`);
-          pushMaskRecord(autoMaskAssetId, autoPng.file, `Автоочистка ${targetMotion} #${i + 1}`);
-          pushMaskRecord(effectiveMaskAssetId, effPng.file, `Итоговый контур ${targetMotion} #${i + 1}`);
-          pushMaskRecord(manualTouchedAssetId, touchPng.file, `Правки кистью ${targetMotion} #${i + 1}`);
-
-          frameMaskRecords.push({
-            frameIndex: i,
-            width: origW,
-            height: origH,
-            originalAssetId,
-            autoMaskAssetId,
-            effectiveMaskAssetId,
-            manualTouchedAssetId,
-            hasManualEdits: Boolean(slot.hasManualEdits),
-            status: preview.status || slot.frameStatus || 'processed',
-            reviewReasons: preview.reviewReasons || slot.reviewReasons || [],
-          });
-        }
-      }
-
-      const firstRef = frameRefs[0];
-      const oppositeIdx = frameRefs.length >= 4 ? 3 : frameRefs.length - 1;
-      const secondRef = frameRefs[oppositeIdx] || firstRef;
-      const metaA: PoseSlotMeta = {
-        status: 'verified',
-        identityConfirmed: true,
-        technicalCheck: frameChecks[0],
-        updatedAt: now,
-        source: 'video-run',
-      };
-      const metaB: PoseSlotMeta = {
-        status: 'verified',
-        identityConfirmed: true,
-        technicalCheck: frameChecks[oppositeIdx] || frameChecks[0],
-        updatedAt: now,
-        source: 'video-run',
-      };
-
-      const combinedWarnings = Array.from(
-        new Set([...session.extractionWarnings, ...(session.normResult.warnings || [])]),
-      );
-
-      const nextVideoMeta: RunVideoMeta = {
-        source: 'video',
-        fps: session.previewFps,
-        bgColorHex: session.customBgHex || session.normResult?.detectedBgHex,
-        recommendedBgHex: bgRecommendation.recommended.hex,
-        updatedAt: now,
-        warnings: combinedWarnings,
-        frameAssetIds,
-        frameMaskRecords,
-        sourceVideoAssetId: session.sourceVideoAssetId,
-        sourceVideoFileName: session.sourceVideoFile?.name,
-        sourceVideoDurationSec: session.videoDurationSec,
-        trimStartSec: session.trimStartSec,
-        trimEndSec: session.trimEndSec,
-        extractionDensity: session.extractionDensity,
-        animationMethod: 'video',
-        confirmedInStage5: true,
-        footStatusLabel: session.normResult.footBaseline?.status,
-        globalVerticalOffset: session.globalVerticalOffset,
-        appliedGlobalVerticalOffset: session.appliedGlobalVerticalOffset,
-        manualOffsets: session.manualOffsets.map((o) => ({ dx: o.dx, dy: o.dy })),
-      };
-
-      onUpdateProject((prev) => {
-        const oldMeta = getMotionVideoMeta(prev.runnerGame.character, targetMotion);
-        const oldMotionIds = new Set<string>(oldMeta?.frameAssetIds || []);
-        for (const r of oldMeta?.frameMaskRecords || []) {
-          if (r.originalAssetId) oldMotionIds.add(r.originalAssetId);
-          if (r.autoMaskAssetId) oldMotionIds.add(r.autoMaskAssetId);
-          if (r.effectiveMaskAssetId) oldMotionIds.add(r.effectiveMaskAssetId);
-          if (r.manualTouchedAssetId) oldMotionIds.add(r.manualTouchedAssetId);
-        }
-        const keptAssets = prev.assets.filter((a) => !oldMotionIds.has(a.assetId));
-        const preservedL1Hero =
-          prev.runnerGame.character.lesson1HeroRef || prev.runnerGame.character.poses.idle || undefined;
-
-        const posePatch: Partial<Record<PoseKey, string>> =
-          targetMotion === 'run'
-            ? { runA: firstRef, runB: secondRef }
-            : { jump: frameRefs[Math.floor(frameRefs.length / 2)] || firstRef };
-
-        const workflowPatch: Partial<Record<PoseKey, PoseSlotMeta>> =
-          targetMotion === 'run'
-            ? { runA: metaA, runB: metaB }
-            : { jump: metaA };
-
-        const framesFieldPatch =
-          targetMotion === 'run'
-            ? { runFrames: frameRefs, runVideoMeta: nextVideoMeta }
-            : { jumpFrames: frameRefs };
-
-        return {
-          ...prev,
-          assets: [...newAssetRecords, ...keptAssets],
-          runnerGame: {
-            ...prev.runnerGame,
-            character: {
-              ...prev.runnerGame.character,
-              ...(preservedL1Hero ? { lesson1HeroRef: preservedL1Hero } : {}),
-              singlePoseMode: false,
-              lesson2Stage: nextStage,
-              ...framesFieldPatch,
-              motionMethods: {
-                ...(prev.runnerGame.character.motionMethods || {}),
-                [targetMotion]: 'video',
-              },
-              motionVideoMeta: {
-                ...(prev.runnerGame.character.motionVideoMeta || {}),
-                [targetMotion]: nextVideoMeta,
-              },
-              motionStatuses: {
-                ...(prev.runnerGame.character.motionStatuses || {}),
-                [targetMotion]: 'ready',
-              },
-              poses: {
-                ...prev.runnerGame.character.poses,
-                ...posePatch,
-              },
-              poseWorkflow: {
-                ...(prev.runnerGame.character.poseWorkflow || {}),
-                ...workflowPatch,
-              },
-            },
-          },
-          achievements: unlockAchievementOnce(
-            unlockAchievementOnce(prev.achievements, 'my-hero', prev.activeMissionId),
-            'hero-alive',
-            'mission-02',
-          ),
-          buildEvents: appendBuildEvent(
-            prev.buildEvents,
-            `Сохранено движение «${MOTION_DEFINITIONS[targetMotion].fullTitle}»`,
-            `${frameRefs.length} кадр(ов) подключены к игровому движку.`,
-          ),
-        };
-      });
-
-      onStepSignal(
+      await persistMotionFramesToProject(
+        targetMotion,
+        session.slots,
+        session.normResult,
+        activeStageFrames,
         {
-          framesReady: true,
-          deletedFrameSlotsCount: 0,
+          nextStage,
+          signalStep: true,
         },
-        'm2-s4-frames',
       );
       soundFx.playSuccess();
     } catch (err) {
@@ -4107,8 +4276,9 @@ export function Lesson2VideoWorkshop({
                   {cfg.character.poses.idle && (idleConfirmed || cfg.character.idleFrames?.length) && (
                     <button
                       type="button"
+                      disabled={isUploadingPose}
                       onClick={() => void handleOpenStaticPoseEditor('idle')}
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs sm:text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs sm:text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Brush className="w-4 h-4" />
                       <span>Подправить фон</span>
@@ -4433,8 +4603,9 @@ export function Lesson2VideoWorkshop({
                   {fallReady && (cfg.character.fallFrames?.[0] || cfg.character.poses.fall) && (
                     <button
                       type="button"
+                      disabled={isUploadingPose}
                       onClick={() => void handleOpenStaticPoseEditor('fall')}
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs sm:text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs sm:text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Brush className="w-4 h-4" />
                       <span>Подправить фон</span>
@@ -4781,7 +4952,6 @@ export function Lesson2VideoWorkshop({
           onClose={() => setStaticEditorTarget(null)}
           onSave={async (payload) => {
             const target = staticEditorTarget;
-            setStaticEditorTarget(null);
             await persistStaticPoseWithMasks(
               target.poseTarget,
               {
@@ -4795,6 +4965,7 @@ export function Lesson2VideoWorkshop({
               },
               target.poseTarget,
             );
+            setStaticEditorTarget(null);
             soundFx.playSuccess();
           }}
         />

@@ -414,8 +414,19 @@ export interface FramePropagationReport {
   reason: string;
 }
 
+export interface PropagateTargetInput {
+  frameIndex: number;
+  state: FrameMaskEditState;
+}
+
+export interface PropagateUpdatedTarget {
+  frameIndex: number;
+  state: FrameMaskEditState;
+}
+
 export interface PropagateMasksResult {
   updatedCount: number;
+  updatedTargets: PropagateUpdatedTarget[];
   reports: FramePropagationReport[];
   previousSnapshots: Map<number, MaskSnapshot>;
 }
@@ -431,10 +442,11 @@ export interface PropagateMasksResult {
  */
 export function propagateManualEditsToFrames(
   sourceState: FrameMaskEditState,
-  targets: Array<{ frameIndex: number; state: FrameMaskEditState }>,
+  targets: PropagateTargetInput[],
 ): PropagateMasksResult {
   const previousSnapshots = new Map<number, MaskSnapshot>();
   const reports: FramePropagationReport[] = [];
+  const updatedTargets: PropagateUpdatedTarget[] = [];
 
   interface EditedSample {
     x: number;
@@ -470,6 +482,7 @@ export function propagateManualEditsToFrames(
   if (editedPixels.length === 0) {
     return {
       updatedCount: 0,
+      updatedTargets: [],
       reports: targets.map((t) => ({
         frameIndex: t.frameIndex,
         applied: false,
@@ -491,6 +504,7 @@ export function propagateManualEditsToFrames(
   if (srcMetrics.count < 16) {
     return {
       updatedCount: 0,
+      updatedTargets: [],
       reports: targets.map((t) => ({
         frameIndex: t.frameIndex,
         applied: false,
@@ -682,6 +696,7 @@ export function propagateManualEditsToFrames(
       target.hasManualEdits = true;
       target.status = 'manual';
       updatedCount++;
+      updatedTargets.push({ frameIndex, state: target });
       reports.push({
         frameIndex,
         applied: true,
@@ -707,6 +722,7 @@ export function propagateManualEditsToFrames(
 
   return {
     updatedCount,
+    updatedTargets,
     reports,
     previousSnapshots,
   };

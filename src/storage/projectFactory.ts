@@ -1034,30 +1034,47 @@ export function normalizeCharacterPoseWorkflow(
     ...(Array.isArray(v.frameMaskRecords)
       ? {
           frameMaskRecords: v.frameMaskRecords
-            .filter((rec) => rec && typeof rec.slotIndex === 'number')
-            .map((rec) => ({
-              slotIndex: Math.max(0, Math.round(rec.slotIndex)),
-              ...(typeof rec.originalAssetId === 'string' && rec.originalAssetId
-                ? { originalAssetId: rec.originalAssetId }
-                : {}),
-              ...(typeof rec.autoMaskAssetId === 'string' && rec.autoMaskAssetId
-                ? { autoMaskAssetId: rec.autoMaskAssetId }
-                : {}),
-              ...(typeof rec.effectiveMaskAssetId === 'string' && rec.effectiveMaskAssetId
-                ? { effectiveMaskAssetId: rec.effectiveMaskAssetId }
-                : {}),
-              ...(typeof rec.manualTouchedAssetId === 'string' && rec.manualTouchedAssetId
-                ? { manualTouchedAssetId: rec.manualTouchedAssetId }
-                : {}),
-              hasManualEdits: Boolean(rec.hasManualEdits),
-              status:
-                rec.status === 'manual' || rec.status === 'needs_review' || rec.status === 'processed'
-                  ? rec.status
+            .map((rec) => {
+              if (!rec || typeof rec !== 'object') return null;
+              const rawRec = rec as unknown as Record<string, unknown>;
+              const rawSlot =
+                typeof rawRec.slotIndex === 'number'
+                  ? rawRec.slotIndex
+                  : typeof rawRec.frameIndex === 'number'
+                    ? rawRec.frameIndex
+                    : null;
+              if (rawSlot === null) return null;
+              return {
+                slotIndex: Math.max(0, Math.round(rawSlot)),
+                ...(typeof rec.width === 'number' && rec.width > 0
+                  ? { width: Math.round(rec.width) }
+                  : {}),
+                ...(typeof rec.height === 'number' && rec.height > 0
+                  ? { height: Math.round(rec.height) }
+                  : {}),
+                ...(typeof rec.originalAssetId === 'string' && rec.originalAssetId
+                  ? { originalAssetId: rec.originalAssetId }
+                  : {}),
+                ...(typeof rec.autoMaskAssetId === 'string' && rec.autoMaskAssetId
+                  ? { autoMaskAssetId: rec.autoMaskAssetId }
+                  : {}),
+                ...(typeof rec.effectiveMaskAssetId === 'string' && rec.effectiveMaskAssetId
+                  ? { effectiveMaskAssetId: rec.effectiveMaskAssetId }
+                  : {}),
+                ...(typeof rec.manualTouchedAssetId === 'string' && rec.manualTouchedAssetId
+                  ? { manualTouchedAssetId: rec.manualTouchedAssetId }
+                  : {}),
+                hasManualEdits: Boolean(rec.hasManualEdits),
+                status:
+                  rec.status === 'manual' || rec.status === 'needs_review' || rec.status === 'processed'
+                    ? rec.status
+                    : undefined,
+                reviewReasons: Array.isArray(rec.reviewReasons)
+                  ? rec.reviewReasons.filter((r): r is string => typeof r === 'string' && r.length > 0)
                   : undefined,
-              reviewReasons: Array.isArray(rec.reviewReasons)
-                ? rec.reviewReasons.filter((r): r is string => typeof r === 'string' && r.length > 0)
-                : undefined,
-            })),
+              };
+            })
+            .filter((rec): rec is NonNullable<typeof rec> => rec !== null),
         }
       : {}),
   });

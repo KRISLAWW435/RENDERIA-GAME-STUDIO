@@ -405,10 +405,32 @@ export function extractForegroundPalette(
   rgba: Uint8ClampedArray,
   width: number,
   height: number,
-  bgRgb: [number, number, number],
+  bgRgb?: [number, number, number],
   maxColors = 5,
 ): Array<[number, number, number]> {
   if (width <= 0 || height <= 0 || rgba.length < width * height * 4) return [];
+  let resolvedBgRgb: [number, number, number] | null = bgRgb ?? null;
+  if (!resolvedBgRgb) {
+    let borderSamples = 0;
+    let transparentBorder = 0;
+    const bxStep = Math.max(1, Math.floor(width / 32));
+    const byStep = Math.max(1, Math.floor(height / 32));
+    for (let x = 0; x < width; x += bxStep) {
+      borderSamples += 2;
+      if (rgba[x * 4 + 3] < 40) transparentBorder++;
+      if (rgba[((height - 1) * width + x) * 4 + 3] < 40) transparentBorder++;
+    }
+    for (let y = 0; y < height; y += byStep) {
+      borderSamples += 2;
+      if (rgba[y * width * 4 + 3] < 40) transparentBorder++;
+      if (rgba[(y * width + width - 1) * 4 + 3] < 40) transparentBorder++;
+    }
+    // If image already has a transparent background, do not filter opaque pixels against fake white
+    if (borderSamples === 0 || transparentBorder / borderSamples < 0.5) {
+      resolvedBgRgb = detectBorderBackgroundColor(rgba, width, height).dominantRgb;
+    }
+  }
+
   const buckets = new Map<string, { count: number; rSum: number; gSum: number; bSum: number }>();
   const stepX = Math.max(1, Math.floor(width / 48));
   const stepY = Math.max(1, Math.floor(height / 48));
@@ -420,8 +442,7 @@ export function extractForegroundPalette(
       const r = rgba[o];
       const g = rgba[o + 1];
       const b = rgba[o + 2];
-      const d = colorSimilarityDistance(r, g, b, bgRgb);
-      if (d < 22) continue;
+      if (resolvedBgRgb && colorSimilarityDistance(r, g, b, resolvedBgRgb) < 22) continue;
       const key = `${r >> 5}:${g >> 5}:${b >> 5}`;
       const cur = buckets.get(key);
       if (cur) {
@@ -555,10 +576,10 @@ export function segmentCharacterSilhouetteMask(
       const g = rgba[o + 1];
       const b = rgba[o + 2];
       const d = colorSimilarityDistance(r, g, b, targetRgb);
-      if (bgIsLightNeutral && isLightNeutralColor(r, g, b) && d >= 10 && d <= 48) {
+      if (bgIsLightNeutral && isLightNeutralColor(r, g, b) && d >= 4 && d <= 48) {
         hasLightInteriorNearBg = true;
       }
-      if (edges[idx] >= 24 && d <= baseTol * 0.95) {
+      if (edges[idx] >= 24 && d <= baseTol * 0.98) {
         hasSoftBorderContrast = true;
       }
     }
@@ -570,10 +591,13 @@ export function segmentCharacterSilhouetteMask(
       hasSoftBorderContrast ||
       heroPalette.some(([r, g, b]) => isLightNeutralColor(r, g, b)));
 
-  // Protect light hair/clothes against light backgrounds by tightening tolerance before flood-fill
-  const effectiveTol = lightHeroColorRisk
-    ? Math.max(VIDEO_RUN_CONFIG.minBgTolerance, Math.min(baseTol, 30))
-    : baseTol;
+  // Protect light hair/clothes against light backgrounds by tightening tolerance before flood-fill,
+  // adapting to border colorSpread on uniform digital/studio backdrops when tolerance isn't manually forced.
+  const adaptiveLightCap =
+    options.tolerance === undefined && bgDetection.isUniform
+      ? Math.max(5.5, Math.min(30, bgDetection.colorSpread * 4.2 + 5.5))
+      : Math.max(VIDEO_RUN_CONFIG.minBgTolerance, Math.min(baseTol, 30));
+  const effectiveTol = lightHeroColorRisk ? Math.min(baseTol, adaptiveLightCap) : baseTol;
 
   const mask = new Uint8Array(totalPixels);
   for (let i = 0; i < totalPixels; i++) {
@@ -1628,7 +1652,7 @@ export async function rgbaFrameToPngFile(
  */
 export async function imageFileToRgbaFrame(
   file: File,
-  maxDim = VIDEO_RUN_CONFIG.normalizedMaxDim,
+  maxDim: number = VIDEO_RUN_CONFIG.normalizedMaxDim,
 ): Promise<RgbaFrame> {
   const srcUrl = URL.createObjectURL(file);
   const canvas = document.createElement('canvas');

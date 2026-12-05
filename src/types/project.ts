@@ -379,6 +379,8 @@ export type FrameProcessingStatus = 'processed' | 'needs_review' | 'manual';
 
 export interface FrameMaskPersistenceRecord {
   slotIndex: number;
+  width?: number;
+  height?: number;
   originalAssetId?: string;
   autoMaskAssetId?: string;
   effectiveMaskAssetId?: string;

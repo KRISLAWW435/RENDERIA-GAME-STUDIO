@@ -18,6 +18,7 @@ import {
   VIDEO_BG_COLOR_OPTIONS,
   buildHeroFallVideoPrompt,
   buildHeroJumpVideoPrompt,
+  analyzeVideoBgRecommendation,
   buildHeroRunVideoPrompt,
   createDefaultHeroAppearance,
   recommendVideoBgColor,
@@ -1466,18 +1467,22 @@ test('Scenario L: silhouette-aware bg removal across 6 character types, non-dest
   const targetPx = 18 * 96 + 48;
   // Simulate accidental over-erasure then brush restore
   const snapBeforeErase = cloneMaskSnapshot(editState);
-  applyBrushLineSegmentOnMask(editState, 48, 18, 52, 18, 6, 'erase');
+  applyBrushLineSegmentOnMask(editState, 48, 18, 52, 18, { mode: 'erase', radius: 6 });
   assert.equal(editState.effectiveMask[targetPx], 0, 'Erase brush clears mask only');
   assert.deepEqual(
-    editState.originalFrame.rgba,
+    editState.originalRgba,
     originalCopyBefore,
     'Original frame RGB+alpha must remain 100% untouched after erasing',
   );
   assert.equal(editState.status, 'manual');
 
-  applyBrushLineSegmentOnMask(editState, 48, 18, 52, 18, 6, 'restore');
+  applyBrushLineSegmentOnMask(editState, 48, 18, 52, 18, { mode: 'restore', radius: 6 });
   assert.equal(editState.effectiveMask[targetPx], 255, 'Restore brush brings pixel back');
-  const composed = composeFrameFromOriginalAndMask(editState.originalFrame, editState.effectiveMask);
+  const composed = composeFrameFromOriginalAndMask(
+    editState.originalRgba,
+    editState.effectiveMask,
+    editState.manualTouched,
+  );
   const oIdx = targetPx * 4;
   assert.equal(composed[oIdx], originalCopyBefore[oIdx], 'Restored R matches original pixel');
   assert.equal(composed[oIdx + 1], originalCopyBefore[oIdx + 1], 'Restored G matches original pixel');
@@ -1485,7 +1490,7 @@ test('Scenario L: silhouette-aware bg removal across 6 character types, non-dest
   assert.equal(composed[oIdx + 3], 255, 'Restored pixel is opaque');
 
   // Undo & Reset to Auto
-  const restoredSnap = restoreMaskSnapshot(snapBeforeErase, editState.autoMask);
+  const restoredSnap = restoreMaskSnapshot(editState, snapBeforeErase);
   assert.equal(restoredSnap.hasManualEdits, false);
   const resetRes = resetMaskToAuto(editState);
   assert.equal(resetRes.hasManualEdits, false);
@@ -1526,34 +1531,21 @@ test('Scenario L: silhouette-aware bg removal across 6 character types, non-dest
 
   // Simulate an auto-erased hole in frameA & frameB at hair spot, then manually restored on frameA
   const stateA = createFrameMaskEditState(frameA, maskA);
-  applyBrushLineSegmentOnMask(stateA, 42, 22, 42, 22, 5, 'restore');
+  applyBrushLineSegmentOnMask(stateA, 42, 22, 42, 22, { mode: 'restore', radius: 5 });
   maskB[22 * 96 + 46] = 0; // lost pixel in shifted frameB
 
-  const propResult = propagateManualEditsToFrames({
-    sourceFrame: frameA,
-    sourceEffectiveMask: stateA.effectiveMask,
-    sourceManualTouched: stateA.manualTouched,
-    targets: [
-      {
-        slotIndex: 1,
-        frame: frameB,
-        autoMask: maskB,
-        effectiveMask: new Uint8Array(maskB),
-        manualTouched: new Uint8Array(96 * 96),
-      },
-      {
-        slotIndex: 2,
-        frame: frameDifferent,
-        autoMask: maskDiff,
-        effectiveMask: new Uint8Array(maskDiff),
-        manualTouched: new Uint8Array(96 * 96),
-      },
-    ],
-  });
-  assert.equal(propResult.appliedCount, 1, 'Should apply edit only to matching shifted hero frameB');
-  const updatedB = propResult.updatedTargets.find((t) => t.slotIndex === 1)!;
-  assert.equal(updatedB.effectiveMask[22 * 96 + 46], 255, 'Shifted pixel in frameB is restored');
-  const undoneB = restoreMaskSnapshot(propResult.previousSnapshots[0].snapshot, maskB);
+  const stateB = createFrameMaskEditState(frameB, maskB);
+  const stateDiff = createFrameMaskEditState(frameDifferent, maskDiff);
+
+  const propResult = propagateManualEditsToFrames(stateA, [
+    { frameIndex: 1, state: stateB },
+    { frameIndex: 2, state: stateDiff },
+  ]);
+  assert.equal(propResult.updatedCount, 1, 'Should apply edit only to matching shifted hero frameB');
+  const updatedB = propResult.updatedTargets.find((t) => t.frameIndex === 1)!;
+  assert.equal(updatedB.state.effectiveMask[22 * 96 + 46], 255, 'Shifted pixel in frameB is restored');
+  const prevSnapB = propResult.previousSnapshots.get(1)!;
+  const undoneB = restoreMaskSnapshot(updatedB.state, prevSnapB);
   assert.equal(undoneB.effectiveMask[22 * 96 + 46], 0, 'Batch undo reverts frameB mask cleanly');
 
   // 5. Smart contrast bg recommendation for light/white hair & prompt builder (zero #FFFFFF append bug)
@@ -1564,7 +1556,7 @@ test('Scenario L: silhouette-aware bg removal across 6 character types, non-dest
     palette: 'Белый и голубой',
   };
   const brief = createNewProject('Аня', 'Зимина').gameBrief;
-  const rec = recommendVideoBgColor(lightHeroApp, brief, [[246, 247, 252]]);
+  const rec = analyzeVideoBgRecommendation(lightHeroApp, brief, [[246, 247, 252]]);
   assert.equal(rec.lightHeroDetected, true);
   assert.notEqual(rec.recommended.id, 'clean-white');
   assert.ok(VIDEO_BG_COLOR_OPTIONS.some((o) => o.id === 'deep-teal' && o.hex === '#0E6B6B'));
@@ -1578,8 +1570,8 @@ test('Scenario L: silhouette-aware bg removal across 6 character types, non-dest
   );
 
   // 6. Mask persistence across encode/decode, normalizeLoadedProject, ZIP export/import, and HTML export
-  const encodedRgba = encodeSingleChannelMaskToRgba(stateA.effectiveMask);
-  const decodedMask = decodeSingleChannelMaskFromRgba(encodedRgba);
+  const encodedRgba = encodeSingleChannelMaskToRgba(stateA.effectiveMask, frameA.width, frameA.height);
+  const decodedMask = decodeSingleChannelMaskFromRgba(encodedRgba, frameA.width * frameA.height);
   assert.deepEqual(decodedMask, stateA.effectiveMask);
 
   const env = installInMemoryIdbAndDom();
@@ -1627,7 +1619,7 @@ test('Scenario L: silhouette-aware bg removal across 6 character types, non-dest
         frameAssetIds: ['run-sprite-1'],
         frameMaskRecords: [
           {
-            frameIndex: 0,
+            slotIndex: 0,
             width: 96,
             height: 96,
             originalAssetId: 'run-orig-1',

@@ -1319,16 +1319,22 @@ function rgbDistanceWeighted(a: [number, number, number], b: [number, number, nu
   return Math.sqrt(2 * dr * dr + 4 * dg * dg + 3 * db * db);
 }
 
+export interface VideoBgRecommendation {
+  recommended: VideoBgColorOption;
+  lightHeroDetected: boolean;
+  reason: string;
+}
+
 /**
  * Picks a solid background color that maximizes contrast against the hero's colors/palette,
  * hair, clothing, and optional sampled image pixels so white/silver hair and light clothes
  * don't blend into the background.
  */
-export function recommendVideoBgColor(
+export function analyzeVideoBgRecommendation(
   appInput?: HeroAppearanceConfig,
   brief?: GameBrief,
   sampledHeroColors?: Array<[number, number, number]>,
-): VideoBgColorOption {
+): VideoBgRecommendation {
   const primaryRgb = parseHexToRgb(appInput?.primaryColor) || [32, 181, 167];
   const secondaryRgb = parseHexToRgb(appInput?.secondaryColor) || [243, 197, 74];
   const paletteColors: Array<[number, number, number]> = [
@@ -1390,7 +1396,23 @@ export function recommendVideoBgColor(
     }
   }
 
-  return best;
+  const reason = hasLightOrWhiteFeatures
+    ? `У твоего героя есть светлые детали или волосы, поэтому рекомендуем контрастный фон (${best.label}), чтобы края не слились с фоном.`
+    : `Выбран ровный однотонный фон (${best.label}), который заметно отличается от цветов героя.`;
+
+  return {
+    recommended: best,
+    lightHeroDetected: hasLightOrWhiteFeatures,
+    reason,
+  };
+}
+
+export function recommendVideoBgColor(
+  appInput?: HeroAppearanceConfig,
+  brief?: GameBrief,
+  sampledHeroColors?: Array<[number, number, number]>,
+): VideoBgColorOption {
+  return analyzeVideoBgRecommendation(appInput, brief, sampledHeroColors).recommended;
 }
 
 export function getWhiteCleanBgOption(): VideoBgColorOption {

@@ -19,7 +19,9 @@ import type {
 } from '../../../types/project';
 import {
   appearanceToLegacyHeroDesign,
+  cleanDuplicatedHeroText,
   doesHeroTextConflictWithCreature,
+  isCorruptedHeroDescription,
   resolveHeroAppearance,
   summarizeHeroAppearance,
 } from '../../../utils/heroPromptBuilder';
@@ -162,6 +164,12 @@ export function GameBriefBuilder({
       gameBrief: {
         ...prev.gameBrief,
         [key]: value,
+        ...(key === 'hero'
+          ? {
+              heroIsAutoSummary: value.trim().length === 0,
+              heroNeedsReviewNotice: false,
+            }
+          : {}),
         ...extraPatch,
       },
       runnerGame:
@@ -235,13 +243,15 @@ export function GameBriefBuilder({
         nextAppearance.creatureType === 'Свой вариант'
           ? nextAppearance.customCreatureType || ''
           : nextAppearance.creatureType;
-      const shouldRegenerate =
+      const shouldReplaceWithAutoSummary =
+        prev.gameBrief.heroIsAutoSummary !== false ||
         currentHero.length < 2 ||
         currentHero === prevAutoSummary ||
+        isCorruptedHeroDescription(currentHero) ||
         doesHeroTextConflictWithCreature(currentHero, targetCreature);
-      const nextHeroText = shouldRegenerate
+      const nextHeroText = shouldReplaceWithAutoSummary
         ? summarizeHeroAppearance('', nextAppearance)
-        : summarizeHeroAppearance(prev.gameBrief.hero, nextAppearance);
+        : cleanDuplicatedHeroText(prev.gameBrief.hero);
       return {
         ...prev,
         gameBrief: {
@@ -250,6 +260,8 @@ export function GameBriefBuilder({
           gameplayGenre: '2d-auto-runner',
           heroAppearance: nextAppearance,
           hero: nextHeroText,
+          heroIsAutoSummary: shouldReplaceWithAutoSummary,
+          heroNeedsReviewNotice: false,
         },
         startScreenPipeline: {
           ...pipe,
@@ -550,6 +562,11 @@ export function GameBriefBuilder({
                 placeholder="Например: кот-изобретатель в лётных очках"
                 className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#20B5A7] text-sm"
               />
+              {brief.heroNeedsReviewNotice && (
+                <div className="rounded-xl bg-[#FFF9E8] border border-[#F3C54A] px-3 py-2 text-[11px] font-bold text-[#6E5109]">
+                  Проверь короткое описание героя выше — старые повторяющиеся фразы были автоматически очищены.
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {HERO_CHIPS.map((chip) => (
                   <button

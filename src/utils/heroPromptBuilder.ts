@@ -230,16 +230,104 @@ export function appearanceToLegacyHeroDesign(app: HeroAppearanceConfig): HeroDes
   };
 }
 
+function dedupeCaseInsensitive(items: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+/**
+ * Cleans duplicated / recursive-summary / intermediate-typing artifacts from hero text
+ * (e.g. "П (По, ...) (Пок, ...)" or repeated fragments), while leaving clean user phrases untouched.
+ */
+export function cleanDuplicatedHeroText(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+
+  const hasParenChain = /\([^)]*\)\s*\(/.test(trimmed) || trimmed.includes('(');
+  if (!hasParenChain && !trimmed.includes(',') && !trimmed.includes('·') && !trimmed.includes(';')) {
+    // Also collapse repeated whitespace-separated consecutive phrases/words like "Покемон Покемон"
+    const words = trimmed.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      const collapsed: string[] = [];
+      for (const w of words) {
+        const prev = collapsed[collapsed.length - 1];
+        if (!prev || prev.toLowerCase() !== w.toLowerCase()) {
+          collapsed.push(w);
+        }
+      }
+      return collapsed.join(' ');
+    }
+    return trimmed;
+  }
+
+  // Flatten recursive parenthetical wrapper chains and split on separators
+  const rawTokens = trimmed
+    .replace(/[()]/g, ',')
+    .split(/[,;·]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  if (rawTokens.length <= 1) {
+    return rawTokens[0] || '';
+  }
+
+  // Drop intermediate typing-prefix tokens (e.g. "П", "По", "Пок", "Поке", "Покем" before "Покемон")
+  const filtered: string[] = [];
+  for (let i = 0; i < rawTokens.length; i++) {
+    const cur = rawTokens[i];
+    const curLower = cur.toLowerCase();
+    const hasLongerPrefixSuccessor = rawTokens.slice(i + 1).some((later) => {
+      const laterLower = later.toLowerCase();
+      return (
+        laterLower.length > curLower.length &&
+        laterLower.startsWith(curLower) &&
+        (hasParenChain || laterLower.slice(curLower.length).length <= 12)
+      );
+    });
+    if (hasLongerPrefixSuccessor) continue;
+    filtered.push(cur);
+  }
+
+  const deduped = dedupeCaseInsensitive(filtered);
+  return deduped.join(', ');
+}
+
+export function isCorruptedHeroDescription(raw: string): boolean {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return false;
+  if (/\([^)]*\)\s*\(/.test(trimmed)) return true;
+  if (trimmed.length > 180 && (trimmed.match(/[,(]/g)?.length || 0) >= 6) return true;
+  const cleaned = cleanDuplicatedHeroText(trimmed);
+  if (cleaned.length > 0 && cleaned.length + 8 < trimmed.length) return true;
+  const tokens = trimmed
+    .replace(/[()]/g, ',')
+    .split(/[,;·]+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  const uniqueCount = new Set(tokens).size;
+  return tokens.length >= 2 && uniqueCount < tokens.length;
+}
+
 export function summarizeHeroAppearance(
   briefHeroText: string,
   app: HeroAppearanceConfig,
 ): string {
   const creature =
     app.creatureType === 'Свой вариант'
-      ? (app.customCreatureType || '').trim()
+      ? cleanDuplicatedHeroText(app.customCreatureType || '')
       : (app.creatureType || '').trim();
-  const baseName = briefHeroText.trim() || creature;
-  if (!baseName && !app.roleTrait && !app.standoutDetail) {
+  const cleanIdea = cleanDuplicatedHeroText(briefHeroText);
+
+  if (!cleanIdea && !creature && !app.roleTrait && !app.standoutDetail) {
     return '';
   }
 
@@ -252,20 +340,31 @@ export function summarizeHeroAppearance(
 
   const role =
     app.roleTrait === 'Свой вариант'
-      ? (app.customRole || '').trim()
+      ? cleanDuplicatedHeroText(app.customRole || '')
       : (app.roleTrait || '').trim();
   if (role) parts.push(role.toLowerCase());
 
   const detail =
     app.standoutDetail === 'Свой вариант'
-      ? (app.customStandoutDetail || '').trim()
+      ? cleanDuplicatedHeroText(app.customStandoutDetail || '')
       : (app.standoutDetail || '').trim();
   if (detail) parts.push(detail.toLowerCase());
 
-  if (briefHeroText.trim() && !parts.join(' ').toLowerCase().includes(briefHeroText.trim().toLowerCase())) {
-    return `${briefHeroText.trim()} (${parts.slice(0, 3).join(', ')})`;
+  const dedupedParts = dedupeCaseInsensitive(parts);
+  if (!cleanIdea) {
+    return dedupedParts.join(', ');
   }
-  return parts.join(', ');
+
+  const ideaLower = cleanIdea.toLowerCase();
+  const remainingParts = dedupedParts.filter((p) => {
+    const pLower = p.toLowerCase();
+    return !ideaLower.includes(pLower) && !pLower.includes(ideaLower);
+  });
+
+  if (remainingParts.length === 0) {
+    return cleanIdea;
+  }
+  return [cleanIdea, ...remainingParts.slice(0, 3)].join(', ');
 }
 
 const CREATURE_KEYWORD_GROUPS: Array<{
@@ -972,46 +1071,48 @@ export function extractHeroPassport(
   const app = appInput || resolveHeroAppearance(brief);
   const creatureRaw =
     app.creatureType === 'Свой вариант'
-      ? (app.customCreatureType || '').trim()
+      ? cleanDuplicatedHeroText(app.customCreatureType || '')
       : (app.creatureType || '').trim();
   const creatureType = creatureRaw || 'оригинальный игровой герой';
 
   const roleTrait =
     app.roleTrait === 'Свой вариант'
-      ? (app.customRole || '').trim()
+      ? cleanDuplicatedHeroText(app.customRole || '')
       : (app.roleTrait || '').trim();
 
-  const rawHeroText = (brief.hero || '').trim();
+  const rawHeroText = cleanDuplicatedHeroText(brief.hero || '');
   const safeHeroText = doesHeroTextConflictWithCreature(rawHeroText, creatureType)
     ? ''
     : rawHeroText;
 
   const faceBits: string[] = [
     ...(app.faceFeatures || []),
-    ...(app.customFaceFeature?.trim() ? [app.customFaceFeature.trim()] : []),
+    ...(app.customFaceFeature?.trim() ? [cleanDuplicatedHeroText(app.customFaceFeature)] : []),
   ];
   const head =
     app.hairOrHead === 'Свой вариант'
-      ? (app.customHairOrHead || '').trim()
+      ? cleanDuplicatedHeroText(app.customHairOrHead || '')
       : (app.hairOrHead || '').trim();
   if (head) faceBits.push(head);
   const standout =
     app.standoutDetail === 'Свой вариант'
-      ? (app.customStandoutDetail || '').trim()
+      ? cleanDuplicatedHeroText(app.customStandoutDetail || '')
       : (app.standoutDetail || '').trim();
   if (standout) faceBits.push(standout);
   if (app.moodExpression?.trim()) faceBits.push(`выражение: ${app.moodExpression.trim()}`);
-  if (app.customNotes?.trim()) faceBits.push(app.customNotes.trim());
+  if (app.customNotes?.trim()) faceBits.push(cleanDuplicatedHeroText(app.customNotes));
+
+  const dedupedFaceBits = dedupeCaseInsensitive(faceBits);
 
   const clothingRaw =
     app.clothing === 'Свой вариант'
-      ? (app.customClothing || '').trim()
+      ? cleanDuplicatedHeroText(app.customClothing || '')
       : (app.clothing || '').trim();
 
-  const accList = [
+  const accList = dedupeCaseInsensitive([
     ...(app.accessories || []),
-    ...(app.customAccessories?.trim() ? [app.customAccessories.trim()] : []),
-  ];
+    ...(app.customAccessories?.trim() ? [cleanDuplicatedHeroText(app.customAccessories)] : []),
+  ]);
 
   const colors =
     (app.palette || '').trim() ||
@@ -1031,13 +1132,15 @@ export function extractHeroPassport(
     summaryParts.push(roleTrait.toLowerCase());
   }
 
+  const dedupedSummary = dedupeCaseInsensitive(summaryParts).join(' · ');
+
   return {
-    summary: summaryParts.join(' · ') || summarizeHeroAppearance(brief.hero, app) || 'Главный герой игры',
+    summary: dedupedSummary || summarizeHeroAppearance('', app) || 'Главный герой игры',
     creatureType,
     roleTrait: roleTrait || 'отважный путешественник',
     faceAndTraits:
-      faceBits.length > 0
-        ? faceBits.join(', ')
+      dedupedFaceBits.length > 0
+        ? dedupedFaceBits.join(', ')
         : safeHeroText || 'дружелюбный выразительный облик и узнаваемый силуэт',
     clothing:
       clothingRaw ||
@@ -1119,8 +1222,8 @@ export function buildSinglePoseRussianPrompt(
     'Ракурс сбоку, герой смотрит и движется вправо.',
     framingDetail,
     'Сохрани тот же масштаб персонажа, расстояние камеры и пропорции, чтобы все позы совпадали по росту.',
-    'Один персонаж, одна поза, одно изображение. Чистый однотонный светлый фон для лёгкого вырезания.',
-    'Не создавать лист поз, сетку 2×2, коллаж, несколько вариантов или дополнительные фигуры. Строго без текста, рамок, логотипов и декораций.',
+    'Один персонаж, одна поза, одно изображение. Чистый однотонный светлый фон (#FFFFFF, чистый белый) для лёгкого вырезания.',
+    'Не создавать лист поз, сетку 2×2, коллаж, несколько вариантов или дополнительные фигуры. Строго без посторонних объектов, текста, рамок, логотипов и водяных знаков.',
   ].join(' ');
 }
 
@@ -1235,19 +1338,31 @@ export function recommendVideoBgColor(
   return best;
 }
 
-export function buildHeroRunVideoPrompt(
+export function getWhiteCleanBgOption(): VideoBgColorOption {
+  return (
+    VIDEO_BG_COLOR_OPTIONS.find((opt) => opt.id === 'clean-white') || VIDEO_BG_COLOR_OPTIONS[3]
+  );
+}
+
+export const AI_GENERATOR_MOTION_DISCLAIMER =
+  'Важно: генератор видео иногда может менять детали позы или неточно выдерживать шаг — обязательно проверь движение на предпросмотре и при необходимости сгенерируй ролик ещё раз.';
+
+function buildHeroPromptContext(
   brief: GameBrief,
   appInput: HeroAppearanceConfig | undefined,
-  bgColorOption?: VideoBgColorOption,
-  hasHeroReference = true,
-): string {
+  hasHeroReference: boolean,
+  actionTitle: string,
+): {
+  identityPrefix: string;
+  traitsChunk: string;
+  framingDetail: string;
+} {
   const app = appInput || resolveHeroAppearance(brief);
   const passport = extractHeroPassport(brief, app);
-  const bgOption = bgColorOption || recommendVideoBgColor(app, brief);
 
   const identityPrefix = hasHeroReference
-    ? 'Используй загруженного героя на прикреплённом изображении как главный визуальный референс: создай короткое видео бега с тем же игровым персонажем, полностью сохраняя его внешность, одежду, цвета, пропорции и отличительные детали:'
-    : 'Создай короткое видео бега (3–5 секунд) с одним узнаваемым игровым персонажем, полностью сохраняя его внешность, одежду, цвета, пропорции и отличительные детали на всём протяжении ролика:';
+    ? `Используй загруженного героя на прикреплённом изображении как главный визуальный референс: создай короткое видео «${actionTitle}» с тем же игровым персонажем, полностью сохраняя его внешность, одежду, цвета, пропорции и отличительные детали:`
+    : `Создай короткое видео (3–5 секунд) «${actionTitle}» с одним узнаваемым игровым персонажем, полностью сохраняя его внешность, одежду, цвета, пропорции и отличительные детали на всём протяжении ролика:`;
 
   const creatureLower = passport.creatureType.toLowerCase();
   const isHumanoid = isHumanoidCreatureType(passport.creatureType);
@@ -1262,12 +1377,12 @@ export function buildHeroRunVideoPrompt(
     creatureLower.includes('кот');
 
   const framingDetail = isWinged
-    ? 'Персонаж полностью и целиком помещается в кадре от головы и крыльев до лап и хвоста, со свободным отступом до краёв кадра.'
+    ? 'Полный рост персонажа: герой полностью и целиком помещается в кадре от головы и крыльев до лап и хвоста, со свободным отступом до краёв кадра.'
     : isRobot
-      ? 'Робот полностью и целиком помещается в кадре от верхней части головы/антенны до опор, без обрезанных деталей и со свободным отступом до краёв.'
+      ? 'Полный рост персонажа: робот полностью и целиком помещается в кадре от верхней части головы/антенны до опор, без обрезанных деталей и со свободным отступом до краёв.'
       : isAnimal
-        ? 'Персонаж полностью и целиком помещается в кадре от ушек до лап и хвоста, со свободным отступом до краёв кадра.'
-        : 'Персонаж полностью и целиком помещается в кадре с головы до обуви, со свободным отступом до краёв кадра.';
+        ? 'Полный рост персонажа: герой полностью и целиком помещается в кадре от ушек до кончиков лап и хвоста, со свободным отступом до краёв кадра.'
+        : 'Полный рост персонажа: герой полностью и целиком помещается в кадре с головы до ног и обуви, со свободным отступом до краёв кадра.';
 
   const traitsList: string[] = [passport.creatureType.toLowerCase()];
   if (isHumanoid && app.genderOption) {
@@ -1284,18 +1399,210 @@ export function buildHeroRunVideoPrompt(
     `основные цвета: ${passport.colors.toLowerCase()}`,
     `стиль: ${passport.visualStyle}`,
   );
-  const traitsChunk = traitsList.join(', ');
+
+  return {
+    identityPrefix,
+    traitsChunk: dedupeCaseInsensitive(traitsList).join(', '),
+    framingDetail,
+  };
+}
+
+function buildSharedVideoRules(bgOption: VideoBgColorOption, framingDetail: string): string[] {
+  return [
+    'Ракурс: строго вид сбоку (side view), в профиль вправо; герой не поворачивается к камере и сохраняет постоянные пропорции.',
+    framingDetail,
+    'Камера: неподвижная, постоянный масштаб персонажа без приближения, без тряски и без панорамирования.',
+    `Фон: ${bgOption.promptDesc}, однотонный чистый белый фон #FFFFFF без теней, пола, декораций и посторонних объектов. Строго без текста, логотипов, надписей и водяных знаков.`,
+  ];
+}
+
+export function buildHeroRunVideoPrompt(
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  bgColorOption?: VideoBgColorOption,
+  hasHeroReference = true,
+): string {
+  const bgOption = bgColorOption || getWhiteCleanBgOption();
+  const { identityPrefix, traitsChunk, framingDetail } = buildHeroPromptContext(
+    brief,
+    appInput,
+    hasHeroReference,
+    'бег на месте',
+  );
 
   return [
     `${identityPrefix} ${traitsChunk}.`,
-    'Действие: персонаж бодро бежит на месте в центре кадра, не перемещается по экрану и не уходит за границы.',
-    'Движения рук и ног естественные, плавные и ритмичные, как в чистом игровом цикле бега.',
-    'Ракурс: строго вид сбоку (side view), в профиль, герой смотрит и бежит вправо, не поворачивается к зрителю и не меняет ракурс.',
-    framingDetail,
-    'Камера: неподвижная, без приближения, без тряски и без смены ракурса, персонаж всё время одинакового размера.',
-    `Фон: ${bgOption.promptDesc}, однотонный контрастный фон без декораций, теней и посторонних объектов. Не добавлять текст, логотипы, надписи и водяные знаки.`,
+    'Действие (Run): персонаж бежит на месте в профиль вправо. Руки и ноги попеременно меняют положение, движения чёткие и ритмичные. Корпус слегка наклонён вперёд. Персонаж остаётся по центру кадра и не перемещается по экрану.',
+    ...buildSharedVideoRules(bgOption, framingDetail),
   ].join(' ');
 }
+
+export function buildHeroJumpVideoPrompt(
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  hasHeroReference = true,
+  bgColorOption?: VideoBgColorOption,
+): string {
+  const bgOption = bgColorOption || getWhiteCleanBgOption();
+  const { identityPrefix, traitsChunk, framingDetail } = buildHeroPromptContext(
+    brief,
+    appInput,
+    hasHeroReference,
+    'прыжок вверх',
+  );
+
+  return [
+    `${identityPrefix} ${traitsChunk}.`,
+    'Действие (Jump): персонаж начинает движение из положения стоя, резко отталкивается от земли, поднимается вверх в воздух, сгибает ноги и принимает характерную позу прыжка. Не превращать прыжок в бег или полёт. Персонаж остаётся по центру кадра.',
+    ...buildSharedVideoRules(bgOption, framingDetail),
+  ].join(' ');
+}
+
+export function buildHeroFallVideoPrompt(
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  hasHeroReference = true,
+  bgColorOption?: VideoBgColorOption,
+): string {
+  const bgOption = bgColorOption || getWhiteCleanBgOption();
+  const { identityPrefix, traitsChunk, framingDetail } = buildHeroPromptContext(
+    brief,
+    appInput,
+    hasHeroReference,
+    'падение вниз',
+  );
+
+  return [
+    `${identityPrefix} ${traitsChunk}.`,
+    'Действие (Fall): персонаж находится в воздухе и опускается вниз. Ноги и руки принимают положение, подходящее для снижения и подготовки к мягкому приземлению, корпус собран. Не изображать обычное стояние на земле или бег. Персонаж остаётся по центру кадра.',
+    ...buildSharedVideoRules(bgOption, framingDetail),
+  ].join(' ');
+}
+
+export function buildHeroIdleVideoPrompt(
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  hasHeroReference = true,
+  bgColorOption?: VideoBgColorOption,
+): string {
+  const bgOption = bgColorOption || getWhiteCleanBgOption();
+  const { identityPrefix, traitsChunk, framingDetail } = buildHeroPromptContext(
+    brief,
+    appInput,
+    hasHeroReference,
+    'спокойное ожидание',
+  );
+
+  return [
+    `${identityPrefix} ${traitsChunk}.`,
+    'Действие (Idle): персонаж спокойно стоит на месте в профиль вправо, расслабленное ровное дыхание и лёгкое естественное покачивание без шага и бега. Ноги уверенно стоят на невидимой линии земли. Персонаж остаётся по центру кадра.',
+    ...buildSharedVideoRules(bgOption, framingDetail),
+  ].join(' ');
+}
+
+export function buildMotionVideoPrompt(
+  motion: 'idle' | 'run' | 'jump' | 'fall',
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  hasHeroReference = true,
+): string {
+  switch (motion) {
+    case 'idle':
+      return buildHeroIdleVideoPrompt(brief, appInput, hasHeroReference);
+    case 'run':
+      return buildHeroRunVideoPrompt(brief, appInput, getWhiteCleanBgOption(), hasHeroReference);
+    case 'jump':
+      return buildHeroJumpVideoPrompt(brief, appInput, hasHeroReference);
+    case 'fall':
+      return buildHeroFallVideoPrompt(brief, appInput, hasHeroReference);
+  }
+}
+
+export function buildMotionPosePngPrompt(
+  motion: 'idle' | 'run' | 'jump' | 'fall',
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  hasHeroReference = true,
+): string {
+  const poseKey: PoseKey = motion === 'run' ? 'runA' : motion;
+  if (motion === 'idle') {
+    return buildSinglePoseRussianPrompt(brief, appInput, 'idle', hasHeroReference);
+  }
+  if (motion === 'run') {
+    return [
+      buildSinglePoseRussianPrompt(brief, appInput, 'runA', hasHeroReference),
+      'Для плавного цикла бега сгенерируй ещё 1–2 промежуточных кадра с другой опорной ногой в том же масштабе на фоне #FFFFFF.',
+    ].join(' ');
+  }
+  return buildSinglePoseRussianPrompt(brief, appInput, poseKey, hasHeroReference);
+}
+
+export interface MarkLesson2Question {
+  id: 'run' | 'jump' | 'fall' | 'ground' | 'controls';
+  topic: string;
+  question: string;
+  options: Array<{ id: string; label: string; isCorrect: boolean }>;
+  explanation: string;
+}
+
+export const LESSON2_MARK_QUESTIONS: MarkLesson2Question[] = [
+  {
+    id: 'run',
+    topic: 'Бег (Run)',
+    question: 'Зачем в видео герой должен бежать на месте в центре кадра?',
+    options: [
+      { id: 'center', label: 'Чтобы в игре герой плавно бежал и не уезжал за край рамки', isCorrect: true },
+      { id: 'escape', label: 'Чтобы герой сам убежал за правый край экрана', isCorrect: false },
+      { id: 'zoom', label: 'Чтобы камера постоянно приближала лицо героя', isCorrect: false },
+    ],
+    explanation: 'Правильно! В игре герой двигается по уровню за счёт кода, а кадры анимации должны меняться чётко на одном месте.',
+  },
+  {
+    id: 'jump',
+    topic: 'Прыжок (Jump)',
+    question: 'Почему для прыжка нужна отдельная анимация, а не повтор бега?',
+    options: [
+      { id: 'pose', label: 'Игрок сразу видит толчок вверх и согнутые ноги в воздухе', isCorrect: true },
+      { id: 'same', label: 'Никакой разницы нет, можно везде оставить бег', isCorrect: false },
+      { id: 'speed', label: 'Без картинки прыжка герой не сможет прыгать физически', isCorrect: false },
+    ],
+    explanation: 'Верно! Выразительная поза отталкивания и полёта вверх делает управление отзывчивым и живым.',
+  },
+  {
+    id: 'fall',
+    topic: 'Падение (Fall)',
+    question: 'Когда в игре включается анимация падения (Fall)?',
+    options: [
+      { id: 'down', label: 'Когда герой находится в воздухе и летит вниз к земле', isCorrect: true },
+      { id: 'stand', label: 'Когда герой просто стоит на платформе', isCorrect: false },
+      { id: 'up', label: 'Только в самом начале прыжка при отталкивании', isCorrect: false },
+    ],
+    explanation: 'Точно! Пока скорость направлена вверх — играет Jump, а как только герой начинает снижаться — включается Fall.',
+  },
+  {
+    id: 'ground',
+    topic: 'Линия земли',
+    question: 'Зачем выравнивать ноги героя по одной линии земли?',
+    options: [
+      { id: 'steady', label: 'Чтобы герой не дёргался вверх-вниз и не проваливался под пол', isCorrect: true },
+      { id: 'color', label: 'Чтобы цвет фона автоматически стал зелёным', isCorrect: false },
+      { id: 'sound', label: 'Чтобы звук прыжка звучал громче', isCorrect: false },
+    ],
+    explanation: 'Супер! Единая линия земли связывает ноги спрайта с твёрдой платформой в игровом движке.',
+  },
+  {
+    id: 'controls',
+    topic: 'Управление',
+    question: 'Какое состояние должно включаться, когда игрок отпустил кнопки на земле?',
+    options: [
+      { id: 'idle', label: 'Спокойное ожидание (Idle), а не бесконечный бег на месте', isCorrect: true },
+      { id: 'run', label: 'Бег (Run), даже если герой никуда не идёт', isCorrect: false },
+      { id: 'fall', label: 'Падение (Fall) прямо на ровном полу', isCorrect: false },
+    ],
+    explanation: 'Отлично! Настоящая машина состояний переключается в Idle, когда персонаж стоит на земле без движения.',
+  },
+];
+
 
 
 

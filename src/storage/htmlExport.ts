@@ -44,9 +44,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   }
   refs.add(cfg.startScreen.backgroundRef);
   Object.values(cfg.character.poses).forEach((r) => refs.add(r));
-  if (Array.isArray(cfg.character.runFrames)) {
-    cfg.character.runFrames.forEach((r) => refs.add(r));
-  }
+  (cfg.character.idleFrames || []).forEach((r) => refs.add(r));
+  (cfg.character.runFrames || []).forEach((r) => refs.add(r));
+  (cfg.character.jumpFrames || []).forEach((r) => refs.add(r));
+  (cfg.character.fallFrames || []).forEach((r) => refs.add(r));
   cfg.levels.forEach((lvl) => {
     refs.add(lvl.backgroundRef);
     if (lvl.groundRef) refs.add(lvl.groundRef);

@@ -354,7 +354,7 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
   };
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, promptStep).canAdvance, false);
 
-  // Adding all 4 verified mandatory poses (Idle, Run A, Run B, Jump) in Base mode unlocks m2-s5-motion-check
+  // Adding Idle, Run, and Jump without Fall keeps m2-s5-motion-check blocked; adding Fall unlocks it
   project.runnerGame.character.poses = {
     idle: 'blob:hero-idle',
     runA: 'blob:hero-runA',
@@ -362,6 +362,8 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
     jump: 'blob:hero-jump',
     fall: '',
   };
+  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, promptStep).canAdvance, false);
+  project.runnerGame.character.poses.fall = 'blob:hero-fall';
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, promptStep).canAdvance, true);
 
   // Reset to empty poses for unconfirmed studio preset check

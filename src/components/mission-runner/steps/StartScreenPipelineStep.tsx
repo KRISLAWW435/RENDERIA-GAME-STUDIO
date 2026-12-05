@@ -1114,6 +1114,11 @@ export function StartScreenPipelineStep({
           ...prev.runnerGame,
           character: {
             ...prev.runnerGame.character,
+            lesson1HeroRef: blobRef,
+            motionStatuses: {
+              ...(prev.runnerGame.character.motionStatuses || {}),
+              idle: 'not_started',
+            },
             poses: {
               ...prev.runnerGame.character.poses,
               idle: blobRef,
@@ -2336,6 +2341,11 @@ export function StartScreenPipelineStep({
                                 ...project.runnerGame.character,
                                 presetId: char.id,
                                 name: char.name,
+                                lesson1HeroRef: char.poses.idle,
+                                motionStatuses: {
+                                  ...(project.runnerGame.character.motionStatuses || {}),
+                                  idle: 'not_started',
+                                },
                                 poses: { ...char.poses },
                               },
                             },

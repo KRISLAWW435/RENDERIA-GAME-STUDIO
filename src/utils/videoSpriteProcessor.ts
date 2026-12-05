@@ -75,6 +75,22 @@ export interface NormalizedRunFrame {
   quality: FrameQualityInfo;
 }
 
+export type FootBaselineStatus =
+  | 'Ноги стоят на земле'
+  | 'Герой немного выше линии'
+  | 'Герой опускается ниже линии'
+  | 'Не удалось точно определить положение ног';
+
+export interface FootBaselineAnalysis {
+  status: FootBaselineStatus;
+  groundY: number;
+  frameFootYs: Array<number | null>;
+  frameFootOffsetsPx: Array<number | null>;
+  medianDeltaPx: number;
+  maxJumpPx: number;
+  recommendedDyCorrections: number[];
+}
+
 export interface NormalizeFramesResult {
   frames: NormalizedRunFrame[];
   detectedBgRgb: [number, number, number];
@@ -85,8 +101,11 @@ export interface NormalizeFramesResult {
   hasPositionDrift: boolean;
   hasEdgeResidue: boolean;
   hasHeroErosion: boolean;
+  hasWhiteBgProblem?: boolean;
   hasOrientationDrift?: boolean;
   hasAppearanceShift?: boolean;
+  footBaseline?: FootBaselineAnalysis;
+  groundY?: number;
   blockingError: string | null;
   warnings: string[];
 }
@@ -630,6 +649,171 @@ export interface AnalyzeAndNormalizeOptions {
   manualOffsets?: Array<{ dx: number; dy: number }>;
   normalizedMaxDim?: number;
   paddingRatio?: number;
+  motionType?: 'idle' | 'run' | 'jump' | 'fall';
+}
+
+/**
+ * Detects the lowest opaque foot/support row of a character frame while ignoring isolated
+ * 1px edge dust specks.
+ */
+export function detectFrameFootY(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): number | null {
+  if (width <= 0 || height <= 0 || rgba.length < width * height * 4) return null;
+  let totalOpaque = 0;
+  let bottomMostValidY: number | null = null;
+  for (let y = height - 1; y >= 0; y--) {
+    let rowOpaque = 0;
+    const rowBase = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      if (rgba[rowBase + x * 4 + 3] > 96) {
+        rowOpaque++;
+      }
+    }
+    totalOpaque += rowOpaque;
+    if (bottomMostValidY === null && rowOpaque >= 2) {
+      bottomMostValidY = y + 1;
+    }
+  }
+  if (totalOpaque < 18 || bottomMostValidY === null) return null;
+  return bottomMostValidY;
+}
+
+/**
+ * Evaluates where character feet sit relative to the shared ground line across frames
+ * and calculates per-frame vertical alignment offsets without forcing Jump/Fall to the floor.
+ */
+export function analyzeFootBaseline(
+  frames: Array<{ rgba: Uint8ClampedArray; width: number; height: number }>,
+  motionType: 'idle' | 'run' | 'jump' | 'fall' = 'run',
+  explicitGroundY?: number,
+): FootBaselineAnalysis {
+  const refH = frames[0]?.height ?? 140;
+  const fallbackGround =
+    typeof explicitGroundY === 'number'
+      ? explicitGroundY
+      : Math.max(40, refH - Math.max(8, Math.round(refH * VIDEO_RUN_CONFIG.paddingRatio)));
+
+  const frameFootYs = frames.map((f) => detectFrameFootY(f.rgba, f.width, f.height));
+  const validEntries = frameFootYs
+    .map((fy, idx) => (fy !== null ? { idx, fy } : null))
+    .filter((v): v is { idx: number; fy: number } => Boolean(v));
+
+  if (frames.length === 0 || validEntries.length < Math.ceil(frames.length * 0.5)) {
+    return {
+      status: 'Не удалось точно определить положение ног',
+      groundY: fallbackGround,
+      frameFootYs,
+      frameFootOffsetsPx: frameFootYs.map(() => null),
+      medianDeltaPx: 0,
+      maxJumpPx: 0,
+      recommendedDyCorrections: frames.map(() => 0),
+    };
+  }
+
+  const deltas = validEntries.map((v) => fallbackGround - v.fy);
+  const sortedDeltas = [...deltas].sort((a, b) => a - b);
+  const medianDeltaPx = sortedDeltas[Math.floor(sortedDeltas.length / 2)];
+  const minFootY = Math.min(...validEntries.map((v) => v.fy));
+  const maxFootY = Math.max(...validEntries.map((v) => v.fy));
+  const maxJumpPx = Math.round(maxFootY - minFootY);
+
+  const maxBelowGroundPx = Math.max(0, ...deltas.map((d) => (d < 0 ? -d : 0)));
+  // Support feet are the lowest half of frames (so run flight phase doesn't trigger false alarm)
+  const supportSlice = sortedDeltas.slice(0, Math.max(1, Math.ceil(sortedDeltas.length * 0.6)));
+  const supportMedianDeltaPx = supportSlice[Math.floor(supportSlice.length / 2)];
+
+  let status: FootBaselineStatus = 'Ноги стоят на земле';
+  if (maxBelowGroundPx > 4 || medianDeltaPx < -4) {
+    status = 'Герой опускается ниже линии';
+  } else if (motionType === 'run') {
+    if (supportMedianDeltaPx > 6 || medianDeltaPx > 14) {
+      status = 'Герой немного выше линии';
+    } else {
+      status = 'Ноги стоят на земле';
+    }
+  } else if (motionType === 'idle') {
+    if (medianDeltaPx > 5 || supportMedianDeltaPx > 5) {
+      status = 'Герой немного выше линии';
+    } else {
+      status = 'Ноги стоят на земле';
+    }
+  } else {
+    // Jump / Fall naturally spend frames in the air above groundY
+    if (medianDeltaPx > 6) {
+      status = 'Герой немного выше линии';
+    } else {
+      status = 'Ноги стоят на земле';
+    }
+  }
+
+  const lowestPointOffset = Math.min(...deltas);
+  const recommendedDyCorrections = frameFootYs.map((fy) => {
+    if (fy === null) return 0;
+    if (motionType === 'idle' || motionType === 'run') {
+      return Math.round(fallbackGround - fy);
+    }
+    // For Jump & Fall: never crush airborne frames to ground; only lift if dipping below groundY
+    return lowestPointOffset < 0 ? Math.round(-lowestPointOffset) : 0;
+  });
+
+  return {
+    status,
+    groundY: fallbackGround,
+    frameFootYs,
+    frameFootOffsetsPx: frameFootYs.map((fy) => (fy !== null ? Math.round(fallbackGround - fy) : null)),
+    medianDeltaPx: Math.round(medianDeltaPx),
+    maxJumpPx,
+    recommendedDyCorrections,
+  };
+}
+
+/**
+ * Compares two motion frame sets at equalized dimensions to verify Jump differs from Run
+ * and Fall differs from Jump.
+ */
+export function computeMotionPairDifference(
+  framesA: Array<{ rgba: Uint8ClampedArray; width: number; height: number }>,
+  framesB: Array<{ rgba: Uint8ClampedArray; width: number; height: number }>,
+): { avgDiff: number; isDistinct: boolean } {
+  if (framesA.length === 0 || framesB.length === 0) {
+    return { avgDiff: 0, isDistinct: false };
+  }
+  const gw = 48;
+  const gh = 48;
+  const toSignature = (f: { rgba: Uint8ClampedArray; width: number; height: number }) => {
+    const out = new Float32Array(gw * gh);
+    for (let y = 0; y < gh; y++) {
+      const sy = Math.min(f.height - 1, Math.floor((y / gh) * f.height));
+      for (let x = 0; x < gw; x++) {
+        const sx = Math.min(f.width - 1, Math.floor((x / gw) * f.width));
+        out[y * gw + x] = f.rgba[(sy * f.width + sx) * 4 + 3] > 60 ? 1 : 0;
+      }
+    }
+    return out;
+  };
+  const sigA = framesA.map(toSignature);
+  const sigB = framesB.map(toSignature);
+  let totalMinDiff = 0;
+  for (const b of sigB) {
+    let bestMatchDiff = Infinity;
+    for (const a of sigA) {
+      let diff = 0;
+      for (let i = 0; i < gw * gh; i++) {
+        if (a[i] !== b[i]) diff++;
+      }
+      const norm = diff / (gw * gh);
+      if (norm < bestMatchDiff) bestMatchDiff = norm;
+    }
+    totalMinDiff += bestMatchDiff;
+  }
+  const avgDiff = totalMinDiff / sigB.length;
+  return {
+    avgDiff: Number(avgDiff.toFixed(4)),
+    isDistinct: avgDiff >= 0.025,
+  };
 }
 
 /**
@@ -637,12 +821,13 @@ export interface AnalyzeAndNormalizeOptions {
  * 1. Auto-detects solid background color & uniformity
  * 2. Performs border-seeded connected flood-fill background removal + edge smoothing/despill
  * 3. Measures tight opaque character bounding boxes and verifies clipping, scale, and drift
- * 4. Normalizes all frames onto identical canvas dimensions with unified scale and bottom-center ground alignment
+ * 4. Normalizes all frames onto identical canvas dimensions with unified scale and motion-aware alignment
  */
 export function analyzeAndNormalizeFrames(
   rawFrames: RgbaFrame[],
   options: AnalyzeAndNormalizeOptions = {},
 ): NormalizeFramesResult {
+  const motionType = options.motionType ?? 'run';
   if (rawFrames.length === 0) {
     return {
       frames: [],
@@ -654,6 +839,7 @@ export function analyzeAndNormalizeFrames(
       hasPositionDrift: false,
       hasEdgeResidue: false,
       hasHeroErosion: false,
+      hasWhiteBgProblem: false,
       blockingError: VIDEO_RUN_ERROR_MESSAGES.unreadable,
       warnings: [],
     };
@@ -743,7 +929,9 @@ export function analyzeAndNormalizeFrames(
 
   const hasPositionDrift =
     centerSpread > Math.max(24, medianWidth * VIDEO_RUN_CONFIG.maxCenterDriftRatio) ||
-    bottomSpread > Math.max(18, medianHeight * VIDEO_RUN_CONFIG.maxVerticalDriftRatio);
+    (motionType !== 'jump' &&
+      motionType !== 'fall' &&
+      bottomSpread > Math.max(24, medianHeight * VIDEO_RUN_CONFIG.maxVerticalDriftRatio));
 
   const clippedCount = workingFrames.filter((f) => f.bounds.isClipped).length;
   const hasClippingIssue = clippedCount >= Math.max(2, Math.ceil(rawFrames.length * 0.4));
@@ -761,6 +949,7 @@ export function analyzeAndNormalizeFrames(
   );
   const erodedCount = workingFrames.filter((f) => f.removal.possibleHeroErosion).length;
   const hasHeroErosion = erodedCount >= Math.ceil(rawFrames.length * 0.5);
+  const hasWhiteBgProblem = Boolean(!isBgUniform || hasEdgeResidue || hasHeroErosion);
 
   const nonEmptyAspects = workingFrames
     .filter((f) => !f.bounds.isEmpty)
@@ -822,7 +1011,7 @@ export function analyzeAndNormalizeFrames(
     warnings.push(VIDEO_RUN_WARNING_MESSAGES.appearanceChanged);
   }
 
-  // Compute unified canvas size and uniform scale across all 6 frames
+  // Compute unified canvas size and uniform scale across all frames
   const maxContentW = Math.max(
     48,
     ...workingFrames.map((f) => (f.bounds.isEmpty ? 0 : f.bounds.width)),
@@ -835,9 +1024,27 @@ export function analyzeAndNormalizeFrames(
   const padRatio = options.paddingRatio ?? VIDEO_RUN_CONFIG.paddingRatio;
   const scale = Math.min(1, (targetMaxDim * (1 - padRatio * 2)) / Math.max(maxContentW, maxContentH));
 
+  const isAirborneMotion = motionType === 'jump' || motionType === 'fall';
+  const nonEmptySrcBottoms = workingFrames
+    .filter((f) => !f.bounds.isEmpty)
+    .map((f) => f.bounds.bottomY);
+  const srcGroundY =
+    nonEmptySrcBottoms.length > 0 ? Math.max(...nonEmptySrcBottoms) : rawFrames[0].height;
+  const maxSourceLiftPx = isAirborneMotion
+    ? Math.min(
+        Math.round(targetMaxDim * 0.28),
+        Math.max(0, ...nonEmptySrcBottoms.map((by) => Math.round((srcGroundY - by) * scale))),
+      )
+    : motionType === 'run'
+      ? Math.min(
+          10,
+          Math.max(0, ...nonEmptySrcBottoms.map((by) => Math.round((srcGroundY - by) * scale))),
+        )
+      : 0;
+
   const padPx = Math.max(8, Math.round(targetMaxDim * padRatio));
   const scaledMaxW = Math.ceil(maxContentW * scale);
-  const scaledMaxH = Math.ceil(maxContentH * scale);
+  const scaledMaxH = Math.ceil(maxContentH * scale) + maxSourceLiftPx;
   const outW = Math.max(140, scaledMaxW + padPx * 2 + (scaledMaxW % 2));
   const outH = Math.max(140, scaledMaxH + padPx * 2 + (scaledMaxH % 2));
   const groundY = outH - padPx;
@@ -849,11 +1056,17 @@ export function analyzeAndNormalizeFrames(
     const offset = options.manualOffsets?.[idx] || { dx: 0, dy: 0 };
 
     if (!wf.bounds.isEmpty) {
-      // Uniform scale across all frames + bottom-center alignment to shared groundY
+      // Uniform scale across all frames + motion-aware ground/airborne placement
       const drawW = Math.max(1, wf.bounds.width * scale);
       const drawH = Math.max(1, wf.bounds.height * scale);
+      const rawLift = Math.max(0, (srcGroundY - wf.bounds.bottomY) * scale);
+      const liftPx = isAirborneMotion
+        ? Math.min(maxSourceLiftPx, rawLift)
+        : motionType === 'run'
+          ? Math.min(10, rawLift * 0.45)
+          : 0;
       const dstX = outW / 2 - drawW / 2 + offset.dx;
-      const dstY = groundY - drawH + offset.dy;
+      const dstY = groundY - drawH - liftPx + offset.dy;
 
       resampleSubregionPremultiplied(
         wf.rgba,
@@ -926,6 +1139,8 @@ export function analyzeAndNormalizeFrames(
       : VIDEO_RUN_WARNING_MESSAGES.heroMatchesBg;
   }
 
+  const footBaseline = analyzeFootBaseline(normalizedFrames, motionType, groundY);
+
   return {
     frames: normalizedFrames,
     detectedBgRgb: primaryBgRgb,
@@ -936,8 +1151,11 @@ export function analyzeAndNormalizeFrames(
     hasPositionDrift,
     hasEdgeResidue,
     hasHeroErosion,
+    hasWhiteBgProblem,
     hasOrientationDrift,
     hasAppearanceShift,
+    footBaseline,
+    groundY,
     blockingError,
     warnings,
   };

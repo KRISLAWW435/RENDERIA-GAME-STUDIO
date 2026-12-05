@@ -209,7 +209,10 @@ export function PlayPreviewStage({
           cfg.startScreen.startScreenArtworkRef,
           cfg.startScreen.backgroundRef,
           ...Object.values(cfg.character.poses),
+          ...(cfg.character.idleFrames || []),
           ...(cfg.character.runFrames || []),
+          ...(cfg.character.jumpFrames || []),
+          ...(cfg.character.fallFrames || []),
           ...cfg.levels.flatMap((l) => [
             l.backgroundRef,
             l.groundRef,
@@ -254,7 +257,10 @@ export function PlayPreviewStage({
       cfg.startScreen.startScreenArtworkRef,
       cfg.startScreen.backgroundRef,
       ...Object.values(cfg.character.poses),
+      ...(cfg.character.idleFrames || []),
       ...(cfg.character.runFrames || []),
+      ...(cfg.character.jumpFrames || []),
+      ...(cfg.character.fallFrames || []),
       ...cfg.levels.flatMap((l) => [
         l.backgroundRef,
         l.groundRef,
@@ -295,6 +301,24 @@ export function PlayPreviewStage({
     if (runFramesMissing) {
       missing.push('кадры анимации бега');
     }
+    const jumpFramesMissing = (project.runnerGame.character.jumpFrames || []).some(
+      (ref) => ref.startsWith('blob:') && !blobUrls[ref],
+    );
+    if (jumpFramesMissing) {
+      missing.push('кадры прыжка');
+    }
+    const fallFramesMissing = (project.runnerGame.character.fallFrames || []).some(
+      (ref) => ref.startsWith('blob:') && !blobUrls[ref],
+    );
+    if (fallFramesMissing) {
+      missing.push('кадры падения');
+    }
+    const idleFramesMissing = (project.runnerGame.character.idleFrames || []).some(
+      (ref) => ref.startsWith('blob:') && !blobUrls[ref],
+    );
+    if (idleFramesMissing) {
+      missing.push('кадры ожидания');
+    }
     return missing;
   }, [
     blobsLoaded,
@@ -302,7 +326,10 @@ export function PlayPreviewStage({
     project.runnerGame.startScreen.startScreenArtworkRef,
     project.runnerGame.startScreen.backgroundRef,
     project.runnerGame.character.poses.idle,
+    project.runnerGame.character.idleFrames,
     project.runnerGame.character.runFrames,
+    project.runnerGame.character.jumpFrames,
+    project.runnerGame.character.fallFrames,
   ]);
 
   // Mount Canvas 2D engine once per project
@@ -391,6 +418,7 @@ export function PlayPreviewStage({
     tryLockLandscapeOrientation();
     onPlayTested?.();
     engineRef.current?.startGame(levelIdx);
+    canvasRef.current?.focus({ preventScroll: true });
   };
 
   const enterFullscreenTest = () => {
@@ -574,7 +602,9 @@ export function PlayPreviewStage({
           ref={canvasRef}
           width={LOGICAL_STAGE_WIDTH}
           height={LOGICAL_STAGE_HEIGHT}
-          className="w-full h-full block touch-none select-none"
+          tabIndex={0}
+          onPointerDown={() => canvasRef.current?.focus({ preventScroll: true })}
+          className="w-full h-full block touch-none select-none outline-none focus-visible:ring-2 focus-visible:ring-[#20B5A7]"
         />
 
         {/* Safe zone guidelines in menu edit mode */}
@@ -849,6 +879,18 @@ export function PlayPreviewStage({
             className="min-h-[48px] px-7 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] disabled:opacity-45 text-white font-display font-extrabold text-sm touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
           >
             {isPlatformerMode ? 'ПРЫЖОК' : 'ПРЫЖОК (Touch / Click)'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              engineRef.current?.togglePause();
+              canvasRef.current?.focus({ preventScroll: true });
+            }}
+            disabled={snap.mode !== 'playing' && snap.mode !== 'paused'}
+            className="min-h-[48px] px-4 py-2.5 rounded-2xl border border-[#BBD8D4] bg-white hover:bg-[#F4F8F7] disabled:opacity-45 text-[#1F373F] font-display font-extrabold text-sm inline-flex items-center gap-1.5 touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
+          >
+            <Pause className="w-4 h-4" />
+            <span>{snap.mode === 'paused' ? 'Продолжить' : 'Пауза'}</span>
           </button>
         </div>
       </div>

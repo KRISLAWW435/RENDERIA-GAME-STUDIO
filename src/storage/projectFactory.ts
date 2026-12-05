@@ -30,7 +30,13 @@ import type {
   TilemapCell,
   TilemapLevelData,
 } from '../types/project';
-import { createDefaultStartScreenSceneConfig } from '../utils/heroPromptBuilder';
+import {
+  cleanDuplicatedHeroText,
+  createDefaultStartScreenSceneConfig,
+  isCorruptedHeroDescription,
+  resolveHeroAppearance,
+  summarizeHeroAppearance,
+} from '../utils/heroPromptBuilder';
 
 export function buildPrimaryGoalFromLegacy(
   goalTemplateId?: GameGoalTemplateId,
@@ -273,7 +279,10 @@ export function hasCustomizedLevels(runnerGame: RunnerGameConfig): boolean {
   if (runnerGame.startScreen?.backgroundRef?.startsWith('blob:')) return true;
   const anyPoseBlob =
     Object.values(runnerGame.character?.poses || {}).some((p) => p.startsWith('blob:')) ||
-    Boolean(runnerGame.character?.runFrames?.some((p) => p.startsWith('blob:')));
+    Boolean(runnerGame.character?.idleFrames?.some((p) => p.startsWith('blob:'))) ||
+    Boolean(runnerGame.character?.runFrames?.some((p) => p.startsWith('blob:'))) ||
+    Boolean(runnerGame.character?.jumpFrames?.some((p) => p.startsWith('blob:'))) ||
+    Boolean(runnerGame.character?.fallFrames?.some((p) => p.startsWith('blob:')));
   if (anyPoseBlob) return true;
 
   const defaultLevels =
@@ -917,9 +926,39 @@ export function normalizeCharacterPoseWorkflow(
     }
   }
 
-  const normalizedRunFrames = Array.isArray(character?.runFrames)
-    ? character.runFrames.filter((r): r is string => typeof r === 'string' && r.length > 0)
+  const filterFrameRefs = (raw?: unknown): string[] | undefined => {
+    if (!Array.isArray(raw)) return undefined;
+    const filtered = raw.filter((r): r is string => typeof r === 'string' && r.length > 0);
+    return filtered.length > 0 ? filtered : undefined;
+  };
+
+  const normalizedIdleFrames = filterFrameRefs(character?.idleFrames);
+  const normalizedRunFrames = filterFrameRefs(character?.runFrames);
+  const normalizedJumpFrames = filterFrameRefs(character?.jumpFrames);
+  const normalizedFallFrames = filterFrameRefs(character?.fallFrames);
+
+  const normalizedMotionMethods = character?.motionMethods
+    ? { ...character.motionMethods }
     : undefined;
+  const normalizedMotionVideoMeta = character?.motionVideoMeta
+    ? Object.fromEntries(
+        Object.entries(character.motionVideoMeta).map(([k, v]) => [
+          k,
+          v
+            ? {
+                ...v,
+                ...(Array.isArray(v.manualOffsets)
+                  ? { manualOffsets: v.manualOffsets.map((o) => ({ dx: Number(o.dx) || 0, dy: Number(o.dy) || 0 })) }
+                  : {}),
+              }
+            : v,
+        ]),
+      )
+    : undefined;
+  const normalizedMotionStatuses = character?.motionStatuses
+    ? { ...character.motionStatuses }
+    : undefined;
+  const preservedLesson1HeroRef = character?.lesson1HeroRef || safePoses.idle || undefined;
 
   return {
     presetId: character?.presetId || '',
@@ -927,10 +966,15 @@ export function normalizeCharacterPoseWorkflow(
     scale: typeof character?.scale === 'number' ? character.scale : 1,
     baselineOffset: typeof character?.baselineOffset === 'number' ? character.baselineOffset : 0,
     poses: safePoses,
-    ...(normalizedRunFrames && normalizedRunFrames.length > 0
-      ? { runFrames: normalizedRunFrames }
-      : {}),
+    ...(preservedLesson1HeroRef ? { lesson1HeroRef: preservedLesson1HeroRef } : {}),
+    ...(normalizedIdleFrames ? { idleFrames: normalizedIdleFrames } : {}),
+    ...(normalizedRunFrames ? { runFrames: normalizedRunFrames } : {}),
+    ...(normalizedJumpFrames ? { jumpFrames: normalizedJumpFrames } : {}),
+    ...(normalizedFallFrames ? { fallFrames: normalizedFallFrames } : {}),
     ...(character?.runVideoMeta ? { runVideoMeta: { ...character.runVideoMeta } } : {}),
+    ...(normalizedMotionMethods ? { motionMethods: normalizedMotionMethods } : {}),
+    ...(normalizedMotionVideoMeta ? { motionVideoMeta: normalizedMotionVideoMeta } : {}),
+    ...(normalizedMotionStatuses ? { motionStatuses: normalizedMotionStatuses } : {}),
     poseWorkflow: nextWorkflow,
     singlePoseMode: Boolean(character?.singlePoseMode),
     lastPromptSignature: character?.lastPromptSignature,
@@ -1009,6 +1053,58 @@ function migrateLegacyMission2Steps(
   };
 }
 
+function repairCorruptedHeroBrief(
+  brief: GameBrief,
+  pipelineDesign?: Project['startScreenPipeline'],
+): GameBrief {
+  const rawHero = (brief.hero || '').trim();
+  const app = brief.heroAppearance;
+  const sanitizedApp = app
+    ? {
+        ...app,
+        ...(app.customCreatureType !== undefined
+          ? { customCreatureType: cleanDuplicatedHeroText(app.customCreatureType) }
+          : {}),
+        ...(app.customRole !== undefined ? { customRole: cleanDuplicatedHeroText(app.customRole) } : {}),
+        ...(app.customStandoutDetail !== undefined
+          ? { customStandoutDetail: cleanDuplicatedHeroText(app.customStandoutDetail) }
+          : {}),
+        ...(app.customHairOrHead !== undefined
+          ? { customHairOrHead: cleanDuplicatedHeroText(app.customHairOrHead) }
+          : {}),
+        ...(app.customFaceFeature !== undefined
+          ? { customFaceFeature: cleanDuplicatedHeroText(app.customFaceFeature) }
+          : {}),
+        ...(app.customClothing !== undefined
+          ? { customClothing: cleanDuplicatedHeroText(app.customClothing) }
+          : {}),
+        ...(app.customAccessories !== undefined
+          ? { customAccessories: cleanDuplicatedHeroText(app.customAccessories) }
+          : {}),
+        ...(app.customNotes !== undefined ? { customNotes: cleanDuplicatedHeroText(app.customNotes) } : {}),
+      }
+    : undefined;
+
+  const corrupted = isCorruptedHeroDescription(rawHero);
+  if (!corrupted) {
+    return sanitizedApp ? { ...brief, heroAppearance: sanitizedApp } : brief;
+  }
+
+  const resolved = resolveHeroAppearance({ ...brief, heroAppearance: sanitizedApp }, pipelineDesign?.heroDesign);
+  const autoRebuilt = summarizeHeroAppearance('', resolved).trim();
+  const cleanedRaw = cleanDuplicatedHeroText(rawHero).trim();
+  const nextHero = autoRebuilt || cleanedRaw;
+  const needsReview = !autoRebuilt && (!cleanedRaw || cleanedRaw.length < 2);
+
+  return {
+    ...brief,
+    ...(sanitizedApp ? { heroAppearance: sanitizedApp } : {}),
+    hero: nextHero,
+    heroIsAutoSummary: Boolean(autoRebuilt),
+    heroNeedsReviewNotice: needsReview,
+  };
+}
+
 export function normalizeLoadedProject(project: Project): Project {
   const fallbackThemeId = project.runnerGame?.themeId || 'forest';
   const levels = (project.runnerGame?.levels || []).map((lvl) => {
@@ -1073,7 +1169,10 @@ export function normalizeLoadedProject(project: Project): Project {
   const safeActiveStage = (
     migratedStage >= 1 && migratedStage <= 8 ? migratedStage : 1
   ) as StartScreenPipelineState['activeStage'];
-  const migratedBrief = migrateLegacyBriefGenreAndMood(project.gameBrief);
+  const migratedBrief = repairCorruptedHeroBrief(
+    migrateLegacyBriefGenreAndMood(project.gameBrief),
+    pipeline,
+  );
   const migratedRules = migrateGameRulesToV5(project.runnerGame?.gameRules);
   const migratedMission2 = migrateLegacyMission2Steps(project.missions?.['mission-02']);
   const nextMissions = migratedMission2
@@ -1083,6 +1182,42 @@ export function normalizeLoadedProject(project: Project): Project {
     project.activeMissionId === 'mission-02' && LEGACY_MISSION2_STEP_MAP[project.activeStepId]
       ? LEGACY_MISSION2_STEP_MAP[project.activeStepId]
       : project.activeStepId;
+
+  const normalizedChar = normalizeCharacterPoseWorkflow(project.runnerGame?.character);
+  const isSingleHeroClone = Boolean(
+    normalizedChar.poses.idle &&
+      normalizedChar.poses.runA === normalizedChar.poses.idle &&
+      normalizedChar.poses.runB === normalizedChar.poses.idle &&
+      normalizedChar.poses.jump === normalizedChar.poses.idle &&
+      normalizedChar.poses.fall === normalizedChar.poses.idle &&
+      !normalizedChar.singlePoseMode &&
+      !normalizedChar.runFrames?.length &&
+      !normalizedChar.jumpFrames?.length &&
+      !normalizedChar.fallFrames?.length &&
+      !normalizedChar.poseWorkflow?.runA &&
+      !normalizedChar.poseWorkflow?.jump &&
+      !normalizedChar.poseWorkflow?.fall,
+  );
+  const legacyM2Confirmed = Boolean(
+    nextMissions?.['mission-02']?.steps?.['m2-s5-motion-check']?.interactionData?.posesConfirmed ||
+      nextMissions?.['mission-02']?.status === 'completed' ||
+      (!isSingleHeroClone &&
+        normalizedChar.poses.idle &&
+        (normalizedChar.runFrames?.length || (normalizedChar.poses.runA && normalizedChar.poses.runB)) &&
+        (normalizedChar.jumpFrames?.length || normalizedChar.poses.jump) &&
+        (normalizedChar.fallFrames?.length || normalizedChar.poses.fall)),
+  );
+  if (
+    legacyM2Confirmed &&
+    normalizedChar.poses.idle &&
+    !normalizedChar.motionStatuses?.idle &&
+    !normalizedChar.motionVideoMeta?.idle
+  ) {
+    normalizedChar.motionStatuses = {
+      ...(normalizedChar.motionStatuses || {}),
+      idle: 'ready',
+    };
+  }
 
   return {
     ...project,
@@ -1137,8 +1272,8 @@ export function normalizeLoadedProject(project: Project): Project {
         },
       },
       levels,
-      character: normalizeCharacterPoseWorkflow(project.runnerGame?.character),
-      gameRules: migrateGameRulesToV5(project.runnerGame?.gameRules),
+      character: normalizedChar,
+      gameRules: migratedRules,
       objectSettings: project.runnerGame?.objectSettings || {},
     },
     startScreenPipeline: {

@@ -920,3 +920,149 @@ export async function extractCandidateFramesFromVideo(
     canvas.height = 0;
   }
 }
+
+export interface VideoTimelineThumbnail {
+  timeSec: number;
+  dataUrl: string;
+}
+
+export interface VideoTimelineThumbnailsResult {
+  durationSec: number;
+  videoWidth: number;
+  videoHeight: number;
+  thumbnails: VideoTimelineThumbnail[];
+}
+
+/**
+ * Extracts lightweight filmstrip thumbnails evenly spaced across `[0, durationSec]`
+ * for the interactive visual video trimmer.
+ */
+export async function extractVideoTimelineThumbnails(
+  file: Blob,
+  thumbnailCount = 10,
+  signal?: AbortSignal,
+): Promise<VideoTimelineThumbnailsResult> {
+  const objectUrl = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+
+  const canvas = document.createElement('canvas');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(VIDEO_RUN_ERROR_MESSAGES.extractionFailed));
+      }, VIDEO_RUN_CONFIG.loadTimeoutMs);
+
+      const cleanup = () => {
+        window.clearTimeout(timer);
+        video.removeEventListener('loadeddata', onReady);
+        video.removeEventListener('error', onErr);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onReady = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const onErr = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(VIDEO_RUN_ERROR_MESSAGES.extractionFailed));
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new DOMException(VIDEO_RUN_ERROR_MESSAGES.cancelled, 'AbortError'));
+      };
+      video.addEventListener('loadeddata', onReady);
+      video.addEventListener('error', onErr);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      video.src = objectUrl;
+      video.load();
+    });
+
+    const durationSec = Number(video.duration) || 0;
+    const vw = Math.max(1, video.videoWidth || 320);
+    const vh = Math.max(1, video.videoHeight || 180);
+    if (!Number.isFinite(durationSec) || durationSec <= 0) {
+      return { durationSec: 0, videoWidth: vw, videoHeight: vh, thumbnails: [] };
+    }
+
+    const thumbH = 72;
+    const thumbW = Math.max(48, Math.round((vw / vh) * thumbH));
+    canvas.width = thumbW;
+    canvas.height = thumbH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { durationSec, videoWidth: vw, videoHeight: vh, thumbnails: [] };
+    }
+
+    const count = Math.max(4, Math.min(16, thumbnailCount));
+    const thumbnails: VideoTimelineThumbnail[] = [];
+
+    for (let i = 0; i < count; i++) {
+      throwIfAborted(signal);
+      const t = Math.min(
+        Math.max(0.02, (durationSec * (i + 0.5)) / count),
+        Math.max(0.03, durationSec - 0.03),
+      );
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          window.clearTimeout(timer);
+          video.removeEventListener('seeked', onSeek);
+          resolve();
+        };
+        const timer = window.setTimeout(finish, 2500);
+        const onSeek = () => {
+          const raf =
+            typeof requestAnimationFrame === 'function'
+              ? requestAnimationFrame
+              : (cb: () => void) => window.setTimeout(cb, 16);
+          raf(finish);
+        };
+        if (Math.abs(video.currentTime - t) < 0.02 && video.readyState >= 2) {
+          finish();
+        } else {
+          video.addEventListener('seeked', onSeek, { once: true });
+          video.currentTime = t;
+        }
+      });
+
+      ctx.clearRect(0, 0, thumbW, thumbH);
+      ctx.drawImage(video, 0, 0, thumbW, thumbH);
+      thumbnails.push({
+        timeSec: Number(t.toFixed(2)),
+        dataUrl: canvas.toDataURL('image/jpeg', 0.72),
+      });
+    }
+
+    return {
+      durationSec,
+      videoWidth: vw,
+      videoHeight: vh,
+      thumbnails,
+    };
+  } finally {
+    try {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } catch {
+      // Ignore cleanup errors
+    }
+    URL.revokeObjectURL(objectUrl);
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}

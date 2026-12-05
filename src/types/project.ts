@@ -309,6 +309,8 @@ export interface GameBrief {
   collectibleIds?: string[];
   hazardIds?: string[];
   enemyIds?: string[];
+  heroIsAutoSummary?: boolean;
+  heroNeedsReviewNotice?: boolean;
 }
 
 export interface RunnerStartScreenConfig {
@@ -365,8 +367,14 @@ export interface PoseSlotMeta {
   source?: 'upload' | 'studio-preset' | 'single-pose' | 'sprite-cutter' | 'video-run';
 }
 
+export type MotionKey = 'idle' | 'run' | 'jump' | 'fall';
+
+export type MotionCreationMethod = 'video' | 'manual-png';
+
+export type MotionStatus = 'not_started' | 'in_progress' | 'needs_fix' | 'ready';
+
 export interface RunVideoMeta {
-  source: 'video';
+  source: 'video' | 'manual-png';
   fps: number;
   bgColorHex?: string;
   updatedAt: string;
@@ -379,6 +387,10 @@ export interface RunVideoMeta {
   trimEndSec?: number;
   animationMethod?: 'video' | 'manual-png';
   confirmedInStage5?: boolean;
+  footStatusLabel?: string;
+  distinctFromRun?: boolean;
+  distinctFromJump?: boolean;
+  manualOffsets?: Array<{ dx: number; dy: number }>;
 }
 
 export interface RunnerCharacterConfig {
@@ -387,8 +399,15 @@ export interface RunnerCharacterConfig {
   scale: number;
   baselineOffset: number;
   poses: Record<PoseKey, string>;
+  lesson1HeroRef?: string;
+  idleFrames?: string[];
   runFrames?: string[];
+  jumpFrames?: string[];
+  fallFrames?: string[];
   runVideoMeta?: RunVideoMeta;
+  motionMethods?: Partial<Record<MotionKey, MotionCreationMethod>>;
+  motionVideoMeta?: Partial<Record<MotionKey, RunVideoMeta>>;
+  motionStatuses?: Partial<Record<MotionKey, MotionStatus>>;
   poseWorkflow?: Partial<Record<PoseKey, PoseSlotMeta>>;
   singlePoseMode?: boolean;
   lastPromptSignature?: string;

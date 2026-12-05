@@ -37,6 +37,8 @@ import {
 import type {
   BuilderSection,
   MissionStepConfig,
+  MotionCreationMethod,
+  MotionKey,
   PlatformerDifficultyPreset,
   PoseSlotMeta,
   Project,
@@ -46,7 +48,10 @@ import type {
 } from '../../types/project';
 import { PLATFORMER_PRESETS } from '../../utils/platformerPassability';
 import { soundFx } from '../../utils/soundFx';
-import { evaluateStepRequirements } from '../../utils/stepGating';
+import {
+  evaluateFourMotionsReadiness,
+  evaluateStepRequirements,
+} from '../../utils/stepGating';
 import { GENERATED_IMAGES } from '../../utils/spriteAssets';
 import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
 import { CodeLabModal } from '../game-builder/CodeLabModal';
@@ -66,7 +71,10 @@ import { GameRulesStep } from './steps/GameRulesStep';
 import { HeroPoseWorkshopStep } from './steps/HeroPoseWorkshopStep';
 import {
   Lesson2VideoWorkshop,
+  createInitialLesson2MotionSessions,
   createInitialLesson2VideoSession,
+  type Lesson2MotionSessionsMap,
+  type Lesson2VideoSessionState,
   type Lesson2WorkshopStage,
 } from './steps/Lesson2VideoWorkshop';
 import { PromptBuilder } from './steps/PromptBuilder';
@@ -117,11 +125,20 @@ export function MissionRunner({
   const [playtesterNote, setPlaytesterNote] = useState('');
   const [playtestSaved, setPlaytestSaved] = useState(false);
   const [introSlideIdx, setIntroSlideIdx] = useState(0);
-  const [whyOpen, setWhyOpen] = useState(() => mission.id !== 'mission-02');
+  const [whyOpen, setWhyOpen] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
   const [stage8AdvancedOpen, setStage8AdvancedOpen] = useState(false);
   const [studioHeroPickerOpen, setStudioHeroPickerOpen] = useState(false);
-  const [lesson2VideoSession, setLesson2VideoSession] = useState(createInitialLesson2VideoSession);
+  const [lesson2MotionSessions, setLesson2MotionSessions] = useState<Lesson2MotionSessionsMap>(
+    createInitialLesson2MotionSessions,
+  );
+  const [activeLesson2Motion, setActiveLesson2Motion] = useState<MotionKey>(() => {
+    const readiness = evaluateFourMotionsReadiness(project);
+    return (
+      (['idle', 'run', 'jump', 'fall'] as MotionKey[]).find((k) => !readiness.motions[k].ready) ??
+      'idle'
+    );
+  });
   const [navWarning, setNavWarning] = useState<string | null>(null);
   const [pendingThemeConfirm, setPendingThemeConfirm] = useState<ThemeId | null>(null);
   const [briefInitialStep, setBriefInitialStep] = useState<0 | 1 | 2>(0);
@@ -131,30 +148,51 @@ export function MissionRunner({
   } | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const lastScrolledStepRef = useRef<string | null>(null);
-  const lastVideoUrlRef = useRef<string | null>(null);
+  const lastVideoUrlsRef = useRef<Record<MotionKey, string | null>>({
+    idle: null,
+    run: null,
+    jump: null,
+    fall: null,
+  });
 
   useEffect(() => {
-    if (lastVideoUrlRef.current && lastVideoUrlRef.current !== lesson2VideoSession.sourceVideoUrl) {
-      URL.revokeObjectURL(lastVideoUrlRef.current);
+    const keys: MotionKey[] = ['idle', 'run', 'jump', 'fall'];
+    for (const key of keys) {
+      const prevUrl = lastVideoUrlsRef.current[key];
+      const nextUrl = lesson2MotionSessions[key].sourceVideoUrl;
+      if (prevUrl && prevUrl !== nextUrl) {
+        URL.revokeObjectURL(prevUrl);
+      }
+      lastVideoUrlsRef.current[key] = nextUrl;
     }
-    lastVideoUrlRef.current = lesson2VideoSession.sourceVideoUrl;
-  }, [lesson2VideoSession.sourceVideoUrl]);
+  }, [lesson2MotionSessions]);
 
   useEffect(() => {
     return () => {
-      if (lastVideoUrlRef.current) {
-        URL.revokeObjectURL(lastVideoUrlRef.current);
-        lastVideoUrlRef.current = null;
+      const keys: MotionKey[] = ['idle', 'run', 'jump', 'fall'];
+      for (const key of keys) {
+        const u = lastVideoUrlsRef.current[key];
+        if (u) {
+          URL.revokeObjectURL(u);
+          lastVideoUrlsRef.current[key] = null;
+        }
       }
     };
   }, []);
 
   useEffect(() => {
-    setLesson2VideoSession((prev) =>
-      prev.hydratedProjectId && prev.hydratedProjectId !== project.projectId
-        ? createInitialLesson2VideoSession()
-        : prev,
-    );
+    setLesson2MotionSessions((prev) => {
+      const anyOtherProject = (['idle', 'run', 'jump', 'fall'] as MotionKey[]).some(
+        (k) => prev[k].hydratedProjectId && prev[k].hydratedProjectId !== project.projectId,
+      );
+      return anyOtherProject ? createInitialLesson2MotionSessions() : prev;
+    });
+    const readiness = evaluateFourMotionsReadiness(project);
+    const nextMotion =
+      (['idle', 'run', 'jump', 'fall'] as MotionKey[]).find((k) => !readiness.motions[k].ready) ??
+      'idle';
+    setActiveLesson2Motion(nextMotion);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.projectId]);
 
   useEffect(() => {
@@ -165,7 +203,7 @@ export function MissionRunner({
 
   useEffect(() => {
     if (!currentStep) return;
-    setWhyOpen(mission.id !== 'mission-02');
+    setWhyOpen(true);
     setHelpOpen(false);
     setStage8AdvancedOpen(false);
     if (lastScrolledStepRef.current === null) {
@@ -209,7 +247,7 @@ export function MissionRunner({
   const goToStep = (targetStep: MissionStepConfig) => {
     soundFx.playClick();
     setIntroSlideIdx(0);
-    setWhyOpen(mission.id !== 'mission-02');
+    setWhyOpen(true);
     setHelpOpen(false);
     onUpdateProject((prev) => {
       const mId = mission.id;
@@ -687,6 +725,78 @@ export function MissionRunner({
     project.runnerGame.character.runVideoMeta?.animationMethod === 'manual-png'
       ? 'manual-png'
       : 'video';
+  const activeLesson2Session =
+    lesson2MotionSessions[activeLesson2Motion] ?? createInitialLesson2VideoSession();
+  const setActiveLesson2Session = (
+    updater:
+      | Lesson2VideoSessionState
+      | ((prev: Lesson2VideoSessionState) => Lesson2VideoSessionState),
+  ) => {
+    setLesson2MotionSessions((prev) => {
+      const cur = prev[activeLesson2Motion] ?? createInitialLesson2VideoSession();
+      const next = typeof updater === 'function' ? updater(cur) : updater;
+      return {
+        ...prev,
+        [activeLesson2Motion]: next,
+      };
+    });
+  };
+  const handleSwitchLesson2Method = (
+    method: MotionCreationMethod,
+    targetMotion?: MotionKey,
+  ) => {
+    if (targetMotion) {
+      onUpdateProject((prev) => ({
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            motionMethods: {
+              idle: prev.runnerGame.character.motionMethods?.idle ?? 'manual-png',
+              run: prev.runnerGame.character.motionMethods?.run ?? lesson2Method,
+              jump: prev.runnerGame.character.motionMethods?.jump ?? lesson2Method,
+              fall: prev.runnerGame.character.motionMethods?.fall ?? lesson2Method,
+              [targetMotion]: method,
+            },
+            runVideoMeta:
+              targetMotion === 'run' && prev.runnerGame.character.runVideoMeta
+                ? {
+                    ...prev.runnerGame.character.runVideoMeta,
+                    animationMethod: method,
+                  }
+                : prev.runnerGame.character.runVideoMeta,
+          },
+        },
+      }));
+      if (targetMotion === 'run') {
+        markStepData({ animationMethod: method, methodPicked: true }, 'm2-s1-intro');
+      }
+      return;
+    }
+    onUpdateProject((prev) => ({
+      ...prev,
+      runnerGame: {
+        ...prev.runnerGame,
+        character: {
+          ...prev.runnerGame.character,
+          motionMethods: {
+            idle: prev.runnerGame.character.motionMethods?.idle ?? 'manual-png',
+            run: method,
+            jump: method,
+            fall: method,
+          },
+          runVideoMeta: prev.runnerGame.character.runVideoMeta
+            ? {
+                ...prev.runnerGame.character.runVideoMeta,
+                animationMethod: method,
+              }
+            : prev.runnerGame.character.runVideoMeta,
+        },
+      },
+    }));
+    markStepData({ animationMethod: method, methodPicked: true }, 'm2-s1-intro');
+  };
   const stepHelpItems =
     currentStep.helpSteps && currentStep.helpSteps.length > 0
       ? currentStep.helpSteps
@@ -1176,10 +1286,39 @@ export function MissionRunner({
                   ))}
                 </div>
 
+                {/* Four Motion States Strip */}
+                <div className="p-3.5 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-display font-extrabold text-sm text-[#263D45]">
+                      4 состояния движения, которые мы соберём в Уроке 2
+                    </div>
+                    <span className="text-[11px] font-bold text-[#168E86]">
+                      Начнём по шагам с Idle → Run → Jump → Fall
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[
+                      { code: 'Idle', label: 'Спокойное ожидание', note: 'Оставить из Урока 1 или заменить' },
+                      { code: 'Run', label: 'Бег', note: 'Когда герой бежит влево/вправо' },
+                      { code: 'Jump', label: 'Прыжок', note: 'Когда герой взлетает вверх' },
+                      { code: 'Fall', label: 'Падение', note: 'Когда герой опускается вниз' },
+                    ].map((m) => (
+                      <div
+                        key={m.code}
+                        className="p-2.5 rounded-xl bg-white border border-[#DFE9E7] space-y-0.5"
+                      >
+                        <div className="text-xs font-extrabold text-[#263D45]">{m.code}</div>
+                        <div className="text-[11px] font-bold text-[#168E86]">{m.label}</div>
+                        <div className="text-[10px] text-[#667D82] leading-snug">{m.note}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Two Animation Method Choices (Video default vs Ready PNG) */}
                 <div className="space-y-2.5">
                   <div className="font-display font-extrabold text-sm text-[#263D45]">
-                    Как оживим героя сегодня?
+                    Основной способ для движений (внутри мастерской можно переключать отдельно для Run, Jump и Fall)
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
@@ -1199,11 +1338,11 @@ export function MissionRunner({
                           Создать движение из видео
                         </span>
                         <span className="text-[11px] font-extrabold text-[#168E86] shrink-0">
-                          Рекомендуем
+                          По умолчанию
                         </span>
                       </div>
                       <p className="text-xs text-[#4C656C] leading-relaxed">
-                        Сделай короткий ролик в генераторе, обрежь лишнее и получи 6 чистых кадров бега.
+                        Получи промпт с чистым белым фоном, сгенерируй видео, обрежь фрагмент и извлеки кадры.
                       </p>
                     </button>
 
@@ -1220,10 +1359,10 @@ export function MissionRunner({
                       }`}
                     >
                       <div className="font-display font-extrabold text-sm text-[#263D45]">
-                        Добавить готовые кадры
+                        Создать движение через PNG
                       </div>
                       <p className="text-xs text-[#4C656C] leading-relaxed">
-                        Если у тебя уже есть отдельные PNG-картинки поз героя без фона.
+                        Загрузи отдельные PNG-картинки поз героя без фона или сгенерируй их по подсказкам.
                       </p>
                     </button>
                   </div>
@@ -1233,6 +1372,11 @@ export function MissionRunner({
                   type="button"
                   onClick={() => {
                     soundFx.playSuccess();
+                    const readiness = evaluateFourMotionsReadiness(project);
+                    const firstPending = (['idle', 'run', 'jump', 'fall'] as const).find(
+                      (m) => !readiness.motions[m].ready,
+                    );
+                    setActiveLesson2Motion(firstPending || 'idle');
                     onUpdateProject((prev) => {
                       const prevM = prev.missions['mission-02'] ?? {
                         missionId: 'mission-02',
@@ -1253,6 +1397,12 @@ export function MissionRunner({
                           ...prev.runnerGame,
                           character: {
                             ...prev.runnerGame.character,
+                            motionMethods: {
+                              idle: prev.runnerGame.character.motionMethods?.idle ?? 'manual-png',
+                              run: chosenMethod,
+                              jump: chosenMethod,
+                              fall: chosenMethod,
+                            },
                             runVideoMeta: {
                               ...(prev.runnerGame.character.runVideoMeta ?? {
                                 source: 'video',
@@ -1293,7 +1443,7 @@ export function MissionRunner({
                   }}
                   className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-base"
                 >
-                  <span>{(currentStep.content.ctaLabel as string) || 'Выбрать способ и начать'}</span>
+                  <span>{(currentStep.content.ctaLabel as string) || 'Открыть мастерскую движений'}</span>
                   <ArrowRight className="w-5 h-5" />
                 </button>
               </div>
@@ -1650,12 +1800,14 @@ export function MissionRunner({
               stage={lesson2Stage}
               project={project}
               missionId={mission.id}
-              session={lesson2VideoSession}
-              setSession={setLesson2VideoSession}
+              session={activeLesson2Session}
+              setSession={setActiveLesson2Session}
+              motionSessions={lesson2MotionSessions}
+              setMotionSessions={setLesson2MotionSessions}
+              activeMotion={activeLesson2Motion}
+              onActiveMotionChange={setActiveLesson2Motion}
               animationMethod={lesson2Method}
-              onSwitchAnimationMethod={(method) =>
-                markStepData({ animationMethod: method, methodPicked: true }, 'm2-s1-intro')
-              }
+              onSwitchAnimationMethod={handleSwitchLesson2Method}
               onUpdateProject={onUpdateProject}
               onStepSignal={(patch, targetStepId) => markStepData(patch, targetStepId)}
               onGoToStep={(targetId) => {
@@ -1720,12 +1872,14 @@ export function MissionRunner({
                 stage={lesson2Stage}
                 project={project}
                 missionId={mission.id}
-                session={lesson2VideoSession}
-                setSession={setLesson2VideoSession}
+                session={activeLesson2Session}
+                setSession={setActiveLesson2Session}
+                motionSessions={lesson2MotionSessions}
+                setMotionSessions={setLesson2MotionSessions}
+                activeMotion={activeLesson2Motion}
+                onActiveMotionChange={setActiveLesson2Motion}
                 animationMethod={lesson2Method}
-                onSwitchAnimationMethod={(method) =>
-                  markStepData({ animationMethod: method, methodPicked: true }, 'm2-s1-intro')
-                }
+                onSwitchAnimationMethod={handleSwitchLesson2Method}
                 onUpdateProject={onUpdateProject}
                 onStepSignal={(patch, targetStepId) => markStepData(patch, targetStepId)}
                 onGoToStep={(targetId) => {
@@ -1745,21 +1899,45 @@ export function MissionRunner({
                 }}
               />
 
-              {lesson2Stage === 'motion-check' && (
-                <div className="pt-4 border-t border-[#EDF3F2] space-y-2.5">
-                  <div className="text-xs font-extrabold text-[#263D45]">
-                    Живой тест в игре: нажми «Запустить игру», чтобы увидеть бег героя на уровне
+              {lesson2Stage === 'motion-check' && (() => {
+                const lvl0 = project.runnerGame.levels[0];
+                const previewProject =
+                  lvl0 && lvl0.gameplayMode === 'platformer' && lvl0.tilemap
+                    ? project
+                    : {
+                        ...project,
+                        runnerGame: {
+                          ...project.runnerGame,
+                          levels: project.runnerGame.levels.map((lvl, idx) =>
+                            idx === 0
+                              ? {
+                                  ...lvl,
+                                  gameplayMode: 'platformer' as const,
+                                  tilemap: buildDefaultPlatformerTilemap(
+                                    lvl.themeId || project.runnerGame.themeId,
+                                    'easy',
+                                  ),
+                                }
+                              : lvl,
+                          ),
+                        },
+                      };
+                return (
+                  <div className="pt-4 border-t border-[#EDF3F2] space-y-2.5">
+                    <div className="text-xs font-extrabold text-[#263D45]">
+                      Живой тест в игре: нажми «Запустить игру (Play)» и проверь Idle, Run (←/→), Jump (Пробел/↑) и Fall
+                    </div>
+                    <PlayPreviewStage
+                      project={previewProject}
+                      activeLevelIndex={0}
+                      previewTarget="level"
+                      allowDebugToggles={expMode === 'pro'}
+                      defaultShowSafeZones={false}
+                      onPlayTested={() => markStepInteraction('posesConfirmed', true)}
+                    />
                   </div>
-                  <PlayPreviewStage
-                    project={project}
-                    activeLevelIndex={0}
-                    previewTarget="level"
-                    allowDebugToggles={expMode === 'pro'}
-                    defaultShowSafeZones={false}
-                    onPlayTested={() => markStepInteraction('posesConfirmed', true)}
-                  />
-                </div>
-              )}
+                );
+              })()}
             </div>
           ) : (
             <div className="space-y-5">

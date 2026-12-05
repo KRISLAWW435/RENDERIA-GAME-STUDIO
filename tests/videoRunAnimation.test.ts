@@ -14,12 +14,16 @@ import {
 import { buildProjectZipBlob } from '../src/storage/zipExport';
 import { inspectProjectZip } from '../src/storage/zipImport';
 import {
+  AI_GENERATOR_MOTION_DISCLAIMER,
+  buildHeroFallVideoPrompt,
+  buildHeroJumpVideoPrompt,
   buildHeroRunVideoPrompt,
   createDefaultHeroAppearance,
   recommendVideoBgColor,
 } from '../src/utils/heroPromptBuilder';
 import {
   evaluateCharacterPosesReadiness,
+  evaluateFourMotionsReadiness,
   evaluateStepRequirements,
 } from '../src/utils/stepGating';
 import {
@@ -38,6 +42,8 @@ import {
 } from '../src/utils/videoRunConfig';
 import {
   analyzeAndNormalizeFrames,
+  analyzeFootBaseline,
+  computeMotionPairDifference,
   detectBorderBackgroundColor,
   removeSolidBackgroundFloodFill,
   type RgbaFrame,
@@ -177,10 +183,10 @@ test('Smart background recommendation avoids hero colors and prompt reflects Gam
   assert.match(prompt, /в профиль/i);
   assert.match(prompt, /side view/i);
   assert.match(prompt, /не поворачивается/i);
-  assert.match(prompt, /рук и ног/i);
+  assert.match(prompt, /руки и ноги/i);
   assert.match(prompt, /целиком/i);
   assert.match(prompt, /прикреплённом изображении/i);
-  assert.match(prompt, /водяные знаки|логотипы/i);
+  assert.match(prompt, /водяны[хе] знак|логотип/i);
   assert.doesNotMatch(prompt, /хромакей/i, 'Kid-facing prompt avoids technical jargon');
 });
 
@@ -368,13 +374,13 @@ test('Scenario D: Rejects invalid, empty, or static videos with exact Russian me
   assert.deepEqual(proj.runnerGame.character.poses, beforePoses);
 });
 
-test('Scenario E: Backward compatibility for legacy 2-frame projects and engine fallback', () => {
+test('Scenario E: Backward compatibility for legacy 2-frame projects and strict 4-motion gating', () => {
   const legacyProj = createNewProject('Егор', 'Смирнов');
   legacyProj.runnerGame.character.poses = {
     idle: 'blob:legacy-idle',
     runA: 'blob:legacy-runA',
     runB: 'blob:legacy-runB',
-    jump: 'blob:legacy-jump',
+    jump: '',
     fall: '',
   };
   // Explicitly omit runFrames & runVideoMeta as in older saves
@@ -385,13 +391,26 @@ test('Scenario E: Backward compatibility for legacy 2-frame projects and engine 
   assert.equal(normalized.runnerGame.character.runFrames, undefined);
   assert.equal(normalized.runnerGame.character.poses.runA, 'blob:legacy-runA');
   assert.equal(normalized.runnerGame.character.poses.runB, 'blob:legacy-runB');
-  assert.equal(evaluateCharacterPosesReadiness(normalized).canAdvance, true);
+  // Legacy Run-only save must NOT substitute Fall with Jump or fake 4-motion completion
+  assert.equal(normalized.runnerGame.character.poses.fall, '');
+  const legacyMotions = evaluateFourMotionsReadiness(normalized);
+  assert.equal(legacyMotions.isLegacyRunOnly, true);
+  assert.equal(legacyMotions.allReady, false);
+  assert.equal(evaluateCharacterPosesReadiness(normalized).canAdvance, false);
 
   const step = MISSION_02_V3.steps.find((s) => s.id === 'm2-s5-motion-check')!;
+  assert.equal(evaluateStepRequirements(normalized, MISSION_02_V3, step).canAdvance, false);
+
+  // Completing Jump and Fall unlocks m2-s5-motion-check cleanly
+  normalized.runnerGame.character.poses.jump = 'blob:legacy-jump';
+  normalized.runnerGame.character.poses.fall = 'blob:legacy-fall';
+  assert.equal(evaluateFourMotionsReadiness(normalized).allReady, true);
   assert.equal(evaluateStepRequirements(normalized, MISSION_02_V3, step).canAdvance, true);
 
-  // Engine supports both runFrames cycling and runA/runB fallback
+  // Engine supports idle/run/jump/fall frames & runA/runB fallback
   assert.match(STANDALONE_RUNNER_JS, /runFrames/);
+  assert.match(STANDALONE_RUNNER_JS, /jumpFrames/);
+  assert.match(STANDALONE_RUNNER_JS, /fallFrames/);
   assert.match(STANDALONE_RUNNER_JS, /getRunFramesUnifiedBounds/);
   assert.match(STANDALONE_RUNNER_JS, /'runA'\s*:\s*'runB'/);
 });
@@ -754,6 +773,13 @@ test('Scenario H: Lesson 2 v2.0 trim window, frame delete/undo/replace, video as
     deletedFrameSlotsCount: 0,
   };
   assert.equal(evaluateStepRequirements(proj, MISSION_02_V3, stage4Frames).canAdvance, true);
+  // Run alone must NOT unlock Stage 5 until Idle, Jump and Fall are also ready
+  assert.equal(evaluateStepRequirements(proj, MISSION_02_V3, stage5Motion).canAdvance, false);
+  proj.runnerGame.character.poses.idle = 'blob:idle-1';
+  proj.runnerGame.character.jumpFrames = [1, 2, 3, 4].map((n) => `blob:jf-${n}`);
+  proj.runnerGame.character.fallFrames = [1, 2, 3, 4].map((n) => `blob:ff-${n}`);
+  proj.runnerGame.character.poses.jump = 'blob:jf-1';
+  proj.runnerGame.character.poses.fall = 'blob:ff-1';
   assert.equal(evaluateStepRequirements(proj, MISSION_02_V3, stage5Motion).canAdvance, true);
 
   // Stage 8 tracks difficulty + victory + mentor approval
@@ -924,4 +950,155 @@ test('Scenario I: Yandex Alice AI Studio link/instructions, short-video & end-lo
   assert.equal(orientNorm.hasOrientationDrift, true);
   assert.ok(orientNorm.warnings.some((w) => w.includes('ракурс')));
   assert.ok(orientNorm.frames[2].quality.warnings.some((w) => w.includes('Ракурс')));
+});
+
+test('Scenario J: 4-motion workshop white-bg prompts, interior white preservation, foot baseline detection, distinctness, and export', async () => {
+  // 1. Dedicated prompt builders use pure #FFFFFF background & exact motion choreography
+  const promptProj = createNewProject('Робо', 'Мастер');
+  promptProj.gameBrief.heroAppearance = {
+    ...createDefaultHeroAppearance(),
+    creatureType: 'Робот',
+  };
+  const runPrompt = buildHeroRunVideoPrompt(promptProj.gameBrief, promptProj.gameBrief.heroAppearance, undefined, true);
+  const jumpPrompt = buildHeroJumpVideoPrompt(promptProj.gameBrief, promptProj.gameBrief.heroAppearance, true);
+  const fallPrompt = buildHeroFallVideoPrompt(promptProj.gameBrief, promptProj.gameBrief.heroAppearance, true);
+
+  for (const p of [runPrompt, jumpPrompt, fallPrompt]) {
+    assert.ok(p.includes('#FFFFFF'), 'Prompt must specify #FFFFFF pure white background');
+    assert.ok(p.includes('неподвижная') || p.includes('Неподвижная'), 'Prompt must lock camera');
+    assert.ok(!/хромакей/i.test(p), 'No chroma key jargon allowed');
+  }
+  assert.ok(runPrompt.includes('бежит на месте') && runPrompt.includes('в профиль вправо'));
+  assert.ok(jumpPrompt.includes('отталкивается от земли') && jumpPrompt.includes('сгибает ноги'));
+  assert.ok(fallPrompt.includes('находится в воздухе и опускается вниз'));
+  assert.ok(AI_GENERATOR_MOTION_DISCLAIMER.includes('генератор видео иногда может менять детали позы'));
+
+  // 2. Border-seeded flood fill removes outer #FFFFFF while preserving interior white eyes
+  const whiteBgFrame = makeSolidFrame(
+    64,
+    64,
+    [255, 255, 255],
+    ({ fillRect }) => {
+      fillRect(20, 14, 24, 38, [26, 86, 175]);
+      // Interior pure white eyes surrounded by blue body
+      fillRect(26, 20, 4, 4, [255, 255, 255]);
+      fillRect(34, 20, 4, 4, [255, 255, 255]);
+    },
+    0.2,
+  );
+  removeSolidBackgroundFloodFill(whiteBgFrame.rgba, whiteBgFrame.width, whiteBgFrame.height, {
+    targetRgb: [255, 255, 255],
+    tolerance: 36,
+  });
+  const eyeIdx = (22 * 64 + 28) * 4;
+  assert.equal(whiteBgFrame.rgba[3], 0, 'Outer white corner must become transparent');
+  assert.equal(whiteBgFrame.rgba[eyeIdx + 3], 255, 'Interior white eye must stay opaque');
+
+  // 3. Foot baseline detector reports exact Russian statuses & auto-align dy offsets
+  const onLineFrames = [0, 0.3, 0.6].map((phase, idx) =>
+    drawRunningHero(120, 120, [255, 255, 255], {
+      centerX: 60,
+      bottomY: 108,
+      stridePhase: phase,
+      timeSec: idx * 0.3,
+    }),
+  );
+  const onLineNorm = analyzeAndNormalizeFrames(onLineFrames, { motionType: 'run' });
+  assert.equal(onLineNorm.footBaseline?.status, 'Ноги стоят на земле');
+
+  const highLowFrames = [82, 84, 118].map((bottomY, idx) => {
+    const f = makeSolidFrame(
+      120,
+      120,
+      [255, 255, 255],
+      ({ fillRect }) => {
+        fillRect(46, bottomY - 40, 28, 40, [36, 98, 210]);
+      },
+      idx * 0.3,
+    );
+    removeSolidBackgroundFloodFill(f.rgba, f.width, f.height, { targetRgb: [255, 255, 255], tolerance: 36 });
+    return f;
+  });
+  const highRes = analyzeFootBaseline(highLowFrames.slice(0, 2), 'run', 112);
+  assert.equal(highRes.status, 'Герой немного выше линии');
+  assert.ok(highRes.recommendedDyCorrections[0] > 0);
+
+  const belowRes = analyzeFootBaseline([highLowFrames[2]], 'run', 110);
+  assert.equal(belowRes.status, 'Герой опускается ниже линии');
+  assert.ok(belowRes.recommendedDyCorrections[0] < 0);
+
+  const emptyFrame = makeSolidFrame(64, 64, [255, 255, 255]);
+  removeSolidBackgroundFloodFill(emptyFrame.rgba, emptyFrame.width, emptyFrame.height, {
+    targetRgb: [255, 255, 255],
+    tolerance: 36,
+  });
+  assert.equal(
+    analyzeFootBaseline([emptyFrame], 'run', 58).status,
+    'Не удалось точно определить положение ног',
+  );
+
+  // 4. Motion distinctness check catches Jump==Run or Fall==Jump and passes distinct silhouettes
+  const runF = drawRunningHero(120, 120, [255, 255, 255], { centerX: 60, bottomY: 108, stridePhase: 0.25 });
+  const jumpF = makeSolidFrame(120, 120, [255, 255, 255], ({ fillRect }) => {
+    fillRect(44, 16, 32, 42, [36, 98, 210]);
+  });
+  removeSolidBackgroundFloodFill(runF.rgba, runF.width, runF.height, { targetRgb: [255, 255, 255], tolerance: 36 });
+  removeSolidBackgroundFloodFill(jumpF.rgba, jumpF.width, jumpF.height, { targetRgb: [255, 255, 255], tolerance: 36 });
+  assert.equal(computeMotionPairDifference([runF], [runF]).isDistinct, false);
+  assert.equal(computeMotionPairDifference([runF], [jumpF]).isDistinct, true);
+
+  // 5. Jump preserves relative vertical flight height instead of flattening onto ground
+  const jumpArcFrames = [108, 72, 68].map((bottomY, idx) =>
+    makeSolidFrame(
+      120,
+      120,
+      [255, 255, 255],
+      ({ fillRect }) => {
+        fillRect(46, bottomY - 40, 28, 40, [36, 98, 210]);
+      },
+      idx * 0.3,
+    ),
+  );
+  const jumpNorm = analyzeAndNormalizeFrames(jumpArcFrames, { motionType: 'jump' });
+  assert.ok(
+    jumpNorm.frames[1].normalizedBounds.bottomY < jumpNorm.frames[0].normalizedBounds.bottomY - 12,
+    'Jump normalization must preserve airborne lift in higher frames',
+  );
+
+  // 6. Export/Import preserves 4-motion arrays (jumpFrames, fallFrames) & HTML bundles them
+  const env = installInMemoryIdbAndDom();
+  try {
+    const p4 = createNewProject('Алиса', 'Романова');
+    env.seedBlob(p4.projectId, 'rf-1', 'run_1.png', 'PNG_RUN');
+    env.seedBlob(p4.projectId, 'jf-1', 'jump_1.png', 'PNG_JUMP');
+    env.seedBlob(p4.projectId, 'ff-1', 'fall_1.png', 'PNG_FALL');
+    p4.assets.push(
+      { assetId: 'rf-1', fileName: 'run_1.png', mimeType: 'image/png', size: 7, purpose: 'character', label: 'Run', createdAt: new Date().toISOString() },
+      { assetId: 'jf-1', fileName: 'jump_1.png', mimeType: 'image/png', size: 8, purpose: 'character', label: 'Jump', createdAt: new Date().toISOString() },
+      { assetId: 'ff-1', fileName: 'fall_1.png', mimeType: 'image/png', size: 8, purpose: 'character', label: 'Fall', createdAt: new Date().toISOString() },
+    );
+    p4.runnerGame.character.runFrames = ['blob:rf-1'];
+    p4.runnerGame.character.jumpFrames = ['blob:jf-1'];
+    p4.runnerGame.character.fallFrames = ['blob:ff-1'];
+    p4.runnerGame.character.motionMethods = {
+      idle: 'manual-png',
+      run: 'video',
+      jump: 'manual-png',
+      fall: 'video',
+    };
+
+    const { blob } = await buildProjectZipBlob(p4);
+    const parsed = await inspectProjectZip(
+      new File([await blob.arrayBuffer()], 'four-motions.zip', { type: 'application/zip' }),
+    );
+    assert.deepEqual(parsed.project.runnerGame.character.jumpFrames, ['blob:jf-1']);
+    assert.deepEqual(parsed.project.runnerGame.character.fallFrames, ['blob:ff-1']);
+    assert.equal(parsed.project.runnerGame.character.motionMethods?.jump, 'manual-png');
+
+    const htmlRes = await buildStandaloneGameHtml(p4);
+    assert.ok(htmlRes.html.includes('"blob:jf-1":"data:image/png;base64,'));
+    assert.ok(htmlRes.html.includes('"blob:ff-1":"data:image/png;base64,'));
+  } finally {
+    env.restore();
+  }
 });

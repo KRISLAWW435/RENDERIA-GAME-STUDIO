@@ -20,15 +20,15 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Eye,
   Film,
+  Image as ImageIcon,
+  Layers,
   Loader2,
   Pause,
   Pipette,
   Play,
   RefreshCw,
   RotateCcw,
-  Scissors,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -36,21 +36,32 @@ import {
   Upload,
   Wrench,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { resolvePresetAssetDataUrlAsync } from '../../../assets/starterLibrary';
 import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
 import { appendBuildEvent, unlockAchievementOnce } from '../../../storage/projectFactory';
-import type { PoseSlotMeta, Project, PromptRecord } from '../../../types/project';
+import type {
+  MotionCreationMethod,
+  MotionKey,
+  PoseKey,
+  PoseSlotMeta,
+  Project,
+  PromptRecord,
+  RunVideoMeta,
+} from '../../../types/project';
 import {
+  AI_GENERATOR_MOTION_DISCLAIMER,
+  LESSON2_MARK_QUESTIONS,
   VIDEO_BG_COLOR_OPTIONS,
-  buildHeroRunVideoPrompt,
+  buildMotionPosePngPrompt,
+  buildMotionVideoPrompt,
   extractHeroPassport,
-  recommendVideoBgColor,
   resolveHeroAppearance,
-  type VideoBgColorOption,
 } from '../../../utils/heroPromptBuilder';
 import { analyzeCharacterRasterPixels } from '../../../utils/imageTechnicalCheck';
 import { soundFx } from '../../../utils/soundFx';
+import { evaluateFourMotionsReadiness } from '../../../utils/stepGating';
 import {
   extractCandidateFramesFromVideo,
   selectDistinctRunFrames,
@@ -66,6 +77,7 @@ import {
 } from '../../../utils/videoRunConfig';
 import {
   analyzeAndNormalizeFrames,
+  computeMotionPairDifference,
   hexToRgb,
   imageFileToRgbaFrame,
   rgbaFrameToPngFile,
@@ -74,7 +86,6 @@ import {
   type RgbaFrame,
 } from '../../../utils/videoSpriteProcessor';
 import {
-  applyQuickTrim,
   clampTrimWindow,
   createEditableFrameSlots,
   deleteFrameSlot,
@@ -87,6 +98,7 @@ import {
 } from '../../../utils/videoTrimSession';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { HeroPoseWorkshopStep } from './HeroPoseWorkshopStep';
+import { VisualVideoTrimmer } from './VisualVideoTrimmer';
 
 export type Lesson2WorkshopStage =
   | 'video-prompt'
@@ -151,14 +163,119 @@ export function createInitialLesson2VideoSession(): Lesson2VideoSessionState {
   };
 }
 
+export type Lesson2MotionSessionsMap = Record<MotionKey, Lesson2VideoSessionState>;
+
+export function createInitialLesson2MotionSessions(): Lesson2MotionSessionsMap {
+  return {
+    idle: createInitialLesson2VideoSession(),
+    run: createInitialLesson2VideoSession(),
+    jump: createInitialLesson2VideoSession(),
+    fall: createInitialLesson2VideoSession(),
+  };
+}
+
+export const MOTION_DEFINITIONS: Record<
+  MotionKey,
+  {
+    key: MotionKey;
+    shortTitle: string;
+    fullTitle: string;
+    actionHint: string;
+    defaultFps: number;
+  }
+> = {
+  idle: {
+    key: 'idle',
+    shortTitle: 'Idle',
+    fullTitle: 'Спокойное ожидание',
+    actionHint: 'Спокойная поза героя на месте. Можно оставить героя из Урока 1 или заменить позу.',
+    defaultFps: 6,
+  },
+  run: {
+    key: 'run',
+    shortTitle: 'Run',
+    fullTitle: 'Бег',
+    actionHint: 'Герой бежит на месте в профиль вправо, руки и ноги сменяют друг друга.',
+    defaultFps: 10,
+  },
+  jump: {
+    key: 'jump',
+    shortTitle: 'Jump',
+    fullTitle: 'Прыжок',
+    actionHint: 'Толчок от земли, взлёт вверх и согнутые ноги в позе прыжка.',
+    defaultFps: 9,
+  },
+  fall: {
+    key: 'fall',
+    shortTitle: 'Fall',
+    fullTitle: 'Падение',
+    actionHint: 'Снижение в воздухе и подготовка ног и рук к мягкому приземлению.',
+    defaultFps: 8,
+  },
+};
+
+const MOTION_ORDER: MotionKey[] = ['idle', 'run', 'jump', 'fall'];
+
+function SavedMotionThumbPreview({
+  projectId,
+  frameRefs,
+  fps,
+  alt,
+}: {
+  projectId: string;
+  frameRefs: string[];
+  fps: number;
+  alt: string;
+}) {
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    if (frameRefs.length <= 1) {
+      setIdx(0);
+      return;
+    }
+    const ms = Math.max(80, Math.round(1000 / Math.max(4, fps || 8)));
+    const timer = window.setInterval(() => {
+      setIdx((i) => (i + 1) % frameRefs.length);
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [frameRefs.length, fps]);
+
+  const ref = frameRefs[idx % Math.max(1, frameRefs.length)] || '';
+  if (!ref) {
+    return <span className="text-[10px] text-[#667D82]">Нет кадров</span>;
+  }
+  if (ref.startsWith('blob:')) {
+    return (
+      <AssetBlobImage
+        projectId={projectId}
+        assetId={ref.slice(5)}
+        alt={alt}
+        className="max-h-14 w-auto object-contain"
+      />
+    );
+  }
+  return (
+    <SpriteImage
+      spriteKey={ref.replace('preset:', '')}
+      alt={alt}
+      className="max-h-14 w-auto object-contain"
+    />
+  );
+}
+
 interface Lesson2VideoWorkshopProps {
   stage: Lesson2WorkshopStage;
   project: Project;
   missionId: string;
   session: Lesson2VideoSessionState;
   setSession: Dispatch<SetStateAction<Lesson2VideoSessionState>>;
-  animationMethod: 'video' | 'manual-png';
-  onSwitchAnimationMethod: (method: 'video' | 'manual-png') => void;
+  motionSessions?: Lesson2MotionSessionsMap;
+  setMotionSessions?: Dispatch<SetStateAction<Lesson2MotionSessionsMap>>;
+  activeMotion?: MotionKey;
+  onActiveMotionChange?: (motion: MotionKey) => void;
+  animationMethod: MotionCreationMethod;
+  onSwitchAnimationMethod: (method: MotionCreationMethod, motion?: MotionKey) => void;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   onStepSignal: (patch: Record<string, unknown>, targetStepId?: string) => void;
   onGoToStep: (stepId: string) => void;
@@ -170,12 +287,55 @@ function formatSec(sec: number): string {
   return `${Math.max(0, sec).toFixed(1).replace('.', ',')} с`;
 }
 
+function getMotionFramesFromCharacter(
+  character: Project['runnerGame']['character'],
+  motion: MotionKey,
+): string[] {
+  switch (motion) {
+    case 'idle':
+      return character.idleFrames && character.idleFrames.length > 0
+        ? character.idleFrames
+        : character.poses.idle
+          ? [character.poses.idle]
+          : [];
+    case 'run':
+      return character.runFrames && character.runFrames.length > 0
+        ? character.runFrames
+        : [character.poses.runA, character.poses.runB].filter(Boolean);
+    case 'jump':
+      return character.jumpFrames && character.jumpFrames.length > 0
+        ? character.jumpFrames
+        : character.poses.jump
+          ? [character.poses.jump]
+          : [];
+    case 'fall':
+      return character.fallFrames && character.fallFrames.length > 0
+        ? character.fallFrames
+        : character.poses.fall
+          ? [character.poses.fall]
+          : [];
+  }
+}
+
+function getMotionVideoMeta(
+  character: Project['runnerGame']['character'],
+  motion: MotionKey,
+): RunVideoMeta | undefined {
+  if (character.motionVideoMeta?.[motion]) return character.motionVideoMeta[motion];
+  if (motion === 'run') return character.runVideoMeta;
+  return undefined;
+}
+
 export function Lesson2VideoWorkshop({
   stage,
   project,
   missionId,
-  session,
-  setSession,
+  session: legacySession,
+  setSession: setLegacySession,
+  motionSessions,
+  setMotionSessions,
+  activeMotion: controlledMotion,
+  onActiveMotionChange,
   animationMethod,
   onSwitchAnimationMethod,
   onUpdateProject,
@@ -187,6 +347,73 @@ export function Lesson2VideoWorkshop({
   const brief = project.gameBrief;
   const cfg = project.runnerGame;
 
+  const [internalMotion, setInternalMotion] = useState<MotionKey>('run');
+  const activeMotion = controlledMotion ?? internalMotion;
+  const selectMotion = (m: MotionKey) => {
+    soundFx.playClick();
+    if (onActiveMotionChange) onActiveMotionChange(m);
+    else setInternalMotion(m);
+  };
+
+  // Resolve active session & setter cleanly (multi-motion map if provided, else fallback)
+  const session: Lesson2VideoSessionState = motionSessions
+    ? motionSessions[activeMotion]
+    : legacySession;
+
+  const setSession: Dispatch<SetStateAction<Lesson2VideoSessionState>> = useCallback(
+    (updater) => {
+      if (setMotionSessions) {
+        setMotionSessions((prevMap) => {
+          const current = prevMap[activeMotion];
+          const next = typeof updater === 'function' ? updater(current) : updater;
+          return { ...prevMap, [activeMotion]: next };
+        });
+      } else {
+        setLegacySession(updater);
+      }
+    },
+    [activeMotion, setMotionSessions, setLegacySession],
+  );
+
+  const updateSpecificMotionSession = useCallback(
+    (motion: MotionKey, updater: (prev: Lesson2VideoSessionState) => Lesson2VideoSessionState) => {
+      if (setMotionSessions) {
+        setMotionSessions((prevMap) => ({
+          ...prevMap,
+          [motion]: updater(prevMap[motion]),
+        }));
+      } else if (motion === activeMotion) {
+        setLegacySession(updater);
+      }
+    },
+    [activeMotion, setMotionSessions, setLegacySession],
+  );
+
+  const activeMethod: MotionCreationMethod = useMemo(() => {
+    const perMotion = cfg.character.motionMethods?.[activeMotion];
+    if (perMotion) return perMotion;
+    if (activeMotion === 'run') return animationMethod;
+    return 'video';
+  }, [cfg.character.motionMethods, activeMotion, animationMethod]);
+
+  const setMethodForMotion = (motion: MotionKey, method: MotionCreationMethod) => {
+    soundFx.playClick();
+    onUpdateProject((prev) => ({
+      ...prev,
+      runnerGame: {
+        ...prev.runnerGame,
+        character: {
+          ...prev.runnerGame.character,
+          motionMethods: {
+            ...(prev.runnerGame.character.motionMethods || {}),
+            [motion]: method,
+          },
+        },
+      },
+    }));
+    onSwitchAnimationMethod(method, motion);
+  };
+
   const heroAppearance = useMemo(
     () => resolveHeroAppearance(brief, project.startScreenPipeline?.heroDesign),
     [brief, project.startScreenPipeline?.heroDesign],
@@ -195,49 +422,40 @@ export function Lesson2VideoWorkshop({
     () => extractHeroPassport(brief, heroAppearance),
     [brief, heroAppearance],
   );
-  const recommendedBg = useMemo(
-    () => recommendVideoBgColor(heroAppearance, brief),
-    [heroAppearance, brief],
-  );
-
-  const [selectedBgId, setSelectedBgId] = useState<VideoBgColorOption['id']>(recommendedBg.id);
-  const [promptCopiedLocal, setPromptCopiedLocal] = useState(false);
-
-  useEffect(() => {
-    setSelectedBgId(recommendedBg.id);
-  }, [recommendedBg.id]);
-
-  const activeBgOption = useMemo(
-    () => VIDEO_BG_COLOR_OPTIONS.find((o) => o.id === selectedBgId) || recommendedBg,
-    [selectedBgId, recommendedBg],
-  );
+  const fourMotions = useMemo(() => evaluateFourMotionsReadiness(project), [project]);
 
   const hasHeroReference = Boolean(cfg.character.poses.idle);
-  const runVideoPrompt = useMemo(
-    () => buildHeroRunVideoPrompt(brief, heroAppearance, activeBgOption, hasHeroReference),
-    [brief, heroAppearance, activeBgOption, hasHeroReference],
+  const activeVideoPrompt = useMemo(
+    () => buildMotionVideoPrompt(activeMotion, brief, heroAppearance, hasHeroReference),
+    [activeMotion, brief, heroAppearance, hasHeroReference],
   );
+  const activePngPrompt = useMemo(
+    () => buildMotionPosePngPrompt(activeMotion, brief, heroAppearance, hasHeroReference),
+    [activeMotion, brief, heroAppearance, hasHeroReference],
+  );
+
+  const [promptCopiedLocal, setPromptCopiedLocal] = useState(false);
 
   // Refs & transient UI states
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const pngBatchInputRef = useRef<HTMLInputElement>(null);
   const playerVideoRef = useRef<HTMLVideoElement>(null);
-  const timelineTrackRef = useRef<HTMLDivElement>(null);
   const frameUploadInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const abortReasonRef = useRef<'user_cancelled' | 'replaced' | 'unmount' | null>(null);
   const eyedropperCanvasRef = useRef<HTMLCanvasElement>(null);
 
   const [isDraggingFile, setIsDraggingFile] = useState(false);
-  const [draggingHandle, setDraggingHandle] = useState<'start' | 'end' | null>(null);
-  const [isPlayingFragment, setIsPlayingFragment] = useState(false);
   const [isExtracting, setIsExtracting] = useState(false);
   const [progressPercent, setProgressPercent] = useState(0);
   const [progressLabel, setProgressLabel] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [diagOpen, setDiagOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [legacyModalOpen, setLegacyModalOpen] = useState(false);
   const [eyedropperActive, setEyedropperActive] = useState(false);
   const [eyedropperFrameIdx, setEyedropperFrameIdx] = useState(0);
+  const [cardsBgMode, setCardsBgMode] = useState<'checker' | 'light' | 'dark'>('checker');
 
   // Frame viewer / replacer modals
   const [inspectIdx, setInspectIdx] = useState<number | null>(null);
@@ -249,9 +467,19 @@ export function Lesson2VideoWorkshop({
   const [previewFrameIdx, setPreviewFrameIdx] = useState(0);
   const [showGroundLine, setShowGroundLine] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
+  const [saveSuccessMotion, setSaveSuccessMotion] = useState<MotionKey | null>(null);
+  const [idleEditMode, setIdleEditMode] = useState(false);
 
-  // Cleanup active extraction abort only on unmount
+  // Mark reflection mini-quiz state
+  const [markAnswers, setMarkAnswers] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setSaveSuccessMotion(null);
+    setErrorMsg(null);
+    setPromptCopiedLocal(false);
+    setIdleEditMode(false);
+  }, [activeMotion]);
+
   useEffect(() => {
     return () => {
       if (abortControllerRef.current) {
@@ -261,19 +489,9 @@ export function Lesson2VideoWorkshop({
     };
   }, []);
 
-  useEffect(() => {
-    if (
-      stage === 'motion-check' &&
-      animationMethod === 'manual-png' &&
-      session.framePreviews.filter((f) => !f.deleted).length === 0
-    ) {
-      setAdvancedOpen(true);
-    }
-  }, [stage, animationMethod, session.framePreviews]);
-
-  // Re-normalize previews cleanly from active (non-deleted) slots
-  const rebuildPreviewsFromSlots = useCallback(
+  const rebuildPreviewsForMotion = useCallback(
     async (
+      motion: MotionKey,
       slots: EditableFrameSlot[],
       tol: number,
       overrideHex: string | null,
@@ -288,7 +506,7 @@ export function Lesson2VideoWorkshop({
         );
 
       if (activeIndexed.length === 0) {
-        setSession((prev) => ({
+        updateSpecificMotionSession(motion, (prev) => ({
           ...prev,
           normResult: null,
           framePreviews: slots.map((_, idx) => ({
@@ -319,6 +537,7 @@ export function Lesson2VideoWorkshop({
           targetRgb,
           tolerance: tol,
           manualOffsets: activeOffsets,
+          motionType: motion,
         },
       );
 
@@ -329,7 +548,7 @@ export function Lesson2VideoWorkshop({
             nf.rgba,
             nf.width,
             nf.height,
-            `hero_run_${slotIdx + 1}.png`,
+            `hero_${motion}_${slotIdx + 1}.png`,
           );
           return {
             slotIdx,
@@ -363,7 +582,7 @@ export function Lesson2VideoWorkshop({
         };
       });
 
-      setSession((prev) => ({
+      updateSpecificMotionSession(motion, (prev) => ({
         ...prev,
         normResult: normalized,
         framePreviews: fullPreviews,
@@ -381,20 +600,21 @@ export function Lesson2VideoWorkshop({
 
       return normalized;
     },
-    [onStepSignal, setSession],
+    [onStepSignal, updateSpecificMotionSession],
   );
 
-  // Hydrate persisted video asset + saved runFrames after page reload or ZIP import
+  // Hydrate persisted video blobs and frames for activeMotion (from IndexedDB after reload or ZIP import)
   useEffect(() => {
     if (session.hydratedProjectId === project.projectId) return;
     let active = true;
+    const motionToHydrate = activeMotion;
 
     const hydrate = async () => {
-      const meta = cfg.character.runVideoMeta;
+      const meta = getMotionVideoMeta(cfg.character, motionToHydrate);
       let restoredFile: File | null = session.sourceVideoFile;
       let restoredUrl: string | null = session.sourceVideoUrl;
       let duration = session.videoDurationSec || meta?.sourceVideoDurationSec || 0;
-      let trimStart = meta?.trimStartSec ?? session.trimStartSec ?? 0;
+      const trimStart = meta?.trimStartSec ?? session.trimStartSec ?? 0;
       let trimEnd = meta?.trimEndSec ?? session.trimEndSec ?? duration;
 
       if (!restoredFile && meta?.sourceVideoAssetId) {
@@ -402,7 +622,7 @@ export function Lesson2VideoWorkshop({
         if (storedVideo && active) {
           restoredFile = new File(
             [storedVideo.blob],
-            meta.sourceVideoFileName || storedVideo.fileName || 'hero_run.mp4',
+            meta.sourceVideoFileName || storedVideo.fileName || `hero_${motionToHydrate}.mp4`,
             { type: storedVideo.blob.type || 'video/mp4' },
           );
           restoredUrl = URL.createObjectURL(storedVideo.blob);
@@ -410,22 +630,26 @@ export function Lesson2VideoWorkshop({
         }
       }
 
+      const savedRefs = getMotionFramesFromCharacter(cfg.character, motionToHydrate);
       let restoredSlots = session.slots;
-      if (restoredSlots.length === 0 && cfg.character.runFrames && cfg.character.runFrames.length > 0) {
+      if (restoredSlots.length === 0 && savedRefs.length > 0) {
         const loadedFrames: RgbaFrame[] = [];
-        for (let i = 0; i < cfg.character.runFrames.length; i++) {
-          const ref = cfg.character.runFrames[i];
-          if (!ref.startsWith('blob:')) continue;
-          const storedFrame = await getAssetBlob(project.projectId, ref.slice(5));
-          if (!storedFrame) continue;
-          try {
-            const f = new File([storedFrame.blob], storedFrame.fileName || `frame_${i + 1}.png`, {
-              type: 'image/png',
-            });
-            const rgba = await imageFileToRgbaFrame(f);
-            loadedFrames.push({ ...rgba, timeSec: i });
-          } catch {
-            // Skip unreadable frame
+        for (let i = 0; i < savedRefs.length; i++) {
+          const ref = savedRefs[i];
+          if (ref.startsWith('blob:')) {
+            const storedFrame = await getAssetBlob(project.projectId, ref.slice(5));
+            if (!storedFrame) continue;
+            try {
+              const f = new File(
+                [storedFrame.blob],
+                storedFrame.fileName || `${motionToHydrate}_${i + 1}.png`,
+                { type: 'image/png' },
+              );
+              const rgba = await imageFileToRgbaFrame(f);
+              loadedFrames.push({ ...rgba, timeSec: i });
+            } catch {
+              // Skip unreadable
+            }
           }
         }
         if (loadedFrames.length > 0 && active) {
@@ -433,8 +657,20 @@ export function Lesson2VideoWorkshop({
         }
       }
 
+      const restoredOffsets =
+        restoredSlots.length > 0
+          ? restoredSlots.map((_, idx) =>
+              meta?.manualOffsets?.[idx]
+                ? {
+                    dx: Number(meta.manualOffsets[idx].dx) || 0,
+                    dy: Number(meta.manualOffsets[idx].dy) || 0,
+                  }
+                : { dx: 0, dy: 0 },
+            )
+          : [];
+
       if (!active) return;
-      setSession((prev) => ({
+      updateSpecificMotionSession(motionToHydrate, (prev) => ({
         ...prev,
         hydratedProjectId: project.projectId,
         sourceVideoAssetId: meta?.sourceVideoAssetId || prev.sourceVideoAssetId,
@@ -444,19 +680,18 @@ export function Lesson2VideoWorkshop({
         trimStartSec: trimStart,
         trimEndSec: trimEnd,
         slots: restoredSlots,
-        manualOffsets:
-          restoredSlots.length > 0
-            ? restoredSlots.map(() => ({ dx: 0, dy: 0 }))
-            : prev.manualOffsets,
-        previewFps: meta?.fps || prev.previewFps || VIDEO_RUN_CONFIG.defaultFps,
+        manualOffsets: restoredSlots.length > 0 ? restoredOffsets : prev.manualOffsets,
+        previewFps:
+          meta?.fps || prev.previewFps || MOTION_DEFINITIONS[motionToHydrate].defaultFps,
       }));
 
       if (restoredSlots.length > 0) {
-        void rebuildPreviewsFromSlots(
+        void rebuildPreviewsForMotion(
+          motionToHydrate,
           restoredSlots,
           VIDEO_RUN_CONFIG.defaultBgTolerance,
           null,
-          restoredSlots.map(() => ({ dx: 0, dy: 0 })),
+          restoredOffsets,
           [],
         );
       }
@@ -467,9 +702,9 @@ export function Lesson2VideoWorkshop({
       active = false;
     };
   }, [
+    activeMotion,
     project.projectId,
-    cfg.character.runVideoMeta,
-    cfg.character.runFrames,
+    cfg.character,
     session.hydratedProjectId,
     session.sourceVideoFile,
     session.sourceVideoUrl,
@@ -477,11 +712,11 @@ export function Lesson2VideoWorkshop({
     session.trimStartSec,
     session.trimEndSec,
     session.slots,
-    setSession,
-    rebuildPreviewsFromSlots,
+    updateSpecificMotionSession,
+    rebuildPreviewsForMotion,
   ]);
 
-  // Re-run normalization automatically when tolerance / bg / offsets change in Stage 4
+  // Re-normalize automatically when tolerance / bg / offsets change in frames editor
   const initialMountEffectRef = useRef(true);
   useEffect(() => {
     if (initialMountEffectRef.current) {
@@ -490,7 +725,8 @@ export function Lesson2VideoWorkshop({
     }
     if (stage !== 'frames-editor' || session.slots.length === 0) return;
     const timer = window.setTimeout(() => {
-      void rebuildPreviewsFromSlots(
+      void rebuildPreviewsForMotion(
+        activeMotion,
         session.slots,
         session.tolerance,
         session.customBgHex,
@@ -517,6 +753,33 @@ export function Lesson2VideoWorkshop({
     return () => window.clearInterval(id);
   }, [stage, previewPlaying, session.previewFps, activeStage5Frames.length]);
 
+  // Distinctness validation between motions (Jump vs Run, Fall vs Jump)
+  const motionDistinctnessWarning = useMemo(() => {
+    if (!motionSessions || activeStage5Frames.length === 0) return null;
+    const currentFrames = session.normResult?.frames || [];
+    if (currentFrames.length === 0) return null;
+
+    if (activeMotion === 'jump') {
+      const runFrames = motionSessions.run.normResult?.frames || [];
+      if (runFrames.length > 0) {
+        const diff = computeMotionPairDifference(runFrames, currentFrames);
+        if (!diff.isDistinct) {
+          return 'Кадры прыжка (Jump) почти не отличаются от бега (Run). Проверь, что в Jump герой отталкивается и поднимает ноги в воздухе!';
+        }
+      }
+    }
+    if (activeMotion === 'fall') {
+      const jumpFrames = motionSessions.jump.normResult?.frames || [];
+      if (jumpFrames.length > 0) {
+        const diff = computeMotionPairDifference(jumpFrames, currentFrames);
+        if (!diff.isDistinct) {
+          return 'Кадры падения (Fall) почти повторяют прыжок (Jump). Убедись, что здесь герой летит вниз и готовится к приземлению!';
+        }
+      }
+    }
+    return null;
+  }, [activeMotion, activeStage5Frames.length, motionSessions, session.normResult]);
+
   // Render eyedropper canvas
   useEffect(() => {
     if (!eyedropperActive || !eyedropperCanvasRef.current) return;
@@ -531,60 +794,6 @@ export function Lesson2VideoWorkshop({
     const imgData = new ImageData(new Uint8ClampedArray(raw.rgba), raw.width, raw.height);
     ctx.putImageData(imgData, 0, 0);
   }, [eyedropperActive, eyedropperFrameIdx, session.slots]);
-
-  // Pause fragment preview cleanly when reaching trimEndSec
-  useEffect(() => {
-    const v = playerVideoRef.current;
-    if (!v || stage !== 'video-trim') return;
-    const handleTimeUpdate = () => {
-      if (isPlayingFragment && session.trimEndSec > 0 && v.currentTime >= session.trimEndSec) {
-        v.pause();
-        v.currentTime = session.trimStartSec;
-        setIsPlayingFragment(false);
-      }
-    };
-    v.addEventListener('timeupdate', handleTimeUpdate);
-    return () => v.removeEventListener('timeupdate', handleTimeUpdate);
-  }, [stage, isPlayingFragment, session.trimStartSec, session.trimEndSec]);
-
-  // Drag timeline handles (mouse + touch via Pointer Events)
-  useEffect(() => {
-    if (!draggingHandle) return;
-    const updateFromClientX = (clientX: number) => {
-      const track = timelineTrackRef.current;
-      if (!track || session.videoDurationSec <= 0) return;
-      const rect = track.getBoundingClientRect();
-      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-      const sec = Number((ratio * session.videoDurationSec).toFixed(2));
-      setSession((prev) => {
-        const minGap = 0.2;
-        if (draggingHandle === 'start') {
-          return {
-            ...prev,
-            trimStartSec: Math.min(sec, Math.max(0, prev.trimEndSec - minGap)),
-          };
-        }
-        return {
-          ...prev,
-          trimEndSec: Math.max(sec, Math.min(prev.videoDurationSec, prev.trimStartSec + minGap)),
-        };
-      });
-    };
-
-    const onPointerMove = (e: PointerEvent) => {
-      updateFromClientX(e.clientX);
-    };
-    const onPointerUp = () => {
-      setDraggingHandle(null);
-    };
-
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    return () => {
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-    };
-  }, [draggingHandle, session.videoDurationSec, setSession]);
 
   const trimEval = useMemo(
     () =>
@@ -627,8 +836,9 @@ export function Lesson2VideoWorkshop({
   };
 
   const handleCopyPrompt = async () => {
+    const promptText = activeMethod === 'manual-png' ? activePngPrompt : activeVideoPrompt;
     try {
-      await navigator.clipboard.writeText(runVideoPrompt);
+      await navigator.clipboard.writeText(promptText);
     } catch {
       // Clipboard blocked in restricted iframe
     }
@@ -637,19 +847,19 @@ export function Lesson2VideoWorkshop({
     window.setTimeout(() => setPromptCopiedLocal(false), 2200);
 
     const record: PromptRecord = {
-      id: `prompt-video-run-${Date.now()}`,
+      id: `prompt-${activeMotion}-${Date.now()}`,
       missionId,
       targetType: 'character',
-      title: `Видео бега на месте: ${passport.summary}`,
+      title: `${MOTION_DEFINITIONS[activeMotion].fullTitle} (${MOTION_DEFINITIONS[activeMotion].shortTitle}): ${passport.summary}`,
       fields: {
         style: passport.visualStyle,
         locationOrSubject: passport.summary,
         mood: passport.mood,
-        details: `Фон: ${activeBgOption.label}; цвета героя: ${passport.colors}`,
+        details: `Фон: #FFFFFF; движение: ${activeMotion}; цвета: ${passport.colors}`,
       },
-      finalText: runVideoPrompt,
+      finalText: promptText,
       generatorService: 'yandex-alice',
-      note: 'Промпт для видео бега (Урок 2, Студия Алисы AI)',
+      note: `Промпт для ${activeMotion} (Урок 2, #FFFFFF)`,
       createdAt: new Date().toISOString(),
     };
 
@@ -658,33 +868,50 @@ export function Lesson2VideoWorkshop({
       prompts: [record, ...prev.prompts.slice(0, 24)],
     }));
 
-    // Copying prompt marks Step 2 ready to advance to Step 3 — NEVER completes hero animation!
     onStepSignal({ promptCopied: true, videoPromptReviewed: true }, 'm2-s2-video-prompt');
   };
 
   const handleUploadSourceVideoFile = async (file: File) => {
     setErrorMsg(null);
+    const targetMotion = activeMotion;
     const nextUrl = URL.createObjectURL(file);
     if (session.sourceVideoUrl) {
       URL.revokeObjectURL(session.sourceVideoUrl);
     }
 
-    // Persist original uploaded video blob in IndexedDB cleanly without mutating sprites
-    const videoAssetId = `src-video-${Date.now()}`;
+    const videoAssetId = `src-video-${targetMotion}-${Date.now()}`;
     try {
-      await saveAssetBlob(project.projectId, videoAssetId, file, file.name || 'hero_run.mp4');
+      await saveAssetBlob(
+        project.projectId,
+        videoAssetId,
+        file,
+        file.name || `hero_${targetMotion}.mp4`,
+      );
       onUpdateProject((prev) => {
-        const kept = prev.assets.filter((a) => a.purpose !== 'video');
+        const oldMeta = getMotionVideoMeta(prev.runnerGame.character, targetMotion);
+        const kept = prev.assets.filter(
+          (a) => a.assetId !== oldMeta?.sourceVideoAssetId,
+        );
+        const updatedMeta: RunVideoMeta = {
+          ...(oldMeta || {
+            source: 'video',
+            fps: MOTION_DEFINITIONS[targetMotion].defaultFps,
+            updatedAt: new Date().toISOString(),
+          }),
+          sourceVideoAssetId: videoAssetId,
+          sourceVideoFileName: file.name || `hero_${targetMotion}.mp4`,
+          updatedAt: new Date().toISOString(),
+        };
         return {
           ...prev,
           assets: [
             {
               assetId: videoAssetId,
-              fileName: file.name || 'hero_run.mp4',
+              fileName: file.name || `hero_${targetMotion}.mp4`,
               mimeType: file.type || 'video/mp4',
               size: file.size,
               purpose: 'video',
-              label: `Исходное видео бега: ${file.name || 'hero_run.mp4'}`,
+              label: `Видео (${MOTION_DEFINITIONS[targetMotion].shortTitle}): ${file.name || 'video.mp4'}`,
               createdAt: new Date().toISOString(),
             },
             ...kept,
@@ -693,22 +920,27 @@ export function Lesson2VideoWorkshop({
             ...prev.runnerGame,
             character: {
               ...prev.runnerGame.character,
-              runVideoMeta: prev.runnerGame.character.runVideoMeta
-                ? {
-                    ...prev.runnerGame.character.runVideoMeta,
-                    sourceVideoAssetId: videoAssetId,
-                    sourceVideoFileName: file.name || 'hero_run.mp4',
-                  }
-                : undefined,
+              motionStatuses: {
+                ...(prev.runnerGame.character.motionStatuses || {}),
+                [targetMotion]:
+                  prev.runnerGame.character.motionStatuses?.[targetMotion] === 'ready'
+                    ? 'ready'
+                    : 'in_progress',
+              },
+              motionVideoMeta: {
+                ...(prev.runnerGame.character.motionVideoMeta || {}),
+                [targetMotion]: updatedMeta,
+              },
+              ...(targetMotion === 'run' ? { runVideoMeta: updatedMeta } : {}),
             },
           },
         };
       });
     } catch {
-      // Non-fatal if IndexedDB temporarily unavailable in test environment
+      // Non-fatal in mock test storage
     }
 
-    setSession((prev) => ({
+    updateSpecificMotionSession(targetMotion, (prev) => ({
       ...prev,
       sourceVideoAssetId: videoAssetId,
       sourceVideoFile: file,
@@ -720,18 +952,50 @@ export function Lesson2VideoWorkshop({
     soundFx.playSuccess();
   };
 
-  const handlePlaySelectedFragment = () => {
-    const v = playerVideoRef.current;
-    if (!v || !trimEval.isValid) return;
-    soundFx.playClick();
-    v.currentTime = trimEval.startSec;
-    setIsPlayingFragment(true);
-    void v.play().catch(() => {
-      setIsPlayingFragment(false);
-    });
+  // Method B: Direct batch PNG upload for activeMotion
+  const handleUploadMotionPngFiles = async (files: FileList | File[]) => {
+    const fileArr = Array.from(files).slice(0, 8);
+    if (fileArr.length === 0) return;
+    setErrorMsg(null);
+    const targetMotion = activeMotion;
+    try {
+      const loaded: RgbaFrame[] = [];
+      for (let i = 0; i < fileArr.length; i++) {
+        const rgba = await imageFileToRgbaFrame(fileArr[i]);
+        loaded.push({ ...rgba, timeSec: i });
+      }
+      const slots = createEditableFrameSlots(loaded);
+      const offsets = slots.map(() => ({ dx: 0, dy: 0 }));
+      updateSpecificMotionSession(targetMotion, (prev) => ({
+        ...prev,
+        slots,
+        undoStack: [],
+        candidatePool: loaded,
+        candidateThumbUrls: [],
+        tolerance: VIDEO_RUN_CONFIG.defaultBgTolerance,
+        customBgHex: null,
+        manualOffsets: offsets,
+        extractionWarnings: [],
+      }));
+      await rebuildPreviewsForMotion(
+        targetMotion,
+        slots,
+        VIDEO_RUN_CONFIG.defaultBgTolerance,
+        null,
+        offsets,
+        [],
+      );
+      onStepSignal({ videoPromptReviewed: true, framesExtracted: true }, 'm2-s2-video-prompt');
+      soundFx.playSuccess();
+      onGoToStep('m2-s4-frames');
+    } catch (err) {
+      soundFx.playError();
+      setErrorMsg(err instanceof Error ? err.message : 'Не удалось загрузить PNG позы.');
+    }
   };
 
   const handleExtractFromTrimWindow = async (opts?: { goToFramesStage?: boolean }) => {
+    const targetMotion = activeMotion;
     const file = session.sourceVideoFile;
     if (!file) {
       setErrorMsg('Сначала загрузи видеофайл MP4 или WebM.');
@@ -758,7 +1022,7 @@ export function Lesson2VideoWorkshop({
     const startedMs = performance.now();
     let activeStage: VideoProcessingStage = 'file_validation';
     let liveDiag: VideoProcessingDiagnostic = {
-      runId: `vrun-${Date.now()}`,
+      runId: `vrun-${targetMotion}-${Date.now()}`,
       startedAt: new Date().toISOString(),
       currentStage: 'file_validation',
       stageDurationsMs: {},
@@ -781,7 +1045,10 @@ export function Lesson2VideoWorkshop({
           ...(patch.stageDurationsMs || {}),
         },
       };
-      setSession((prev) => ({ ...prev, diagnostic: { ...liveDiag } }));
+      updateSpecificMotionSession(targetMotion, (prev) => ({
+        ...prev,
+        diagnostic: { ...liveDiag },
+      }));
     };
 
     try {
@@ -822,7 +1089,7 @@ export function Lesson2VideoWorkshop({
 
       activeStage = 'frame_selection';
       setProgressPercent(80);
-      setProgressLabel('Выбираем 6 лучших фаз бега…');
+      setProgressLabel(`Выбираем 6 ключевых кадров (${MOTION_DEFINITIONS[targetMotion].shortTitle})…`);
       commitDiag({ currentStage: 'frame_selection' });
 
       const selection = selectDistinctRunFrames(
@@ -844,7 +1111,6 @@ export function Lesson2VideoWorkshop({
         });
       }
 
-      // Build candidate thumbnails so Replacement modal is instant & clear
       const candidateThumbs = await Promise.all(
         extracted.candidates.map(async (c, i) => {
           const { dataUrl } = await rgbaFrameToPngFile(c.rgba, c.width, c.height, `cand_${i}.png`);
@@ -856,7 +1122,7 @@ export function Lesson2VideoWorkshop({
       const offsets = slots.map(() => ({ dx: 0, dy: 0 }));
       const extraWarnings = selection.tooSimilar && selection.warning ? [selection.warning] : [];
 
-      setSession((prev) => ({
+      updateSpecificMotionSession(targetMotion, (prev) => ({
         ...prev,
         videoDurationSec: extracted.durationSec,
         trimStartSec: extracted.trimStartSec,
@@ -873,8 +1139,9 @@ export function Lesson2VideoWorkshop({
 
       activeStage = 'bg_removal';
       setProgressPercent(92);
-      setProgressLabel('Убираем однотонный фон и выравниваем героя…');
-      const normalized = await rebuildPreviewsFromSlots(
+      setProgressLabel('Удаляем белый фон #FFFFFF и проверяем линию земли…');
+      const normalized = await rebuildPreviewsForMotion(
+        targetMotion,
         slots,
         VIDEO_RUN_CONFIG.defaultBgTolerance,
         null,
@@ -949,6 +1216,168 @@ export function Lesson2VideoWorkshop({
     }
   };
 
+  const handleConfirmLesson1Idle = () => {
+    const idleRef = cfg.character.lesson1HeroRef || cfg.character.poses.idle;
+    if (!idleRef) return;
+    const now = new Date().toISOString();
+    soundFx.playSuccess();
+    onUpdateProject((prev) => {
+      const baseIdleRef = prev.runnerGame.character.lesson1HeroRef || prev.runnerGame.character.poses.idle || idleRef;
+      const keepIdleRef = prev.runnerGame.character.poses.idle || baseIdleRef;
+      return {
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            lesson1HeroRef: baseIdleRef,
+            poses: {
+              ...prev.runnerGame.character.poses,
+              idle: keepIdleRef,
+            },
+            idleFrames:
+              prev.runnerGame.character.idleFrames && prev.runnerGame.character.idleFrames.length > 0
+                ? prev.runnerGame.character.idleFrames
+                : [keepIdleRef],
+            motionMethods: {
+              ...(prev.runnerGame.character.motionMethods || {}),
+              idle: 'manual-png',
+            },
+            motionStatuses: {
+              ...(prev.runnerGame.character.motionStatuses || {}),
+              idle: 'ready',
+            },
+            motionVideoMeta: {
+              ...(prev.runnerGame.character.motionVideoMeta || {}),
+              idle: {
+                ...(prev.runnerGame.character.motionVideoMeta?.idle || {
+                  source: 'manual-png',
+                  fps: 6,
+                }),
+                source: 'manual-png',
+                fps: 6,
+                updatedAt: now,
+                confirmedInStage5: true,
+              },
+            },
+          },
+        },
+        buildEvents: appendBuildEvent(
+          prev.buildEvents,
+          'Подтверждена поза Idle из Урока 1',
+          'Герой Урока 1 сохранён как спокойная поза ожидания.',
+        ),
+      };
+    });
+    onStepSignal({ idleConfirmed: true, idleSaved: true }, 'm2-s5-motion-check');
+    onStepSignal({ videoPromptReviewed: true }, 'm2-s2-video-prompt');
+    setSaveSuccessMotion('idle');
+    if (onActiveMotionChange) onActiveMotionChange('run');
+    else setInternalMotion('run');
+    onGoToStep('m2-s2-video-prompt');
+  };
+
+  const reusableVideoDonor: MotionKey | null = useMemo(() => {
+    const searchOrder: MotionKey[] =
+      activeMotion === 'fall'
+        ? ['jump', 'run', 'idle']
+        : activeMotion === 'jump'
+          ? ['fall', 'run', 'idle']
+          : ['jump', 'fall', 'run', 'idle'];
+    for (const m of searchOrder) {
+      if (m === activeMotion) continue;
+      const ms = motionSessions?.[m];
+      const meta = getMotionVideoMeta(cfg.character, m);
+      if (ms?.sourceVideoFile || meta?.sourceVideoAssetId) {
+        return m;
+      }
+    }
+    return null;
+  }, [activeMotion, motionSessions, cfg.character]);
+
+  const handleReuseExistingVideo = async (donor: MotionKey) => {
+    setErrorMsg(null);
+    const targetMotion = activeMotion;
+    const donorSession = motionSessions?.[donor];
+    const donorMeta = getMotionVideoMeta(cfg.character, donor);
+
+    let file = donorSession?.sourceVideoFile || null;
+    let assetId = donorSession?.sourceVideoAssetId || donorMeta?.sourceVideoAssetId;
+    if (!file && assetId) {
+      try {
+        const stored = await getAssetBlob(project.projectId, assetId);
+        if (stored) {
+          file = new File(
+            [stored.blob],
+            donorMeta?.sourceVideoFileName || stored.fileName || `hero_${donor}.mp4`,
+            { type: stored.blob.type || 'video/mp4' },
+          );
+        }
+      } catch {
+        // Ignore read error
+      }
+    }
+    if (!file) {
+      setErrorMsg('Не удалось открыть уже загруженное видео. Попробуй выбрать файл с компьютера.');
+      return;
+    }
+
+    const nextUrl = URL.createObjectURL(file);
+    if (session.sourceVideoUrl) {
+      URL.revokeObjectURL(session.sourceVideoUrl);
+    }
+
+    const duration = donorSession?.videoDurationSec || donorMeta?.sourceVideoDurationSec || 0;
+    const donorEnd = donorSession?.trimEndSec || donorMeta?.trimEndSec || 0;
+    const smartStart =
+      targetMotion === 'fall' && donor === 'jump' && duration > 0 && donorEnd > 0 && donorEnd < duration - 0.4
+        ? Number(donorEnd.toFixed(2))
+        : 0;
+    const smartEnd = duration > 0 ? Number(duration.toFixed(2)) : 0;
+
+    updateSpecificMotionSession(targetMotion, (prev) => ({
+      ...prev,
+      sourceVideoAssetId: assetId,
+      sourceVideoFile: file,
+      sourceVideoUrl: nextUrl,
+      videoDurationSec: duration,
+      trimStartSec: smartStart,
+      trimEndSec: smartEnd,
+    }));
+
+    if (assetId) {
+      onUpdateProject((prev) => ({
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            motionMethods: {
+              ...(prev.runnerGame.character.motionMethods || {}),
+              [targetMotion]: 'video',
+            },
+            motionVideoMeta: {
+              ...(prev.runnerGame.character.motionVideoMeta || {}),
+              [targetMotion]: {
+                ...(prev.runnerGame.character.motionVideoMeta?.[targetMotion] || {
+                  source: 'video',
+                  fps: MOTION_DEFINITIONS[targetMotion].defaultFps,
+                  updatedAt: new Date().toISOString(),
+                }),
+                sourceVideoAssetId: assetId,
+                sourceVideoFileName: file!.name,
+                sourceVideoDurationSec: duration || undefined,
+              },
+            },
+          },
+        },
+      }));
+    }
+
+    soundFx.playSuccess();
+    onGoToStep('m2-s3-video-trim');
+  };
+
   const handleDeleteSlot = async (slotIdx: number) => {
     soundFx.playClick();
     const { slots: nextSlots, undoStack: nextUndo } = deleteFrameSlot(
@@ -961,7 +1390,8 @@ export function Lesson2VideoWorkshop({
       slots: nextSlots,
       undoStack: nextUndo,
     }));
-    await rebuildPreviewsFromSlots(
+    await rebuildPreviewsForMotion(
+      activeMotion,
       nextSlots,
       session.tolerance,
       session.customBgHex,
@@ -982,7 +1412,8 @@ export function Lesson2VideoWorkshop({
       slots: nextSlots,
       undoStack: nextUndo,
     }));
-    await rebuildPreviewsFromSlots(
+    await rebuildPreviewsForMotion(
+      activeMotion,
       nextSlots,
       session.tolerance,
       session.customBgHex,
@@ -1001,7 +1432,8 @@ export function Lesson2VideoWorkshop({
       manualOffsets: nextOffsets,
     }));
     setReplaceSlotIdx(null);
-    await rebuildPreviewsFromSlots(
+    await rebuildPreviewsForMotion(
+      activeMotion,
       nextSlots,
       session.tolerance,
       session.customBgHex,
@@ -1035,7 +1467,8 @@ export function Lesson2VideoWorkshop({
     nextOffsets[fromIdx] = nextOffsets[toIdx] || { dx: 0, dy: 0 };
     nextOffsets[toIdx] = tmpOff;
     setSession((prev) => ({ ...prev, slots: nextSlots, manualOffsets: nextOffsets }));
-    await rebuildPreviewsFromSlots(
+    await rebuildPreviewsForMotion(
+      activeMotion,
       nextSlots,
       session.tolerance,
       session.customBgHex,
@@ -1051,11 +1484,19 @@ export function Lesson2VideoWorkshop({
       manualOffsets: prev.manualOffsets.map((off, i) =>
         i === idx
           ? {
-              dx: Math.max(-60, Math.min(60, off.dx + dxDelta)),
-              dy: Math.max(-60, Math.min(60, off.dy + dyDelta)),
+              dx: Math.max(-72, Math.min(72, off.dx + dxDelta)),
+              dy: Math.max(-72, Math.min(72, off.dy + dyDelta)),
             }
           : off,
       ),
+    }));
+  };
+
+  const handleResetSlotOffset = (idx: number) => {
+    soundFx.playClick();
+    setSession((prev) => ({
+      ...prev,
+      manualOffsets: prev.manualOffsets.map((off, i) => (i === idx ? { dx: 0, dy: 0 } : off)),
     }));
   };
 
@@ -1074,10 +1515,17 @@ export function Lesson2VideoWorkshop({
     soundFx.playSuccess();
   };
 
-  const handleSaveAnimationToEngine = async () => {
-    const readyInfo = evaluateEditableSlotsReadiness(session.slots);
-    if (!session.normResult || activeStage5Frames.length < 2 || session.normResult.blockingError || !readyInfo.ready) {
-      setErrorMsg('Проверь, что все 6 кадров на месте и без ошибок.');
+  const handleSaveActiveMotionToEngine = async () => {
+    const targetMotion = activeMotion;
+    const readinessInfo = evaluateEditableSlotsReadiness(session.slots);
+    const minFramesRequired = activeMethod === 'manual-png' ? 1 : 2;
+    if (
+      !session.normResult ||
+      activeStage5Frames.length < minFramesRequired ||
+      session.normResult.blockingError ||
+      (activeMethod === 'video' && !readinessInfo.ready && activeStage5Frames.length < 2)
+    ) {
+      setErrorMsg('Проверь, что кадры загружены, очищены от фона и без ошибок.');
       return;
     }
 
@@ -1094,7 +1542,7 @@ export function Lesson2VideoWorkshop({
       for (let i = 0; i < activeStage5Frames.length; i++) {
         const preview = activeStage5Frames[i];
         const nf = session.normResult.frames[i];
-        const assetId = `run-video-${batchTs}-${i + 1}`;
+        const assetId = `${targetMotion}-frame-${batchTs}-${i + 1}`;
         await saveAssetBlob(project.projectId, assetId, preview.file, preview.file.name);
 
         const techCheck = analyzeCharacterRasterPixels(
@@ -1118,37 +1566,85 @@ export function Lesson2VideoWorkshop({
           hasAlpha: techCheck.hasAlpha,
           alphaRatio: techCheck.alphaRatio,
           purpose: 'character',
-          label: `Бег из видео · Кадр ${i + 1}`,
+          label: `${MOTION_DEFINITIONS[targetMotion].fullTitle} · Кадр ${i + 1}`,
           createdAt: now,
         });
       }
 
-      const runARef = frameRefs[0];
+      const firstRef = frameRefs[0];
       const oppositeIdx = frameRefs.length >= 4 ? 3 : frameRefs.length - 1;
-      const runBRef = frameRefs[oppositeIdx] || frameRefs[0];
-      const runAMeta: PoseSlotMeta = {
+      const secondRef = frameRefs[oppositeIdx] || firstRef;
+      const metaA: PoseSlotMeta = {
         status: 'verified',
         identityConfirmed: true,
         technicalCheck: frameChecks[0],
         updatedAt: now,
-        source: 'video-run',
+        source: activeMethod === 'video' ? 'video-run' : 'single-pose',
       };
-      const runBMeta: PoseSlotMeta = {
+      const metaB: PoseSlotMeta = {
         status: 'verified',
         identityConfirmed: true,
         technicalCheck: frameChecks[oppositeIdx] || frameChecks[0],
         updatedAt: now,
-        source: 'video-run',
+        source: activeMethod === 'video' ? 'video-run' : 'single-pose',
       };
 
       const combinedWarnings = Array.from(
         new Set([...session.extractionWarnings, ...(session.normResult.warnings || [])]),
       );
 
+      const nextVideoMeta: RunVideoMeta = {
+        source: activeMethod,
+        fps: session.previewFps,
+        bgColorHex: session.customBgHex || session.normResult?.detectedBgHex,
+        updatedAt: now,
+        warnings: combinedWarnings,
+        frameAssetIds,
+        sourceVideoAssetId: session.sourceVideoAssetId,
+        sourceVideoFileName: session.sourceVideoFile?.name,
+        sourceVideoDurationSec: session.videoDurationSec,
+        trimStartSec: session.trimStartSec,
+        trimEndSec: session.trimEndSec,
+        animationMethod: activeMethod,
+        confirmedInStage5: true,
+        footStatusLabel: session.normResult.footBaseline?.status,
+        manualOffsets: session.manualOffsets.map((o) => ({ dx: o.dx, dy: o.dy })),
+      };
+
       onUpdateProject((prev) => {
-        const oldVideoIds = new Set(prev.runnerGame.character.runVideoMeta?.frameAssetIds || []);
-        const keptAssets = prev.assets.filter((a) => !oldVideoIds.has(a.assetId));
-        const hasExistingIdle = Boolean(prev.runnerGame.character.poses.idle);
+        const oldMotionIds = new Set(
+          getMotionVideoMeta(prev.runnerGame.character, targetMotion)?.frameAssetIds || [],
+        );
+        const keptAssets = prev.assets.filter((a) => !oldMotionIds.has(a.assetId));
+        const preservedL1Hero =
+          prev.runnerGame.character.lesson1HeroRef || prev.runnerGame.character.poses.idle || undefined;
+
+        const posePatch: Partial<Record<PoseKey, string>> = {};
+        const workflowPatch: Partial<Record<PoseKey, PoseSlotMeta>> = {};
+        if (targetMotion === 'idle') {
+          posePatch.idle = firstRef;
+          workflowPatch.idle = metaA;
+        } else if (targetMotion === 'run') {
+          posePatch.runA = firstRef;
+          posePatch.runB = secondRef;
+          workflowPatch.runA = metaA;
+          workflowPatch.runB = metaB;
+        } else if (targetMotion === 'jump') {
+          posePatch.jump = frameRefs[Math.floor(frameRefs.length / 2)] || firstRef;
+          workflowPatch.jump = metaA;
+        } else if (targetMotion === 'fall') {
+          posePatch.fall = frameRefs[Math.floor(frameRefs.length / 2)] || firstRef;
+          workflowPatch.fall = metaA;
+        }
+
+        const framesFieldPatch =
+          targetMotion === 'idle'
+            ? { idleFrames: frameRefs }
+            : targetMotion === 'run'
+              ? { runFrames: frameRefs, runVideoMeta: nextVideoMeta }
+              : targetMotion === 'jump'
+                ? { jumpFrames: frameRefs }
+                : { fallFrames: frameRefs };
 
         return {
           ...prev,
@@ -1157,41 +1653,28 @@ export function Lesson2VideoWorkshop({
             ...prev.runnerGame,
             character: {
               ...prev.runnerGame.character,
+              ...(preservedL1Hero ? { lesson1HeroRef: preservedL1Hero } : {}),
               singlePoseMode: false,
-              runFrames: frameRefs,
-              runVideoMeta: {
-                source: 'video',
-                fps: session.previewFps,
-                bgColorHex: session.customBgHex || session.normResult?.detectedBgHex,
-                updatedAt: now,
-                warnings: combinedWarnings,
-                frameAssetIds,
-                sourceVideoAssetId:
-                  session.sourceVideoAssetId ||
-                  prev.runnerGame.character.runVideoMeta?.sourceVideoAssetId,
-                sourceVideoFileName:
-                  session.sourceVideoFile?.name ||
-                  prev.runnerGame.character.runVideoMeta?.sourceVideoFileName,
-                sourceVideoDurationSec:
-                  session.videoDurationSec ||
-                  prev.runnerGame.character.runVideoMeta?.sourceVideoDurationSec,
-                trimStartSec: session.trimStartSec,
-                trimEndSec: session.trimEndSec,
-                animationMethod,
-                confirmedInStage5: true,
+              ...framesFieldPatch,
+              motionMethods: {
+                ...(prev.runnerGame.character.motionMethods || {}),
+                [targetMotion]: activeMethod,
+              },
+              motionVideoMeta: {
+                ...(prev.runnerGame.character.motionVideoMeta || {}),
+                [targetMotion]: nextVideoMeta,
+              },
+              motionStatuses: {
+                ...(prev.runnerGame.character.motionStatuses || {}),
+                [targetMotion]: 'ready',
               },
               poses: {
                 ...prev.runnerGame.character.poses,
-                // Preserve Lesson 1 idle hero; only fill fallback if idle is completely empty
-                ...(hasExistingIdle ? {} : { idle: runARef }),
-                runA: runARef,
-                runB: runBRef,
+                ...posePatch,
               },
               poseWorkflow: {
                 ...(prev.runnerGame.character.poseWorkflow || {}),
-                ...(hasExistingIdle ? {} : { idle: runAMeta }),
-                runA: runAMeta,
-                runB: runBMeta,
+                ...workflowPatch,
               },
             },
           },
@@ -1202,17 +1685,21 @@ export function Lesson2VideoWorkshop({
           ),
           buildEvents: appendBuildEvent(
             prev.buildEvents,
-            'Сохранена анимация бега героя (6 кадров)',
-            `Анимация бега (${session.previewFps} кадр/с) подключена к игровому персонажу.`,
+            `Сохранено движение «${MOTION_DEFINITIONS[targetMotion].fullTitle}»`,
+            `${frameRefs.length} кадр(ов) подключены к игровому движку.`,
           ),
         };
       });
 
       onStepSignal(
-        { posesConfirmed: true, runAnimationSaved: true },
+        {
+          posesConfirmed: true,
+          [`${targetMotion}Saved`]: true,
+          ...(targetMotion === 'run' ? { runAnimationSaved: true } : {}),
+        },
         'm2-s5-motion-check',
       );
-      setSaveSuccessNotice(true);
+      setSaveSuccessMotion(targetMotion);
       soundFx.playSuccess();
     } catch (err) {
       soundFx.playError();
@@ -1226,251 +1713,732 @@ export function Lesson2VideoWorkshop({
     }
   };
 
-  // ==================== STAGE 2: VIDEO PROMPT ====================
+  // ==================== SEQUENTIAL MOTION WIZARD HEADER ====================
+  const activeMotionIdx = MOTION_ORDER.indexOf(activeMotion);
+  const prevMotionKey: MotionKey | null =
+    activeMotionIdx > 0 ? MOTION_ORDER[activeMotionIdx - 1] : null;
+  const nextIncompleteMotion: MotionKey | null =
+    MOTION_ORDER.find((m) => !fourMotions.motions[m].ready) ?? null;
+
+  const canOpenMotion = (mKey: MotionKey): boolean => {
+    const idx = MOTION_ORDER.indexOf(mKey);
+    if (idx === 0 || fourMotions.allReady || fourMotions.motions[mKey].ready) return true;
+    return MOTION_ORDER.slice(0, idx).every((prevKey) => fourMotions.motions[prevKey].ready);
+  };
+
+  const renderSequentialMotionHeader = (opts?: { hideMethodToggle?: boolean }) => {
+    const stepNum = activeMotionIdx + 1;
+    const activeInfo = fourMotions.motions[activeMotion];
+
+    return (
+      <div className="space-y-3">
+        <div className="rounded-3xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 sm:p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-[#263D45]">
+              <Layers className="w-4 h-4 text-[#20B5A7] shrink-0" />
+              <span>
+                Движение {stepNum} из 4 · {MOTION_DEFINITIONS[activeMotion].fullTitle} (
+                {MOTION_DEFINITIONS[activeMotion].shortTitle})
+              </span>
+            </div>
+
+            {prevMotionKey && (
+              <button
+                type="button"
+                onClick={() => {
+                  selectMotion(prevMotionKey);
+                  onGoToStep(
+                    prevMotionKey === 'idle' && !fourMotions.motions.idle.ready
+                      ? 'm2-s2-video-prompt'
+                      : stage === 'video-prompt'
+                        ? 'm2-s2-video-prompt'
+                        : 'm2-s5-motion-check',
+                  );
+                }}
+                className="min-h-[34px] px-3 py-1 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[11px] font-extrabold text-[#4C656C] inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Назад к {MOTION_DEFINITIONS[prevMotionKey].shortTitle}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Sequential Progress Strip (Idle -> Run -> Jump -> Fall) */}
+          <div className="grid grid-cols-4 gap-2">
+            {MOTION_ORDER.map((mKey, idx) => {
+              const def = MOTION_DEFINITIONS[mKey];
+              const info = fourMotions.motions[mKey];
+              const isSelected = activeMotion === mKey;
+              const unlocked = canOpenMotion(mKey);
+
+              return (
+                <button
+                  key={mKey}
+                  type="button"
+                  disabled={!unlocked}
+                  data-motion-card={mKey}
+                  onClick={() => {
+                    if (!unlocked) return;
+                    selectMotion(mKey);
+                    if (stage === 'frames-editor' || stage === 'video-trim') {
+                      if (!info.ready && mKey !== activeMotion) {
+                        onGoToStep('m2-s2-video-prompt');
+                      }
+                    }
+                  }}
+                  title={
+                    unlocked
+                      ? info.ready
+                        ? `Открыть и изменить ${def.shortTitle}`
+                        : `Открыть ${def.shortTitle}`
+                      : `Сначала сохрани ${MOTION_DEFINITIONS[MOTION_ORDER[Math.max(0, idx - 1)]].shortTitle}`
+                  }
+                  className={`px-2.5 py-2 rounded-2xl border-2 text-left transition-all ${
+                    isSelected
+                      ? 'bg-white border-[#20B5A7] shadow-xs ring-2 ring-[#20B5A7]/15 cursor-pointer'
+                      : info.ready
+                        ? 'bg-[#EAF8F6]/70 border-[#20B5A7]/40 hover:border-[#20B5A7] cursor-pointer'
+                        : unlocked
+                          ? 'bg-white border-[#DFE9E7] hover:border-[#20B5A7]/60 cursor-pointer'
+                          : 'bg-[#F2F6F5] border-[#E4ECEA] opacity-55 cursor-not-allowed'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-display font-extrabold text-[11px] sm:text-xs text-[#263D45] truncate">
+                      {idx + 1}. {def.shortTitle}
+                    </span>
+                    {info.ready ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#168E86] shrink-0" />
+                    ) : null}
+                  </div>
+                  <div className="text-[10px] text-[#667D82] truncate mt-0.5">
+                    {info.ready ? 'Сохранено' : isSelected ? 'Сейчас делаем' : 'Дальше'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="pt-2 border-t border-[#E6EFED] flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs text-[#263D45]">
+              <span className="font-extrabold">{MOTION_DEFINITIONS[activeMotion].fullTitle}:</span>{' '}
+              <span className="text-[#4C656C]">{MOTION_DEFINITIONS[activeMotion].actionHint}</span>
+              {activeInfo.ready && (
+                <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EAF8F6] text-[#116E67] text-[10px] font-extrabold">
+                  Сохранено
+                </span>
+              )}
+            </div>
+
+            {!opts?.hideMethodToggle && (
+              <div className="inline-flex rounded-xl bg-white border border-[#DFE9E7] p-0.5 text-[11px] font-extrabold shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setMethodForMotion(activeMotion, 'video')}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                    activeMethod === 'video'
+                      ? 'bg-[#20B5A7] text-white shadow-xs'
+                      : 'text-[#4C656C] hover:text-[#263D45]'
+                  }`}
+                >
+                  Из видео (по умолчанию)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMethodForMotion(activeMotion, 'manual-png')}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                    activeMethod === 'manual-png'
+                      ? 'bg-[#9679DD] text-white shadow-xs'
+                      : 'text-[#4C656C] hover:text-[#263D45]'
+                  }`}
+                >
+                  Через PNG
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Legacy Run-only notice (never substitutes Fall with Jump!) */}
+        {fourMotions.isLegacyRunOnly && !fourMotions.allReady && (
+          <div className="rounded-2xl border border-[#F3C54A] bg-[#FFFDF4] p-3.5 text-xs text-[#6E5109] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#D99B16] shrink-0 mt-0.5" />
+              <span>
+                В этом проекте уже есть бег (Run), но ещё нужно добавить{' '}
+                {!fourMotions.motions.idle.ready ? 'Idle, ' : ''}
+                {!fourMotions.motions.jump.ready ? 'Прыжок (Jump)' : ''}
+                {!fourMotions.motions.jump.ready && !fourMotions.motions.fall.ready ? ' и ' : ''}
+                {!fourMotions.motions.fall.ready ? 'Падение (Fall)' : ''}. Идём по шагам!
+              </span>
+            </div>
+            {nextIncompleteMotion && activeMotion !== nextIncompleteMotion && (
+              <button
+                type="button"
+                onClick={() => {
+                  selectMotion(nextIncompleteMotion);
+                  onGoToStep('m2-s2-video-prompt');
+                }}
+                className="px-3 py-1.5 rounded-xl bg-[#F3C54A] text-[#263D45] font-extrabold cursor-pointer shrink-0"
+              >
+                Создать {MOTION_DEFINITIONS[nextIncompleteMotion].shortTitle}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // ==================== EXPLICIT LESSON 1 IDLE KEEP / CHANGE CARD ====================
+  const renderIdleChoiceCard = () => {
+    const heroRef = cfg.character.lesson1HeroRef || cfg.character.poses.idle;
+    const alreadyConfirmed = fourMotions.motions.idle.ready;
+
+    return (
+      <div
+        data-testid="idle-choice-card"
+        className="rounded-3xl border-2 border-[#20B5A7]/45 bg-white p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
+              Шаг 1 из 4 · Спокойное ожидание (Idle)
+            </div>
+            <h3 className="font-display font-extrabold text-lg sm:text-xl text-[#263D45]">
+              Выбери позу ожидания (Idle) для своего героя
+            </h3>
+            <p className="text-xs sm:text-sm text-[#4C656C] max-w-2xl">
+              Это твой герой из Урока 1. Ты можешь оставить его спокойную позу как Idle или создать новую анимацию ожидания на белом фоне #FFFFFF. Картинка героя из Урока 1 в любом случае сохранится.
+            </p>
+          </div>
+          {alreadyConfirmed && (
+            <div className="px-3 py-1.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 text-xs font-extrabold text-[#116E67] inline-flex items-center gap-1.5 shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Idle сохранён</span>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 flex flex-col sm:flex-row items-center gap-5">
+          <div className="w-36 h-40 rounded-2xl border border-[#20B5A7]/35 bg-white flex items-end justify-center p-3 relative shrink-0">
+            {heroRef ? (
+              heroRef.startsWith('blob:') ? (
+                <AssetBlobImage
+                  projectId={project.projectId}
+                  assetId={heroRef.slice(5)}
+                  alt={passport.summary}
+                  className="max-h-32 w-auto object-contain"
+                />
+              ) : (
+                <SpriteImage
+                  spriteKey={heroRef.replace('preset:', '')}
+                  alt={passport.summary}
+                  className="max-h-32 w-auto object-contain"
+                />
+              )
+            ) : (
+              <span className="m-auto text-xs text-[#667D82] text-center">
+                Герой из Урока 1 не загружен
+              </span>
+            )}
+            <div className="absolute left-3 right-3 bottom-2.5 h-0.5 bg-[#20B5A7]/80 pointer-events-none" />
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-3 text-center sm:text-left">
+            <div className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+              {passport.summary}
+            </div>
+            <p className="text-xs text-[#4C656C] leading-relaxed">
+              Idle включается в игре, когда игрок останавливается и стоит на платформе.
+            </p>
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-1">
+              {heroRef && (
+                <button
+                  type="button"
+                  onClick={handleConfirmLesson1Idle}
+                  className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-xs"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Оставить эту позу</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setIdleEditMode(true);
+                  if (stage !== 'video-prompt') {
+                    onGoToStep('m2-s2-video-prompt');
+                  }
+                }}
+                className="min-h-[46px] px-5 py-2.5 rounded-xl bg-white border-2 border-[#9679DD]/60 hover:border-[#9679DD] text-[#43346D] text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Изменить позу</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ==================== REUSE COMBINED VIDEO SHORTCUT ====================
+  const renderReusableVideoBanner = () => {
+    if (!reusableVideoDonor || activeMethod !== 'video') return null;
+    const donorTitle = MOTION_DEFINITIONS[reusableVideoDonor].fullTitle;
+    const donorShort = MOTION_DEFINITIONS[reusableVideoDonor].shortTitle;
+
+    return (
+      <div className="rounded-2xl border-2 border-[#20B5A7]/45 bg-[#EAF8F6]/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="text-xs font-extrabold text-[#116E67]">
+            Уже загружено видео (из «{donorTitle} · {donorShort}»)
+          </div>
+          <p className="text-xs text-[#263D45] leading-relaxed">
+            Если в одном видео есть сразу несколько движений (например, прыжок и падение), можно выбрать другой отрезок из этого же ролика!
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={isExtracting}
+          onClick={() => void handleReuseExistingVideo(reusableVideoDonor)}
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+        >
+          <Film className="w-4 h-4" />
+          <span>Использовать уже загруженное видео ({donorShort})</span>
+        </button>
+      </div>
+    );
+  };
+
+  // ==================== STRICT SUMMARY TABLE (ONLY WHEN ALL 4 READY) ====================
+  const renderMotionSummaryTable = () => {
+    if (!fourMotions.allReady) return null;
+
+    return (
+      <div
+        data-testid="four-motions-summary-table"
+        className="rounded-3xl border-2 border-[#20B5A7] bg-white p-4 sm:p-5 space-y-4 shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
+              Итоговая таблица движений
+            </div>
+            <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+              Все 4 движения героя сохранены и подключены к игре!
+            </h3>
+          </div>
+          <span className="px-3 py-1 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 text-xs font-extrabold text-[#116E67]">
+            4 из 4 готовы
+          </span>
+        </div>
+
+        <div className="divide-y divide-[#EDF3F2] rounded-2xl border border-[#DFE9E7] overflow-hidden">
+          {MOTION_ORDER.map((mKey) => {
+            const def = MOTION_DEFINITIONS[mKey];
+            const frames = getMotionFramesFromCharacter(cfg.character, mKey);
+            const meta = getMotionVideoMeta(cfg.character, mKey);
+            const method = cfg.character.motionMethods?.[mKey] || meta?.source || 'video';
+            const isL1Idle = mKey === 'idle' && frames.length <= 1 && method === 'manual-png';
+
+            return (
+              <div
+                key={mKey}
+                className="p-3 sm:p-3.5 bg-white flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-16 h-16 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] flex items-end justify-center p-1.5 shrink-0">
+                    <SavedMotionThumbPreview
+                      projectId={project.projectId}
+                      frameRefs={frames}
+                      fps={meta?.fps || def.defaultFps}
+                      alt={def.fullTitle}
+                    />
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-display font-extrabold text-sm text-[#263D45]">
+                      {def.fullTitle} ({def.shortTitle})
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="px-2 py-0.5 rounded-md bg-[#EAF8F6] text-[#116E67] font-extrabold">
+                        Сохранён
+                      </span>
+                      <span className="text-[#667D82] font-semibold">
+                        {isL1Idle
+                          ? 'Поза из Урока 1'
+                          : method === 'manual-png'
+                            ? `PNG · ${frames.length} кадр.`
+                            : `Видео · ${frames.length} кадр.`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectMotion(mKey);
+                    setIdleEditMode(false);
+                    onGoToStep('m2-s2-video-prompt');
+                  }}
+                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-xs font-extrabold text-[#263D45] cursor-pointer shrink-0"
+                >
+                  Изменить
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  // ==================== SINGLE CONTEXTUAL MARK QUESTION ====================
+  const renderMarkQuestionCard = () => {
+    const targetQuestionId: 'run' | 'jump' | 'fall' | 'ground' | 'controls' =
+      stage === 'frames-editor'
+        ? 'ground'
+        : stage === 'motion-check' && fourMotions.allReady
+          ? 'controls'
+          : activeMotion === 'jump'
+            ? 'jump'
+            : activeMotion === 'fall'
+              ? 'fall'
+              : 'run';
+
+    const q =
+      LESSON2_MARK_QUESTIONS.find((item) => item.id === targetQuestionId) ||
+      LESSON2_MARK_QUESTIONS[0];
+    const pickedId = markAnswers[q.id];
+    const pickedOpt = q.options.find((o) => o.id === pickedId);
+
+    return (
+      <div
+        data-testid={`mark-question-${q.id}`}
+        className="rounded-3xl border border-[#20B5A7]/35 bg-[#EAF8F6]/70 p-4 sm:p-5 space-y-3"
+      >
+        <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
+          Вопрос от Марка · {q.topic}
+        </div>
+
+        <div className="font-display font-extrabold text-sm sm:text-base text-[#263D45]">
+          {q.question}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2">
+          {q.options.map((opt) => {
+            const isPicked = pickedId === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setMarkAnswers((prev) => ({ ...prev, [q.id]: opt.id }));
+                }}
+                className={`p-3 rounded-xl border text-left text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
+                  isPicked
+                    ? opt.isCorrect
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] font-bold'
+                      : 'bg-[#FFF4F1] border-[#E05232] text-[#7E2D18]'
+                    : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {pickedOpt && (
+          <div
+            className={`p-3 rounded-xl text-xs font-bold ${
+              pickedOpt.isCorrect
+                ? 'bg-white border border-[#20B5A7]/40 text-[#116E67]'
+                : 'bg-[#FFF9E8] border border-[#F3C54A] text-[#6E5109]'
+            }`}
+          >
+            {pickedOpt.isCorrect
+              ? q.explanation
+              : `Попробуй ещё раз! Подсказка: ${q.explanation}`}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // ==================== STAGE 2: MOTION PROMPT & METHOD A / B ====================
   if (stage === 'video-prompt') {
+    if (activeMotion === 'idle' && !idleEditMode) {
+      return (
+        <div className="space-y-5">
+          {renderSequentialMotionHeader({ hideMethodToggle: true })}
+          {renderIdleChoiceCard()}
+        </div>
+      );
+    }
+
+    const promptValue = activeMethod === 'manual-png' ? activePngPrompt : activeVideoPrompt;
+    const referenceHeroRef = cfg.character.lesson1HeroRef || cfg.character.poses.idle;
+
     return (
       <div className="space-y-5">
-        {animationMethod === 'manual-png' && (
-          <div className="rounded-2xl border border-[#9679DD]/50 bg-[#F8F5FD] p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="text-sm font-extrabold text-[#43346D]">
-                Выбран режим «Добавить готовые кадры PNG»
-              </div>
-              <p className="text-xs text-[#4C656C]">
-                Ты можешь загрузить отдельные PNG-позы ниже или переключиться на создание анимации из короткого видео.
-              </p>
-            </div>
+        {renderSequentialMotionHeader()}
+
+        {activeMotion === 'idle' && idleEditMode && (cfg.character.lesson1HeroRef || cfg.character.poses.idle) && (
+          <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-[#4C656C] font-semibold">
+              Передумал менять Idle? Можно в любой момент вернуть позу из Урока 1.
+            </span>
             <button
               type="button"
-              onClick={() => {
-                soundFx.playClick();
-                onSwitchAnimationMethod('video');
-              }}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-[#20B5A7] text-xs font-extrabold text-[#168E86] cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => setIdleEditMode(false)}
+              className="font-extrabold text-[#168E86] underline cursor-pointer"
             >
-              Перейти на создание из видео
+              Вернуться к выбору позы из Урока 1
             </button>
           </div>
         )}
 
-        {animationMethod === 'manual-png' ? (
-          <div className="space-y-4">
-            <HeroPoseWorkshopStep
-              project={project}
-              missionId={missionId}
-              onUpdateProject={onUpdateProject}
-              onEditHeroInBrief={onEditHeroInBrief}
-              onOpenSpriteCutter={onOpenSpriteCutter}
-              onPosesReadyConfirmed={() =>
-                onStepSignal({ videoPromptReviewed: true }, 'm2-s2-video-prompt')
-              }
-            />
-            <div className="flex justify-end">
+        {/* Hero Reference Card from Lesson 1 */}
+        <div className="rounded-2xl border border-[#20B5A7]/40 bg-[#EAF8F6]/60 p-4 flex flex-col sm:flex-row items-center sm:items-start gap-4">
+          <div className="w-24 h-28 rounded-2xl border border-[#20B5A7]/40 bg-white flex items-center justify-center p-2 shrink-0">
+            {referenceHeroRef ? (
+              referenceHeroRef.startsWith('blob:') ? (
+                <AssetBlobImage
+                  projectId={project.projectId}
+                  assetId={referenceHeroRef.slice(5)}
+                  alt={passport.summary}
+                  className="max-h-24 w-auto object-contain"
+                />
+              ) : (
+                <SpriteImage
+                  spriteKey={referenceHeroRef.replace('preset:', '')}
+                  alt={passport.summary}
+                  className="max-h-24 w-auto object-contain"
+                />
+              )
+            ) : (
+              <span className="text-[11px] text-[#667D82] text-center">Нет PNG</span>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
+            <div className="text-xs font-extrabold text-[#168E86]">
+              Твой герой из Урока 1 (образец для нейросети)
+            </div>
+            <div className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+              {passport.summary}
+            </div>
+            <p className="text-xs text-[#4C656C]">
+              Во всех видео и позах используется чистый белый фон #FFFFFF, неподвижная камера и полный рост героя.
+            </p>
+            {referenceHeroRef && (
               <button
                 type="button"
-                onClick={() => {
-                  onStepSignal({ videoPromptReviewed: true }, 'm2-s2-video-prompt');
-                  onGoToStep('m2-s5-motion-check');
-                }}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+                onClick={() => void handleDownloadReferencePng()}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-white border border-[#20B5A7] hover:bg-[#EAF8F6] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
-                Продолжить к проверке движения
+                <Download className="w-4 h-4" />
+                <span>Скачать картинку героя (PNG)</span>
               </button>
+            )}
+          </div>
+        </div>
+
+        {/* Prompt Card (Video or PNG depending on activeMethod) */}
+        <div className="rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-extrabold text-[#263D45]">
+              Промпт для «{MOTION_DEFINITIONS[activeMotion].fullTitle} ({MOTION_DEFINITIONS[activeMotion].shortTitle})» · фон #FFFFFF
             </div>
+            <span className="px-2.5 py-0.5 rounded-lg bg-[#F8FBFA] border border-[#DFE9E7] text-[10px] font-extrabold text-[#4C656C]">
+              {activeMethod === 'manual-png' ? 'Для генерации PNG-поз' : 'Для генерации видео'}
+            </span>
+          </div>
+
+          <textarea
+            readOnly
+            rows={4}
+            value={promptValue}
+            aria-label={`Промпт для движения ${activeMotion}`}
+            className="w-full p-3 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45] leading-relaxed focus:outline-none"
+          />
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void handleCopyPrompt()}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {promptCopiedLocal ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              <span>{promptCopiedLocal ? 'Промпт скопирован!' : 'Скопировать промпт'}</span>
+            </button>
+          </div>
+
+          <div className="rounded-xl bg-[#FFFDF4] border border-[#F3C54A]/80 p-3 text-xs text-[#6E5109] flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-[#D99B16] shrink-0 mt-0.5" />
+            <span>{AI_GENERATOR_MOTION_DISCLAIMER}</span>
+          </div>
+        </div>
+
+        {activeMethod === 'manual-png' ? (
+          <div className="space-y-4">
+            {/* Method B: Single-motion PNG pose upload */}
+            <input
+              ref={pngBatchInputRef}
+              type="file"
+              accept="image/png,image/webp,image/jpeg"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  void handleUploadMotionPngFiles(e.target.files);
+                }
+                e.target.value = '';
+              }}
+            />
+
+            <div className="rounded-3xl border-2 border-dashed border-[#9679DD]/50 bg-[#F8F5FD] p-5 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-white border border-[#9679DD]/30 flex items-center justify-center mx-auto text-[#6E52B8]">
+                <ImageIcon className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <div className="font-display font-extrabold text-base text-[#263D45]">
+                  Способ Б: Загрузи PNG-позы для «{MOTION_DEFINITIONS[activeMotion].fullTitle}»
+                </div>
+                <p className="text-xs text-[#4C656C] max-w-xl mx-auto">
+                  Можно выбрать 1 или несколько PNG-картинок на белом или прозрачном фоне. Программа уберёт белый фон #FFFFFF и откроет проверку кадров.
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => pngBatchInputRef.current?.click()}
+                  className="min-h-[44px] px-5 py-2 rounded-xl bg-[#9679DD] hover:bg-[#7D60C5] text-white text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Загрузить PNG-кадры для {MOTION_DEFINITIONS[activeMotion].shortTitle}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLegacyModalOpen((v) => !v)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#DFE9E7] text-xs font-bold text-[#4C656C] cursor-pointer"
+                >
+                  {legacyModalOpen ? 'Скрыть таблицу всех поз' : 'Таблица поз и лист 2×2'}
+                </button>
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-xl bg-[#FFF4F1] border border-[#E05232]/50 p-3 text-xs font-bold text-[#7E2D18]">
+                {errorMsg}
+              </div>
+            )}
+
+            {legacyModalOpen && (
+              <HeroPoseWorkshopStep
+                project={project}
+                missionId={missionId}
+                onUpdateProject={onUpdateProject}
+                onEditHeroInBrief={onEditHeroInBrief}
+                onOpenSpriteCutter={onOpenSpriteCutter}
+                onPosesReadyConfirmed={() =>
+                  onStepSignal({ videoPromptReviewed: true }, 'm2-s2-video-prompt')
+                }
+              />
+            )}
+
+            {session.slots.length > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStepSignal({ videoPromptReviewed: true }, 'm2-s2-video-prompt');
+                    onGoToStep('m2-s4-frames');
+                  }}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Продолжить к кадрам
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <>
-            {/* Hero reference card synced from Lesson 1 */}
-            <div className="rounded-2xl border border-[#20B5A7]/40 bg-[#EAF8F6]/60 p-4 flex flex-col sm:flex-row items-center sm:items-start gap-4">
-              <div className="w-24 h-28 rounded-2xl border border-[#20B5A7]/40 bg-white flex items-center justify-center p-2 shrink-0">
-                {cfg.character.poses.idle ? (
-                  cfg.character.poses.idle.startsWith('blob:') ? (
-                    <AssetBlobImage
-                      projectId={project.projectId}
-                      assetId={cfg.character.poses.idle.slice(5)}
-                      alt={passport.summary}
-                      className="max-h-24 w-auto object-contain"
-                    />
-                  ) : (
-                    <SpriteImage
-                      spriteKey={cfg.character.poses.idle.replace('preset:', '')}
-                      alt={passport.summary}
-                      className="max-h-24 w-auto object-contain"
-                    />
-                  )
-                ) : (
-                  <span className="text-[11px] text-[#667D82] text-center">Нет PNG</span>
-                )}
-              </div>
+            {renderReusableVideoBanner()}
 
-              <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
-                <div className="text-xs font-extrabold text-[#168E86]">
-                  Твой герой из Урока 1 (референс для Студии Алисы AI)
+            {/* Primary Video Generator Card: Студия Алисы AI */}
+            <div className="rounded-2xl border-2 border-[#9679DD]/50 bg-[#F8F5FD] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8]">
+                  Студия Алисы AI
                 </div>
-                <div className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
-                  {passport.summary}
-                </div>
-                <p className="text-xs text-[#4C656C]">
-                  Загрузи PNG или JPG героя в генератор видео, чтобы нейросеть сохранила лицо, одежду, цвета и боковой ракурс.
+                <p className="text-xs sm:text-sm font-semibold text-[#263D45] leading-snug">
+                  Оживи своего персонажа по готовой картинке и получи короткое видео с движением
                 </p>
-                {cfg.character.poses.idle && (
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadReferencePng()}
-                    className="min-h-[40px] px-4 py-2 rounded-xl bg-white border border-[#20B5A7] hover:bg-[#EAF8F6] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Скачать картинку героя (PNG)</span>
-                  </button>
-                )}
               </div>
+              <a
+                href="https://alice.yandex.ru/media/video"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#9679DD] hover:bg-[#7D60C5] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <span>Открыть Студию Яндекса</span>
+                <ExternalLink className="w-4 h-4" />
+              </a>
             </div>
 
-            {/* Background Contrast Picker */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#667D82]">
+              <span>Запасные генераторы:</span>
+              <a
+                href="https://labs.google/fx/tools/flow"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-[#168E86] hover:underline inline-flex items-center gap-1"
+              >
+                <span>Google Flow</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <span>·</span>
+              <a
+                href="https://chat.qwen.ai/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-[#168E86] hover:underline inline-flex items-center gap-1"
+              >
+                <span>Qwen Chat</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+
+            {/* Child-Friendly 6-Step Instructions */}
             <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-2.5">
-              <div className="text-xs font-extrabold text-[#263D45]">
-                Цвет фона в видео (для чистого вырезания героя):
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {VIDEO_BG_COLOR_OPTIONS.map((opt) => {
-                  const isSelected = opt.id === activeBgOption.id;
-                  const isRec = opt.id === recommendedBg.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        soundFx.playClick();
-                        setSelectedBgId(opt.id);
-                      }}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-                        isSelected
-                          ? 'bg-white border-[#20B5A7] ring-2 ring-[#20B5A7]/30 text-[#263D45]'
-                          : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      <span
-                        className="w-4 h-4 rounded-md border border-black/15 shrink-0"
-                        style={{ backgroundColor: opt.hex }}
-                      />
-                      <span>{opt.label}</span>
-                      {isRec && <span className="text-[10px] font-extrabold text-[#168E86]">· Совет</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Auto-generated Prompt + Yandex Alice AI Studio CTA */}
-            <div className="rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-3.5">
-              <div className="text-xs font-extrabold text-[#263D45]">
-                Автоматический промпт для видео бега (вид сбоку вправо, бег на месте, однотонный фон):
-              </div>
-              <textarea
-                readOnly
-                rows={4}
-                value={runVideoPrompt}
-                aria-label="Промпт для создания видео с бегущим героем"
-                className="w-full p-3 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45] leading-relaxed focus:outline-none"
-              />
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPrompt()}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  {promptCopiedLocal ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                  <span>{promptCopiedLocal ? 'Промпт скопирован!' : 'Скопировать промпт'}</span>
-                </button>
-              </div>
-
-              {/* Primary Video Generator Card: Студия Алисы AI */}
-              <div className="rounded-2xl border-2 border-[#9679DD]/50 bg-[#F8F5FD] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8]">
-                    Студия Алисы AI
-                  </div>
-                  <p className="text-xs sm:text-sm font-semibold text-[#263D45] leading-snug">
-                    Оживи своего персонажа по готовой картинке и получи короткое видео с движением
-                  </p>
-                </div>
-                <a
-                  href="https://alice.yandex.ru/media/video"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#9679DD] hover:bg-[#7D60C5] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 shadow-xs"
-                >
-                  <span>Открыть Студию Яндекса</span>
-                  <ExternalLink className="w-4 h-4" />
-                </a>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#667D82]">
-                <span>Запасные генераторы:</span>
-                <a
-                  href="https://labs.google/fx/tools/flow"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-bold text-[#168E86] hover:underline inline-flex items-center gap-1"
-                >
-                  <span>Google Flow</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-                <span>·</span>
-                <a
-                  href="https://chat.qwen.ai/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-bold text-[#168E86] hover:underline inline-flex items-center gap-1"
-                >
-                  <span>Qwen Chat</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
-            </div>
-
-            {/* Always-Visible 6-Step Child-Friendly Instructions */}
-            <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-3">
               <div className="font-display font-extrabold text-sm text-[#263D45]">
-                Пошаговая инструкция: как оживить героя
+                Как сделать видео с движением героя:
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-                <div className="rounded-xl bg-white border border-[#DFE9E7] p-3 space-y-1">
-                  <div className="font-extrabold text-[#168E86]">Шаг 1. Скачай своего героя</div>
-                  <p className="text-[#4C656C] leading-relaxed">
-                    Возьми картинку персонажа, которую ты создал в первом уроке.
-                  </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs text-[#4C656C]">
+                <div className="rounded-xl bg-white border border-[#DFE9E7] px-3 py-2 font-semibold">
+                  Шаг 1. Скачай своего героя
                 </div>
-                <div className="rounded-xl bg-white border border-[#DFE9E7] p-3 space-y-1">
-                  <div className="font-extrabold text-[#168E86]">Шаг 2. Открой Студию Яндекса</div>
-                  <p className="text-[#4C656C] leading-relaxed">
-                    Нажми кнопку «Открыть Студию Яндекса».
-                  </p>
+                <div className="rounded-xl bg-white border border-[#DFE9E7] px-3 py-2 font-semibold">
+                  Шаг 2. Открой Студию Яндекса
                 </div>
-                <div className="rounded-xl bg-white border border-[#DFE9E7] p-3 space-y-1">
-                  <div className="font-extrabold text-[#168E86]">Шаг 3. Загрузи картинку героя</div>
-                  <p className="text-[#4C656C] leading-relaxed">
-                    Загрузи PNG или JPG своего персонажа.
-                  </p>
+                <div className="rounded-xl bg-white border border-[#DFE9E7] px-3 py-2 font-semibold">
+                  Шаг 3. Загрузи картинку героя
                 </div>
-                <div className="rounded-xl bg-white border border-[#DFE9E7] p-3 space-y-1">
-                  <div className="font-extrabold text-[#168E86]">Шаг 4. Опиши движение</div>
-                  <p className="text-[#4C656C] leading-relaxed">
-                    Вставь автоматически подготовленный промпт. Важно: нейросеть должна сохранить внешний вид героя и его боковой ракурс.
-                  </p>
+                <div className="rounded-xl bg-white border border-[#DFE9E7] px-3 py-2 font-semibold">
+                  Шаг 4. Опиши движение
                 </div>
-                <div className="rounded-xl bg-white border border-[#DFE9E7] p-3 space-y-1">
-                  <div className="font-extrabold text-[#168E86]">Шаг 5. Скачай видео</div>
-                  <p className="text-[#4C656C] leading-relaxed">
-                    Когда видео будет готово, скачай MP4 на компьютер.
-                  </p>
+                <div className="rounded-xl bg-white border border-[#DFE9E7] px-3 py-2 font-semibold">
+                  Шаг 5. Скачай видео
                 </div>
-                <div className="rounded-xl bg-white border border-[#DFE9E7] p-3 space-y-1">
-                  <div className="font-extrabold text-[#168E86]">Шаг 6. Вернись в RENDERIA GAME STUDIO</div>
-                  <p className="text-[#4C656C] leading-relaxed">
-                    Загрузи видео в мастерскую. Программа сама извлечёт кадры бега, удалит однотонный фон и подготовит анимацию.
-                  </p>
+                <div className="rounded-xl bg-white border border-[#DFE9E7] px-3 py-2 font-semibold">
+                  Шаг 6. Вернись в RENDERIA GAME STUDIO
                 </div>
               </div>
             </div>
@@ -1486,7 +2454,7 @@ export function Lesson2VideoWorkshop({
                 className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#9679DD] hover:bg-[#7D60C5] text-white text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-sm whitespace-nowrap shrink-0"
               >
                 <Film className="w-4 h-4" />
-                <span>Перейти к загрузке видео</span>
+                <span>Перейти к загрузке и обрезке видео ({MOTION_DEFINITIONS[activeMotion].shortTitle})</span>
               </button>
             </div>
           </>
@@ -1495,14 +2463,14 @@ export function Lesson2VideoWorkshop({
     );
   }
 
-  // ==================== STAGE 3: VIDEO UPLOAD & TIMELINE TRIMMING ====================
+  // ==================== STAGE 3: VIDEO UPLOAD & 3-STEP VISUAL TRIMMER ====================
   if (stage === 'video-trim') {
-    const dur = session.videoDurationSec;
-    const startPct = dur > 0 ? Math.max(0, Math.min(100, (trimEval.startSec / dur) * 100)) : 0;
-    const endPct = dur > 0 ? Math.max(startPct, Math.min(100, (trimEval.endSec / dur) * 100)) : 100;
-
     return (
       <div className="space-y-5">
+        {renderSequentialMotionHeader()}
+
+        {!session.sourceVideoFile && renderReusableVideoBanner()}
+
         <input
           ref={videoInputRef}
           type="file"
@@ -1541,11 +2509,11 @@ export function Lesson2VideoWorkshop({
           <div className="space-y-1">
             <div className="font-display font-extrabold text-base text-[#263D45]">
               {session.sourceVideoFile
-                ? `Загружено видео: ${session.sourceVideoFile.name}`
-                : 'Загрузи видео с бегущим героем (MP4 / WebM)'}
+                ? `Видео для ${MOTION_DEFINITIONS[activeMotion].shortTitle}: ${session.sourceVideoFile.name}`
+                : `Загрузи видео для «${MOTION_DEFINITIONS[activeMotion].fullTitle}» (MP4 / WebM)`}
             </div>
             <p className="text-xs text-[#667D82]">
-              Перетащи файл сюда или нажми кнопку. После загрузки сразу появится шкала обрезки.
+              Перетащи файл сюда или выбери на компьютере. Ниже откроются 3 простых шага обрезки.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -1561,247 +2529,45 @@ export function Lesson2VideoWorkshop({
           </div>
         </div>
 
-        {/* Video Player & Timeline Trimmer */}
+        {/* Visual Filmstrip Timeline Trimmer */}
         {session.sourceVideoUrl && (
-          <div className="rounded-3xl border-2 border-[#20B5A7]/40 bg-white p-4 sm:p-5 space-y-4">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-              <div className="lg:col-span-6">
-                <video
-                  ref={playerVideoRef}
-                  src={session.sourceVideoUrl}
-                  controls
-                  muted
-                  playsInline
-                  onLoadedMetadata={(e) => {
-                    const vd = e.currentTarget.duration;
-                    if (Number.isFinite(vd) && vd > 0) {
-                      setSession((prev) => {
-                        const alreadySet =
-                          prev.videoDurationSec > 0 &&
-                          prev.trimEndSec > prev.trimStartSec &&
-                          prev.trimEndSec <= vd;
-                        return {
-                          ...prev,
-                          videoDurationSec: vd,
-                          trimStartSec: alreadySet ? prev.trimStartSec : 0,
-                          trimEndSec: alreadySet ? prev.trimEndSec : Number(vd.toFixed(2)),
-                        };
-                      });
-                    }
-                  }}
-                  onPause={() => setIsPlayingFragment(false)}
-                  className="w-full max-h-60 rounded-2xl bg-black object-contain"
-                />
-              </div>
-
-              <div className="lg:col-span-6 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-[#263D45] inline-flex items-center gap-1.5">
-                    <Scissors className="w-4 h-4 text-[#20B5A7]" />
-                    <span>Выбери рабочий фрагмент бега</span>
-                  </span>
-                  {dur > 0 && (
-                    <span className="text-xs font-extrabold text-[#168E86] tabular-nums">
-                      {formatSec(trimEval.startSec)} – {formatSec(trimEval.endSec)} (длина: {formatSec(trimEval.selectedDurationSec)})
-                    </span>
-                  )}
-                </div>
-
-                {/* Tactile Timeline with Draggable Handles */}
-                {dur > 0 && (
-                  <div className="space-y-3">
-                    <div
-                      ref={timelineTrackRef}
-                      className="relative h-12 rounded-xl bg-[#EDF3F2] border border-[#DFE9E7] select-none touch-none"
-                    >
-                      {/* Active Selected Window */}
-                      <div
-                        className="absolute top-1.5 bottom-1.5 rounded-lg bg-[#20B5A7]/30 border-2 border-[#20B5A7]"
-                        style={{
-                          left: `${startPct}%`,
-                          width: `${Math.max(2, endPct - startPct)}%`,
-                        }}
-                      />
-                      {/* Start Handle */}
-                      <button
-                        type="button"
-                        aria-label="Начало фрагмента"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          setDraggingHandle('start');
-                        }}
-                        className="absolute top-0 bottom-0 -ml-2.5 w-5 rounded-lg bg-[#20B5A7] hover:bg-[#168E86] text-white flex items-center justify-center shadow-sm cursor-ew-resize"
-                        style={{ left: `${startPct}%` }}
-                      >
-                        <span className="w-0.5 h-5 bg-white rounded-full" />
-                      </button>
-                      {/* End Handle */}
-                      <button
-                        type="button"
-                        aria-label="Конец фрагмента"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          setDraggingHandle('end');
-                        }}
-                        className="absolute top-0 bottom-0 -ml-2.5 w-5 rounded-lg bg-[#9679DD] hover:bg-[#7D60C5] text-white flex items-center justify-center shadow-sm cursor-ew-resize"
-                        style={{ left: `${endPct}%` }}
-                      >
-                        <span className="w-0.5 h-5 bg-white rounded-full" />
-                      </button>
-                    </div>
-
-                    {/* Fine accessible range inputs */}
-                    <div className="grid grid-cols-2 gap-3 text-[11px] font-bold text-[#4C656C] tabular-nums">
-                      <label className="space-y-1">
-                        <span>Начало: {formatSec(trimEval.startSec)}</span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={Math.max(0.2, Number((dur - 0.2).toFixed(2)))}
-                          step={0.1}
-                          value={trimEval.startSec}
-                          onChange={(e) => {
-                            const nextStart = Number(e.target.value);
-                            setSession((prev) => ({
-                              ...prev,
-                              trimStartSec: Math.min(nextStart, Math.max(0, prev.trimEndSec - 0.2)),
-                            }));
-                          }}
-                          className="w-full accent-[#20B5A7]"
-                        />
-                      </label>
-                      <label className="space-y-1">
-                        <span>Конец: {formatSec(trimEval.endSec)}</span>
-                        <input
-                          type="range"
-                          min={0.2}
-                          max={Number(dur.toFixed(2))}
-                          step={0.1}
-                          value={trimEval.endSec}
-                          onChange={(e) => {
-                            const nextEnd = Number(e.target.value);
-                            setSession((prev) => ({
-                              ...prev,
-                              trimEndSec: Math.max(nextEnd, prev.trimStartSec + 0.2),
-                            }));
-                          }}
-                          className="w-full accent-[#9679DD]"
-                        />
-                      </label>
-                    </div>
-
-                    {/* Quick Kid-Friendly Trim Buttons */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(
-                        [
-                          { id: 'cut_end_0_3', label: 'Убрать концовку с логотипом (-0,3 сек)' },
-                          { id: 'cut_end_0_5', label: 'Убрать последние 0,5 секунды' },
-                          { id: 'cut_end_1', label: 'Убрать последнюю 1 секунду' },
-                          { id: 'cut_end_2', label: 'Убрать последние 2 секунды' },
-                          { id: 'cut_start_0_5', label: 'Убрать первые 0,5 сек' },
-                          { id: 'reset', label: 'Восстановить исходный фрагмент' },
-                        ] as const
-                      ).map((btn) => (
-                        <button
-                          key={btn.id}
-                          type="button"
-                          onClick={() => {
-                            soundFx.playClick();
-                            const next = applyQuickTrim(
-                              dur,
-                              session.trimStartSec,
-                              session.trimEndSec,
-                              btn.id,
-                            );
-                            setSession((prev) => ({
-                              ...prev,
-                              trimStartSec: next.startSec,
-                              trimEndSec: next.endSec,
-                            }));
-                          }}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
-                            btn.id === 'cut_end_0_3'
-                              ? 'border-[#9679DD]/50 bg-[#F8F5FD] hover:border-[#9679DD] text-[#43346D]'
-                              : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45]'
-                          }`}
-                        >
-                          {btn.label}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-[11px] text-[#667D82] leading-snug">
-                      Совет: если в конце ролика появился логотип генератора — нажми «Убрать концовку с логотипом (-0,3 сек)» или сдвинь правый бегунок чуть влево.
-                    </p>
-                  </div>
-                )}
-
-                {!trimEval.isValid && dur > 0 && (
-                  <div className="rounded-xl bg-[#FFF4F1] border border-[#E05232]/50 p-2.5 text-xs font-bold text-[#7E2D18] flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-[#E05232] shrink-0" />
-                    <span>{trimEval.errorMessage}</span>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    disabled={!trimEval.isValid || isExtracting}
-                    onClick={handlePlaySelectedFragment}
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-white border border-[#20B5A7] hover:bg-[#EAF8F6] disabled:opacity-45 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Play className="w-4 h-4" />
-                    <span>Воспроизвести выбранный фрагмент</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {isExtracting ? (
-              <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
-                <div className="flex items-center justify-between text-xs font-extrabold text-[#168E86]">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{progressLabel || 'Извлекаем кадры…'}</span>
-                  </span>
-                  <span className="tabular-nums">{progressPercent}%</span>
-                </div>
-                <div className="h-3 rounded-full bg-[#DFE9E7] overflow-hidden">
-                  <div
-                    className="h-full bg-[#20B5A7] transition-all duration-200"
-                    style={{ width: `${Math.max(4, progressPercent)}%` }}
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (abortControllerRef.current) {
-                      abortReasonRef.current = 'user_cancelled';
-                      abortControllerRef.current.abort('user_cancelled');
-                    }
-                    setIsExtracting(false);
-                  }}
-                  className="min-h-[36px] px-3 py-1 rounded-lg border border-[#E05232]/50 text-xs font-bold text-[#B54325] cursor-pointer"
-                >
-                  Отменить
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#EDF3F2]">
-                <span className="text-xs text-[#667D82]">
-                  Кадры извлекутся только из выбранного отрезка видео — лишние края в начале и конце не попадут.
-                </span>
-                <button
-                  type="button"
-                  disabled={!session.sourceVideoFile || (dur > 0 && !trimEval.isValid)}
-                  onClick={() => void handleExtractFromTrimWindow({ goToFramesStage: true })}
-                  className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#9679DD] hover:bg-[#7D60C5] disabled:opacity-45 text-white text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-sm whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Извлечь кадры из выбранного фрагмента</span>
-                </button>
-              </div>
-            )}
-          </div>
+          <VisualVideoTrimmer
+            sourceVideoFile={session.sourceVideoFile}
+            sourceVideoUrl={session.sourceVideoUrl}
+            videoDurationSec={session.videoDurationSec}
+            trimStartSec={session.trimStartSec}
+            trimEndSec={session.trimEndSec}
+            isExtracting={isExtracting}
+            progressPercent={progressPercent}
+            progressLabel={progressLabel}
+            playerVideoRef={playerVideoRef}
+            motionLabel={MOTION_DEFINITIONS[activeMotion].fullTitle}
+            onVideoLoadedMetadata={(vd) => {
+              setSession((prev) => {
+                const alreadySet =
+                  prev.videoDurationSec > 0 &&
+                  prev.trimEndSec > prev.trimStartSec &&
+                  prev.trimEndSec <= vd;
+                return {
+                  ...prev,
+                  videoDurationSec: vd,
+                  trimStartSec: alreadySet ? prev.trimStartSec : 0,
+                  trimEndSec: alreadySet ? prev.trimEndSec : Number(vd.toFixed(2)),
+                };
+              });
+            }}
+            onTrimChange={(startSec, endSec) =>
+              setSession((prev) => ({ ...prev, trimStartSec: startSec, trimEndSec: endSec }))
+            }
+            onConfirmExtract={() => void handleExtractFromTrimWindow({ goToFramesStage: true })}
+            onCancelExtract={() => {
+              if (abortControllerRef.current) {
+                abortReasonRef.current = 'user_cancelled';
+                abortControllerRef.current.abort('user_cancelled');
+              }
+              setIsExtracting(false);
+            }}
+          />
         )}
 
         {errorMsg && (
@@ -1811,7 +2577,7 @@ export function Lesson2VideoWorkshop({
               <span>{errorMsg}</span>
             </div>
             <div className="text-[11px] text-[#4C656C]">
-              Твои предыдущие сохранённые позы героя остались без изменений.
+              Твои предыдущие сохранённые позы и движения героя остались без изменений.
             </div>
           </div>
         )}
@@ -1853,13 +2619,17 @@ export function Lesson2VideoWorkshop({
     );
   }
 
-  // ==================== STAGE 4: 6-FRAME CLEAN EDITOR ====================
+  // ==================== STAGE 4: FRAMES EDITOR, MANUAL ALIGNMENT & ICON BUTTONS ====================
   if (stage === 'frames-editor') {
     const slotReadiness = evaluateEditableSlotsReadiness(session.slots);
     const poolChoices = getCandidatePoolAlternatives(session.candidatePool, session.slots);
+    const footStatus = session.normResult?.footBaseline?.status;
+    const isAirborneMotion = activeMotion === 'jump' || activeMotion === 'fall';
 
     return (
       <div className="space-y-5">
+        {renderSequentialMotionHeader()}
+
         <input
           ref={frameUploadInputRef}
           type="file"
@@ -1877,64 +2647,119 @@ export function Lesson2VideoWorkshop({
         {session.slots.length === 0 ? (
           <div className="rounded-3xl border border-[#DFE9E7] bg-[#F8FBFA] p-6 text-center space-y-3">
             <div className="font-display font-extrabold text-base text-[#263D45]">
-              Сначала извлеки кадры из видео на прошлом шаге
+              Для «{MOTION_DEFINITIONS[activeMotion].fullTitle}» ещё нет кадров
             </div>
             <p className="text-xs text-[#667D82]">
-              Загрузи MP4/WebM и выбери рабочий кусок — здесь сразу появятся 6 чистых кадров бега.
+              {activeMethod === 'manual-png'
+                ? 'Загрузи отдельные PNG-кадры на экране выбора движения.'
+                : 'Загрузи MP4/WebM, выбери нужный отрезок и нажми «Извлечь кадры из выбранного фрагмента».'}
             </p>
             <button
               type="button"
-              onClick={() => onGoToStep('m2-s3-video-trim')}
+              onClick={() => onGoToStep(activeMethod === 'manual-png' ? 'm2-s2-video-prompt' : 'm2-s3-video-trim')}
               className="min-h-[44px] px-5 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-extrabold cursor-pointer"
             >
-              Перейти к загрузке видео
+              {activeMethod === 'manual-png' ? 'Загрузить PNG-кадры' : 'Перейти к обрезке видео'}
             </button>
           </div>
         ) : (
           <>
-            {/* Top Simple Action Row */}
+            {/* Top Toolbar + 3-Background Checker Switcher */}
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5">
               <div className="text-xs font-extrabold text-[#263D45] tabular-nums">
-                Готово {session.slots.length - slotReadiness.deletedCount} из {session.slots.length} кадров бега
+                Кадров для «{MOTION_DEFINITIONS[activeMotion].shortTitle}»:{' '}
+                {session.slots.length - slotReadiness.deletedCount} из {session.slots.length}
               </div>
+
               <div className="flex flex-wrap items-center gap-2">
+                {/* 3-bg Preview Switcher */}
+                <div className="inline-flex rounded-xl bg-white border border-[#DFE9E7] p-0.5 text-[11px] font-bold">
+                  {(
+                    [
+                      { id: 'checker', label: 'Сетка' },
+                      { id: 'light', label: 'Светлый' },
+                      { id: 'dark', label: 'Тёмный' },
+                    ] as const
+                  ).map((bg) => (
+                    <button
+                      key={bg.id}
+                      type="button"
+                      onClick={() => setCardsBgMode(bg.id)}
+                      className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                        cardsBgMode === bg.id
+                          ? 'bg-[#20B5A7] text-white'
+                          : 'text-[#4C656C]'
+                      }`}
+                    >
+                      {bg.label}
+                    </button>
+                  ))}
+                </div>
+
                 {session.undoStack.length > 0 && (
                   <button
                     type="button"
                     onClick={() => void handleUndoDelete()}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#20B5A7] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    className="min-h-[36px] px-3 py-1 rounded-xl bg-white border border-[#20B5A7] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Undo2 className="w-3.5 h-3.5" />
                     <span>Отменить удаление</span>
                   </button>
                 )}
+
                 {session.sourceVideoFile && (
                   <button
                     type="button"
-                    disabled={isExtracting}
-                    onClick={() => void handleExtractFromTrimWindow({ goToFramesStage: false })}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    onClick={() => onGoToStep('m2-s3-video-trim')}
+                    className="min-h-[36px] px-3 py-1 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-xs font-bold text-[#4C656C] cursor-pointer"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Повторно извлечь кадры</span>
+                    Изменить обрезку
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onGoToStep('m2-s3-video-trim')}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-xs font-bold text-[#4C656C] cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  Изменить обрезку
-                </button>
               </div>
             </div>
 
-            {slotReadiness.deletedCount > 0 && (
-              <div className="rounded-2xl border border-[#F3C54A] bg-[#FFF9E8] p-3.5 text-xs font-bold text-[#6E5109] flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-[#D99B16] shrink-0" />
-                <span>
-                  Удалено кадров: {slotReadiness.deletedCount}. Нажми «Заменить» на пустой карточке или «Отменить удаление», чтобы собрать все 6 кадров.
-                </span>
+            {/* Cyan Ground Line & Kid-Friendly Manual Alignment Hint (NO Auto-Align button!) */}
+            <div
+              className={`rounded-2xl border p-3.5 space-y-1 text-xs ${
+                isAirborneMotion
+                  ? 'bg-[#F8F5FD] border-[#9679DD]/50 text-[#43346D]'
+                  : footStatus === 'Ноги стоят на земле'
+                    ? 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#116E67]'
+                    : 'bg-[#FFF9E8] border-[#F3C54A] text-[#6E5109]'
+              }`}
+            >
+              <div className="font-extrabold flex flex-wrap items-center gap-1.5">
+                <span>Линия земли (бирюзовая черта):</span>
+                {footStatus && (
+                  <span data-testid="foot-baseline-status" className="underline decoration-dotted">
+                    {footStatus}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] opacity-95">
+                {isAirborneMotion
+                  ? 'Для прыжка и падения герой может быть выше бирюзовой линии — это нормально! Подвигай нужный кадр вручную кнопками ↑ Поднять / ↓ Опустить, если хочется поправить высоту.'
+                  : 'Опорные ноги должны касаться бирюзовой линии земли. Если какой-то кадр висит слишком высоко или ушёл ниже линии, нажми на карточке «↑ Поднять кадр» или «↓ Опустить кадр».'}
+              </p>
+            </div>
+
+            {/* White #FFFFFF Background Removal Problem Warning */}
+            {session.normResult?.hasWhiteBgProblem && (
+              <div className="rounded-2xl border border-[#F28C69] bg-[#FFF4F1] p-3.5 text-xs text-[#7E2D18] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-[#E05232] shrink-0 mt-0.5" />
+                  <span>
+                    Возможна проблема с удалением белого фона #FFFFFF (остался светлый контур или задеты светлые части героя). Открой настройки ниже, подвигай чувствительность или выбери цвет фона пипеткой!
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdvancedOpen(true)}
+                  className="px-3 py-1.5 rounded-xl bg-white border border-[#E05232]/40 text-[11px] font-extrabold text-[#B54325] cursor-pointer shrink-0"
+                >
+                  Настроить очистку фона
+                </button>
               </div>
             )}
 
@@ -1945,27 +2770,12 @@ export function Lesson2VideoWorkshop({
               </div>
             )}
 
-            {!session.normResult?.blockingError &&
-              session.normResult &&
-              session.normResult.warnings.length > 0 && (
-                <div className="rounded-2xl border border-[#F3C54A]/80 bg-[#FFFDF4] p-3.5 space-y-1 text-xs text-[#6E5109]">
-                  <div className="font-extrabold flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-[#D99B16] shrink-0" />
-                    <span>На что обратить внимание в кадрах (при желании замени нужный кадр):</span>
-                  </div>
-                  <ul className="list-disc pl-5 space-y-0.5">
-                    {session.normResult.warnings.map((w) => (
-                      <li key={w}>{w}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-            {/* 6 Clean Frame Cards */}
+            {/* Frame Cards Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {session.slots.map((slot, idx) => {
                 const preview = session.framePreviews[idx];
                 const isDeleted = slot.deleted || !preview?.dataUrl;
+                const dyOffset = session.manualOffsets[idx]?.dy || 0;
 
                 return (
                   <div
@@ -1974,27 +2784,54 @@ export function Lesson2VideoWorkshop({
                       isDeleted ? 'border-dashed border-[#E05232]/60 bg-[#FFF8F6]' : 'border-[#DFE9E7]'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-xs font-extrabold text-[#263D45] tabular-nums">
+                    <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] tabular-nums">
                       <span>Кадр {idx + 1}</span>
-                      {typeof slot.sourceTimeSec === 'number' && (
-                        <span className="text-[11px] font-bold text-[#667D82]">
-                          {formatSec(slot.sourceTimeSec)}
-                        </span>
+                      {!isDeleted && dyOffset !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleResetSlotOffset(idx)}
+                          title="Сбросить ручной сдвиг кадра по вертикали"
+                          className="px-2 py-0.5 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/40 text-[10px] font-extrabold text-[#116E67] cursor-pointer"
+                        >
+                          Сброс ({dyOffset > 0 ? `+${dyOffset}` : dyOffset} px)
+                        </button>
                       )}
                     </div>
 
                     <div
-                      className="h-36 rounded-xl border border-[#EDF3F2] flex items-end justify-center p-2 relative overflow-hidden"
-                      style={{
-                        backgroundImage:
-                          'linear-gradient(45deg, #F0F5F4 25%, transparent 25%), linear-gradient(-45deg, #F0F5F4 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #F0F5F4 75%), linear-gradient(-45deg, transparent 75%, #F0F5F4 75%)',
-                        backgroundSize: '14px 14px',
-                        backgroundPosition: '0 0, 0 7px, 7px -7px, -7px 0',
-                      }}
+                      className={`h-36 rounded-xl border border-[#EDF3F2] flex items-end justify-center p-2 relative overflow-hidden ${
+                        cardsBgMode === 'dark'
+                          ? 'bg-[#263D45]'
+                          : cardsBgMode === 'light'
+                            ? 'bg-white'
+                            : ''
+                      }`}
+                      style={
+                        cardsBgMode === 'checker'
+                          ? {
+                              backgroundImage:
+                                'linear-gradient(45deg, #F0F5F4 25%, transparent 25%), linear-gradient(-45deg, #F0F5F4 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #F0F5F4 75%), linear-gradient(-45deg, transparent 75%, #F0F5F4 75%)',
+                              backgroundSize: '14px 14px',
+                              backgroundPosition: '0 0, 0 7px, 7px -7px, -7px 0',
+                            }
+                          : undefined
+                      }
                     >
                       {isDeleted ? (
-                        <div className="m-auto text-center text-xs font-bold text-[#B54325] px-2">
-                          Кадр удалён — выбери замену
+                        <div className="m-auto text-center space-y-2 px-2">
+                          <div className="text-xs font-bold text-[#B54325]">
+                            Кадр удалён — выбери замену
+                          </div>
+                          {session.undoStack.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => void handleUndoDelete()}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-[#20B5A7] text-[11px] font-extrabold text-[#168E86] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Undo2 className="w-3 h-3" />
+                              <span>Отменить удаление</span>
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <>
@@ -2003,10 +2840,40 @@ export function Lesson2VideoWorkshop({
                             alt={`Кадр ${idx + 1}`}
                             className="max-h-28 w-auto object-contain select-none"
                           />
-                          <div className="absolute left-2 right-2 bottom-1.5 h-0.5 bg-[#20B5A7]/70" />
+                          {/* Visual Ground Line */}
+                          <div
+                            title="Линия земли"
+                            className="absolute left-2 right-2 bottom-2 h-0.5 bg-[#20B5A7]/85 pointer-events-none"
+                          />
                         </>
                       )}
                     </div>
+
+                    {/* Clear Manual Vertical Adjustment Controls (No Auto-Align!) */}
+                    {!isDeleted && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          title="Поднять кадр чуть выше относительно линии земли"
+                          aria-label={`Поднять кадр ${idx + 1}`}
+                          onClick={() => handleNudgeSlot(idx, 0, -4)}
+                          className="min-h-[34px] px-2 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[11px] font-extrabold text-[#263D45] inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5 text-[#168E86]" />
+                          <span>Поднять кадр</span>
+                        </button>
+                        <button
+                          type="button"
+                          title="Опустить кадр чуть ниже относительно линии земли"
+                          aria-label={`Опустить кадр ${idx + 1}`}
+                          onClick={() => handleNudgeSlot(idx, 0, 4)}
+                          className="min-h-[34px] px-2 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[11px] font-extrabold text-[#263D45] inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5 text-[#168E86]" />
+                          <span>Опустить кадр</span>
+                        </button>
+                      </div>
+                    )}
 
                     {!isDeleted && preview.warnings.length > 0 && (
                       <div className="text-[11px] font-bold text-[#8A6108]">
@@ -2014,35 +2881,41 @@ export function Lesson2VideoWorkshop({
                       </div>
                     )}
 
-                    {/* 3 Simple Clear Actions per Card */}
-                    <div className="grid grid-cols-3 gap-1.5">
+                    {/* Large Icon Action Buttons (Magnifier, Trash, Replace) with Hover Tooltips */}
+                    <div className="grid grid-cols-3 gap-2">
                       <button
                         type="button"
                         disabled={isDeleted}
-                        onClick={() => setInspectIdx(idx)}
-                        className="min-h-[38px] px-2 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] disabled:opacity-40 text-[11px] font-bold text-[#263D45] inline-flex items-center justify-center gap-1 cursor-pointer"
+                        title="Посмотреть крупно"
+                        aria-label={`Увеличить кадр ${idx + 1}`}
+                        onClick={() => {
+                          setInspectBgMode(cardsBgMode);
+                          setInspectIdx(idx);
+                        }}
+                        className="min-h-[42px] rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] hover:bg-[#EAF8F6] disabled:opacity-40 text-[#263D45] inline-flex items-center justify-center cursor-pointer"
                       >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Посмотреть</span>
+                        <ZoomIn className="w-5 h-5" />
                       </button>
 
                       <button
                         type="button"
                         disabled={isDeleted}
+                        title="Удалить кадр"
+                        aria-label={`Удалить кадр ${idx + 1}`}
                         onClick={() => void handleDeleteSlot(idx)}
-                        className="min-h-[38px] px-2 py-1.5 rounded-xl border border-[#E05232]/40 bg-[#FFF4F1] hover:bg-[#FFE8E2] disabled:opacity-40 text-[11px] font-bold text-[#B54325] inline-flex items-center justify-center gap-1 cursor-pointer"
+                        className="min-h-[42px] rounded-xl border border-[#E05232]/40 bg-[#FFF4F1] hover:bg-[#FFE8E2] disabled:opacity-40 text-[#B54325] inline-flex items-center justify-center cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Удалить</span>
+                        <Trash2 className="w-5 h-5" />
                       </button>
 
                       <button
                         type="button"
+                        title="Заменить другим кадром или PNG"
+                        aria-label={`Заменить кадр ${idx + 1}`}
                         onClick={() => setReplaceSlotIdx(idx)}
-                        className="min-h-[38px] px-2 py-1.5 rounded-xl border border-[#20B5A7] bg-[#EAF8F6] hover:bg-[#D8F2EE] text-[11px] font-extrabold text-[#168E86] inline-flex items-center justify-center gap-1 cursor-pointer"
+                        className="min-h-[42px] rounded-xl border border-[#20B5A7] bg-[#EAF8F6] hover:bg-[#D8F2EE] text-[#168E86] inline-flex items-center justify-center cursor-pointer"
                       >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Заменить</span>
+                        <RefreshCw className="w-5 h-5" />
                       </button>
                     </div>
                   </div>
@@ -2050,7 +2923,7 @@ export function Lesson2VideoWorkshop({
               })}
             </div>
 
-            {/* Collapsible Advanced Bg & Alignment Settings */}
+            {/* Collapsible Bg Tolerance, Eyedropper & Reordering */}
             <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
               <button
                 type="button"
@@ -2059,7 +2932,7 @@ export function Lesson2VideoWorkshop({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <SlidersHorizontal className="w-4 h-4 text-[#20B5A7]" />
-                  <span>Дополнительные настройки (удаление фона и сдвиги)</span>
+                  <span>Ручная настройка удаления фона #FFFFFF, пипетка и порядок кадров</span>
                 </span>
                 <ChevronDown className={`w-4 h-4 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
               </button>
@@ -2069,7 +2942,7 @@ export function Lesson2VideoWorkshop({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <label className="space-y-1 text-xs">
                       <div className="flex justify-between font-bold text-[#263D45]">
-                        <span>Чувствительность удаления фона</span>
+                        <span>Чувствительность очистки белого фона</span>
                         <span className="tabular-nums">{session.tolerance}</span>
                       </div>
                       <input
@@ -2085,7 +2958,9 @@ export function Lesson2VideoWorkshop({
                     </label>
 
                     <div className="space-y-1.5">
-                      <div className="text-xs font-bold text-[#263D45]">Цвет фона для удаления</div>
+                      <div className="text-xs font-bold text-[#263D45]">
+                        Ручная пипетка / цвет фона (если фон на видео нечистый)
+                      </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {VIDEO_BG_COLOR_OPTIONS.map((opt) => (
                           <button
@@ -2118,7 +2993,7 @@ export function Lesson2VideoWorkshop({
                             onClick={() => setSession((prev) => ({ ...prev, customBgHex: null }))}
                             className="text-[11px] font-bold text-[#667D82] underline cursor-pointer px-1"
                           >
-                            Авто
+                            Авто (#FFFFFF)
                           </button>
                         )}
                       </div>
@@ -2128,7 +3003,7 @@ export function Lesson2VideoWorkshop({
                   {eyedropperActive && (
                     <div className="space-y-2">
                       <div className="text-xs font-bold text-[#168E86]">
-                        Нажми на цвет фона прямо на изображении кадра:
+                        Нажми на фон на картинке, чтобы указать цвет для удаления:
                       </div>
                       <canvas
                         ref={eyedropperCanvasRef}
@@ -2138,47 +3013,28 @@ export function Lesson2VideoWorkshop({
                     </div>
                   )}
 
-                  {/* Fine reorder & height nudges */}
                   <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
-                    <div className="text-xs font-bold text-[#263D45]">
-                      Точный порядок и сдвиг по высоте:
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                    <div className="text-xs font-bold text-[#263D45]">Порядок кадров:</div>
+                    <div className="flex flex-wrap gap-2">
                       {session.slots.map((_, idx) => (
-                        <div key={idx} className="rounded-xl border border-[#DFE9E7] p-2 text-center space-y-1.5">
-                          <div className="text-[11px] font-bold text-[#4C656C]">Кадр {idx + 1}</div>
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => void handleSwapOrder(idx, idx - 1)}
-                              className="w-7 h-7 rounded-md border border-[#DFE9E7] disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <ArrowLeft className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleNudgeSlot(idx, 0, -4)}
-                              className="w-7 h-7 rounded-md border border-[#DFE9E7] inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <ArrowUp className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleNudgeSlot(idx, 0, 4)}
-                              className="w-7 h-7 rounded-md border border-[#DFE9E7] inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <ArrowDown className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === session.slots.length - 1}
-                              onClick={() => void handleSwapOrder(idx, idx + 1)}
-                              className="w-7 h-7 rounded-md border border-[#DFE9E7] disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <ArrowRight className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
+                        <div key={idx} className="rounded-xl border border-[#DFE9E7] px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-bold">
+                          <span>#{idx + 1}</span>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => void handleSwapOrder(idx, idx - 1)}
+                            className="w-6 h-6 rounded border border-[#DFE9E7] disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                          >
+                            <ArrowLeft className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === session.slots.length - 1}
+                            onClick={() => void handleSwapOrder(idx, idx + 1)}
+                            className="w-6 h-6 rounded border border-[#DFE9E7] disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                          >
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -2187,10 +3043,12 @@ export function Lesson2VideoWorkshop({
               )}
             </div>
 
+            {renderMarkQuestionCard()}
+
             <div className="flex justify-end">
               <button
                 type="button"
-                disabled={!slotReadiness.ready || Boolean(session.normResult?.blockingError)}
+                disabled={Boolean(session.normResult?.blockingError)}
                 onClick={() => {
                   soundFx.playClick();
                   onGoToStep('m2-s5-motion-check');
@@ -2221,7 +3079,7 @@ export function Lesson2VideoWorkshop({
                 </button>
               </div>
               <div
-                className={`h-64 rounded-2xl border border-[#DFE9E7] flex items-center justify-center p-4 ${
+                className={`h-64 rounded-2xl border border-[#DFE9E7] flex items-end justify-center p-4 relative ${
                   inspectBgMode === 'dark'
                     ? 'bg-[#263D45]'
                     : inspectBgMode === 'light'
@@ -2242,8 +3100,9 @@ export function Lesson2VideoWorkshop({
                 <img
                   src={session.framePreviews[inspectIdx].dataUrl}
                   alt={`Кадр ${inspectIdx + 1}`}
-                  className="max-h-56 w-auto object-contain"
+                  className="max-h-52 w-auto object-contain"
                 />
+                <div className="absolute left-4 right-4 bottom-4 h-0.5 bg-[#20B5A7]" />
               </div>
               <div className="flex items-center justify-center gap-2 text-xs font-bold">
                 {(
@@ -2271,7 +3130,7 @@ export function Lesson2VideoWorkshop({
           </div>
         )}
 
-        {/* Frame Replace Modal (Candidate pool OR custom PNG upload) */}
+        {/* Frame Replace Modal */}
         {replaceSlotIdx !== null && (
           <div className="fixed inset-0 z-50 bg-[#263D45]/70 flex items-center justify-center p-4">
             <div className="w-full max-w-2xl rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-4 shadow-xl max-h-[85vh] flex flex-col">
@@ -2290,7 +3149,7 @@ export function Lesson2VideoWorkshop({
 
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EDF3F2]">
                 <span className="text-xs text-[#4C656C]">
-                  Выбери другой кадр из загруженного видео или загрузи свой файл PNG:
+                  Выбери другой кадр из видео или загрузи свой файл PNG:
                 </span>
                 <button
                   type="button"
@@ -2305,7 +3164,7 @@ export function Lesson2VideoWorkshop({
               <div className="overflow-y-auto grid grid-cols-2 sm:grid-cols-4 gap-3 py-1">
                 {poolChoices.length === 0 ? (
                   <div className="col-span-full text-center text-xs text-[#667D82] py-6">
-                    Запасные кадры из видео не найдены — загрузи готовый PNG кнопкой выше или переизвлеки видео.
+                    Запасные кадры из видео не найдены — загрузи готовый PNG кнопкой выше.
                   </div>
                 ) : (
                   poolChoices.map((cand) => {
@@ -2344,39 +3203,49 @@ export function Lesson2VideoWorkshop({
     );
   }
 
-  // ==================== STAGE 5: MOTION CHECK & ENGINE SAVE ====================
+  // ==================== STAGE 5: MOTION CHECK, NEXT MOTION CTA & STRICT SUMMARY ====================
   const activeStage5Preview =
     activeStage5Frames[previewFrameIdx % Math.max(1, activeStage5Frames.length)];
-  const readinessInfo = evaluateEditableSlotsReadiness(session.slots);
-  const canSaveVideoRun =
+  const activeSavedInEngine = fourMotions.motions[activeMotion].ready;
+  const canSaveActiveMotion =
     Boolean(session.normResult) &&
-    activeStage5Frames.length >= 2 &&
-    !session.normResult?.blockingError &&
-    readinessInfo.ready;
-  const alreadySavedToEngine = Boolean(
-    cfg.character.runFrames && cfg.character.runFrames.length >= 2 && cfg.character.runVideoMeta?.source === 'video',
-  );
+    activeStage5Frames.length >= (activeMethod === 'manual-png' ? 1 : 2) &&
+    !session.normResult?.blockingError;
 
   return (
     <div className="space-y-5">
-      {activeStage5Frames.length > 0 ? (
+      {renderSequentialMotionHeader({
+        hideMethodToggle:
+          activeMotion === 'idle' && !idleEditMode && activeStage5Frames.length === 0,
+      })}
+
+      {activeMotion === 'idle' && !idleEditMode && activeStage5Frames.length === 0 ? (
+        renderIdleChoiceCard()
+      ) : activeStage5Frames.length > 0 ? (
         <div className="rounded-3xl border-2 border-[#20B5A7]/50 bg-white p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-                Большой предпросмотр бега героя
+                Предпросмотр: {MOTION_DEFINITIONS[activeMotion].fullTitle} ({MOTION_DEFINITIONS[activeMotion].shortTitle})
               </h3>
               <p className="text-xs text-[#4C656C]">
-                Проверь, как плавно перебирает ногами герой. Если нравится — нажми «Сохранить анимацию героя».
+                Проверь плавность и силуэт, а затем нажми «Сохранить {MOTION_DEFINITIONS[activeMotion].shortTitle} в игру».
               </p>
             </div>
-            {alreadySavedToEngine && (
+            {activeSavedInEngine && (
               <div className="px-3 py-1.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Анимация подключена к игре</span>
+                <span>Сохранено</span>
               </div>
             )}
           </div>
+
+          {motionDistinctnessWarning && (
+            <div className="rounded-2xl border border-[#F3C54A] bg-[#FFF9E8] p-3 text-xs font-bold text-[#6E5109] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#D99B16] shrink-0 mt-0.5" />
+              <span>{motionDistinctnessWarning}</span>
+            </div>
+          )}
 
           {/* Large Preview Canvas Box */}
           <div
@@ -2392,7 +3261,7 @@ export function Lesson2VideoWorkshop({
             {activeStage5Preview && (
               <img
                 src={activeStage5Preview.dataUrl}
-                alt={`Бег героя — кадр ${previewFrameIdx + 1}`}
+                alt={`${activeMotion} — кадр ${previewFrameIdx + 1}`}
                 className="max-h-52 w-auto object-contain select-none"
                 style={{ transform: `scale(${cfg.character.scale || 1})`, transformOrigin: 'bottom center' }}
               />
@@ -2403,6 +3272,11 @@ export function Lesson2VideoWorkshop({
             <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-white/95 border border-[#DFE9E7] text-xs font-extrabold text-[#263D45] tabular-nums">
               Кадр {(previewFrameIdx % activeStage5Frames.length) + 1} из {activeStage5Frames.length}
             </div>
+            {session.normResult?.footBaseline && (
+              <div className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-white/95 border border-[#DFE9E7] text-[11px] font-bold text-[#168E86]">
+                {session.normResult.footBaseline.status}
+              </div>
+            )}
           </div>
 
           {/* Playback Controls */}
@@ -2414,7 +3288,7 @@ export function Lesson2VideoWorkshop({
                 className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 {previewPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                <span>{previewPlaying ? 'Пауза' : 'Смотреть бег'}</span>
+                <span>{previewPlaying ? 'Пауза' : 'Смотреть движение'}</span>
               </button>
 
               <button
@@ -2441,7 +3315,7 @@ export function Lesson2VideoWorkshop({
             </div>
 
             <label className="flex items-center gap-2.5 text-xs font-extrabold text-[#263D45] tabular-nums">
-              <span>Изменить скорость: {session.previewFps} к/с</span>
+              <span>Скорость: {session.previewFps} к/с</span>
               <input
                 type="range"
                 min={VIDEO_RUN_CONFIG.minFps}
@@ -2456,7 +3330,7 @@ export function Lesson2VideoWorkshop({
             </label>
           </div>
 
-          {/* 6-Frame Strip Under Preview */}
+          {/* Frame Strip */}
           <div className="grid grid-cols-6 gap-2 pt-1">
             {activeStage5Frames.map((fp, idx) => (
               <button
@@ -2483,10 +3357,30 @@ export function Lesson2VideoWorkshop({
             </div>
           )}
 
-          {saveSuccessNotice && (
-            <div className="rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/50 p-3 text-xs font-extrabold text-[#116E67] flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />
-              <span>Отлично! Анимация бега сохранена и подключена к твоему герою.</span>
+          {(saveSuccessMotion === activeMotion || (activeSavedInEngine && nextIncompleteMotion)) && (
+            <div className="rounded-2xl bg-[#EAF8F6] border-2 border-[#20B5A7]/50 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-[#116E67]">
+                <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />
+                <span>
+                  Движение «{MOTION_DEFINITIONS[activeMotion].fullTitle} ({MOTION_DEFINITIONS[activeMotion].shortTitle})» сохранено!
+                </span>
+              </div>
+
+              {nextIncompleteMotion && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectMotion(nextIncompleteMotion);
+                    onGoToStep('m2-s2-video-prompt');
+                  }}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0"
+                >
+                  <span>
+                    Перейти к следующему движению: {MOTION_DEFINITIONS[nextIncompleteMotion].fullTitle} (
+                    {MOTION_DEFINITIONS[nextIncompleteMotion].shortTitle}) →
+                  </span>
+                </button>
+              )}
             </div>
           )}
 
@@ -2501,35 +3395,55 @@ export function Lesson2VideoWorkshop({
 
             <button
               type="button"
-              disabled={isSaving || !canSaveVideoRun}
-              onClick={() => void handleSaveAnimationToEngine()}
+              disabled={isSaving || !canSaveActiveMotion}
+              onClick={() => void handleSaveActiveMotionToEngine()}
               className="min-h-[48px] px-6 py-2.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] disabled:opacity-45 text-white text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-sm whitespace-nowrap shrink-0"
             >
               {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              <span>{isSaving ? 'Сохраняем…' : 'Сохранить анимацию героя'}</span>
+              <span>
+                {isSaving
+                  ? 'Сохраняем…'
+                  : `Сохранить ${MOTION_DEFINITIONS[activeMotion].shortTitle} в игру`}
+              </span>
             </button>
           </div>
         </div>
       ) : (
         <div className="rounded-3xl border border-[#DFE9E7] bg-[#F8FBFA] p-6 text-center space-y-3">
           <div className="font-display font-extrabold text-base text-[#263D45]">
-            {animationMethod === 'manual-png'
-              ? 'Раскрой «Дополнительные настройки» ниже, чтобы загрузить или подтвердить позы PNG'
-              : 'Сначала извлеки и проверь 6 кадров бега на прошлых шагах'}
+            Движение «{MOTION_DEFINITIONS[activeMotion].fullTitle} ({MOTION_DEFINITIONS[activeMotion].shortTitle})» ещё не создано
           </div>
-          {animationMethod !== 'manual-png' && (
+          <p className="text-xs text-[#667D82]">
+            {activeMethod === 'manual-png'
+              ? 'Открой экран создания и загрузи PNG-позы для этого движения.'
+              : 'Создай видео по промпту, обрежь его и извлеки кадры — здесь откроется предпросмотр и кнопка сохранения.'}
+          </p>
+          <div className="flex flex-wrap justify-center gap-2.5">
             <button
               type="button"
-              onClick={() => onGoToStep('m2-s3-video-trim')}
+              onClick={() => onGoToStep(activeMethod === 'manual-png' ? 'm2-s2-video-prompt' : 'm2-s3-video-trim')}
               className="min-h-[44px] px-5 py-2 rounded-xl bg-[#20B5A7] text-white text-sm font-extrabold cursor-pointer"
             >
-              Загрузить видео
+              {activeMethod === 'manual-png' ? 'Загрузить PNG' : 'Загрузить видео'}
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => onGoToStep('m2-s2-video-prompt')}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#DFE9E7] text-xs font-bold text-[#4C656C] cursor-pointer"
+            >
+              Открыть промпт
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Collapsible Advanced Settings: Scale, Manual PNG Poses, 2x2 Cutter, Studio Fallbacks */}
+      {/* Strict Post-Completion Summary Table (ONLY after all 4 motions are genuinely confirmed!) */}
+      {renderMotionSummaryTable()}
+
+      {/* Single Contextual Mark Question */}
+      {renderMarkQuestionCard()}
+
+      {/* Collapsible Scale & Classic Pose Workshop */}
       <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
         <button
           type="button"
@@ -2538,7 +3452,7 @@ export function Lesson2VideoWorkshop({
         >
           <span className="inline-flex items-center gap-1.5">
             <SlidersHorizontal className="w-4 h-4 text-[#20B5A7]" />
-            <span>Дополнительные настройки (ручные позы PNG, масштаб, лист 2×2)</span>
+            <span>Размер героя и ручная таблица поз PNG / лист 2×2</span>
           </span>
           <ChevronDown className={`w-4 h-4 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
         </button>
@@ -2585,3 +3499,4 @@ export function Lesson2VideoWorkshop({
     </div>
   );
 }
+

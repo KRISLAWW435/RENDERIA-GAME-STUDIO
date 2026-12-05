@@ -421,9 +421,15 @@ test('Lesson 2 step gating blocks copy-only, errors, and unverified presets; all
   project.runnerGame.character.poseWorkflow = workflow;
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, step).canAdvance, false);
 
-  // 4 verified poses (Idle, Run A, Run B, Jump) in Base mode, Fall empty -> TRUE
+  // 4 poses without Fall satisfy Base evaluateCharacterPosesReadiness, yet m2-s5-motion-check blocks until Fall is also ready
   project.runnerGame.character.poses.jump = 'blob:jump';
   workflow.jump = makeVerifiedMeta('jump');
+  assert.equal(evaluateCharacterPosesReadiness(project, project.missions['mission-02'].steps[step.id]).canAdvance, true);
+  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, step).canAdvance, false);
+
+  // Adding verified Fall unlocks m2-s5-motion-check
+  project.runnerGame.character.poses.fall = 'blob:fall';
+  workflow.fall = makeVerifiedMeta('fall');
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, step).canAdvance, true);
 
   // Failing re-upload (needs_bg_removal on Jump) keeps readiness blocked until fixed
@@ -433,13 +439,13 @@ test('Lesson 2 step gating blocks copy-only, errors, and unverified presets; all
   };
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, step).canAdvance, false);
 
-  // Restore Jump verified -> Base passes; PRO mode requires Fall unless singlePoseMode
+  // Restore Jump verified -> PRO mode also passes with Fall verified
   workflow.jump = makeVerifiedMeta('jump');
   project.experienceMode = 'pro';
-  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, step).canAdvance, false);
-  project.runnerGame.character.poses.fall = 'blob:fall';
-  workflow.fall = makeVerifiedMeta('fall');
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, step).canAdvance, true);
+  workflow.fall = { status: 'todo' };
+  project.runnerGame.character.poses.fall = '';
+  assert.equal(evaluateStepRequirements(project, MISSION_02_V3, step).canAdvance, false);
 
   // Studio preset verified flow
   const studioProject = createNewProject('Лев', 'Самойлов');
@@ -455,7 +461,7 @@ test('Lesson 2 step gating blocks copy-only, errors, and unverified presets; all
   };
   assert.equal(evaluateCharacterPosesReadiness(studioProject).canAdvance, true);
 
-  // Explicit single-pose fallback mode -> unlocks all 4 mandatory animation slots using Idle
+  // Explicit single-pose fallback mode -> unlocks Base pose checklist using Idle
   const fallbackProject = createNewProject('Вера', 'Ильина');
   fallbackProject.runnerGame.character.singlePoseMode = true;
   fallbackProject.runnerGame.character.poses = {
@@ -472,7 +478,7 @@ test('Lesson 2 step gating blocks copy-only, errors, and unverified presets; all
     jump: makeVerifiedMeta('jump', 'single-pose'),
     fall: { status: 'todo' },
   };
-  assert.equal(evaluateStepRequirements(fallbackProject, MISSION_02_V3, step).canAdvance, true);
+  assert.equal(evaluateCharacterPosesReadiness(fallbackProject).canAdvance, true);
 });
 
 test('ZIP export/import and reload normalization preserve all 5 poses, poseWorkflow metadata, and singlePoseMode', async () => {

@@ -267,6 +267,10 @@ export const STANDALONE_RUNNER_JS = `
       playerVy: 0,
       facing: 1,
       isGrounded: true,
+      wasGrounded: true,
+      landTimer: 0,
+      animState: 'idle',
+      airAnimTimer: 0,
       runTimer: 0,
       moveAnimTimer: 0,
       menuAnimTimer: 0,
@@ -420,6 +424,10 @@ export const STANDALONE_RUNNER_JS = `
       state.playerVx = 0;
       state.playerVy = 0;
       state.facing = 1;
+      state.wasGrounded = true;
+      state.landTimer = 0;
+      state.animState = 'idle';
+      state.airAnimTimer = 0;
       state.heldLeft = false;
       state.heldRight = false;
       state.touchLeft = false;
@@ -757,6 +765,9 @@ export const STANDALONE_RUNNER_JS = `
       onStateChange({
         mode: state.mode,
         gameplayMode: state.gameplayMode,
+        animState: state.animState,
+        isGrounded: state.isGrounded,
+        facing: state.facing,
         levelIndex: state.levelIndex,
         totalLevels: projectConfig.levels.length,
         levelName: lvl.name,
@@ -783,7 +794,10 @@ export const STANDALONE_RUNNER_JS = `
       var pTargetH = (isPlat ? 84 : 115) * charScale;
       var poses = (projectConfig.character && projectConfig.character.poses) || {};
       var runFrames = (projectConfig.character && projectConfig.character.runFrames) || null;
-      var sampleRef = poses.idle || (runFrames && runFrames[0]) || poses.runA || '';
+      var idleFrames = (projectConfig.character && projectConfig.character.idleFrames) || null;
+      var jumpFrames = (projectConfig.character && projectConfig.character.jumpFrames) || null;
+      var fallFrames = (projectConfig.character && projectConfig.character.fallFrames) || null;
+      var sampleRef = poses.idle || (idleFrames && idleFrames[0]) || (runFrames && runFrames[0]) || poses.runA || (jumpFrames && jumpFrames[0]) || (fallFrames && fallFrames[0]) || '';
       var sImg = sampleRef ? getImg(sampleRef) : null;
       if (sImg && sImg.complete && sImg.naturalWidth > 0) {
         var b = getSpriteContentBounds(sImg);
@@ -860,6 +874,10 @@ export const STANDALONE_RUNNER_JS = `
         state.playerVy = JUMP_MAP[lvl.jumpPreset] || -710;
       }
       state.isGrounded = false;
+      state.wasGrounded = false;
+      state.landTimer = 0;
+      state.airAnimTimer = 0;
+      state.animState = 'jump';
       audio.playSfx('jump');
     }
 
@@ -875,6 +893,10 @@ export const STANDALONE_RUNNER_JS = `
       state.playerVx = 0;
       state.playerVy = 0;
       state.isGrounded = true;
+      state.wasGrounded = true;
+      state.landTimer = 0;
+      state.airAnimTimer = 0;
+      state.animState = 'idle';
       state.invulnTimer = 1.2;
       state.scrollX = clampNum(state.playerX - W * 0.36, 0, Math.max(0, state.levelLength - W));
     }
@@ -939,25 +961,41 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
+    function isGameKeyContext() {
+      var hasCanvasFocus = Boolean(
+        canvas &&
+        global.document &&
+        global.document.activeElement === canvas
+      );
+      return state.mode === 'playing' || state.mode === 'paused' || hasCanvasFocus;
+    }
+
     function handleKeyDown(e) {
       handleGestureUnlock();
+      var gameCtx = isGameKeyContext();
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
-        if (state.mode === 'playing' && state.gameplayMode === 'platformer') {
-          if (e.preventDefault) e.preventDefault();
+        if (gameCtx && e.code === 'ArrowLeft' && e.preventDefault) {
+          e.preventDefault();
         }
         state.heldLeft = true;
       } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
-        if (state.mode === 'playing' && state.gameplayMode === 'platformer') {
-          if (e.preventDefault) e.preventDefault();
+        if (gameCtx && e.code === 'ArrowRight' && e.preventDefault) {
+          e.preventDefault();
         }
         state.heldRight = true;
       } else if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+        if (gameCtx && e.preventDefault) {
+          e.preventDefault();
+        }
         if (state.mode === 'playing') {
-          if (e.preventDefault) e.preventDefault();
           if (!state.jumpHeld) {
             state.jumpHeld = true;
             triggerJump();
           }
+        }
+      } else if (e.code === 'ArrowDown') {
+        if (gameCtx && e.preventDefault) {
+          e.preventDefault();
         }
       } else if (e.code === 'KeyP') {
         if (state.mode === 'playing' || state.mode === 'paused') {
@@ -1135,6 +1173,7 @@ export const STANDALONE_RUNNER_JS = `
       }
 
       // Y axis gravity + solid AABB collision
+      var prevGroundedPlat = Boolean(state.isGrounded);
       var prevBottom = state.playerY;
       state.playerVy = Math.min(1150, state.playerVy + GRAVITY * dt);
       state.playerY += state.playerVy * dt;
@@ -1174,6 +1213,29 @@ export const STANDALONE_RUNNER_JS = `
           }
           if (bonked) break;
         }
+      }
+
+      if (!prevGroundedPlat && state.isGrounded) {
+        state.landTimer = 0.11;
+      } else if (state.isGrounded) {
+        state.landTimer = Math.max(0, (state.landTimer || 0) - dt);
+      } else {
+        state.landTimer = 0;
+      }
+      state.wasGrounded = state.isGrounded;
+      if (!state.isGrounded) {
+        state.airAnimTimer = (state.airAnimTimer || 0) + dt;
+      } else {
+        state.airAnimTimer = 0;
+      }
+      if (!state.isGrounded) {
+        state.animState = state.playerVy < 0 ? 'jump' : 'fall';
+      } else if (Math.abs(state.playerVx) > 18) {
+        state.animState = 'run';
+      } else if (state.landTimer > 0) {
+        state.animState = 'land';
+      } else {
+        state.animState = 'idle';
       }
 
       // Camera smooth horizontal follow
@@ -1447,6 +1509,7 @@ export const STANDALONE_RUNNER_JS = `
       state.bgOffset += speed * 0.25 * dt;
       state.moveAnimTimer += dt;
 
+      var prevGroundedRunner = Boolean(state.isGrounded);
       if (!state.isGrounded) {
         state.playerVy += GRAVITY * dt;
         state.playerY += state.playerVy * dt;
@@ -1455,6 +1518,21 @@ export const STANDALONE_RUNNER_JS = `
           state.playerVy = 0;
           state.isGrounded = true;
         }
+      }
+      if (!prevGroundedRunner && state.isGrounded) {
+        state.landTimer = 0.11;
+      } else if (state.isGrounded) {
+        state.landTimer = Math.max(0, (state.landTimer || 0) - dt);
+      } else {
+        state.landTimer = 0;
+      }
+      state.wasGrounded = state.isGrounded;
+      if (!state.isGrounded) {
+        state.airAnimTimer = (state.airAnimTimer || 0) + dt;
+        state.animState = state.playerVy < 0 ? 'jump' : 'fall';
+      } else {
+        state.airAnimTimer = 0;
+        state.animState = state.landTimer > 0 ? 'land' : 'run';
       }
 
       var playerBox = getPlayerHitbox();
@@ -2463,66 +2541,149 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Character pose selection + proportional bounding-box drawing + horizontal flip
-      var poseKey = 'runA';
-      var runFrames = (projectConfig.character && projectConfig.character.runFrames) || null;
+      // Character animation state machine (Idle, Run, Jump, Fall, Land) + unified scaling + horizontal flip
+      var charCfg = projectConfig.character || {};
+      var charPoses = charCfg.poses || {};
+      var motionMeta = charCfg.motionVideoMeta || {};
+      var idleFrames = (charCfg.idleFrames && charCfg.idleFrames.length) ? charCfg.idleFrames : null;
+      var runFrames = (charCfg.runFrames && charCfg.runFrames.length) ? charCfg.runFrames : null;
+      var jumpFrames = (charCfg.jumpFrames && charCfg.jumpFrames.length) ? charCfg.jumpFrames : null;
+      var fallFrames = (charCfg.fallFrames && charCfg.fallFrames.length) ? charCfg.fallFrames : null;
       var metrics = getActiveSpriteMetrics(lvl);
       var pMaxW = metrics.pMaxW;
       var pTargetH = metrics.pTargetH;
-      var charScale = (projectConfig.character && projectConfig.character.scale) || 1;
+      var charScale = charCfg.scale || 1;
       var isMovingHoriz = !isPlat || Math.abs(state.playerVx) > 18;
-      var usingMultiRun = Boolean(state.isGrounded && isMovingHoriz && runFrames && runFrames.length >= 2);
       var animClock = isPlat ? state.moveAnimTimer : state.runTimer;
+      var airClock = state.airAnimTimer || 0;
+      var animState = !state.isGrounded
+        ? (state.playerVy < 0 ? 'jump' : 'fall')
+        : (isPlat
+            ? (isMovingHoriz ? 'run' : (state.landTimer > 0 ? 'land' : 'idle'))
+            : (state.landTimer > 0 ? 'land' : 'run'));
+      state.animState = animState;
+
+      function pickLoadedSequenceFrame(frames, clockSec, fpsVal, clampToEnd) {
+        if (!frames || !frames.length) return { ref: '', img: null, sequence: null };
+        var safeFps = clampNum(fpsVal || 9, 3, 20);
+        var rawIdx = Math.floor(Math.max(0, clockSec) * safeFps);
+        var idx = clampToEnd ? Math.min(frames.length - 1, rawIdx) : (rawIdx % frames.length);
+        var ref = frames[idx];
+        var img = getImg(ref);
+        if (img && img.complete && img.naturalWidth > 0) {
+          return { ref: ref, img: img, sequence: frames.length >= 2 ? frames : null };
+        }
+        for (var pf = 0; pf < frames.length; pf++) {
+          getImg(frames[pf]);
+        }
+        return { ref: '', img: null, sequence: null };
+      }
+
+      var poseKey = 'idle';
       var poseRef = '';
       var pImg = null;
+      var activeSequence = null;
       var multiRunActive = false;
 
-      if (!state.isGrounded) {
-        poseKey = state.playerVy < 0 ? 'jump' : 'fall';
-        poseRef =
-          projectConfig.character.poses[poseKey] ||
-          (poseKey === 'fall' ? projectConfig.character.poses.jump : '') ||
-          projectConfig.character.poses.idle;
-        pImg = getImg(poseRef);
-      } else if (isPlat && !isMovingHoriz) {
-        poseKey = 'idle';
-        poseRef = projectConfig.character.poses.idle;
-        pImg = getImg(poseRef);
-      } else if (usingMultiRun) {
-        var configuredFps = (isPlat && lvl.tilemap && lvl.tilemap.animFps)
-          || (projectConfig.character.runVideoMeta && projectConfig.character.runVideoMeta.fps)
-          || 10;
-        var runFps = clampNum(configuredFps, 4, 20);
-        var frameIdx = Math.floor(animClock * runFps) % runFrames.length;
-        poseRef = runFrames[frameIdx];
-        pImg = getImg(poseRef);
-        if (pImg && pImg.complete && pImg.naturalWidth > 0) {
-          multiRunActive = true;
+      if (animState === 'jump') {
+        poseKey = 'jump';
+        var jumpFps = (motionMeta.jump && motionMeta.jump.fps) || 9;
+        var jumpPick = pickLoadedSequenceFrame(jumpFrames, airClock, jumpFps, true);
+        if (jumpPick.img) {
+          poseRef = jumpPick.ref;
+          pImg = jumpPick.img;
+          activeSequence = jumpPick.sequence;
         } else {
-          for (var pf = 0; pf < runFrames.length; pf++) {
-            getImg(runFrames[pf]);
+          poseRef = charPoses.jump || charPoses.idle;
+          pImg = getImg(poseRef);
+        }
+      } else if (animState === 'fall') {
+        poseKey = 'fall';
+        var fallFps = (motionMeta.fall && motionMeta.fall.fps) || 8;
+        var fallPick = pickLoadedSequenceFrame(fallFrames, airClock, fallFps, false);
+        if (fallPick.img) {
+          poseRef = fallPick.ref;
+          pImg = fallPick.img;
+          activeSequence = fallPick.sequence;
+        } else if (charPoses.fall) {
+          poseRef = charPoses.fall;
+          pImg = getImg(poseRef);
+        } else {
+          var fallbackJumpPick = pickLoadedSequenceFrame(jumpFrames, airClock, 8, true);
+          if (fallbackJumpPick.img) {
+            poseRef = fallbackJumpPick.ref;
+            pImg = fallbackJumpPick.img;
+            activeSequence = fallbackJumpPick.sequence;
+          } else {
+            poseRef = charPoses.jump || charPoses.idle;
+            pImg = getImg(poseRef);
           }
-          poseKey = Math.floor(animClock * 7) % 2 === 0 ? 'runA' : 'runB';
-          poseRef = projectConfig.character.poses[poseKey] || projectConfig.character.poses.idle;
+        }
+      } else if (animState === 'land') {
+        poseKey = 'land';
+        if (fallFrames && fallFrames.length) {
+          var lastFallRef = fallFrames[fallFrames.length - 1];
+          var lastFallImg = getImg(lastFallRef);
+          if (lastFallImg && lastFallImg.complete && lastFallImg.naturalWidth > 0) {
+            poseRef = lastFallRef;
+            pImg = lastFallImg;
+            activeSequence = fallFrames.length >= 2 ? fallFrames : null;
+          }
+        }
+        if (!pImg) {
+          var idleLandPick = pickLoadedSequenceFrame(idleFrames, state.runTimer, (motionMeta.idle && motionMeta.idle.fps) || 6, false);
+          if (idleLandPick.img) {
+            poseRef = idleLandPick.ref;
+            pImg = idleLandPick.img;
+            activeSequence = idleLandPick.sequence;
+          } else {
+            poseRef = charPoses.fall || charPoses.idle;
+            pImg = getImg(poseRef);
+          }
+        }
+      } else if (animState === 'idle') {
+        poseKey = 'idle';
+        var idleFps = (motionMeta.idle && motionMeta.idle.fps) || 6;
+        var idlePick = pickLoadedSequenceFrame(idleFrames, state.runTimer, idleFps, false);
+        if (idlePick.img) {
+          poseRef = idlePick.ref;
+          pImg = idlePick.img;
+          activeSequence = idlePick.sequence;
+        } else {
+          poseRef = charPoses.idle;
           pImg = getImg(poseRef);
         }
       } else {
-        poseKey = Math.floor(animClock * 7) % 2 === 0 ? 'runA' : 'runB';
-        poseRef = projectConfig.character.poses[poseKey] || projectConfig.character.poses.idle;
-        pImg = getImg(poseRef);
+        poseKey = 'run';
+        var configuredRunFps = (isPlat && lvl.tilemap && lvl.tilemap.animFps)
+          || (motionMeta.run && motionMeta.run.fps)
+          || (charCfg.runVideoMeta && charCfg.runVideoMeta.fps)
+          || 10;
+        var runPick = pickLoadedSequenceFrame(runFrames, animClock, configuredRunFps, false);
+        if (runPick.img && runFrames && runFrames.length >= 2) {
+          poseRef = runPick.ref;
+          pImg = runPick.img;
+          activeSequence = runFrames;
+          multiRunActive = true;
+        } else {
+          poseKey = Math.floor(animClock * 7) % 2 === 0 ? 'runA' : 'runB';
+          poseRef = charPoses[poseKey] || charPoses.idle;
+          pImg = getImg(poseRef);
+        }
       }
 
       var heroScreenX = isPlat ? worldToScreenX(state.playerX) : PLAYER_X;
       var blinkSkip = state.invulnTimer > 0 && Math.floor(state.invulnTimer * 14) % 2 === 0;
       if (!blinkSkip) {
         ctx.save();
-        var isSingleRunPose = !multiRunActive && projectConfig.character.poses.runA === projectConfig.character.poses.runB;
-        var fallbackBob = (state.isGrounded && isMovingHoriz && isSingleRunPose) ? Math.abs(Math.sin(animClock * 10)) * 4 : 0;
-        var playerFootY = state.playerY + (projectConfig.character.baselineOffset || 0) - fallbackBob;
+        var isSingleRunPose = animState === 'run' && !multiRunActive && charPoses.runA === charPoses.runB;
+        var fallbackBob = (animState === 'run' && isSingleRunPose) ? Math.abs(Math.sin(animClock * 10)) * 4 : 0;
+        var playerFootY = state.playerY + (charCfg.baselineOffset || 0) - fallbackBob;
         var tiltAngle = 0;
-        if (!state.isGrounded && poseRef === projectConfig.character.poses.idle) {
-          tiltAngle = poseKey === 'jump' ? -0.09 : 0.08;
+        if (!state.isGrounded && poseRef === charPoses.idle) {
+          tiltAngle = animState === 'jump' ? -0.09 : 0.08;
         }
+        var landSquashY = animState === 'land' ? 0.94 : 1;
 
         if (state.facing === -1) {
           ctx.translate(heroScreenX, 0);
@@ -2531,8 +2692,8 @@ export const STANDALONE_RUNNER_JS = `
         }
 
         if (pImg && pImg.complete && pImg.naturalWidth > 0) {
-          var pBounds = multiRunActive
-            ? (getRunFramesUnifiedBounds(runFrames, pImg.naturalWidth, pImg.naturalHeight) || getSpriteContentBounds(pImg))
+          var pBounds = activeSequence
+            ? (getRunFramesUnifiedBounds(activeSequence, pImg.naturalWidth, pImg.naturalHeight) || getSpriteContentBounds(pImg))
             : getSpriteContentBounds(pImg);
           var pRect = computeProportionalSpriteRect(
             pImg.naturalWidth,
@@ -2543,6 +2704,11 @@ export const STANDALONE_RUNNER_JS = `
             heroScreenX,
             playerFootY
           );
+          if (landSquashY !== 1) {
+            ctx.translate(heroScreenX, playerFootY);
+            ctx.scale(1.04, landSquashY);
+            ctx.translate(-heroScreenX, -playerFootY);
+          }
           if (tiltAngle !== 0) {
             ctx.translate(heroScreenX, pRect.y + pRect.h * 0.55);
             ctx.rotate(tiltAngle);

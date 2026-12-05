@@ -645,3 +645,197 @@ test('Lesson 2 Step Gating: m2-s7-items-hazards accepts platformer tilemap colle
   evalRes = evaluateStepRequirements(proj, MISSION_02_V3, step);
   assert.equal(evalRes.canAdvance, true);
 });
+
+test('Lesson 2 Runtime State Machine: Idle, Run, multi-frame Jump, multi-frame Fall, and Land', () => {
+  const tm = buildDefaultPlatformerTilemap('forest', 'easy');
+  const lvl = createDefaultRunnerGame('forest', '4-Motion Engine').levels[0];
+  lvl.gameplayMode = 'platformer';
+  lvl.tilemap = tm;
+  const cfg = {
+    title: '4-Motion',
+    subtitle: '',
+    buttonText: 'PLAY',
+    themeId: 'forest',
+    startScreen: { title: '4-Motion', subtitle: '', buttonText: 'PLAY', layoutPreset: 'hero-right', titleStyle: 'bold', buttonStyle: 'pill', moodTags: [] },
+    character: {
+      presetId: 'fox',
+      name: 'Fox',
+      poses: {
+        idle: 'hero://idle',
+        runA: 'hero://rf1',
+        runB: 'hero://rf2',
+        jump: 'hero://jf1',
+        fall: 'hero://ff1',
+      },
+      idleFrames: ['hero://idle1', 'hero://idle2'],
+      runFrames: ['hero://rf1', 'hero://rf2', 'hero://rf3'],
+      jumpFrames: ['hero://jf1', 'hero://jf2', 'hero://jf3'],
+      fallFrames: ['hero://ff1', 'hero://ff2'],
+      scale: 1,
+      baselineOffset: 0,
+    },
+    levels: [lvl],
+    audio: { enabled: false },
+    lives: 3,
+  };
+
+  const listeners: Record<string, Array<(e: unknown) => void>> = {};
+  let rafCb: ((t: number) => void) | null = null;
+  let nowMs = 0;
+  const drawTags: string[] = [];
+
+  class MockImage {
+    src = '';
+    complete = true;
+    naturalWidth = 48;
+    naturalHeight = 64;
+    onload: (() => void) | null = null;
+  }
+
+  const mockCtx = {
+    save() {},
+    restore() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    fillRect() {},
+    strokeRect() {},
+    clearRect() {},
+    beginPath() {},
+    arc() {},
+    ellipse() {},
+    fill() {},
+    strokeText() {},
+    fillText() {},
+    measureText: (t: string) => ({ width: t.length * 8 }),
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    drawImage(img: { src?: string }) {
+      if (img && img.src) drawTags.push(img.src);
+    },
+    fillStyle: '#000',
+    strokeStyle: '#000',
+    font: '16px sans-serif',
+    textAlign: 'left',
+    lineWidth: 1,
+    shadowBlur: 0,
+    shadowColor: 'transparent',
+  };
+
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const prevImg = (globalThis as Record<string, unknown>).Image;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  const prevPerf = globalThis.performance;
+
+  try {
+    (globalThis as Record<string, unknown>).window = {
+      addEventListener: (evt: string, fn: (e: unknown) => void) => {
+        listeners[evt] = listeners[evt] || [];
+        listeners[evt].push(fn);
+      },
+      removeEventListener: () => {},
+    };
+    (globalThis as Record<string, unknown>).document = { createElement: () => ({ width: 0, height: 0, getContext: () => null }) };
+    (globalThis as Record<string, unknown>).Image = MockImage;
+    globalThis.requestAnimationFrame = ((cb: (t: number) => void) => {
+      rafCb = cb;
+      return 1;
+    }) as unknown as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = () => {};
+    globalThis.performance = { now: () => nowMs } as unknown as Performance;
+
+    const factoryFn = new Function('window', `${STANDALONE_RUNNER_JS}; return window.RenderiaRunnerEngine;`);
+    const engineNs = factoryFn((globalThis as Record<string, unknown>).window) as {
+      createRunnerEngine: (opts: unknown) => {
+        getState: () => { animState: string; isGrounded: boolean; facing: number; playerVy: number };
+        destroy: () => void;
+      };
+    };
+
+    const assetUrls = {
+      'hero://idle1': 'TAG_IDLE1',
+      'hero://idle2': 'TAG_IDLE2',
+      'hero://rf1': 'TAG_RF1',
+      'hero://rf2': 'TAG_RF2',
+      'hero://rf3': 'TAG_RF3',
+      'hero://jf1': 'TAG_JF1',
+      'hero://jf2': 'TAG_JF2',
+      'hero://jf3': 'TAG_JF3',
+      'hero://ff1': 'TAG_FF1',
+      'hero://ff2': 'TAG_FF2',
+    };
+
+    const engine = engineNs.createRunnerEngine({
+      canvas: { getContext: () => mockCtx, addEventListener() {}, removeEventListener() {} },
+      config: cfg,
+      assetUrls,
+      initialState: 'playing',
+    });
+
+    const stepFrames = (count: number, stepMs = 20) => {
+      for (let i = 0; i < count; i++) {
+        nowMs += stepMs;
+        if (rafCb) (rafCb as (t: number) => void)(nowMs);
+      }
+    };
+    const fireKey = (evt: 'keydown' | 'keyup', code: string) => {
+      (listeners[evt] || []).forEach((fn) => fn({ code, preventDefault() {} }));
+    };
+
+    // Stationary on ground -> Idle only, never Run
+    drawTags.length = 0;
+    stepFrames(6, 30);
+    assert.equal(engine.getState().animState, 'idle');
+    assert.equal(drawTags.some((t) => t.startsWith('TAG_RF')), false, 'Run must NOT play when standing still');
+    assert.equal(drawTags.some((t) => t.startsWith('TAG_IDLE')), true, 'Idle frames play when standing still');
+
+    // Moving right -> Run
+    fireKey('keydown', 'ArrowRight');
+    drawTags.length = 0;
+    stepFrames(10, 25);
+    fireKey('keyup', 'ArrowRight');
+    assert.equal(engine.getState().animState, 'run');
+    assert.equal(drawTags.some((t) => t.startsWith('TAG_RF')), true);
+
+    // Settle back to idle
+    stepFrames(15, 25);
+    assert.equal(engine.getState().animState, 'idle');
+
+    // Jump -> multi-frame Jump (jf1..jf3) -> Fall (ff1..ff2) -> Land -> Idle
+    fireKey('keydown', 'Space');
+    drawTags.length = 0;
+    stepFrames(10, 25); // ascending
+    fireKey('keyup', 'Space');
+    assert.equal(engine.getState().animState, 'jump');
+    assert.equal(drawTags.some((t) => t.startsWith('TAG_JF')), true, 'Multi-frame jumpFrames draw while ascending');
+
+    drawTags.length = 0;
+    stepFrames(18, 25); // descending
+    assert.equal(engine.getState().animState, 'fall');
+    assert.equal(drawTags.some((t) => t.startsWith('TAG_FF')), true, 'Multi-frame fallFrames draw while falling');
+
+    // Wait for landing frame then settle
+    let sawLand = false;
+    for (let k = 0; k < 25; k++) {
+      stepFrames(1, 20);
+      if (engine.getState().animState === 'land') {
+        sawLand = true;
+        break;
+      }
+    }
+    assert.equal(sawLand, true, 'Hero enters Land state briefly upon touching ground');
+    stepFrames(8, 25);
+    assert.equal(engine.getState().animState, 'idle', 'Hero settles cleanly from Land into Idle');
+
+    engine.destroy();
+  } finally {
+    (globalThis as Record<string, unknown>).window = prevWindow;
+    (globalThis as Record<string, unknown>).document = prevDoc;
+    (globalThis as Record<string, unknown>).Image = prevImg;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel;
+    globalThis.performance = prevPerf;
+  }
+});

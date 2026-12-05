@@ -55,7 +55,7 @@ export interface FourMotionsReadiness {
 export function hasSavedVideoRunAnimation(project: Project): boolean {
   const char = project.runnerGame.character;
   const runFrames = char.runFrames || [];
-  if (runFrames.length < 2) {
+  if (runFrames.length < 1) {
     return false;
   }
   const src = char.motionVideoMeta?.run?.source || char.runVideoMeta?.source;
@@ -134,7 +134,7 @@ export function evaluateFourMotionsReadiness(
     isPoseSlotVerified(poses.runA, wf?.runA, posesConfirmed) &&
     isPoseSlotVerified(poses.runB, wf?.runB, posesConfirmed);
   const runVideoReady =
-    runFramesCount >= 2 &&
+    runFramesCount >= 1 &&
     metaMap.run?.confirmedInStage5 !== false &&
     char.runVideoMeta?.confirmedInStage5 !== false &&
     wf?.runA?.status !== 'error' &&
@@ -171,7 +171,7 @@ export function evaluateFourMotionsReadiness(
     !jumpIsUnconfirmedIdleClone &&
     isPoseSlotVerified(poses.jump, wf?.jump, posesConfirmed);
   const jumpVideoReady =
-    jumpFramesCount >= 2 &&
+    jumpFramesCount >= 1 &&
     metaMap.jump?.confirmedInStage5 !== false &&
     wf?.jump?.status !== 'error';
   const jumpBroken =
@@ -203,15 +203,16 @@ export function evaluateFourMotionsReadiness(
     !isLesson1SingleHeroClone &&
     !fallIsUnconfirmedClone &&
     isPoseSlotVerified(poses.fall, wf?.fall, posesConfirmed);
-  const fallVideoReady =
-    fallFramesCount >= 2 &&
+  const fallFrameReady =
+    fallFramesCount >= 1 &&
+    !fallIsUnconfirmedClone &&
     metaMap.fall?.confirmedInStage5 !== false &&
     wf?.fall?.status !== 'error';
   const fallBroken =
     wf?.fall?.status === 'error' ||
     wf?.fall?.status === 'needs_bg_removal' ||
     statusMap.fall === 'needs_fix';
-  const fallReady = !fallBroken && (fallVideoReady || fallWorkflowReady);
+  const fallReady = !fallBroken && (fallFrameReady || fallWorkflowReady);
   const fallStatus: MotionReadinessStatus = fallBroken
     ? 'needs_fix'
     : fallReady
@@ -260,20 +261,14 @@ export function evaluateFourMotionsReadiness(
   const motions: FourMotionsReadiness['motions'] = {
     idle: {
       motion: 'idle',
-      label: 'Ожидание (Idle)',
+      label: 'Поза покоя (Idle)',
       status: idleStatus,
       ready: idleReady,
       frameCount: idleFramesCount || (poses.idle ? 1 : 0),
-      method: methods.idle || 'manual-png',
+      method: 'manual-png',
       message: idleReady
-        ? idleFramesCount > 1
-          ? `Сохранён (${idleFramesCount} кадр.)`
-          : char.lesson1HeroRef && poses.idle !== char.lesson1HeroRef
-            ? 'Сохранён (новая поза)'
-            : 'Сохранён (поза из Урока 1)'
-        : idleHasAsset
-          ? 'Подтверди позу из Урока 1 («Оставить» или «Изменить»)'
-          : 'Нужен спокойный кадр героя из Урока 1 или PNG/видео',
+        ? 'Боковая поза покоя (PNG) готова'
+        : 'Создай и загрузи боковую позу покоя (PNG)',
     },
     run: {
       motion: 'run',
@@ -284,7 +279,7 @@ export function evaluateFourMotionsReadiness(
       method: runMethod,
       message: runReady
         ? `Готово (${runFramesCount || 2} кадр.)`
-        : 'Создай и сохрани анимацию бега (через видео или PNG)',
+        : 'Загрузи видео бега и извлеки кадры',
     },
     jump: {
       motion: 'jump',
@@ -295,7 +290,7 @@ export function evaluateFourMotionsReadiness(
       method: jumpMethod,
       message: jumpReady
         ? `Готово (${jumpFramesCount || 1} кадр.)`
-        : 'Создай и проверь движение прыжка (Jump)',
+        : 'Загрузи видео прыжка и извлеки кадры',
     },
     fall: {
       motion: 'fall',
@@ -303,10 +298,10 @@ export function evaluateFourMotionsReadiness(
       status: fallStatus,
       ready: fallReady,
       frameCount: fallFramesCount || (poses.fall ? 1 : 0),
-      method: fallMethod,
+      method: 'manual-png',
       message: fallReady
-        ? `Готово (${fallFramesCount || 1} кадр.)`
-        : 'Создай и проверь движение падения (Fall)',
+        ? 'Поза падения (PNG) готова'
+        : 'Загрузи статичную позу падения (PNG)',
     },
   };
 
@@ -347,11 +342,13 @@ export function evaluateCharacterPosesReadiness(
   const posesConfirmed = Boolean(stepState?.interactionData?.posesConfirmed);
   const videoRunReady = hasSavedVideoRunAnimation(project);
   const jumpVideoReady =
-    (character.jumpFrames?.length || 0) >= 2 &&
+    (character.jumpFrames?.length || 0) >= 1 &&
     character.motionVideoMeta?.jump?.confirmedInStage5 !== false;
   const fallVideoReady =
-    (character.fallFrames?.length || 0) >= 2 &&
-    character.motionVideoMeta?.fall?.confirmedInStage5 !== false;
+    (character.fallFrames?.length || 0) >= 1 &&
+    character.motionVideoMeta?.fall?.confirmedInStage5 !== false &&
+    character.poses.fall !== character.poses.idle &&
+    character.poses.fall !== character.poses.jump;
 
   const allSlots: Array<'idle' | 'runA' | 'runB' | 'jump' | 'fall'> = [
     'idle',
@@ -433,75 +430,49 @@ export function evaluateStepRequirements(
   const mProg = project.missions[mission.id];
   const stepState = mProg?.steps?.[step.id];
   const manualChecked = stepState?.completedChecklist ?? [];
-  const introMethod =
-    (mProg?.steps?.['m2-s1-intro']?.interactionData?.animationMethod as string | undefined) ||
-    project.runnerGame.character.runVideoMeta?.animationMethod ||
-    'video';
-  const isManualMethod = introMethod === 'manual-png';
   const fourMotions = evaluateFourMotionsReadiness(project, stepState);
 
   if (step.id === 'm2-s1-intro') {
     const hasHero = Boolean(
-      project.runnerGame.character.poses.idle ||
+      project.runnerGame.character.lesson1HeroRef ||
+        project.runnerGame.character.poses.idle ||
         project.runnerGame.character.presetId ||
         project.gameBrief.hero.trim().length >= 2,
     );
-    const methodPicked = Boolean(
-      mProg?.steps?.['m2-s1-intro']?.interactionData?.animationMethod || hasHero,
-    );
     return {
-      canAdvance: hasHero && methodPicked,
+      canAdvance: hasHero,
       missingItems: hasHero
         ? []
-        : ['Подготовь героя из Урока 1 или выбери готового героя студии ниже'],
+        : ['Подготовь героя из Урока 1 или замени его перед началом оживления'],
       checklistItems: [
         {
           id: 'm2-hero-present',
-          label: 'Подключён герой из Урока 1 (или выбран совместимый герой)',
+          label: 'Герой из Урока 1 готов как основа для оживления',
           done: hasHero,
-        },
-        {
-          id: 'm2-method-picked',
-          label: 'Выбран способ создания движений (видео или PNG)',
-          done: methodPicked,
         },
       ],
     };
   }
 
   if (step.id === 'm2-s2-video-prompt') {
-    if (isManualMethod) {
-      const readiness = evaluateFourMotionsReadiness(project, stepState);
-      const manualContinued = Boolean(stepState?.interactionData?.videoPromptReviewed);
-      const done = readiness.allReady || manualContinued;
-      return {
-        canAdvance: done,
-        missingItems: done
-          ? []
-          : ['Загрузи готовые кадры PNG или нажми «Продолжить к проверке»'],
-        checklistItems: [
-          {
-            id: 'manual-frames-or-next',
-            label: 'Подготовлены позы или выбран переход к следующему шагу',
-            done,
-          },
-        ],
-      };
-    }
-
     const promptCopied = Boolean(stepState?.interactionData?.promptCopied);
     const promptReviewed = Boolean(stepState?.interactionData?.videoPromptReviewed);
     const hasVideoAsset = project.assets.some((a) => a.purpose === 'video');
-    const done = promptCopied || promptReviewed || hasVideoAsset || fourMotions.motions.run.ready;
+    const done =
+      fourMotions.motions.idle.ready ||
+      promptCopied ||
+      promptReviewed ||
+      hasVideoAsset ||
+      fourMotions.motions.run.ready;
     return {
       canAdvance: done,
       missingItems: done
         ? []
-        : ['Скопируй промпт для видео или нажми «Перейти к загрузке видео»'],
+        : ['Подготовь боковую позу покоя (Idle) и перейди к бегу'],
       checklistItems: [
         {
           id: 'm2-video-prompt-ready',
-          label: 'Промпт для движений подготовлен / открыт генератор',
+          label: 'Поза покоя (Idle) и видео для движений подготовлены',
           done,
         },
       ],
@@ -509,19 +480,6 @@ export function evaluateStepRequirements(
   }
 
   if (step.id === 'm2-s3-video-trim') {
-    if (isManualMethod) {
-      return {
-        canAdvance: true,
-        missingItems: [],
-        checklistItems: [
-          {
-            id: 'm2-manual-trim-skip',
-            label: 'Выбран режим готовых PNG-кадров (обрезка видео не требуется)',
-            done: true,
-          },
-        ],
-      };
-    }
     const extracted = Boolean(stepState?.interactionData?.framesExtracted);
     const hasAnyExtracted =
       fourMotions.motions.run.ready ||
@@ -532,7 +490,7 @@ export function evaluateStepRequirements(
       canAdvance: done,
       missingItems: done
         ? []
-        : ['Загрузи видео, настрой границы обрезки и нажми «Подтвердить обрезку и извлечь кадры»'],
+        : ['Загрузи видео, выбери нужный фрагмент и извлеки кадры'],
       checklistItems: [
         {
           id: 'm2-video-uploaded-extracted',
@@ -544,25 +502,26 @@ export function evaluateStepRequirements(
   }
 
   if (step.id === 'm2-s4-frames') {
-    if (isManualMethod && fourMotions.allReady) {
-      return {
-        canAdvance: true,
-        missingItems: [],
-        checklistItems: fourMotions.checklistItems,
-      };
-    }
     const deletedSlotsCount = Number(stepState?.interactionData?.deletedFrameSlotsCount ?? 0);
     const hasBlockedFrame = Boolean(stepState?.interactionData?.hasBlockedFrame);
+    const emptyAnimation = Boolean(stepState?.interactionData?.emptyAnimation);
     const framesReadyFlag = Boolean(stepState?.interactionData?.framesReady);
     const savedReady =
       fourMotions.motions.run.ready &&
       deletedSlotsCount === 0 &&
+      !emptyAnimation &&
       !hasBlockedFrame;
-    const done = ((framesReadyFlag || savedReady) && deletedSlotsCount === 0 && !hasBlockedFrame) || fourMotions.allReady;
+    const done =
+      ((framesReadyFlag || savedReady) &&
+        deletedSlotsCount === 0 &&
+        !emptyAnimation &&
+        !hasBlockedFrame) ||
+      (fourMotions.allReady && !emptyAnimation);
     return {
       canAdvance: done,
-      missingItems:
-        deletedSlotsCount > 0
+      missingItems: emptyAnimation
+        ? ['Нельзя сохранить пустую анимацию — оставь хотя бы 1 кадр']
+        : deletedSlotsCount > 0
           ? [`Удалил кадр — выбери замену или нажми «Отменить удаление» (не хватает: ${deletedSlotsCount})`]
           : hasBlockedFrame
             ? ['Один из кадров повреждён или на непрозрачном фоне — замени его']

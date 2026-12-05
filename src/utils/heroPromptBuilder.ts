@@ -1228,7 +1228,14 @@ export function buildSinglePoseRussianPrompt(
 }
 
 export interface VideoBgColorOption {
-  id: 'bright-green' | 'bright-blue' | 'bright-pink' | 'clean-white' | 'bright-yellow';
+  id:
+    | 'deep-teal'
+    | 'deep-indigo'
+    | 'bright-green'
+    | 'bright-blue'
+    | 'bright-pink'
+    | 'clean-white'
+    | 'bright-yellow';
   label: string;
   hex: string;
   rgb: [number, number, number];
@@ -1237,6 +1244,22 @@ export interface VideoBgColorOption {
 }
 
 export const VIDEO_BG_COLOR_OPTIONS: VideoBgColorOption[] = [
+  {
+    id: 'deep-teal',
+    label: 'Тёмно-бирюзовый',
+    hex: '#0E6B6B',
+    rgb: [14, 107, 107],
+    promptDesc: 'чистый тёмно-бирюзовый однотонный фон',
+    colorKeywords: ['бирюз', 'морск', 'изумруд'],
+  },
+  {
+    id: 'deep-indigo',
+    label: 'Глубокий синий',
+    hex: '#1B4B8A',
+    rgb: [27, 75, 138],
+    promptDesc: 'чистый глубокий тёмно-синий однотонный фон',
+    colorKeywords: ['тёмно-син', 'темно-син', 'индиго', 'ночн', 'син'],
+  },
   {
     id: 'bright-green',
     label: 'Ярко-зелёный',
@@ -1267,7 +1290,7 @@ export const VIDEO_BG_COLOR_OPTIONS: VideoBgColorOption[] = [
     hex: '#FFFFFF',
     rgb: [255, 255, 255],
     promptDesc: 'чистый ровный белый однотонный фон (#FFFFFF)',
-    colorKeywords: ['бел', 'белоснеж', 'серебр', 'снежн', 'светл'],
+    colorKeywords: ['бел', 'белоснеж', 'серебр', 'сед', 'пепельн', 'снежн', 'светл', 'блондин'],
   },
   {
     id: 'bright-yellow',
@@ -1275,7 +1298,7 @@ export const VIDEO_BG_COLOR_OPTIONS: VideoBgColorOption[] = [
     hex: '#F5D236',
     rgb: [245, 210, 54],
     promptDesc: 'чистый ярко-жёлтый однотонный фон',
-    colorKeywords: ['жёлт', 'желт', 'золот', 'оранж', 'коралл'],
+    colorKeywords: ['жёлт', 'желт', 'золот', 'оранж', 'коралл', 'кремов'],
   },
 ];
 
@@ -1297,38 +1320,70 @@ function rgbDistanceWeighted(a: [number, number, number], b: [number, number, nu
 }
 
 /**
- * Picks a solid background color that maximizes contrast against the hero's colors/palette
- * so the character stands out cleanly and doesn't blend into the background.
+ * Picks a solid background color that maximizes contrast against the hero's colors/palette,
+ * hair, clothing, and optional sampled image pixels so white/silver hair and light clothes
+ * don't blend into the background.
  */
 export function recommendVideoBgColor(
   appInput?: HeroAppearanceConfig,
   brief?: GameBrief,
+  sampledHeroColors?: Array<[number, number, number]>,
 ): VideoBgColorOption {
   const primaryRgb = parseHexToRgb(appInput?.primaryColor) || [32, 181, 167];
   const secondaryRgb = parseHexToRgb(appInput?.secondaryColor) || [243, 197, 74];
+  const paletteColors: Array<[number, number, number]> = [
+    primaryRgb,
+    secondaryRgb,
+    ...(sampledHeroColors || []),
+  ];
+
   const heroColorText = [
     appInput?.palette || '',
+    appInput?.hairOrHead || '',
+    appInput?.customHairOrHead || '',
+    ...(appInput?.faceFeatures || []),
+    appInput?.customFaceFeature || '',
     appInput?.clothing || '',
     appInput?.customClothing || '',
+    appInput?.standoutDetail || '',
+    appInput?.customStandoutDetail || '',
     appInput?.customNotes || '',
     brief?.hero || '',
   ]
     .join(' ')
     .toLowerCase();
 
+  const hasLightOrWhiteFeatures =
+    /(бел|серебр|сед|пепельн|светл|снеж|молочн|блондин|кремов)/.test(heroColorText) ||
+    paletteColors.some(([r, g, b]) => Math.min(r, g, b) >= 190 && Math.max(r, g, b) - Math.min(r, g, b) <= 45);
+
+  const hasDarkFeatures =
+    /(чёрн|черн|тёмн|темн|графит|угольн)/.test(heroColorText) ||
+    paletteColors.some(([r, g, b]) => Math.max(r, g, b) <= 68);
+
   let best = VIDEO_BG_COLOR_OPTIONS[0];
   let bestScore = -Infinity;
 
   for (const opt of VIDEO_BG_COLOR_OPTIONS) {
-    const minDist = Math.min(
-      rgbDistanceWeighted(opt.rgb, primaryRgb),
-      rgbDistanceWeighted(opt.rgb, secondaryRgb),
-    );
+    const minDist = Math.min(...paletteColors.map((c) => rgbDistanceWeighted(opt.rgb, c)));
     const hasKeywordConflict = opt.colorKeywords.some((kw) => heroColorText.includes(kw));
-    // Prefer vibrant solid greens/blues or clean white when contrast is high; penalize white only if hero has light/white elements
-    const whitePenalty = opt.id === 'clean-white' ? 45 : 0;
-    const keywordPenalty = hasKeywordConflict ? 220 : 0;
-    const score = minDist - keywordPenalty - whitePenalty;
+
+    const isLightOption = opt.id === 'clean-white' || opt.id === 'bright-yellow';
+    const isDeepContrast = opt.id === 'deep-teal' || opt.id === 'deep-indigo';
+
+    let bias = 0;
+    if (hasLightOrWhiteFeatures) {
+      if (isLightOption) bias -= 260;
+      if (isDeepContrast) bias += 65;
+      if (opt.id === 'deep-teal') bias += 18;
+    } else if (hasDarkFeatures && opt.id === 'clean-white') {
+      bias += 15;
+    } else if (opt.id === 'clean-white') {
+      bias -= 45;
+    }
+
+    const keywordPenalty = hasKeywordConflict ? 240 : 0;
+    const score = minDist - keywordPenalty + bias;
     if (score > bestScore) {
       bestScore = score;
       best = opt;
@@ -1340,7 +1395,7 @@ export function recommendVideoBgColor(
 
 export function getWhiteCleanBgOption(): VideoBgColorOption {
   return (
-    VIDEO_BG_COLOR_OPTIONS.find((opt) => opt.id === 'clean-white') || VIDEO_BG_COLOR_OPTIONS[3]
+    VIDEO_BG_COLOR_OPTIONS.find((opt) => opt.id === 'clean-white') || VIDEO_BG_COLOR_OPTIONS[5]
   );
 }
 
@@ -1408,12 +1463,108 @@ function buildHeroPromptContext(
 }
 
 function buildSharedVideoRules(bgOption: VideoBgColorOption, framingDetail: string): string[] {
+  const bgClause =
+    bgOption.id === 'clean-white'
+      ? 'Фон: однотонный чистый белый фон #FFFFFF без теней, пола, узоров, градиентов, декораций и посторонних объектов. Строго без текста, логотипов, надписей и водяных знаков.'
+      : `Фон: ${bgOption.promptDesc} (${bgOption.hex}), абсолютно ровный и однотонный цвет по всему кадру без текстур, узоров, градиентов, резких теней, пола, декораций и посторонних объектов. Цвет фона заметно отличается от цвета волос и одежды персонажа. Строго без текста, логотипов, надписей и водяных знаков.`;
+
   return [
     'Ракурс: строго вид сбоку (side view), в профиль вправо; герой не поворачивается к камере и сохраняет постоянные пропорции.',
     framingDetail,
     'Камера: неподвижная, постоянный масштаб персонажа без приближения, без тряски и без панорамирования.',
-    `Фон: ${bgOption.promptDesc}, однотонный чистый белый фон #FFFFFF без теней, пола, декораций и посторонних объектов. Строго без текста, логотипов, надписей и водяных знаков.`,
+    bgClause,
   ];
+}
+
+export function buildStage2IdlePngPrompt(
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  hasLesson1HeroRef = true,
+  bgColorOption?: VideoBgColorOption,
+): string {
+  const passport = extractHeroPassport(brief, appInput);
+  const bgOption = bgColorOption || getWhiteCleanBgOption();
+  const identityPrefix = hasLesson1HeroRef
+    ? 'Используй героя на прикреплённом изображении из Урока 1 как точный визуальный референс внешности. Создай одно статичное PNG-изображение того же персонажа, полностью сохраняя его внешность, одежду, цвета, пропорции и характерные детали:'
+    : 'Создай одно статичное PNG-изображение игрового героя с постоянной узнаваемой внешностью, сохраняя его одежду, цвета, пропорции и характерные детали:';
+
+  const creatureLower = passport.creatureType.toLowerCase();
+  const isWinged =
+    creatureLower.includes('птиц') ||
+    creatureLower.includes('крыл') ||
+    creatureLower.includes('дракон');
+  const isRobot = creatureLower.includes('робот') || creatureLower.includes('дрон');
+  const isAnimal = creatureLower.includes('животн') || creatureLower.includes('лис') || creatureLower.includes('кот');
+
+  const framingDetail = isWinged
+    ? 'Полный рост: голова, крылья, лапы и хвост полностью видны в кадре, ничего не обрезано.'
+    : isRobot
+      ? 'Полный рост: голова, антенна, корпус и опоры полностью видны в кадре, ничего не обрезано.'
+      : isAnimal
+        ? 'Полный рост: уши, голова, лапы и хвост полностью видны в кадре, ничего не обрезано.'
+        : 'Полный рост: голова и ноги полностью видны в кадре, ничего не обрезано.';
+
+  const traitsChunk = [
+    passport.creatureType.toLowerCase(),
+    passport.roleTrait.toLowerCase(),
+    passport.faceAndTraits.toLowerCase(),
+    `одежда/корпус: ${passport.clothing.toLowerCase()}`,
+    `аксессуары: ${passport.accessories.toLowerCase()}`,
+    `основные цвета: ${passport.colors.toLowerCase()}`,
+    `стиль полностью совпадает с исходным персонажем: ${passport.visualStyle}`,
+  ].join(', ');
+
+  const bgSentence =
+    bgOption.id === 'clean-white'
+      ? 'Фон: чистый ровный белый фон #FFFFFF без теней, без пола, без узоров, без градиентов, без декораций, без посторонних предметов и без любых надписей.'
+      : `Фон: ${bgOption.promptDesc} (${bgOption.hex}), ровный и однотонный без текстур, узоров, градиентов, теней, пола и декораций, заметно отличающийся по цвету от волос и одежды героя.`;
+
+  return [
+    `${identityPrefix} ${traitsChunk}.`,
+    'Поза покоя (Idle): персонаж стоит спокойно в естественной стойке, без бега и прыжка.',
+    'Ракурс: строго боковой ракурс, профиль вправо (side view, facing right).',
+    framingDetail,
+    'Обе ноги уверенно стоят на одной невидимой линии земли. Постоянный масштаб и положение персонажа по центру кадра.',
+    bgSentence,
+    'Одна картинка, один персонаж, без сетки поз, коллажей, логотипов и водяных знаков.',
+  ].join(' ');
+}
+
+export function buildStage8FallPngPrompt(
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  hasHeroReference = true,
+  bgColorOption?: VideoBgColorOption,
+): string {
+  const passport = extractHeroPassport(brief, appInput);
+  const bgOption = bgColorOption || getWhiteCleanBgOption();
+  const identityPrefix = hasHeroReference
+    ? 'Используй героя из Урока 1 и подтверждённую боковую позу покоя (Idle) как визуальный референс. Создай одну статичную PNG-картинку того же героя, полностью сохраняя его внешность, одежду, цвета, пропорции и стиль:'
+    : 'Создай одну статичную PNG-картинку того же игрового героя, сохраняя внешность, одежду, цвета, пропорции и стиль:';
+
+  const traitsChunk = [
+    passport.creatureType.toLowerCase(),
+    passport.roleTrait.toLowerCase(),
+    passport.faceAndTraits.toLowerCase(),
+    `одежда/корпус: ${passport.clothing.toLowerCase()}`,
+    `аксессуары: ${passport.accessories.toLowerCase()}`,
+    `основные цвета: ${passport.colors.toLowerCase()}`,
+    `стиль: ${passport.visualStyle}`,
+  ].join(', ');
+
+  const bgSentence =
+    bgOption.id === 'clean-white'
+      ? 'Фон: чистый белый фон #FFFFFF без теней, без земли/пола, без узоров, без градиентов, без декораций, без лишних предметов и надписей.'
+      : `Фон: ${bgOption.promptDesc} (${bgOption.hex}), однотонный без текстур, узоров, градиентов, теней, пола и декораций, заметно отличающийся по цвету от волос и одежды героя.`;
+
+  return [
+    `${identityPrefix} ${traitsChunk}.`,
+    'Поза падения (Fall): персонаж находится в воздухе и опускается вниз, готовится к мягкому приземлению на платформу. Ноги слегка согнуты и готовы коснуться земли, руки раскрыты для равновесия, корпус наклонён в движении вниз.',
+    'Эта поза должна чётко отличаться от спокойного стояния на земле (Idle) и от толчка вверх (Jump).',
+    'Ракурс: строго вид сбоку, профиль вправо. Персонаж полностью помещается в кадре с головы до ног, масштаб совпадает с позой покоя.',
+    bgSentence,
+    'Одно изображение, одна поза, без коллажей, листов спрайтов и водяных знаков.',
+  ].join(' ');
 }
 
 export function buildHeroRunVideoPrompt(
@@ -1453,7 +1604,7 @@ export function buildHeroJumpVideoPrompt(
 
   return [
     `${identityPrefix} ${traitsChunk}.`,
-    'Действие (Jump): персонаж начинает движение из положения стоя, резко отталкивается от земли, поднимается вверх в воздух, сгибает ноги и принимает характерную позу прыжка. Не превращать прыжок в бег или полёт. Персонаж остаётся по центру кадра.',
+    'Действие (Jump): персонаж начинает движение из боковой стойки, отталкивается от земли, поднимается вверх в воздух, сгибает ноги и принимает выразительную позу прыжка. Не превращать прыжок в бег или полёт. Персонаж остаётся по центру кадра.',
     ...buildSharedVideoRules(bgOption, framingDetail),
   ].join(' ');
 }
@@ -1508,13 +1659,13 @@ export function buildMotionVideoPrompt(
 ): string {
   switch (motion) {
     case 'idle':
-      return buildHeroIdleVideoPrompt(brief, appInput, hasHeroReference);
+      return buildStage2IdlePngPrompt(brief, appInput, hasHeroReference);
     case 'run':
       return buildHeroRunVideoPrompt(brief, appInput, getWhiteCleanBgOption(), hasHeroReference);
     case 'jump':
       return buildHeroJumpVideoPrompt(brief, appInput, hasHeroReference);
     case 'fall':
-      return buildHeroFallVideoPrompt(brief, appInput, hasHeroReference);
+      return buildStage8FallPngPrompt(brief, appInput, hasHeroReference);
   }
 }
 
@@ -1524,9 +1675,11 @@ export function buildMotionPosePngPrompt(
   appInput: HeroAppearanceConfig | undefined,
   hasHeroReference = true,
 ): string {
-  const poseKey: PoseKey = motion === 'run' ? 'runA' : motion;
   if (motion === 'idle') {
-    return buildSinglePoseRussianPrompt(brief, appInput, 'idle', hasHeroReference);
+    return buildStage2IdlePngPrompt(brief, appInput, hasHeroReference);
+  }
+  if (motion === 'fall') {
+    return buildStage8FallPngPrompt(brief, appInput, hasHeroReference);
   }
   if (motion === 'run') {
     return [
@@ -1534,7 +1687,7 @@ export function buildMotionPosePngPrompt(
       'Для плавного цикла бега сгенерируй ещё 1–2 промежуточных кадра с другой опорной ногой в том же масштабе на фоне #FFFFFF.',
     ].join(' ');
   }
-  return buildSinglePoseRussianPrompt(brief, appInput, poseKey, hasHeroReference);
+  return buildSinglePoseRussianPrompt(brief, appInput, motion, hasHeroReference);
 }
 
 export interface MarkLesson2Question {

@@ -26,6 +26,36 @@ export interface ChromaRemovalOptions {
   despill?: boolean;
 }
 
+export type FrameProcessingStatus = 'processed' | 'needs_review' | 'manual';
+
+export interface HeroBgContrastAnalysis {
+  dominantBgRgb: [number, number, number];
+  dominantBgHex: string;
+  dominantHeroColors: Array<[number, number, number]>;
+  lightHeroColorRisk: boolean;
+  lowContrastBoundaryRatio: number;
+  edgePreservationCount: number;
+  confidence: 'high' | 'review';
+  reviewReasons: string[];
+}
+
+export interface SilhouetteSegmentationResult {
+  mask: Uint8Array;
+  despillRgba: Uint8ClampedArray;
+  removal: ChromaRemovalResult;
+  bgDetection: BorderBgDetectionResult;
+  contrastAnalysis: HeroBgContrastAnalysis;
+}
+
+export interface PrecomputedFrameMaskInput {
+  mask?: Uint8Array;
+  manualTouched?: Uint8Array;
+  skipBgRemoval?: boolean;
+  hasManualEdits?: boolean;
+  status?: FrameProcessingStatus;
+  reviewReasons?: string[];
+}
+
 export interface ChromaRemovalResult {
   targetRgb: [number, number, number];
   targetHex: string;
@@ -36,6 +66,7 @@ export interface ChromaRemovalResult {
   borderRemainingBgRatio: number;
   possibleHeroErosion: boolean;
   isEmpty: boolean;
+  contrastAnalysis?: HeroBgContrastAnalysis;
 }
 
 export interface FrameOpaqueBounds {
@@ -59,6 +90,9 @@ export interface FrameQualityInfo {
   bounds: FrameOpaqueBounds;
   bgRemoval: ChromaRemovalResult;
   bgDetection: BorderBgDetectionResult;
+  contrastAnalysis?: HeroBgContrastAnalysis;
+  status: FrameProcessingStatus;
+  reviewReasons: string[];
   scaleRatioVsMedian: number;
   centerOffsetRatio: number;
   warnings: string[];
@@ -70,6 +104,7 @@ export interface NormalizedRunFrame {
   width: number;
   height: number;
   rgba: Uint8ClampedArray;
+  autoMask?: Uint8Array;
   sourceBounds: FrameOpaqueBounds;
   normalizedBounds: FrameOpaqueBounds;
   quality: FrameQualityInfo;
@@ -104,6 +139,7 @@ export interface NormalizeFramesResult {
   hasWhiteBgProblem?: boolean;
   hasOrientationDrift?: boolean;
   hasAppearanceShift?: boolean;
+  hasReviewFrames?: boolean;
   footBaseline?: FootBaselineAnalysis;
   groundY?: number;
   blockingError: string | null;
@@ -303,91 +339,323 @@ export function detectBorderBackgroundColor(
 }
 
 /**
- * Border-seeded BFS flood-fill solid background remover with soft edge feathering
- * and color-spill suppression (despill). Operates strictly from outer borders through
- * connected background regions so enclosed hero eyes, clothing, and highlights stay safe.
+ * Computes per-pixel RGB + luminance Sobel gradient magnitude so silhouette boundaries,
+ * fine hair strands, and light clothing edges act as structural barriers against flood-fill bleed.
  */
-export function removeSolidBackgroundFloodFill(
+export function computeEdgeMagnitudeMap(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Float32Array {
+  const totalPixels = width * height;
+  const edges = new Float32Array(totalPixels);
+  if (width < 3 || height < 3 || rgba.length < totalPixels * 4) return edges;
+
+  const luma = new Float32Array(totalPixels);
+  for (let i = 0; i < totalPixels; i++) {
+    const o = i * 4;
+    luma[i] = 0.299 * rgba[o] + 0.587 * rgba[o + 1] + 0.114 * rgba[o + 2];
+  }
+
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const idx = row + x;
+      const gxL =
+        -luma[idx - width - 1] +
+        luma[idx - width + 1] -
+        2 * luma[idx - 1] +
+        2 * luma[idx + 1] -
+        luma[idx + width - 1] +
+        luma[idx + width + 1];
+      const gyL =
+        -luma[idx - width - 1] -
+        2 * luma[idx - width] -
+        luma[idx - width + 1] +
+        luma[idx + width - 1] +
+        2 * luma[idx + width] +
+        luma[idx + width + 1];
+      const lumaGrad = Math.sqrt(gxL * gxL + gyL * gyL) * 0.25;
+
+      // Also track max adjacent color channel difference to catch iso-luminance color edges (e.g. light blue vs light gray)
+      const o = idx * 4;
+      const oL = (idx - 1) * 4;
+      const oR = (idx + 1) * 4;
+      const oU = (idx - width) * 4;
+      const oD = (idx + width) * 4;
+      const chJump = Math.max(
+        Math.abs(rgba[o] - rgba[oL]) + Math.abs(rgba[o + 1] - rgba[oL + 1]) + Math.abs(rgba[o + 2] - rgba[oL + 2]),
+        Math.abs(rgba[o] - rgba[oR]) + Math.abs(rgba[o + 1] - rgba[oR + 1]) + Math.abs(rgba[o + 2] - rgba[oR + 2]),
+        Math.abs(rgba[o] - rgba[oU]) + Math.abs(rgba[o + 1] - rgba[oU + 1]) + Math.abs(rgba[o + 2] - rgba[oU + 2]),
+        Math.abs(rgba[o] - rgba[oD]) + Math.abs(rgba[o + 1] - rgba[oD + 1]) + Math.abs(rgba[o + 2] - rgba[oD + 2]),
+      );
+
+      edges[idx] = Math.max(lumaGrad, chJump * 0.55);
+    }
+  }
+
+  return edges;
+}
+
+/**
+ * Samples interior pixels distinctly different from the border background color
+ * (plus central hero body region) to determine dominant character palette colors.
+ */
+export function extractForegroundPalette(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  bgRgb: [number, number, number],
+  maxColors = 5,
+): Array<[number, number, number]> {
+  if (width <= 0 || height <= 0 || rgba.length < width * height * 4) return [];
+  const buckets = new Map<string, { count: number; rSum: number; gSum: number; bSum: number }>();
+  const stepX = Math.max(1, Math.floor(width / 48));
+  const stepY = Math.max(1, Math.floor(height / 48));
+
+  for (let y = Math.floor(height * 0.08); y < Math.ceil(height * 0.94); y += stepY) {
+    for (let x = Math.floor(width * 0.14); x < Math.ceil(width * 0.86); x += stepX) {
+      const o = (y * width + x) * 4;
+      if (rgba[o + 3] < 80) continue;
+      const r = rgba[o];
+      const g = rgba[o + 1];
+      const b = rgba[o + 2];
+      const d = colorSimilarityDistance(r, g, b, bgRgb);
+      if (d < 22) continue;
+      const key = `${r >> 5}:${g >> 5}:${b >> 5}`;
+      const cur = buckets.get(key);
+      if (cur) {
+        cur.count++;
+        cur.rSum += r;
+        cur.gSum += g;
+        cur.bSum += b;
+      } else {
+        buckets.set(key, { count: 1, rSum: r, gSum: g, bSum: b });
+      }
+    }
+  }
+
+  return Array.from(buckets.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, maxColors)
+    .map((b) => [
+      Math.round(b.rSum / b.count),
+      Math.round(b.gSum / b.count),
+      Math.round(b.bSum / b.count),
+    ]);
+}
+
+function isLightNeutralColor(r: number, g: number, b: number): boolean {
+  const minC = Math.min(r, g, b);
+  const maxC = Math.max(r, g, b);
+  return minC >= 182 && maxC - minC <= 42;
+}
+
+function suppressBgColorSpill(
+  outRgba: Uint8ClampedArray,
+  pixelOffset: number,
+  targetRgb: [number, number, number],
+  dominantChannel: number,
+  dist: number,
+  softLimit: number,
+) {
+  if (dominantChannel === -1 || dist >= softLimit * 1.25) return;
+  const r = outRgba[pixelOffset];
+  const g = outRgba[pixelOffset + 1];
+  const b = outRgba[pixelOffset + 2];
+  if (dominantChannel === 1) {
+    const limit = Math.round(Math.max(r, b) * 0.72 + Math.min(r, b) * 0.28 + 10);
+    if (g > limit) outRgba[pixelOffset + 1] = limit;
+  } else if (dominantChannel === 2) {
+    const limit = Math.round(Math.max(r, g) * 0.72 + Math.min(r, g) * 0.28 + 10);
+    if (b > limit) outRgba[pixelOffset + 2] = limit;
+  } else if (dominantChannel === 0) {
+    const limit = Math.round(Math.max(g, b) * 0.72 + Math.min(g, b) * 0.28 + 10);
+    if (r > limit) outRgba[pixelOffset] = limit;
+  }
+  void targetRgb;
+}
+
+/**
+ * Silhouette- and edge-aware background segmentation:
+ * 1. Detects border background color and uniformity.
+ * 2. Computes Sobel gradient + color-jump barriers so white/silver hair, light clothes,
+ *    and fine strands stay protected even against light backgrounds.
+ * 3. Runs border-seeded edge-gated flood-fill + conservative uncertainty preservation,
+ *    never erasing enclosed interior details (eyes, highlights, light sleeves).
+ * 4. Produces an independent alpha mask Uint8Array + despilled RGBA + HeroBgContrastAnalysis.
+ */
+export function segmentCharacterSilhouetteMask(
   rgba: Uint8ClampedArray,
   width: number,
   height: number,
   options: ChromaRemovalOptions = {},
-): ChromaRemovalResult {
+): SilhouetteSegmentationResult {
   const totalPixels = width * height;
   if (width <= 0 || height <= 0 || rgba.length < totalPixels * 4) {
     const fallbackRgb: [number, number, number] = options.targetRgb || [255, 255, 255];
+    const emptyAnalysis: HeroBgContrastAnalysis = {
+      dominantBgRgb: fallbackRgb,
+      dominantBgHex: rgbToHex(fallbackRgb),
+      dominantHeroColors: [],
+      lightHeroColorRisk: false,
+      lowContrastBoundaryRatio: 0,
+      edgePreservationCount: 0,
+      confidence: 'review',
+      reviewReasons: ['Кадр пустой или слишком маленький'],
+    };
     return {
-      targetRgb: fallbackRgb,
-      targetHex: rgbToHex(fallbackRgb),
-      removedPixels: 0,
-      remainingOpaquePixels: 0,
-      totalPixels: 0,
-      opaqueRatio: 0,
-      borderRemainingBgRatio: 0,
-      possibleHeroErosion: false,
-      isEmpty: true,
+      mask: new Uint8Array(0),
+      despillRgba: new Uint8ClampedArray(0),
+      bgDetection: {
+        dominantRgb: fallbackRgb,
+        dominantHex: rgbToHex(fallbackRgb),
+        uniformRatio: 0,
+        colorSpread: 255,
+        isUniform: false,
+      },
+      contrastAnalysis: emptyAnalysis,
+      removal: {
+        targetRgb: fallbackRgb,
+        targetHex: rgbToHex(fallbackRgb),
+        removedPixels: 0,
+        remainingOpaquePixels: 0,
+        totalPixels: 0,
+        opaqueRatio: 0,
+        borderRemainingBgRatio: 0,
+        possibleHeroErosion: false,
+        isEmpty: true,
+        contrastAnalysis: emptyAnalysis,
+      },
     };
   }
 
-  const detected = options.targetRgb
-    ? null
-    : detectBorderBackgroundColor(rgba, width, height);
-  const targetRgb = options.targetRgb || detected!.dominantRgb;
-  const tol = Math.max(
+  const bgDetection = detectBorderBackgroundColor(rgba, width, height);
+  const targetRgb = options.targetRgb || bgDetection.dominantRgb;
+  const baseTol = Math.max(
     VIDEO_RUN_CONFIG.minBgTolerance,
     Math.min(VIDEO_RUN_CONFIG.maxBgTolerance, options.tolerance ?? VIDEO_RUN_CONFIG.defaultBgTolerance),
   );
   const feather = options.edgeFeather !== false;
   const despill = options.despill !== false;
 
+  const edges = computeEdgeMagnitudeMap(rgba, width, height);
+  const bgIsLightNeutral = isLightNeutralColor(targetRgb[0], targetRgb[1], targetRgb[2]);
+
+  // Estimate foreground colors before masking so low-contrast white/silver hair gets gentler tolerance
+  const heroPalette = extractForegroundPalette(rgba, width, height, targetRgb, 5);
+  let hasLightInteriorNearBg = false;
+  let hasSoftBorderContrast = false;
+  for (let y = Math.floor(height * 0.08); y < Math.ceil(height * 0.88); y += 2) {
+    for (let x = Math.floor(width * 0.16); x < Math.ceil(width * 0.84); x += 2) {
+      const idx = y * width + x;
+      const o = idx * 4;
+      if (rgba[o + 3] < 40) continue;
+      const r = rgba[o];
+      const g = rgba[o + 1];
+      const b = rgba[o + 2];
+      const d = colorSimilarityDistance(r, g, b, targetRgb);
+      if (bgIsLightNeutral && isLightNeutralColor(r, g, b) && d >= 10 && d <= 48) {
+        hasLightInteriorNearBg = true;
+      }
+      if (edges[idx] >= 24 && d <= baseTol * 0.95) {
+        hasSoftBorderContrast = true;
+      }
+    }
+  }
+
+  const lightHeroColorRisk =
+    bgIsLightNeutral &&
+    (hasLightInteriorNearBg ||
+      hasSoftBorderContrast ||
+      heroPalette.some(([r, g, b]) => isLightNeutralColor(r, g, b)));
+
+  // Protect light hair/clothes against light backgrounds by tightening tolerance before flood-fill
+  const effectiveTol = lightHeroColorRisk
+    ? Math.max(VIDEO_RUN_CONFIG.minBgTolerance, Math.min(baseTol, 30))
+    : baseTol;
+
+  const mask = new Uint8Array(totalPixels);
+  for (let i = 0; i < totalPixels; i++) {
+    mask[i] = rgba[i * 4 + 3];
+  }
+  const despillRgba = new Uint8ClampedArray(rgba);
+
   const visited = new Uint8Array(totalPixels);
   const queue = new Int32Array(totalPixels);
   let head = 0;
   let tail = 0;
+  let edgePreservationCount = 0;
 
-  const isBgCandidate = (idx: number): boolean => {
+  // Higher gradient barrier stops flood-fill from punching into white/silver hair strands or light sleeves
+  const edgeBarrierThreshold = lightHeroColorRisk ? 18 : 30;
+
+  const canFloodEnter = (idx: number, fromIdx: number | null): boolean => {
     const o = idx * 4;
     const a = rgba[o + 3];
     if (a <= 14) return true;
-    const dist = colorSimilarityDistance(rgba[o], rgba[o + 1], rgba[o + 2], targetRgb);
-    return dist <= tol;
+
+    const r = rgba[o];
+    const g = rgba[o + 1];
+    const b = rgba[o + 2];
+    const dist = colorSimilarityDistance(r, g, b, targetRgb);
+    if (dist > effectiveTol) return false;
+
+    const edgeStrength = edges[idx];
+    const minEdgeDist = lightHeroColorRisk ? 4 : effectiveTol * 0.32;
+    if (edgeStrength >= edgeBarrierThreshold && dist > minEdgeDist) {
+      edgePreservationCount++;
+      return false;
+    }
+
+    if (fromIdx !== null) {
+      const fO = fromIdx * 4;
+      const stepDelta =
+        Math.abs(r - rgba[fO]) + Math.abs(g - rgba[fO + 1]) + Math.abs(b - rgba[fO + 2]);
+      // Sudden local step inside light/pastel tones signals hair-to-bg or clothing-to-bg edge
+      if (lightHeroColorRisk && stepDelta >= 28 && dist >= 10) {
+        edgePreservationCount++;
+        return false;
+      }
+    }
+
+    return true;
   };
 
-  const enqueue = (x: number, y: number) => {
+  const enqueue = (x: number, y: number, fromIdx: number | null) => {
     if (x < 0 || y < 0 || x >= width || y >= height) return;
     const idx = y * width + x;
     if (visited[idx]) return;
-    if (!isBgCandidate(idx)) return;
+    if (!canFloodEnter(idx, fromIdx)) return;
     visited[idx] = 1;
     queue[tail++] = idx;
   };
 
   for (let x = 0; x < width; x++) {
-    enqueue(x, 0);
-    enqueue(x, height - 1);
+    enqueue(x, 0, null);
+    enqueue(x, height - 1, null);
   }
   for (let y = 1; y < height - 1; y++) {
-    enqueue(0, y);
-    enqueue(width - 1, y);
+    enqueue(0, y, null);
+    enqueue(width - 1, y, null);
   }
 
   let removedPixels = 0;
   while (head < tail) {
     const idx = queue[head++];
-    const o = idx * 4;
-    if (rgba[o + 3] > 0) {
-      rgba[o + 3] = 0;
+    if (mask[idx] > 0) {
+      mask[idx] = 0;
       removedPixels++;
     }
     const x = idx % width;
     const y = (idx - x) / width;
-    enqueue(x - 1, y);
-    enqueue(x + 1, y);
-    enqueue(x, y - 1);
-    enqueue(x, y + 1);
+    enqueue(x - 1, y, idx);
+    enqueue(x + 1, y, idx);
+    enqueue(x, y - 1, idx);
+    enqueue(x, y + 1, idx);
   }
 
-  // Smooth 1px boundary ring & suppress background color fringe (despill)
+  // Smooth 1px boundary ring, preserve soft hair edges, and suppress color spill
   const [tr, tg, tb] = targetRgb;
   const targetSat = getSaturation(tr, tg, tb);
   const maxTargetChannel = Math.max(tr, tg, tb);
@@ -400,14 +668,16 @@ export function removeSolidBackgroundFloodFill(
           : 2
       : -1;
 
+  let boundaryCount = 0;
+  let lowContrastBoundaryCount = 0;
+  const softLimit = effectiveTol * 1.48;
+
   if (feather || despill) {
-    const softLimit = tol * 1.48;
     for (let y = 1; y < height - 1; y++) {
       for (let x = 1; x < width - 1; x++) {
         const idx = y * width + x;
         if (visited[idx]) continue;
-        const o = idx * 4;
-        const a = rgba[o + 3];
+        const a = mask[idx];
         if (a <= 20) continue;
 
         const hasClearedNeighbor =
@@ -417,48 +687,52 @@ export function removeSolidBackgroundFloodFill(
           visited[idx + width];
         if (!hasClearedNeighbor) continue;
 
+        boundaryCount++;
+        const o = idx * 4;
         const r = rgba[o];
         const g = rgba[o + 1];
         const b = rgba[o + 2];
         const dist = colorSimilarityDistance(r, g, b, targetRgb);
-
-        if (feather && dist < softLimit) {
-          const factor = Math.max(0.18, Math.min(1, (dist - tol * 0.7) / Math.max(1, softLimit - tol * 0.7)));
-          rgba[o + 3] = Math.round(a * factor * 0.85);
+        if (dist < 44) {
+          lowContrastBoundaryCount++;
         }
 
-        if (despill && dominantChannel !== -1 && dist < softLimit * 1.25) {
-          if (dominantChannel === 1) {
-            const limit = Math.round(Math.max(r, b) * 0.72 + Math.min(r, b) * 0.28 + 10);
-            if (g > limit) rgba[o + 1] = limit;
-          } else if (dominantChannel === 2) {
-            const limit = Math.round(Math.max(r, g) * 0.72 + Math.min(r, g) * 0.28 + 10);
-            if (b > limit) rgba[o + 2] = limit;
-          } else if (dominantChannel === 0) {
-            const limit = Math.round(Math.max(g, b) * 0.72 + Math.min(g, b) * 0.28 + 10);
-            if (r > limit) rgba[o] = limit;
-          }
+        // Keep crisp/high-edge pixels opaque (e.g. white hair tips on light bg); softly feather ambiguous fringes
+        if (feather && dist < softLimit && edges[idx] < edgeBarrierThreshold * 1.35) {
+          const factor = Math.max(
+            0.28,
+            Math.min(1, (dist - effectiveTol * 0.65) / Math.max(1, softLimit - effectiveTol * 0.65)),
+          );
+          mask[idx] = Math.round(a * factor * 0.9);
+        }
+
+        if (despill) {
+          suppressBgColorSpill(despillRgba, o, targetRgb, dominantChannel, dist, softLimit);
         }
       }
     }
   }
 
+  for (let i = 0; i < totalPixels; i++) {
+    despillRgba[i * 4 + 3] = mask[i];
+  }
+
   let remainingOpaquePixels = 0;
   for (let i = 0; i < totalPixels; i++) {
-    if (rgba[i * 4 + 3] > 24) remainingOpaquePixels++;
+    if (mask[i] > 24) remainingOpaquePixels++;
   }
 
   let borderOpaque = 0;
   let borderTotal = 0;
   for (let x = 0; x < width; x++) {
     borderTotal += 2;
-    if (rgba[x * 4 + 3] > 24) borderOpaque++;
-    if (rgba[((height - 1) * width + x) * 4 + 3] > 24) borderOpaque++;
+    if (mask[x] > 24) borderOpaque++;
+    if (mask[(height - 1) * width + x] > 24) borderOpaque++;
   }
   for (let y = 1; y < height - 1; y++) {
     borderTotal += 2;
-    if (rgba[y * width * 4 + 3] > 24) borderOpaque++;
-    if (rgba[(y * width + width - 1) * 4 + 3] > 24) borderOpaque++;
+    if (mask[y * width] > 24) borderOpaque++;
+    if (mask[y * width + width - 1] > 24) borderOpaque++;
   }
 
   const opaqueRatio = remainingOpaquePixels / totalPixels;
@@ -466,18 +740,73 @@ export function removeSolidBackgroundFloodFill(
   const isEmpty = opaqueRatio < VIDEO_RUN_CONFIG.minCharacterOpaqueRatio;
   const possibleHeroErosion =
     isEmpty || opaqueRatio > VIDEO_RUN_CONFIG.maxCharacterOpaqueRatio;
+  const lowContrastBoundaryRatio =
+    boundaryCount > 0 ? lowContrastBoundaryCount / boundaryCount : 0;
+
+  const reviewReasons: string[] = [];
+  if (!bgDetection.isUniform) {
+    reviewReasons.push('Фон по краям неоднородный — возможны следы фона');
+  }
+  if (lightHeroColorRisk && lowContrastBoundaryRatio > 0.14) {
+    reviewReasons.push('Светлые детали героя близки к цвету фона — проверь края');
+  } else if (lowContrastBoundaryRatio > 0.28) {
+    reviewReasons.push('Край персонажа близок по оттенку к фону');
+  }
+  if (borderRemainingBgRatio > 0.16 && opaqueRatio < 0.72) {
+    reviewReasons.push('По краям кадра остался фрагмент фона');
+  }
+  if (possibleHeroErosion) {
+    reviewReasons.push('Часть персонажа могла слиться с фоном');
+  }
+
+  const confidence: 'high' | 'review' = reviewReasons.length > 0 ? 'review' : 'high';
+  const contrastAnalysis: HeroBgContrastAnalysis = {
+    dominantBgRgb: targetRgb,
+    dominantBgHex: rgbToHex(targetRgb),
+    dominantHeroColors: heroPalette,
+    lightHeroColorRisk,
+    lowContrastBoundaryRatio: Number(lowContrastBoundaryRatio.toFixed(3)),
+    edgePreservationCount,
+    confidence,
+    reviewReasons,
+  };
 
   return {
-    targetRgb,
-    targetHex: rgbToHex(targetRgb),
-    removedPixels,
-    remainingOpaquePixels,
-    totalPixels,
-    opaqueRatio,
-    borderRemainingBgRatio,
-    possibleHeroErosion,
-    isEmpty,
+    mask,
+    despillRgba,
+    bgDetection,
+    contrastAnalysis,
+    removal: {
+      targetRgb,
+      targetHex: rgbToHex(targetRgb),
+      removedPixels,
+      remainingOpaquePixels,
+      totalPixels,
+      opaqueRatio,
+      borderRemainingBgRatio,
+      possibleHeroErosion,
+      isEmpty,
+      contrastAnalysis,
+    },
   };
+}
+
+/**
+ * Border-seeded silhouette-aware background remover with edge barriers, soft edge feathering
+ * and color-spill suppression (despill). Operates strictly from outer borders through
+ * connected background regions so enclosed hero eyes, hair strands, clothing, and highlights stay safe.
+ */
+export function removeSolidBackgroundFloodFill(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: ChromaRemovalOptions = {},
+): ChromaRemovalResult {
+  const seg = segmentCharacterSilhouetteMask(rgba, width, height, options);
+  if (seg.despillRgba.length === rgba.length) {
+    rgba.set(seg.despillRgba);
+  }
+  return seg.removal;
 }
 
 export function measureOpaqueBounds(
@@ -647,6 +976,7 @@ export interface AnalyzeAndNormalizeOptions {
   targetRgb?: [number, number, number];
   tolerance?: number;
   manualOffsets?: Array<{ dx: number; dy: number }>;
+  precomputedMasks?: PrecomputedFrameMaskInput[];
   normalizedMaxDim?: number;
   paddingRatio?: number;
   motionType?: 'idle' | 'run' | 'jump' | 'fall';
@@ -855,14 +1185,86 @@ export function analyzeAndNormalizeFrames(
   const primaryBgHex = rgbToHex(primaryBgRgb);
 
   const workingFrames = rawFrames.map((f, index) => {
+    const precomputed = options.precomputedMasks?.[index];
+    const totalPixels = f.width * f.height;
     const copy = new Uint8ClampedArray(f.rgba);
     const frameTargetRgb = options.targetRgb || bgDetections[index].dominantRgb;
-    const removal = removeSolidBackgroundFloodFill(copy, f.width, f.height, {
-      targetRgb: frameTargetRgb,
-      tolerance: options.tolerance ?? VIDEO_RUN_CONFIG.defaultBgTolerance,
-      edgeFeather: true,
-      despill: true,
-    });
+
+    let removal: ChromaRemovalResult;
+    let autoMask: Uint8Array | undefined;
+    let contrastAnalysis: HeroBgContrastAnalysis | undefined;
+
+    if (precomputed?.mask && precomputed.mask.length === totalPixels) {
+      // Non-destructive composition from untouched originalFrame RGB + active transparency mask
+      for (let i = 0; i < totalPixels; i++) {
+        copy[i * 4 + 3] = precomputed.mask[i];
+      }
+      autoMask = precomputed.mask;
+      let removedPixels = 0;
+      let remainingOpaquePixels = 0;
+      for (let i = 0; i < totalPixels; i++) {
+        if (copy[i * 4 + 3] > 24) remainingOpaquePixels++;
+        else removedPixels++;
+      }
+      let borderOpaque = 0;
+      let borderTotal = 0;
+      for (let x = 0; x < f.width; x++) {
+        borderTotal += 2;
+        if (copy[x * 4 + 3] > 24) borderOpaque++;
+        if (copy[((f.height - 1) * f.width + x) * 4 + 3] > 24) borderOpaque++;
+      }
+      for (let y = 1; y < f.height - 1; y++) {
+        borderTotal += 2;
+        if (copy[y * f.width * 4 + 3] > 24) borderOpaque++;
+        if (copy[(y * f.width + f.width - 1) * 4 + 3] > 24) borderOpaque++;
+      }
+      const opaqueRatio = totalPixels > 0 ? remainingOpaquePixels / totalPixels : 0;
+      const borderRemainingBgRatio = borderTotal > 0 ? borderOpaque / borderTotal : 0;
+      const isEmpty = opaqueRatio < VIDEO_RUN_CONFIG.minCharacterOpaqueRatio;
+      const possibleHeroErosion =
+        !precomputed.hasManualEdits &&
+        (isEmpty || opaqueRatio > VIDEO_RUN_CONFIG.maxCharacterOpaqueRatio);
+      removal = {
+        targetRgb: frameTargetRgb,
+        targetHex: rgbToHex(frameTargetRgb),
+        removedPixels,
+        remainingOpaquePixels,
+        totalPixels,
+        opaqueRatio,
+        borderRemainingBgRatio,
+        possibleHeroErosion,
+        isEmpty,
+      };
+    } else if (precomputed?.skipBgRemoval) {
+      let remainingOpaquePixels = 0;
+      for (let i = 0; i < totalPixels; i++) {
+        if (copy[i * 4 + 3] > 24) remainingOpaquePixels++;
+      }
+      const opaqueRatio = totalPixels > 0 ? remainingOpaquePixels / totalPixels : 0;
+      removal = {
+        targetRgb: frameTargetRgb,
+        targetHex: rgbToHex(frameTargetRgb),
+        removedPixels: totalPixels - remainingOpaquePixels,
+        remainingOpaquePixels,
+        totalPixels,
+        opaqueRatio,
+        borderRemainingBgRatio: 0,
+        possibleHeroErosion: opaqueRatio < VIDEO_RUN_CONFIG.minCharacterOpaqueRatio,
+        isEmpty: opaqueRatio < VIDEO_RUN_CONFIG.minCharacterOpaqueRatio,
+      };
+    } else {
+      const seg = segmentCharacterSilhouetteMask(f.rgba, f.width, f.height, {
+        targetRgb: frameTargetRgb,
+        tolerance: options.tolerance ?? VIDEO_RUN_CONFIG.defaultBgTolerance,
+        edgeFeather: true,
+        despill: true,
+      });
+      copy.set(seg.despillRgba);
+      autoMask = seg.mask;
+      removal = seg.removal;
+      contrastAnalysis = seg.contrastAnalysis;
+    }
+
     const bounds = measureOpaqueBounds(copy, f.width, f.height);
     return {
       index,
@@ -870,6 +1272,9 @@ export function analyzeAndNormalizeFrames(
       width: f.width,
       height: f.height,
       rgba: copy,
+      autoMask,
+      precomputed,
+      contrastAnalysis,
       removal,
       bgDetection: bgDetections[index],
       bounds,
@@ -1110,12 +1515,28 @@ export function analyzeAndNormalizeFrames(
       }
     }
 
+    const reviewReasons = Array.from(
+      new Set([
+        ...(wf.precomputed?.reviewReasons || []),
+        ...(wf.contrastAnalysis?.reviewReasons || []),
+        ...frameWarnings,
+      ]),
+    );
+    const status: FrameProcessingStatus = wf.precomputed?.hasManualEdits
+      ? 'manual'
+      : wf.precomputed?.status === 'manual'
+        ? 'manual'
+        : wf.contrastAnalysis?.confidence === 'review' || reviewReasons.length > 0
+          ? 'needs_review'
+          : 'processed';
+
     return {
       index: idx,
       timeSec: wf.timeSec,
       width: outW,
       height: outH,
       rgba: outRgba,
+      autoMask: wf.autoMask,
       sourceBounds: wf.bounds,
       normalizedBounds: normBounds,
       quality: {
@@ -1124,6 +1545,9 @@ export function analyzeAndNormalizeFrames(
         bounds: wf.bounds,
         bgRemoval: wf.removal,
         bgDetection: wf.bgDetection,
+        contrastAnalysis: wf.contrastAnalysis,
+        status,
+        reviewReasons,
         scaleRatioVsMedian: Number(scaleRatio.toFixed(2)),
         centerOffsetRatio: Number(centerOffsetRatio.toFixed(2)),
         warnings: frameWarnings,
@@ -1140,6 +1564,7 @@ export function analyzeAndNormalizeFrames(
   }
 
   const footBaseline = analyzeFootBaseline(normalizedFrames, motionType, groundY);
+  const hasReviewFrames = normalizedFrames.some((f) => f.quality.status === 'needs_review');
 
   return {
     frames: normalizedFrames,
@@ -1154,6 +1579,7 @@ export function analyzeAndNormalizeFrames(
     hasWhiteBgProblem,
     hasOrientationDrift,
     hasAppearanceShift,
+    hasReviewFrames,
     footBaseline,
     groundY,
     blockingError,

@@ -15,12 +15,24 @@ import { buildProjectZipBlob } from '../src/storage/zipExport';
 import { inspectProjectZip } from '../src/storage/zipImport';
 import {
   AI_GENERATOR_MOTION_DISCLAIMER,
+  VIDEO_BG_COLOR_OPTIONS,
   buildHeroFallVideoPrompt,
   buildHeroJumpVideoPrompt,
   buildHeroRunVideoPrompt,
   createDefaultHeroAppearance,
   recommendVideoBgColor,
 } from '../src/utils/heroPromptBuilder';
+import {
+  applyBrushLineSegmentOnMask,
+  cloneMaskSnapshot,
+  composeFrameFromOriginalAndMask,
+  createFrameMaskEditState,
+  decodeSingleChannelMaskFromRgba,
+  encodeSingleChannelMaskToRgba,
+  propagateManualEditsToFrames,
+  resetMaskToAuto,
+  restoreMaskSnapshot,
+} from '../src/utils/frameMaskEditor';
 import {
   evaluateCharacterPosesReadiness,
   evaluateFourMotionsReadiness,
@@ -34,10 +46,13 @@ import {
   validateVideoFileBasic,
 } from '../src/utils/videoFrameExtractor';
 import {
+  DEFAULT_EXTRACTION_DENSITY,
+  VIDEO_EXTRACTION_DENSITY_PRESETS,
   VIDEO_RUN_CONFIG,
   VIDEO_RUN_ERROR_MESSAGES,
   VIDEO_STAGE_LABELS,
   VideoProcessingError,
+  getExtractionTargets,
   isResourceExhaustionError,
 } from '../src/utils/videoRunConfig';
 import {
@@ -46,15 +61,21 @@ import {
   computeMotionPairDifference,
   detectBorderBackgroundColor,
   removeSolidBackgroundFloodFill,
+  segmentCharacterSilhouetteMask,
   type RgbaFrame,
 } from '../src/utils/videoSpriteProcessor';
 import {
   applyQuickTrim,
+  bakeGlobalVerticalOffset,
   clampTrimWindow,
+  computeEffectiveFrameOffsets,
   createEditableFrameSlots,
   deleteFrameSlot,
+  evaluateAnimationFramesReadiness,
   evaluateEditableSlotsReadiness,
+  removeFrameAndCompact,
   replaceFrameSlot,
+  undoCompactFrameRemoval,
   undoLastFrameDeletion,
 } from '../src/utils/videoTrimSession';
 
@@ -1102,3 +1123,572 @@ test('Scenario J: 4-motion workshop white-bg prompts, interior white preservatio
     env.restore();
   }
 });
+
+test('Scenario K: backup video generators, Tempamail Vidu guide, 8-12 dynamic density, global vertical offset, collapsible game-scale preview & compacted deletion', async () => {
+  const workshopPath = path.resolve(
+    process.cwd(),
+    'src/components/mission-runner/steps/Lesson2VideoWorkshop.tsx',
+  );
+  const trimmerPath = path.resolve(
+    process.cwd(),
+    'src/components/mission-runner/steps/VisualVideoTrimmer.tsx',
+  );
+  const workshopSource = fs.readFileSync(workshopPath, 'utf8');
+  const trimmerSource = fs.readFileSync(trimmerPath, 'utf8');
+
+  // 1. Video generators list: Alice AI (primary), Qwen Chat (#1), Vidu — Image to Video (#2) + no banned old generators
+  assert.ok(workshopSource.includes('https://alice.yandex.ru/media/video'));
+  assert.ok(workshopSource.includes('https://qwen.ai/qwenchat'));
+  assert.ok(workshopSource.includes('https://www.vidu.com/create/img2video'));
+  assert.ok(workshopSource.includes('https://tempamail.com/'));
+
+  assert.ok(workshopSource.includes('Студия Яндекса (Alice AI)'));
+  assert.ok(workshopSource.includes('Открыть Студию Яндекса'));
+  assert.ok(workshopSource.includes('Qwen Chat'));
+  assert.ok(workshopSource.includes('Vidu — Image to Video'));
+  assert.ok(workshopSource.includes('ограниченное количество бесплатных кредитов'));
+  assert.ok(workshopSource.includes('Нужна регистрация? Как получить временную почту'));
+  assert.ok(workshopSource.includes('Делай это с разрешения преподавателя'));
+  assert.ok(workshopSource.includes('Временная почта подходит только для кратковременной регистрации'));
+
+  // Verify ordering: Alice AI -> Qwen Chat -> Vidu -> Tempamail
+  const idxAlice = workshopSource.indexOf('https://alice.yandex.ru/media/video');
+  const idxQwen = workshopSource.indexOf('https://qwen.ai/qwenchat');
+  const idxVidu = workshopSource.indexOf('https://www.vidu.com/create/img2video');
+  const idxTempamail = workshopSource.indexOf('https://tempamail.com/');
+  assert.ok(idxAlice > 0 && idxAlice < idxQwen && idxQwen < idxVidu && idxVidu < idxTempamail);
+
+  // Verify PixVerse, Hailuo AI, Qwen Create Studio, Shedevrum are absent across src/
+  const walkSrc = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkSrc(full));
+      else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) out.push(full);
+    }
+    return out;
+  };
+  for (const file of walkSrc(path.resolve(process.cwd(), 'src'))) {
+    const content = fs.readFileSync(file, 'utf8');
+    assert.ok(!/pixverse/i.test(content), `Banned PixVerse reference found in ${file}`);
+    assert.ok(!/hailuo/i.test(content), `Banned Hailuo AI reference found in ${file}`);
+    assert.ok(!/qwen create studio/i.test(content), `Banned Qwen Create Studio reference found in ${file}`);
+    assert.ok(!/shedevrum/i.test(content), `Banned Shedevrum reference found in ${file}`);
+  }
+
+  // 2. Dynamic extraction density UI & re-extraction confirmation without re-uploading
+  assert.equal(DEFAULT_EXTRACTION_DENSITY, 'standard');
+  assert.deepEqual(getExtractionTargets('run', 'less'), { targetCount: 6, sampleCount: 14 });
+  assert.deepEqual(getExtractionTargets('run', 'standard'), { targetCount: 9, sampleCount: 22 });
+  assert.deepEqual(getExtractionTargets('run', 'more'), { targetCount: 12, sampleCount: 28 });
+  assert.deepEqual(getExtractionTargets('jump', 'more'), { targetCount: 8, sampleCount: 28 });
+  assert.ok(VIDEO_EXTRACTION_DENSITY_PRESETS.standard.label === 'Стандартно');
+  assert.ok(trimmerSource.includes('Меньше кадров'));
+  assert.ok(trimmerSource.includes('Стандартно'));
+  assert.ok(trimmerSource.includes('Больше кадров'));
+  assert.ok(trimmerSource.includes('Переизвлечь и заменить'));
+
+  // 15 genuinely distinct frames with targetCount=12 -> extracts 12 distinct frames
+  const fifteenDistinct = Array.from({ length: 15 }, (_, idx) =>
+    drawRunningHero(120, 120, [255, 255, 255], {
+      centerX: 60,
+      bottomY: 108,
+      stridePhase: idx / 15,
+    }),
+  );
+  const extracted12 = selectDistinctRunFrames(fifteenDistinct, 12);
+  assert.equal(extracted12.insufficientMotion, false);
+  assert.equal(extracted12.selectedFrames.length, 12);
+
+  // 7 distinct frames + 5 exact duplicates with targetCount=12 -> strictly 7 distinct frames, NO padded duplicates
+  const sevenDistinct = Array.from({ length: 7 }, (_, idx) =>
+    drawRunningHero(120, 120, [255, 255, 255], {
+      centerX: 60,
+      bottomY: 108,
+      stridePhase: idx / 7,
+    }),
+  );
+  const sevenPlusDuplicates = [
+    ...sevenDistinct,
+    sevenDistinct[6],
+    sevenDistinct[6],
+    sevenDistinct[6],
+    sevenDistinct[6],
+    sevenDistinct[6],
+  ];
+  const extractedNoFake = selectDistinctRunFrames(sevenPlusDuplicates, 12);
+  assert.equal(extractedNoFake.insufficientMotion, false);
+  assert.equal(extractedNoFake.selectedFrames.length, 7);
+
+  // 3. Collapsible game-scale preview (collapsed by default) & global vertical offset controls
+  assert.ok(workshopSource.includes('Как герой будет выглядеть в игре'));
+  assert.ok(workshopSource.includes('Посмотреть анимацию'));
+  assert.ok(workshopSource.includes('useState(false)') && workshopSource.includes('gameScalePreviewOpen'));
+  assert.ok(workshopSource.includes('Положение всех кадров'));
+  assert.ok(workshopSource.includes('Поднять все кадры'));
+  assert.ok(workshopSource.includes('Опустить все кадры'));
+  assert.ok(workshopSource.includes('Сбросить смещение'));
+  assert.ok(workshopSource.includes('Применить к кадрам'));
+
+  // Global vertical offset combines with individual per-frame tweaks & preserves Jump lift
+  const nineFrames = Array.from({ length: 9 }, (_, idx) => {
+    const f = drawRunningHero(120, 120, [255, 255, 255], {
+      centerX: 60,
+      bottomY: 106,
+      stridePhase: idx / 9,
+    });
+    removeSolidBackgroundFloodFill(f.rgba, f.width, f.height, { targetRgb: [255, 255, 255], tolerance: 36 });
+    return f;
+  });
+  const baseOffsets = nineFrames.map((_, idx) => (idx === 2 ? { dx: 1, dy: -4 } : { dx: 0, dy: 0 }));
+  const effectiveUp = computeEffectiveFrameOffsets(baseOffsets, -8);
+  assert.deepEqual(effectiveUp[0], { dx: 0, dy: -8 });
+  assert.deepEqual(effectiveUp[2], { dx: 1, dy: -12 });
+
+  const bakedOffsets = bakeGlobalVerticalOffset(baseOffsets, -8);
+  assert.deepEqual(bakedOffsets[0], { dx: 0, dy: -8 });
+  assert.deepEqual(bakedOffsets[2], { dx: 1, dy: -12 });
+
+  const normBase = analyzeAndNormalizeFrames(nineFrames, { motionType: 'run' });
+  const normShifted = analyzeAndNormalizeFrames(nineFrames, {
+    motionType: 'run',
+    manualOffsets: effectiveUp,
+  });
+  assert.ok(
+    normShifted.frames[0].normalizedBounds.bottomY < normBase.frames[0].normalizedBounds.bottomY,
+    'Global upward offset must shift normalized frame bounds upward',
+  );
+
+  const jumpArc = [108, 72, 68].map((bottomY, idx) => {
+    const f = makeSolidFrame(
+      120,
+      120,
+      [255, 255, 255],
+      ({ fillRect }) => {
+        fillRect(46, bottomY - 40, 28, 40, [36, 98, 210]);
+      },
+      idx * 0.3,
+    );
+    removeSolidBackgroundFloodFill(f.rgba, f.width, f.height, { targetRgb: [255, 255, 255], tolerance: 36 });
+    return f;
+  });
+  const jumpGlobal = analyzeAndNormalizeFrames(jumpArc, {
+    motionType: 'jump',
+    manualOffsets: computeEffectiveFrameOffsets([{ dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }], -6),
+  });
+  assert.ok(
+    jumpGlobal.frames[1].normalizedBounds.bottomY < jumpGlobal.frames[0].normalizedBounds.bottomY - 12,
+    'Global vertical offset must keep relative Jump airborne elevation',
+  );
+
+  // 4. Flexible compacted frame deletion, renumbering, undo & empty animation blocker
+  let slots = createEditableFrameSlots(nineFrames);
+  let offsets = [...baseOffsets];
+  let undoStack: ReturnType<typeof removeFrameAndCompact>['undoStack'] = [];
+
+  // Delete 4 frames arbitrarily (e.g. indices 0, 1, 3, 5)
+  for (const delIdx of [5, 3, 1, 0]) {
+    const res = removeFrameAndCompact(slots, offsets, undoStack, delIdx);
+    slots = res.slots;
+    offsets = res.manualOffsets;
+    undoStack = res.undoStack;
+  }
+  assert.equal(slots.length, 5);
+  assert.deepEqual(slots.map((s) => s.slotIndex), [0, 1, 2, 3, 4]);
+  // Frame originally at index 2 (with dy: -4) is now at compacted index 0
+  assert.deepEqual(offsets[0], { dx: 1, dy: -4 });
+  assert.equal(evaluateAnimationFramesReadiness(slots).ready, true);
+  assert.equal(evaluateAnimationFramesReadiness(slots).activeCount, 5);
+
+  // Undo last removal restores deleted frame & index numbering
+  const restored = undoCompactFrameRemoval(slots, offsets, undoStack);
+  assert.equal(restored.slots.length, 6);
+  assert.deepEqual(restored.slots.map((s) => s.slotIndex), [0, 1, 2, 3, 4, 5]);
+
+  // Delete all remaining frames -> empty animation blocks saving & advancing
+  let emptySlots = slots;
+  let emptyOffsets = offsets;
+  let emptyUndo = undoStack;
+  while (emptySlots.length > 0) {
+    const res = removeFrameAndCompact(emptySlots, emptyOffsets, emptyUndo, 0);
+    emptySlots = res.slots;
+    emptyOffsets = res.manualOffsets;
+    emptyUndo = res.undoStack;
+  }
+  const emptyReadiness = evaluateAnimationFramesReadiness(emptySlots);
+  assert.equal(emptyReadiness.ready, false);
+  assert.equal(emptyReadiness.isEmpty, true);
+  const emptyProj = createNewProject('Миша', 'Соколов');
+  emptyProj.runnerGame.character.runFrames = [];
+  emptyProj.missions[MISSION_02_V3.id].steps['m2-s4-frames'] = {
+    stepId: 'm2-s4-frames',
+    status: 'in_progress',
+    completedChecklist: [],
+    interactionData: {
+      emptyAnimation: true,
+    },
+    updatedAt: new Date().toISOString(),
+  };
+  const m2FramesStep = MISSION_02_V3.steps.find((s) => s.id === 'm2-s4-frames')!;
+  const emptyStepReq = evaluateStepRequirements(emptyProj, MISSION_02_V3, m2FramesStep);
+  assert.equal(emptyStepReq.canAdvance, false);
+
+  // 5. Persistence: extractionDensity, globalVerticalOffset & appliedGlobalVerticalOffset survive normalize + ZIP + runtime
+  const p = createNewProject('Миша', 'Соколов');
+  p.runnerGame.character.runFrames = ['blob:rf-a', 'blob:rf-b', 'blob:rf-c', 'blob:rf-d', 'blob:rf-e'];
+  p.runnerGame.character.runVideoMeta = {
+    source: 'video',
+    updatedAt: new Date().toISOString(),
+    extractionDensity: 'more',
+    globalVerticalOffset: -10,
+    appliedGlobalVerticalOffset: -4,
+    manualOffsets: [
+      { dx: 0, dy: 0 },
+      { dx: 1, dy: -3 },
+      { dx: 0, dy: 0 },
+      { dx: 0, dy: 0 },
+      { dx: 0, dy: 0 },
+    ],
+    fps: 11,
+  };
+  const normalizedProj = normalizeLoadedProject(p);
+  assert.equal(normalizedProj.runnerGame.character.runVideoMeta?.extractionDensity, 'more');
+  assert.equal(normalizedProj.runnerGame.character.runVideoMeta?.globalVerticalOffset, -10);
+  assert.equal(normalizedProj.runnerGame.character.runVideoMeta?.appliedGlobalVerticalOffset, -4);
+  assert.deepEqual(normalizedProj.runnerGame.character.runVideoMeta?.manualOffsets?.[1], { dx: 1, dy: -3 });
+
+  const env = installInMemoryIdbAndDom();
+  try {
+    ['a', 'b', 'c', 'd', 'e'].forEach((k) => {
+      env.seedBlob(p.projectId, `rf-${k}`, `run_${k}.png`, `PNG_${k}`);
+      p.assets.push({
+        assetId: `rf-${k}`,
+        fileName: `run_${k}.png`,
+        mimeType: 'image/png',
+        size: 5,
+        purpose: 'character',
+        label: 'Run',
+        createdAt: new Date().toISOString(),
+      });
+    });
+    const { blob } = await buildProjectZipBlob(p);
+    const inspected = await inspectProjectZip(
+      new File([await blob.arrayBuffer()], 'addendum-meta.zip', { type: 'application/zip' }),
+    );
+    assert.equal(inspected.project.runnerGame.character.runVideoMeta?.extractionDensity, 'more');
+    assert.equal(inspected.project.runnerGame.character.runVideoMeta?.globalVerticalOffset, -10);
+    assert.equal(inspected.project.runnerGame.character.runVideoMeta?.appliedGlobalVerticalOffset, -4);
+  } finally {
+    env.restore();
+  }
+
+  assert.ok(STANDALONE_RUNNER_JS.includes('globalVerticalOffset'));
+  assert.ok(STANDALONE_RUNNER_JS.includes('appliedGlobalVerticalOffset'));
+});
+
+test('Scenario L: silhouette-aware bg removal across 6 character types, non-destructive manual mask editor, motion propagation, contrast prompt, and persistence', async () => {
+  // 1. Test all 6 character archetypes for silhouette & edge preservation on light backgrounds
+  // Case 1: White hair on light off-white background (#F5F6FA)
+  const whiteHairFrame = makeSolidFrame(96, 96, [245, 246, 250], ({ fillRect }) => {
+    // Dark outline around white hair crown + pure white hair mass + colored face & tunic
+    fillRect(30, 12, 36, 18, [252, 252, 254]);
+    // Thin crisp fringe/shadow separating crown from bg
+    fillRect(30, 11, 36, 1, [200, 204, 214]);
+    fillRect(29, 12, 1, 18, [200, 204, 214]);
+    fillRect(66, 12, 1, 18, [200, 204, 214]);
+    fillRect(32, 30, 32, 16, [242, 205, 182]);
+    fillRect(30, 46, 36, 36, [44, 112, 188]);
+  });
+  const seg1 = segmentCharacterSilhouetteMask(whiteHairFrame.rgba, 96, 96);
+  assert.equal(seg1.mask[0], 0, 'Outer light background corner must be transparent');
+  assert.ok(seg1.mask[18 * 96 + 48] >= 180, 'Case 1: White hair on #F5F6FA must stay opaque');
+
+  // Case 2: Silver/gray hair on #FFFFFF
+  const silverHairFrame = makeSolidFrame(96, 96, [255, 255, 255], ({ fillRect }) => {
+    fillRect(28, 12, 40, 20, [204, 208, 218]);
+    fillRect(32, 32, 32, 14, [238, 198, 175]);
+    fillRect(30, 46, 36, 36, [82, 68, 145]);
+  });
+  const seg2 = segmentCharacterSilhouetteMask(silverHairFrame.rgba, 96, 96);
+  assert.ok(seg2.mask[18 * 96 + 48] >= 180, 'Case 2: Silver/gray hair on #FFFFFF must stay opaque');
+
+  // Case 3: Light outfit + dark hair
+  const lightOutfitFrame = makeSolidFrame(96, 96, [250, 250, 252], ({ fillRect }) => {
+    fillRect(32, 12, 32, 18, [34, 28, 26]);
+    fillRect(34, 30, 28, 12, [235, 194, 170]);
+    // Very light cream jacket with subtle darker trim
+    fillRect(28, 42, 40, 34, [244, 240, 232]);
+    fillRect(27, 42, 1, 34, [188, 180, 172]);
+    fillRect(68, 42, 1, 34, [188, 180, 172]);
+    fillRect(30, 76, 36, 10, [240, 236, 228]);
+  });
+  const seg3 = segmentCharacterSilhouetteMask(lightOutfitFrame.rgba, 96, 96);
+  assert.ok(seg3.mask[55 * 96 + 48] >= 180, 'Case 3: Light outfit must stay intact');
+
+  // Case 4: Dark outfit + light hair
+  const darkOutfitFrame = makeSolidFrame(96, 96, [255, 255, 255], ({ fillRect }) => {
+    fillRect(30, 10, 36, 20, [224, 226, 232]);
+    fillRect(34, 30, 28, 12, [236, 196, 172]);
+    fillRect(28, 42, 40, 40, [24, 28, 36]);
+  });
+  const seg4 = segmentCharacterSilhouetteMask(darkOutfitFrame.rgba, 96, 96);
+  assert.ok(seg4.mask[16 * 96 + 48] >= 180, 'Case 4: Light hair with dark coat must stay opaque');
+  assert.ok(seg4.mask[60 * 96 + 48] >= 180, 'Case 4: Dark outfit body must stay opaque');
+
+  // Case 5: Thin hair strands / accessory on light bg
+  const strandsFrame = makeSolidFrame(96, 96, [252, 252, 255], ({ fillRect }) => {
+    fillRect(34, 18, 28, 16, [206, 212, 222]);
+    // Thin 2px strands sticking out to left/right with tonal edge
+    fillRect(22, 22, 12, 3, [196, 202, 214]);
+    fillRect(62, 20, 12, 3, [196, 202, 214]);
+    // Light blue crystal pin accessory
+    fillRect(44, 12, 6, 6, [152, 204, 240]);
+    fillRect(32, 34, 32, 48, [46, 118, 170]);
+  });
+  const seg5 = segmentCharacterSilhouetteMask(strandsFrame.rgba, 96, 96);
+  assert.ok(seg5.mask[23 * 96 + 26] >= 150, 'Case 5: Thin left hair strand must be preserved');
+  assert.ok(seg5.mask[21 * 96 + 68] >= 150, 'Case 5: Thin right hair strand must be preserved');
+  assert.ok(seg5.mask[14 * 96 + 46] >= 200, 'Case 5: Accessory must be preserved');
+
+  // Case 6: Very close colors between hero and background trigger 'needs_review' without blocking animation
+  const lowContrastFrame = makeSolidFrame(96, 96, [244, 244, 246], ({ fillRect }) => {
+    fillRect(28, 14, 40, 26, [238, 238, 242]); // close to bg around edges
+    fillRect(30, 40, 36, 42, [224, 224, 230]);
+  });
+  const lowContrastNorm = analyzeAndNormalizeFrames([lowContrastFrame], { motionType: 'run' });
+  assert.equal(lowContrastNorm.blockingError, null, 'Case 6: needs_review must NEVER block animation');
+  assert.equal(lowContrastNorm.frames[0].quality.status, 'needs_review');
+  assert.equal(lowContrastNorm.hasReviewFrames, true);
+
+  // 2. Non-destructive original preservation + manual brush restore/erase + undo/redo + reset
+  const originalCopyBefore = new Uint8ClampedArray(whiteHairFrame.rgba);
+  const editState = createFrameMaskEditState(whiteHairFrame, seg1.mask);
+  const targetPx = 18 * 96 + 48;
+  // Simulate accidental over-erasure then brush restore
+  const snapBeforeErase = cloneMaskSnapshot(editState);
+  applyBrushLineSegmentOnMask(editState, 48, 18, 52, 18, 6, 'erase');
+  assert.equal(editState.effectiveMask[targetPx], 0, 'Erase brush clears mask only');
+  assert.deepEqual(
+    editState.originalFrame.rgba,
+    originalCopyBefore,
+    'Original frame RGB+alpha must remain 100% untouched after erasing',
+  );
+  assert.equal(editState.status, 'manual');
+
+  applyBrushLineSegmentOnMask(editState, 48, 18, 52, 18, 6, 'restore');
+  assert.equal(editState.effectiveMask[targetPx], 255, 'Restore brush brings pixel back');
+  const composed = composeFrameFromOriginalAndMask(editState.originalFrame, editState.effectiveMask);
+  const oIdx = targetPx * 4;
+  assert.equal(composed[oIdx], originalCopyBefore[oIdx], 'Restored R matches original pixel');
+  assert.equal(composed[oIdx + 1], originalCopyBefore[oIdx + 1], 'Restored G matches original pixel');
+  assert.equal(composed[oIdx + 2], originalCopyBefore[oIdx + 2], 'Restored B matches original pixel');
+  assert.equal(composed[oIdx + 3], 255, 'Restored pixel is opaque');
+
+  // Undo & Reset to Auto
+  const restoredSnap = restoreMaskSnapshot(snapBeforeErase, editState.autoMask);
+  assert.equal(restoredSnap.hasManualEdits, false);
+  const resetRes = resetMaskToAuto(editState);
+  assert.equal(resetRes.hasManualEdits, false);
+  assert.deepEqual(resetRes.effectiveMask, editState.autoMask);
+
+  // 3. Manual mask edits survive analyzeAndNormalizeFrames + vertical alignment shifts
+  const normManual = analyzeAndNormalizeFrames([whiteHairFrame], {
+    motionType: 'run',
+    manualOffsets: [{ dx: 0, dy: -6 }],
+    precomputedMasks: [
+      {
+        mask: editState.effectiveMask,
+        hasManualEdits: true,
+        status: 'manual',
+      },
+    ],
+  });
+  assert.equal(normManual.frames[0].quality.status, 'manual');
+  assert.ok(normManual.frames[0].normalizedBounds.height > 10);
+
+  // 4. Motion-aware propagation across similar frames + skipping non-matching frame + batch undo
+  const frameA = makeSolidFrame(96, 96, [255, 255, 255], ({ fillRect }) => {
+    fillRect(30, 14, 24, 18, [212, 214, 224]);
+    fillRect(28, 32, 28, 44, [42, 108, 184]);
+  });
+  const frameB = makeSolidFrame(96, 96, [255, 255, 255], ({ fillRect }) => {
+    // Shifted hero 4px right
+    fillRect(34, 14, 24, 18, [212, 214, 224]);
+    fillRect(32, 32, 28, 44, [42, 108, 184]);
+  });
+  const frameDifferent = makeSolidFrame(96, 96, [255, 255, 255], ({ fillRect }) => {
+    // Completely different red block far away -> should not get blind propagation at white hair spot
+    fillRect(10, 60, 20, 20, [210, 45, 45]);
+  });
+  const maskA = segmentCharacterSilhouetteMask(frameA.rgba, 96, 96).mask;
+  const maskB = segmentCharacterSilhouetteMask(frameB.rgba, 96, 96).mask;
+  const maskDiff = segmentCharacterSilhouetteMask(frameDifferent.rgba, 96, 96).mask;
+
+  // Simulate an auto-erased hole in frameA & frameB at hair spot, then manually restored on frameA
+  const stateA = createFrameMaskEditState(frameA, maskA);
+  applyBrushLineSegmentOnMask(stateA, 42, 22, 42, 22, 5, 'restore');
+  maskB[22 * 96 + 46] = 0; // lost pixel in shifted frameB
+
+  const propResult = propagateManualEditsToFrames({
+    sourceFrame: frameA,
+    sourceEffectiveMask: stateA.effectiveMask,
+    sourceManualTouched: stateA.manualTouched,
+    targets: [
+      {
+        slotIndex: 1,
+        frame: frameB,
+        autoMask: maskB,
+        effectiveMask: new Uint8Array(maskB),
+        manualTouched: new Uint8Array(96 * 96),
+      },
+      {
+        slotIndex: 2,
+        frame: frameDifferent,
+        autoMask: maskDiff,
+        effectiveMask: new Uint8Array(maskDiff),
+        manualTouched: new Uint8Array(96 * 96),
+      },
+    ],
+  });
+  assert.equal(propResult.appliedCount, 1, 'Should apply edit only to matching shifted hero frameB');
+  const updatedB = propResult.updatedTargets.find((t) => t.slotIndex === 1)!;
+  assert.equal(updatedB.effectiveMask[22 * 96 + 46], 255, 'Shifted pixel in frameB is restored');
+  const undoneB = restoreMaskSnapshot(propResult.previousSnapshots[0].snapshot, maskB);
+  assert.equal(undoneB.effectiveMask[22 * 96 + 46], 0, 'Batch undo reverts frameB mask cleanly');
+
+  // 5. Smart contrast bg recommendation for light/white hair & prompt builder (zero #FFFFFF append bug)
+  const lightHeroApp = {
+    ...createDefaultHeroAppearance(),
+    hairOrHead: 'Белые светлые волосы и наушники',
+    clothing: 'Серебристая куртка',
+    palette: 'Белый и голубой',
+  };
+  const brief = createNewProject('Аня', 'Зимина').gameBrief;
+  const rec = recommendVideoBgColor(lightHeroApp, brief, [[246, 247, 252]]);
+  assert.equal(rec.lightHeroDetected, true);
+  assert.notEqual(rec.recommended.id, 'clean-white');
+  assert.ok(VIDEO_BG_COLOR_OPTIONS.some((o) => o.id === 'deep-teal' && o.hex === '#0E6B6B'));
+
+  const contrastPrompt = buildHeroRunVideoPrompt(brief, lightHeroApp, rec.recommended, true);
+  assert.ok(contrastPrompt.includes(rec.recommended.hex));
+  assert.equal(
+    contrastPrompt.includes('#FFFFFF'),
+    false,
+    'Custom contrast prompt must NOT contradictorily mention #FFFFFF',
+  );
+
+  // 6. Mask persistence across encode/decode, normalizeLoadedProject, ZIP export/import, and HTML export
+  const encodedRgba = encodeSingleChannelMaskToRgba(stateA.effectiveMask);
+  const decodedMask = decodeSingleChannelMaskFromRgba(encodedRgba);
+  assert.deepEqual(decodedMask, stateA.effectiveMask);
+
+  const env = installInMemoryIdbAndDom();
+  try {
+    const pMask = createNewProject('Аня', 'Зимина');
+    env.seedBlob(pMask.projectId, 'run-sprite-1', 'run_1.png', 'SPRITE_EDITED');
+    env.seedBlob(pMask.projectId, 'run-orig-1', 'run_1_orig.png', 'ORIG_RAW');
+    env.seedBlob(pMask.projectId, 'run-eff-1', 'run_1_eff.png', 'EFF_MASK');
+    pMask.assets.push(
+      {
+        assetId: 'run-sprite-1',
+        fileName: 'run_1.png',
+        mimeType: 'image/png',
+        size: 13,
+        purpose: 'character',
+        label: 'Run 1',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        assetId: 'run-orig-1',
+        fileName: 'run_1_orig.png',
+        mimeType: 'image/png',
+        size: 8,
+        purpose: 'other',
+        label: 'Orig 1',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        assetId: 'run-eff-1',
+        fileName: 'run_1_eff.png',
+        mimeType: 'image/png',
+        size: 8,
+        purpose: 'other',
+        label: 'Eff 1',
+        createdAt: new Date().toISOString(),
+      },
+    );
+    pMask.runnerGame.character.runFrames = ['blob:run-sprite-1'];
+    pMask.runnerGame.character.motionVideoMeta = {
+      run: {
+        source: 'video',
+        fps: 10,
+        recommendedBgHex: '#0E6B6B',
+        updatedAt: new Date().toISOString(),
+        frameAssetIds: ['run-sprite-1'],
+        frameMaskRecords: [
+          {
+            frameIndex: 0,
+            width: 96,
+            height: 96,
+            originalAssetId: 'run-orig-1',
+            effectiveMaskAssetId: 'run-eff-1',
+            hasManualEdits: true,
+            status: 'manual',
+          },
+        ],
+      },
+    };
+
+    const normLoaded = normalizeLoadedProject(pMask);
+    assert.equal(normLoaded.runnerGame.character.motionVideoMeta?.run?.recommendedBgHex, '#0E6B6B');
+    assert.equal(
+      normLoaded.runnerGame.character.motionVideoMeta?.run?.frameMaskRecords?.[0]?.hasManualEdits,
+      true,
+    );
+
+    const { blob } = await buildProjectZipBlob(normLoaded);
+    const parsedZip = await inspectProjectZip(
+      new File([await blob.arrayBuffer()], 'masked-hero.zip', { type: 'application/zip' }),
+    );
+    assert.equal(
+      parsedZip.project.runnerGame.character.motionVideoMeta?.run?.frameMaskRecords?.[0]?.originalAssetId,
+      'run-orig-1',
+    );
+
+    const htmlRes = await buildStandaloneGameHtml(normLoaded);
+    assert.ok(htmlRes.html.includes('"blob:run-sprite-1":"data:image/png;base64,'));
+    assert.equal(htmlRes.html.includes('"blob:run-orig-1"'), false);
+  } finally {
+    env.restore();
+  }
+
+  // 7. Student UI copy: kid-friendly editor controls present & zero technical jargon
+  const editorSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/FrameMaskEditorModal.tsx'),
+    'utf8',
+  );
+  const workshopSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson2VideoWorkshop.tsx'),
+    'utf8',
+  );
+  for (const label of [
+    'Вернуть героя',
+    'Убрать фон',
+    'Размер кисти',
+    'Оригинал / Результат',
+    'Сбросить правки',
+    'Сохранить кадр',
+    'Сохранить и применить к похожим кадрам',
+  ]) {
+    assert.ok(editorSrc.includes(label), `Editor modal must include "${label}"`);
+  }
+  for (const badge of ['Обработан', 'Проверить', 'Исправлен вручную', 'Подправить фон']) {
+    assert.ok(workshopSrc.includes(badge), `Workshop must include "${badge}"`);
+  }
+  for (const jargon of [/альфа-маск/i, /сегментац/i, /маттинг/i, /хромаке/i]) {
+    assert.equal(jargon.test(editorSrc), false, `No jargon ${jargon} in FrameMaskEditorModal.tsx`);
+    assert.equal(jargon.test(workshopSrc), false, `No jargon ${jargon} in Lesson2VideoWorkshop.tsx`);
+  }
+});
+
+

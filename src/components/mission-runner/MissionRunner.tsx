@@ -23,8 +23,9 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { CHARACTER_PRESETS, THEME_PACKS } from '../../assets/starterLibrary';
+import { CHARACTER_PRESETS, THEME_PACKS, resolvePresetAssetDataUrlAsync } from '../../assets/starterLibrary';
 import { getMissionById } from '../../data/missionsCatalog';
+import { getAssetBlob, saveAssetBlob } from '../../storage/indexeddb';
 import {
   appendBuildEvent,
   buildDefaultLevelsForTheme,
@@ -37,7 +38,6 @@ import {
 import type {
   BuilderSection,
   MissionStepConfig,
-  MotionCreationMethod,
   MotionKey,
   PlatformerDifficultyPreset,
   PoseSlotMeta,
@@ -53,6 +53,7 @@ import {
   evaluateStepRequirements,
 } from '../../utils/stepGating';
 import { GENERATED_IMAGES } from '../../utils/spriteAssets';
+import { removeWhiteBackgroundFromFile } from '../../utils/whiteBgRemover';
 import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
 import { CodeLabModal } from '../game-builder/CodeLabModal';
 import { HtmlExportModal } from '../game-builder/HtmlExportModal';
@@ -129,6 +130,13 @@ export function MissionRunner({
   const [helpOpen, setHelpOpen] = useState(false);
   const [stage8AdvancedOpen, setStage8AdvancedOpen] = useState(false);
   const [studioHeroPickerOpen, setStudioHeroPickerOpen] = useState(false);
+  const [pendingHeroReplace, setPendingHeroReplace] = useState<
+    | { kind: 'preset'; presetId: string }
+    | { kind: 'file'; file: File }
+    | null
+  >(null);
+  const [heroReplaceBusy, setHeroReplaceBusy] = useState(false);
+  const stage1HeroFileInputRef = useRef<HTMLInputElement>(null);
   const [lesson2MotionSessions, setLesson2MotionSessions] = useState<Lesson2MotionSessionsMap>(
     createInitialLesson2MotionSessions,
   );
@@ -438,7 +446,7 @@ export function MissionRunner({
     markStepData({ [key]: value }, currentStep.id);
   };
 
-  const handleSelectStudioHeroPreset = (presetId: string) => {
+  const applyStudioHeroPreset = (presetId: string, resetAnimations: boolean) => {
     const preset = CHARACTER_PRESETS.find((c) => c.id === presetId) ?? CHARACTER_PRESETS[0];
     soundFx.playSuccess();
     const now = new Date().toISOString();
@@ -448,36 +456,192 @@ export function MissionRunner({
       updatedAt: now,
       source: 'studio-preset',
     };
-    onUpdateProject((prev) => ({
-      ...prev,
-      gameBrief: {
-        ...prev.gameBrief,
-        hero: prev.gameBrief.hero?.trim() || preset.name,
-      },
-      runnerGame: {
-        ...prev.runnerGame,
-        character: {
-          ...prev.runnerGame.character,
-          presetId: preset.id,
-          name: prev.runnerGame.character.name?.trim() || preset.name,
-          singlePoseMode: false,
-          poses: { ...preset.poses },
-          poseWorkflow: {
-            idle: presetMeta,
-            runA: presetMeta,
-            runB: presetMeta,
-            jump: presetMeta,
-            fall: presetMeta,
+    onUpdateProject((prev) => {
+      const char = prev.runnerGame.character;
+      return {
+        ...prev,
+        gameBrief: {
+          ...prev.gameBrief,
+          hero: prev.gameBrief.hero?.trim() || preset.name,
+        },
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...char,
+            presetId: preset.id,
+            name: char.name?.trim() || preset.name,
+            lesson1HeroRef: preset.poses.idle,
+            ...(resetAnimations
+              ? {
+                  singlePoseMode: true,
+                  idleSidePoseConfirmed: false,
+                  runCheckConfirmed: false,
+                  idleFrames: [],
+                  runFrames: [],
+                  jumpFrames: [],
+                  fallFrames: [],
+                  motionStatuses: {},
+                  motionVideoMeta: {},
+                  runVideoMeta: undefined,
+                  poses: { ...preset.poses },
+                  poseWorkflow: {
+                    idle: presetMeta,
+                    runA: presetMeta,
+                    runB: presetMeta,
+                    jump: presetMeta,
+                    fall: presetMeta,
+                  },
+                }
+              : {}),
           },
         },
-      },
-      buildEvents: appendBuildEvent(
-        prev.buildEvents,
-        `Выбран готовый герой «${preset.name}»`,
-        'Совместимый герой студии подключён в Уроке 2.',
-      ),
-    }));
+        buildEvents: appendBuildEvent(
+          prev.buildEvents,
+          `Выбран герой «${preset.name}»`,
+          resetAnimations
+            ? 'Новый герой выбран и готов к последовательному оживлению.'
+            : 'Исходный референс героя обновлён без удаления созданных кадров.',
+        ),
+      };
+    });
     setStudioHeroPickerOpen(false);
+    setPendingHeroReplace(null);
+  };
+
+  const applyCustomHeroUpload = async (rawFile: File, resetAnimations: boolean) => {
+    setHeroReplaceBusy(true);
+    try {
+      const cleaned = await removeWhiteBackgroundFromFile(rawFile, 36);
+      URL.revokeObjectURL(cleaned.previewUrl);
+      const assetId = `l1-hero-${Date.now()}`;
+      await saveAssetBlob(project.projectId, assetId, cleaned.file, cleaned.file.name);
+      const blobRef = `blob:${assetId}`;
+      const now = new Date().toISOString();
+      const slotMeta: PoseSlotMeta = {
+        status: 'verified',
+        identityConfirmed: true,
+        updatedAt: now,
+        source: 'single-pose',
+      };
+      onUpdateProject((prev) => {
+        const char = prev.runnerGame.character;
+        return {
+          ...prev,
+          assets: [
+            {
+              assetId,
+              fileName: cleaned.file.name,
+              mimeType: 'image/png',
+              size: cleaned.file.size,
+              hasAlpha: true,
+              purpose: 'character',
+              label: 'Референс героя (Урок 1)',
+              createdAt: now,
+            },
+            ...prev.assets,
+          ],
+          runnerGame: {
+            ...prev.runnerGame,
+            character: {
+              ...char,
+              lesson1HeroRef: blobRef,
+              ...(resetAnimations
+                ? {
+                    singlePoseMode: true,
+                    idleSidePoseConfirmed: false,
+                    runCheckConfirmed: false,
+                    idleFrames: [],
+                    runFrames: [],
+                    jumpFrames: [],
+                    fallFrames: [],
+                    motionStatuses: {},
+                    motionVideoMeta: {},
+                    runVideoMeta: undefined,
+                    poses: {
+                      idle: blobRef,
+                      runA: '',
+                      runB: '',
+                      jump: '',
+                      fall: '',
+                    },
+                    poseWorkflow: { idle: slotMeta },
+                  }
+                : {}),
+            },
+          },
+          buildEvents: appendBuildEvent(
+            prev.buildEvents,
+            'Загружен новый исходный герой',
+            resetAnimations
+              ? 'Новый герой сохранён, прошлые движения очищены.'
+              : 'Референс героя обновлён, созданные ранее движения сохранены.',
+          ),
+        };
+      });
+      soundFx.playSuccess();
+      setStudioHeroPickerOpen(false);
+      setPendingHeroReplace(null);
+    } catch {
+      soundFx.playError();
+    } finally {
+      setHeroReplaceBusy(false);
+    }
+  };
+
+  const hasExistingLesson2Animations = Boolean(
+    project.runnerGame.character.idleSidePoseConfirmed ||
+      (project.runnerGame.character.idleFrames?.length ?? 0) > 0 ||
+      (project.runnerGame.character.runFrames?.length ?? 0) > 0 ||
+      (project.runnerGame.character.jumpFrames?.length ?? 0) > 0 ||
+      (project.runnerGame.character.fallFrames?.length ?? 0) > 0,
+  );
+
+  const handleSelectStudioHeroPreset = (presetId: string) => {
+    if (hasExistingLesson2Animations) {
+      soundFx.playClick();
+      setPendingHeroReplace({ kind: 'preset', presetId });
+      return;
+    }
+    applyStudioHeroPreset(presetId, false);
+  };
+
+  const handleUploadStage1HeroFile = (file: File) => {
+    if (hasExistingLesson2Animations) {
+      soundFx.playClick();
+      setPendingHeroReplace({ kind: 'file', file });
+      return;
+    }
+    void applyCustomHeroUpload(file, !hasExistingLesson2Animations);
+  };
+
+  const handleDownloadStage1Hero = async () => {
+    const heroRef =
+      project.runnerGame.character.lesson1HeroRef || project.runnerGame.character.poses.idle;
+    if (!heroRef) return;
+    soundFx.playClick();
+    if (heroRef.startsWith('blob:')) {
+      const stored = await getAssetBlob(project.projectId, heroRef.slice(5));
+      if (!stored) return;
+      const url = URL.createObjectURL(stored.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = stored.fileName || 'hero_lesson1.png';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return;
+    }
+    if (heroRef.startsWith('preset:')) {
+      const dataUrl = await resolvePresetAssetDataUrlAsync(heroRef);
+      if (!dataUrl) return;
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `${(project.runnerGame.character.name || 'hero').replace(/\s+/g, '_')}_lesson1.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
   };
 
   const handleApplyStage8Difficulty = (presetId: PlatformerDifficultyPreset) => {
@@ -720,11 +884,13 @@ export function MissionRunner({
     | 'items-hazards'
     | 'finish-play'
     | undefined;
-  const lesson2Method: 'video' | 'manual-png' =
-    missionProgress?.steps?.['m2-s1-intro']?.interactionData?.animationMethod === 'manual-png' ||
-    project.runnerGame.character.runVideoMeta?.animationMethod === 'manual-png'
-      ? 'manual-png'
-      : 'video';
+  const isLesson2CharacterWorkshop =
+    mission.id === 'mission-02' &&
+    (currentStep.id === 'm2-s1-intro' ||
+      currentStep.id === 'm2-s2-video-prompt' ||
+      currentStep.id === 'm2-s3-video-trim' ||
+      currentStep.id === 'm2-s4-frames' ||
+      currentStep.id === 'm2-s5-motion-check');
   const activeLesson2Session =
     lesson2MotionSessions[activeLesson2Motion] ?? createInitialLesson2VideoSession();
   const setActiveLesson2Session = (
@@ -741,62 +907,7 @@ export function MissionRunner({
       };
     });
   };
-  const handleSwitchLesson2Method = (
-    method: MotionCreationMethod,
-    targetMotion?: MotionKey,
-  ) => {
-    if (targetMotion) {
-      onUpdateProject((prev) => ({
-        ...prev,
-        runnerGame: {
-          ...prev.runnerGame,
-          character: {
-            ...prev.runnerGame.character,
-            motionMethods: {
-              idle: prev.runnerGame.character.motionMethods?.idle ?? 'manual-png',
-              run: prev.runnerGame.character.motionMethods?.run ?? lesson2Method,
-              jump: prev.runnerGame.character.motionMethods?.jump ?? lesson2Method,
-              fall: prev.runnerGame.character.motionMethods?.fall ?? lesson2Method,
-              [targetMotion]: method,
-            },
-            runVideoMeta:
-              targetMotion === 'run' && prev.runnerGame.character.runVideoMeta
-                ? {
-                    ...prev.runnerGame.character.runVideoMeta,
-                    animationMethod: method,
-                  }
-                : prev.runnerGame.character.runVideoMeta,
-          },
-        },
-      }));
-      if (targetMotion === 'run') {
-        markStepData({ animationMethod: method, methodPicked: true }, 'm2-s1-intro');
-      }
-      return;
-    }
-    onUpdateProject((prev) => ({
-      ...prev,
-      runnerGame: {
-        ...prev.runnerGame,
-        character: {
-          ...prev.runnerGame.character,
-          motionMethods: {
-            idle: prev.runnerGame.character.motionMethods?.idle ?? 'manual-png',
-            run: method,
-            jump: method,
-            fall: method,
-          },
-          runVideoMeta: prev.runnerGame.character.runVideoMeta
-            ? {
-                ...prev.runnerGame.character.runVideoMeta,
-                animationMethod: method,
-              }
-            : prev.runnerGame.character.runVideoMeta,
-        },
-      },
-    }));
-    markStepData({ animationMethod: method, methodPicked: true }, 'm2-s1-intro');
-  };
+  const noopSwitchLesson2Method = () => {};
   const stepHelpItems =
     currentStep.helpSteps && currentStep.helpSteps.length > 0
       ? currentStep.helpSteps
@@ -924,74 +1035,76 @@ export function MissionRunner({
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div className="space-y-2">
-          <div className="w-full h-2 rounded-full bg-[#EAF1F0] overflow-hidden">
-            <div
-              className="h-full bg-[#20B5A7] transition-all duration-300"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {steps.map((s, idx) => {
-              const st = missionProgress?.steps?.[s.id]?.status;
-              const isCurrent = s.id === currentStep.id;
-              const isDone = st === 'approved' || st === 'self_checked';
-              const canJumpToStep =
-                idx <= activeIndex || Boolean(missionProgress?.steps?.[s.id]);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  aria-disabled={!canJumpToStep}
-                  onClick={() => {
-                    if (canJumpToStep) {
-                      setNavWarning(null);
-                      goToStep(s);
-                    } else {
-                      soundFx.playError();
-                      const reason =
-                        gating.missingItems.length > 0
-                          ? `Сначала выполни: ${gating.missingItems.join(', ')}`
-                          : 'Сначала заверши текущий шаг и нажми «Далее»';
-                      setNavWarning(`Шаг ${idx + 1} («${s.title}») пока закрыт. ${reason}.`);
-                    }
-                  }}
-                  title={canJumpToStep ? s.title : 'Сначала заверши текущий шаг'}
-                  className={`min-w-[36px] h-9 px-2.5 rounded-lg text-xs font-bold tabular-nums transition-colors shrink-0 cursor-pointer ${
-                    isCurrent
-                      ? 'bg-[#20B5A7] text-white'
-                      : isDone
-                        ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40'
-                        : canJumpToStep
-                          ? 'bg-[#F4F8F7] text-[#667D82] hover:bg-[#E7EFEF]'
-                          : 'bg-[#F4F8F7] text-[#9EB2B6] border border-dashed border-[#D3E0DE] hover:border-[#F3C54A]'
-                  }`}
-                >
-                  {idx + 1}
-                </button>
-              );
-            })}
-          </div>
-          {navWarning && (
-            <div
-              role="status"
-              className="px-3.5 py-2.5 rounded-xl bg-[#FFF9E8] border border-[#F3C54A] text-xs font-semibold text-[#6E5109] flex items-center justify-between gap-2"
-            >
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-[#D99B16] shrink-0" />
-                <span>{navWarning}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNavWarning(null)}
-                className="text-[11px] font-bold text-[#8A6108] underline cursor-pointer shrink-0"
-              >
-                Понятно
-              </button>
+        {/* Progress Bar (hidden during Lesson 2 linear character stages, which have their own unified strip) */}
+        {!isLesson2CharacterWorkshop && (
+          <div className="space-y-2">
+            <div className="w-full h-2 rounded-full bg-[#EAF1F0] overflow-hidden">
+              <div
+                className="h-full bg-[#20B5A7] transition-all duration-300"
+                style={{ width: `${pct}%` }}
+              />
             </div>
-          )}
-        </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {steps.map((s, idx) => {
+                const st = missionProgress?.steps?.[s.id]?.status;
+                const isCurrent = s.id === currentStep.id;
+                const isDone = st === 'approved' || st === 'self_checked';
+                const canJumpToStep =
+                  idx <= activeIndex || Boolean(missionProgress?.steps?.[s.id]);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-disabled={!canJumpToStep}
+                    onClick={() => {
+                      if (canJumpToStep) {
+                        setNavWarning(null);
+                        goToStep(s);
+                      } else {
+                        soundFx.playError();
+                        const reason =
+                          gating.missingItems.length > 0
+                            ? `Сначала выполни: ${gating.missingItems.join(', ')}`
+                            : 'Сначала заверши текущий шаг и нажми «Далее»';
+                        setNavWarning(`Шаг ${idx + 1} («${s.title}») пока закрыт. ${reason}.`);
+                      }
+                    }}
+                    title={canJumpToStep ? s.title : 'Сначала заверши текущий шаг'}
+                    className={`min-w-[36px] h-9 px-2.5 rounded-lg text-xs font-bold tabular-nums transition-colors shrink-0 cursor-pointer ${
+                      isCurrent
+                        ? 'bg-[#20B5A7] text-white'
+                        : isDone
+                          ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40'
+                          : canJumpToStep
+                            ? 'bg-[#F4F8F7] text-[#667D82] hover:bg-[#E7EFEF]'
+                            : 'bg-[#F4F8F7] text-[#9EB2B6] border border-dashed border-[#D3E0DE] hover:border-[#F3C54A]'
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+            {navWarning && (
+              <div
+                role="status"
+                className="px-3.5 py-2.5 rounded-xl bg-[#FFF9E8] border border-[#F3C54A] text-xs font-semibold text-[#6E5109] flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-[#D99B16] shrink-0" />
+                  <span>{navWarning}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNavWarning(null)}
+                  className="text-[11px] font-bold text-[#8A6108] underline cursor-pointer shrink-0"
+                >
+                  Понятно
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Active Step Workspace Card — Unified 6-Part Template */}
@@ -1078,165 +1191,179 @@ export function MissionRunner({
         {/* 1. INTRO (Lesson 2 Stage 1 Hero Showcase & Method Selector OR Multi-Slide Tour OR Deliverables List) */}
         {currentStep.interactionType === 'intro' && (() => {
           if (currentStep.id === 'm2-s1-intro' || lesson2Stage === 'intro-hero') {
-            const heroIdleRef = project.runnerGame.character.poses.idle;
-            const splashRef =
-              project.runnerGame.startScreen.startScreenArtworkRef ||
-              project.runnerGame.startScreen.backgroundRef;
-            const hasHero = Boolean(heroIdleRef);
-            const chosenMethod =
-              (stepState?.interactionData?.animationMethod as 'video' | 'manual-png' | undefined) ??
-              lesson2Method;
+            const heroRef =
+              project.runnerGame.character.lesson1HeroRef ||
+              project.runnerGame.character.poses.idle;
+            const hasHero = Boolean(heroRef);
+            const heroName =
+              project.runnerGame.character.name?.trim() ||
+              project.gameBrief.hero?.trim() ||
+              'Герой проекта';
 
             return (
               <div className="space-y-5">
-                {/* Mark Welcome Quote */}
+                <input
+                  ref={stage1HeroFileInputRef}
+                  type="file"
+                  accept="image/png,image/webp,image/jpeg"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) handleUploadStage1HeroFile(f);
+                  }}
+                />
+
+                {/* Mark Intro Quote */}
                 <div className="p-4 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 text-sm font-medium text-[#263D45] leading-relaxed">
                   «{currentStep.mentorText}»
                 </div>
 
-                {/* Hero + Lesson 1 Start Screen Showcase */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="p-4 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-3 flex flex-col justify-between">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
-                          Твой герой из Урока 1
+                {/* Stage 1 Hero Card ONLY (no Idle/Run/Jump/Fall cards, no method toggles) */}
+                <div className="p-5 rounded-3xl bg-[#F8FBFA] border border-[#DFE9E7] grid grid-cols-1 md:grid-cols-[240px_1fr] gap-5 items-center">
+                  <div className="h-56 rounded-2xl bg-[linear-gradient(45deg,#EAF0EF_25%,transparent_25%),linear-gradient(-45deg,#EAF0EF_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#EAF0EF_75%),linear-gradient(-45deg,transparent_75%,#EAF0EF_75%)] bg-[length:16px_16px] bg-[position:0_0,0_8px,8px_-8px,-8px_0px] bg-white border border-[#DFE9E7] flex items-center justify-center p-4 overflow-hidden">
+                    {hasHero ? (
+                      heroRef.startsWith('blob:') ? (
+                        <AssetBlobImage
+                          projectId={project.projectId}
+                          assetId={heroRef.slice(5)}
+                          alt={heroName}
+                          className="max-h-48 w-auto object-contain"
+                        />
+                      ) : (
+                        <SpriteImage
+                          spriteKey={heroRef.replace('preset:', '')}
+                          alt={heroName}
+                          className="max-h-48 w-auto object-contain"
+                        />
+                      )
+                    ) : (
+                      <div className="text-center space-y-2 px-3">
+                        <div className="text-xs font-extrabold text-[#B54325]">
+                          Герой пока не загружен
                         </div>
-                        <div className="font-display font-extrabold text-base text-[#263D45] mt-0.5">
-                          {project.runnerGame.character.name?.trim() ||
-                            project.gameBrief.hero?.trim() ||
-                            'Герой проекта'}
-                        </div>
-                        <div className="text-xs text-[#667D82]">
-                          Мир: {project.gameBrief.world || 'Не выбран'} ·{' '}
-                          {project.gameBrief.visualStyle || 'Стиль студии'}
-                        </div>
+                        <p className="text-[11px] text-[#667D82]">
+                          Загрузи картинку героя или выбери готового персонажа студии.
+                        </p>
                       </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
+                        Этап 1. Подготовь героя (исходный референс)
+                      </div>
+                      <h2 className="font-display font-extrabold text-xl text-[#263D45]">
+                        {heroName}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
+                        {project.gameBrief.hero?.trim() || 'Главный персонаж твоей игры'} · Мир:{' '}
+                        {project.gameBrief.world || 'Не выбран'} ·{' '}
+                        {project.gameBrief.visualStyle || 'Фирменный стиль проекта'}
+                      </p>
+                      <p className="text-xs text-[#667D82] leading-relaxed">
+                        Этот рисунок останется твоим образцом внешности для всех следующих подсказок. Скачай его на компьютер, чтобы использовать как референс при создании поз.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       {hasHero && (
                         <button
                           type="button"
-                          onClick={() => setStudioHeroPickerOpen((v) => !v)}
-                          className="min-h-[32px] px-2.5 py-1 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-[11px] font-bold text-[#4C656C] cursor-pointer whitespace-nowrap shrink-0"
+                          onClick={() => void handleDownloadStage1Hero()}
+                          className="min-h-[42px] px-4 py-2 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-xs sm:text-sm font-extrabold text-[#263D45] inline-flex items-center gap-2 cursor-pointer"
                         >
-                          {studioHeroPickerOpen ? 'Скрыть каталог' : 'Сменить героя'}
+                          <Download className="w-4 h-4 text-[#168E86]" />
+                          <span>Скачать картинку героя</span>
                         </button>
                       )}
-                    </div>
 
-                    <div className="h-44 rounded-2xl bg-white border border-[#DFE9E7] flex items-center justify-center p-3 overflow-hidden">
-                      {hasHero ? (
-                        heroIdleRef.startsWith('blob:') ? (
-                          <AssetBlobImage
-                            projectId={project.projectId}
-                            assetId={heroIdleRef.slice(5)}
-                            alt={
-                              project.runnerGame.character.name?.trim() ||
-                              project.gameBrief.hero?.trim() ||
-                              'Герой'
-                            }
-                            className="max-h-36 w-auto object-contain"
-                          />
-                        ) : (
-                          <SpriteImage
-                            spriteKey={heroIdleRef.replace('preset:', '')}
-                            alt={
-                              project.runnerGame.character.name?.trim() ||
-                              project.gameBrief.hero?.trim() ||
-                              'Герой'
-                            }
-                            className="max-h-36 w-auto object-contain"
-                          />
-                        )
-                      ) : (
-                        <div className="text-center space-y-2.5 px-3">
-                          <div className="text-xs font-extrabold text-[#B54325]">
-                            В этом проекте пока нет картинки героя
-                          </div>
-                          <p className="text-[11px] text-[#667D82] leading-relaxed">
-                            Вернись в Урок 1 за своим героем или выбери готового героя студии прямо здесь.
-                          </p>
-                          <div className="flex flex-wrap justify-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setStudioHeroPickerOpen(true)}
-                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#20B5A7] text-white text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                              Выбрать готового героя студии
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                soundFx.playClick();
-                                onUpdateProject((prev) => ({
-                                  ...prev,
-                                  activeMissionId: 'mission-01',
-                                  activeStepId: 'm1-s6-start-screen',
-                                }));
-                              }}
-                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#DFE9E7] text-[#263D45] text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                              Вернуться к Уроку 1
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Start Screen Preview Card */}
-                  <div className="p-4 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-3 flex flex-col justify-between">
-                    <div>
-                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#6E52B8]">
-                        Заставка из Урока 1
-                      </div>
-                      <div className="font-display font-extrabold text-base text-[#263D45] mt-0.5 truncate">
-                        {project.runnerGame.startScreen.title || 'Моя игра'}
-                      </div>
-                      <div className="text-xs text-[#667D82] truncate">
-                        {project.runnerGame.startScreen.subtitle || 'Приключение начинается'}
-                      </div>
-                    </div>
-
-                    <div className="h-44 rounded-2xl bg-[#1D2D34] border border-[#DFE9E7] overflow-hidden relative flex items-center justify-center">
-                      {splashRef ? (
-                        splashRef.startsWith('blob:') ? (
-                          <AssetBlobImage
-                            projectId={project.projectId}
-                            assetId={splashRef.slice(5)}
-                            alt="Заставка игры"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <SpriteImage
-                            spriteKey={splashRef.replace('preset:', '')}
-                            alt="Заставка игры"
-                            className="w-full h-full object-cover"
-                          />
-                        )
-                      ) : (
-                        <span className="text-xs text-[#9CD7D0]">Стартовая заставка</span>
-                      )}
-                      <div className="absolute inset-x-0 bottom-0 bg-[#142228]/75 px-3 py-1.5 text-[11px] font-bold text-white truncate">
-                        Кнопка старта: «{project.runnerGame.startScreen.buttonText || 'ИГРАТЬ'}»
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playClick();
+                          setStudioHeroPickerOpen((v) => !v);
+                        }}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-xs sm:text-sm font-bold text-[#4C656C] inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <ImageIcon className="w-4 h-4 text-[#6E52B8]" />
+                        <span>Заменить героя</span>
+                      </button>
                     </div>
                   </div>
                 </div>
 
-                {/* Inline Compatible Studio Hero Fallback Picker */}
-                {studioHeroPickerOpen && (
-                  <div className="p-4 rounded-2xl bg-[#F5F2FC] border border-[#9679DD]/40 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="font-display font-extrabold text-sm text-[#263D45]">
-                        Выбери совместимого героя студии
-                      </div>
+                {/* Confirmation modal/banner if replacing hero when Lesson 2 animations exist */}
+                {pendingHeroReplace && (
+                  <div className="p-4 rounded-2xl bg-[#FFF9E8] border border-[#F3C54A] space-y-3">
+                    <div className="text-xs sm:text-sm font-semibold text-[#6E5109] leading-relaxed">
+                      У тебя уже есть созданные движения персонажа. Если заменить исходного героя сейчас, ранее сделанные движения могут не совпадать с новым персонажем.
+                    </div>
+                    <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => setStudioHeroPickerOpen(false)}
-                        className="text-xs font-bold text-[#667D82] cursor-pointer"
+                        disabled={heroReplaceBusy}
+                        onClick={() => {
+                          if (pendingHeroReplace.kind === 'preset') {
+                            applyStudioHeroPreset(pendingHeroReplace.presetId, false);
+                          } else {
+                            void applyCustomHeroUpload(pendingHeroReplace.file, false);
+                          }
+                        }}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#20B5A7] text-white text-xs font-extrabold cursor-pointer"
                       >
-                        Закрыть
+                        Заменить героя, сохранить движения
                       </button>
+                      <button
+                        type="button"
+                        disabled={heroReplaceBusy}
+                        onClick={() => {
+                          if (pendingHeroReplace.kind === 'preset') {
+                            applyStudioHeroPreset(pendingHeroReplace.presetId, true);
+                          } else {
+                            void applyCustomHeroUpload(pendingHeroReplace.file, true);
+                          }
+                        }}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#E06B47] text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        Заменить и сбросить прошлые движения
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingHeroReplace(null)}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-white border border-[#DFE9E7] text-xs font-bold text-[#4C656C] cursor-pointer"
+                      >
+                        Отмена
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Replace Hero Options (Custom PNG Upload OR Studio Variants) */}
+                {studioHeroPickerOpen && (
+                  <div className="p-4 rounded-2xl bg-[#F5F2FC] border border-[#9679DD]/40 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-display font-extrabold text-sm text-[#263D45]">
+                        Выбери другого героя или загрузи свой PNG
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={heroReplaceBusy}
+                          onClick={() => stage1HeroFileInputRef.current?.click()}
+                          className="min-h-[34px] px-3 py-1 rounded-xl bg-[#6E52B8] text-white text-xs font-extrabold cursor-pointer"
+                        >
+                          Загрузить свой PNG
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStudioHeroPickerOpen(false)}
+                          className="text-xs font-bold text-[#667D82] cursor-pointer"
+                        >
+                          Закрыть
+                        </button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {CHARACTER_PRESETS.map((preset) => (
@@ -1269,114 +1396,11 @@ export function MissionRunner({
                   </div>
                 )}
 
-                {/* Quick Demo Strip of Lesson 2 Outcome */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {((currentStep.content.deliverables as string[]) ?? []).map((item, idx) => (
-                    <div
-                      key={item}
-                      className="p-3 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] flex items-start gap-2.5"
-                    >
-                      <span className="w-6 h-6 rounded-lg bg-[#20B5A7] text-white text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums">
-                        {idx + 1}
-                      </span>
-                      <span className="text-xs font-semibold text-[#263D45] leading-snug">
-                        {item}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Four Motion States Strip */}
-                <div className="p-3.5 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-display font-extrabold text-sm text-[#263D45]">
-                      4 состояния движения, которые мы соберём в Уроке 2
-                    </div>
-                    <span className="text-[11px] font-bold text-[#168E86]">
-                      Начнём по шагам с Idle → Run → Jump → Fall
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {[
-                      { code: 'Idle', label: 'Спокойное ожидание', note: 'Оставить из Урока 1 или заменить' },
-                      { code: 'Run', label: 'Бег', note: 'Когда герой бежит влево/вправо' },
-                      { code: 'Jump', label: 'Прыжок', note: 'Когда герой взлетает вверх' },
-                      { code: 'Fall', label: 'Падение', note: 'Когда герой опускается вниз' },
-                    ].map((m) => (
-                      <div
-                        key={m.code}
-                        className="p-2.5 rounded-xl bg-white border border-[#DFE9E7] space-y-0.5"
-                      >
-                        <div className="text-xs font-extrabold text-[#263D45]">{m.code}</div>
-                        <div className="text-[11px] font-bold text-[#168E86]">{m.label}</div>
-                        <div className="text-[10px] text-[#667D82] leading-snug">{m.note}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Two Animation Method Choices (Video default vs Ready PNG) */}
-                <div className="space-y-2.5">
-                  <div className="font-display font-extrabold text-sm text-[#263D45]">
-                    Основной способ для движений (внутри мастерской можно переключать отдельно для Run, Jump и Fall)
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundFx.playClick();
-                        markStepData({ animationMethod: 'video', methodPicked: true }, 'm2-s1-intro');
-                      }}
-                      className={`p-4 rounded-2xl border-2 text-left space-y-1 cursor-pointer transition-all ${
-                        chosenMethod === 'video'
-                          ? 'bg-[#EAF8F6] border-[#20B5A7] shadow-xs'
-                          : 'bg-white border-[#DFE9E7] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display font-extrabold text-sm text-[#263D45]">
-                          Создать движение из видео
-                        </span>
-                        <span className="text-[11px] font-extrabold text-[#168E86] shrink-0">
-                          По умолчанию
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#4C656C] leading-relaxed">
-                        Получи промпт с чистым белым фоном, сгенерируй видео, обрежь фрагмент и извлеки кадры.
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundFx.playClick();
-                        markStepData({ animationMethod: 'manual-png', methodPicked: true }, 'm2-s1-intro');
-                      }}
-                      className={`p-4 rounded-2xl border-2 text-left space-y-1 cursor-pointer transition-all ${
-                        chosenMethod === 'manual-png'
-                          ? 'bg-[#F8F5FD] border-[#9679DD] shadow-xs'
-                          : 'bg-white border-[#DFE9E7] hover:border-[#9679DD]'
-                      }`}
-                    >
-                      <div className="font-display font-extrabold text-sm text-[#263D45]">
-                        Создать движение через PNG
-                      </div>
-                      <p className="text-xs text-[#4C656C] leading-relaxed">
-                        Загрузи отдельные PNG-картинки поз героя без фона или сгенерируй их по подсказкам.
-                      </p>
-                    </button>
-                  </div>
-                </div>
-
                 <button
                   type="button"
+                  disabled={!hasHero}
                   onClick={() => {
                     soundFx.playSuccess();
-                    const readiness = evaluateFourMotionsReadiness(project);
-                    const firstPending = (['idle', 'run', 'jump', 'fall'] as const).find(
-                      (m) => !readiness.motions[m].ready,
-                    );
-                    setActiveLesson2Motion(firstPending || 'idle');
                     onUpdateProject((prev) => {
                       const prevM = prev.missions['mission-02'] ?? {
                         missionId: 'mission-02',
@@ -1389,28 +1413,31 @@ export function MissionRunner({
                         completedChecklist: [],
                         updatedAt: new Date().toISOString(),
                       };
-                      const nextStep = steps[1] ?? currentStep;
+                      const preservedL1 =
+                        prev.runnerGame.character.lesson1HeroRef ||
+                        prev.runnerGame.character.poses.idle ||
+                        undefined;
+                      const nextStage =
+                        prev.runnerGame.character.lesson2Stage &&
+                        prev.runnerGame.character.lesson2Stage !== 'hero' &&
+                        prev.runnerGame.character.lesson2Stage !== 'completed'
+                          ? prev.runnerGame.character.lesson2Stage
+                          : 'idle';
+                      const nextStepId =
+                        nextStage === 'run-trim' || nextStage === 'jump-trim'
+                          ? 'm2-s3-video-trim'
+                          : nextStage === 'run-check' || nextStage === 'final-check'
+                            ? 'm2-s5-motion-check'
+                            : 'm2-s2-video-prompt';
                       return {
                         ...prev,
-                        activeStepId: nextStep.id,
+                        activeStepId: nextStepId,
                         runnerGame: {
                           ...prev.runnerGame,
                           character: {
                             ...prev.runnerGame.character,
-                            motionMethods: {
-                              idle: prev.runnerGame.character.motionMethods?.idle ?? 'manual-png',
-                              run: chosenMethod,
-                              jump: chosenMethod,
-                              fall: chosenMethod,
-                            },
-                            runVideoMeta: {
-                              ...(prev.runnerGame.character.runVideoMeta ?? {
-                                source: 'video',
-                                fps: 10,
-                                updatedAt: new Date().toISOString(),
-                              }),
-                              animationMethod: chosenMethod,
-                            },
+                            ...(preservedL1 ? { lesson1HeroRef: preservedL1 } : {}),
+                            lesson2Stage: nextStage,
                           },
                         },
                         missions: {
@@ -1422,15 +1449,10 @@ export function MissionRunner({
                               'm2-s1-intro': {
                                 ...prevIntro,
                                 status: 'self_checked',
-                                interactionData: {
-                                  ...(prevIntro.interactionData ?? {}),
-                                  animationMethod: chosenMethod,
-                                  methodPicked: true,
-                                },
                                 updatedAt: new Date().toISOString(),
                               },
-                              [nextStep.id]: prevM.steps[nextStep.id] ?? {
-                                stepId: nextStep.id,
+                              [nextStepId]: prevM.steps[nextStepId] ?? {
+                                stepId: nextStepId,
                                 status: 'in_progress',
                                 completedChecklist: [],
                                 updatedAt: new Date().toISOString(),
@@ -1441,9 +1463,9 @@ export function MissionRunner({
                       };
                     });
                   }}
-                  className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-base"
+                  className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-base disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <span>{(currentStep.content.ctaLabel as string) || 'Открыть мастерскую движений'}</span>
+                  <span>Начать оживление героя</span>
                   <ArrowRight className="w-5 h-5" />
                 </button>
               </div>
@@ -1793,7 +1815,7 @@ export function MissionRunner({
           />
         )}
 
-        {/* 6. LESSON 2 VIDEO WORKSHOP (Stages 2 & 3) OR GENERIC PROMPT BUILDER */}
+        {/* 6. LESSON 2 LINEAR CHARACTER WORKSHOP (Stages 2..9) OR GENERIC PROMPT BUILDER */}
         {currentStep.interactionType === 'prompt-builder' &&
           (lesson2Stage === 'video-prompt' || lesson2Stage === 'video-trim' ? (
             <Lesson2VideoWorkshop
@@ -1806,8 +1828,8 @@ export function MissionRunner({
               setMotionSessions={setLesson2MotionSessions}
               activeMotion={activeLesson2Motion}
               onActiveMotionChange={setActiveLesson2Motion}
-              animationMethod={lesson2Method}
-              onSwitchAnimationMethod={handleSwitchLesson2Method}
+              animationMethod="video"
+              onSwitchAnimationMethod={noopSwitchLesson2Method}
               onUpdateProject={onUpdateProject}
               onStepSignal={(patch, targetStepId) => markStepData(patch, targetStepId)}
               onGoToStep={(targetId) => {
@@ -1864,81 +1886,39 @@ export function MissionRunner({
             />
           ))}
 
-        {/* 7. LESSON 2 FRAMES / MOTION CHECK (Stages 4 & 5) OR LEGACY POSE EDITOR */}
+        {/* 7. LESSON 2 FRAMES / MOTION CHECK (Stages 2..9) OR LEGACY POSE EDITOR */}
         {currentStep.interactionType === 'character-pose-step' &&
           (lesson2Stage === 'frames-editor' || lesson2Stage === 'motion-check' ? (
-            <div className="space-y-5">
-              <Lesson2VideoWorkshop
-                stage={lesson2Stage}
-                project={project}
-                missionId={mission.id}
-                session={activeLesson2Session}
-                setSession={setActiveLesson2Session}
-                motionSessions={lesson2MotionSessions}
-                setMotionSessions={setLesson2MotionSessions}
-                activeMotion={activeLesson2Motion}
-                onActiveMotionChange={setActiveLesson2Motion}
-                animationMethod={lesson2Method}
-                onSwitchAnimationMethod={handleSwitchLesson2Method}
-                onUpdateProject={onUpdateProject}
-                onStepSignal={(patch, targetStepId) => markStepData(patch, targetStepId)}
-                onGoToStep={(targetId) => {
-                  const target = steps.find((s) => s.id === targetId);
-                  if (target) goToStep(target);
-                }}
-                onOpenSpriteCutter={() => setCutterOpen(true)}
-                onEditHeroInBrief={() => {
-                  setBriefInitialStep(1);
-                  setBriefReturnTarget({ missionId: mission.id, stepId: currentStep.id });
-                  soundFx.playClick();
-                  onUpdateProject((prev) => ({
-                    ...prev,
-                    activeMissionId: 'mission-01',
-                    activeStepId: 'm1-s5-brief',
-                  }));
-                }}
-              />
-
-              {lesson2Stage === 'motion-check' && (() => {
-                const lvl0 = project.runnerGame.levels[0];
-                const previewProject =
-                  lvl0 && lvl0.gameplayMode === 'platformer' && lvl0.tilemap
-                    ? project
-                    : {
-                        ...project,
-                        runnerGame: {
-                          ...project.runnerGame,
-                          levels: project.runnerGame.levels.map((lvl, idx) =>
-                            idx === 0
-                              ? {
-                                  ...lvl,
-                                  gameplayMode: 'platformer' as const,
-                                  tilemap: buildDefaultPlatformerTilemap(
-                                    lvl.themeId || project.runnerGame.themeId,
-                                    'easy',
-                                  ),
-                                }
-                              : lvl,
-                          ),
-                        },
-                      };
-                return (
-                  <div className="pt-4 border-t border-[#EDF3F2] space-y-2.5">
-                    <div className="text-xs font-extrabold text-[#263D45]">
-                      Живой тест в игре: нажми «Запустить игру (Play)» и проверь Idle, Run (←/→), Jump (Пробел/↑) и Fall
-                    </div>
-                    <PlayPreviewStage
-                      project={previewProject}
-                      activeLevelIndex={0}
-                      previewTarget="level"
-                      allowDebugToggles={expMode === 'pro'}
-                      defaultShowSafeZones={false}
-                      onPlayTested={() => markStepInteraction('posesConfirmed', true)}
-                    />
-                  </div>
-                );
-              })()}
-            </div>
+            <Lesson2VideoWorkshop
+              stage={lesson2Stage}
+              project={project}
+              missionId={mission.id}
+              session={activeLesson2Session}
+              setSession={setActiveLesson2Session}
+              motionSessions={lesson2MotionSessions}
+              setMotionSessions={setLesson2MotionSessions}
+              activeMotion={activeLesson2Motion}
+              onActiveMotionChange={setActiveLesson2Motion}
+              animationMethod="video"
+              onSwitchAnimationMethod={noopSwitchLesson2Method}
+              onUpdateProject={onUpdateProject}
+              onStepSignal={(patch, targetStepId) => markStepData(patch, targetStepId)}
+              onGoToStep={(targetId) => {
+                const target = steps.find((s) => s.id === targetId);
+                if (target) goToStep(target);
+              }}
+              onOpenSpriteCutter={() => setCutterOpen(true)}
+              onEditHeroInBrief={() => {
+                setBriefInitialStep(1);
+                setBriefReturnTarget({ missionId: mission.id, stepId: currentStep.id });
+                soundFx.playClick();
+                onUpdateProject((prev) => ({
+                  ...prev,
+                  activeMissionId: 'mission-01',
+                  activeStepId: 'm1-s5-brief',
+                }));
+              }}
+            />
           ) : (
             <div className="space-y-5">
               <CharacterPoseEditorPanel
@@ -2419,11 +2399,12 @@ export function MissionRunner({
             </div>
           )}
 
-        {/* Strict Step Gating Feedback (GameBriefBuilder displays its own tab-aware feedback) */}
+        {/* Strict Step Gating Feedback (GameBriefBuilder and Lesson 2 linear workshop own their feedback) */}
         {!gating.canAdvance &&
           gating.missingItems.length > 0 &&
           currentStep.interactionType !== 'intro' &&
-          currentStep.interactionType !== 'brief-form' && (
+          currentStep.interactionType !== 'brief-form' &&
+          !isLesson2CharacterWorkshop && (
             <div className="rounded-2xl bg-[#FFF9E8] border border-[#F3C54A]/70 p-4 space-y-1.5">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#6E5109]">
                 <AlertCircle className="w-4 h-4 text-[#D99B16]" />
@@ -2437,8 +2418,8 @@ export function MissionRunner({
             </div>
           )}
 
-        {/* Footer Back / Next (brief-form owns its own unified navigation hierarchy) */}
-        {currentStep.interactionType !== 'brief-form' && (
+        {/* Footer Back / Next (brief-form and Lesson 2 linear character stages own their own unified navigation hierarchy) */}
+        {currentStep.interactionType !== 'brief-form' && !isLesson2CharacterWorkshop && (
           <div className="pt-4 border-t border-[#EDF3F2] flex items-center justify-between gap-3">
             <button
               type="button"

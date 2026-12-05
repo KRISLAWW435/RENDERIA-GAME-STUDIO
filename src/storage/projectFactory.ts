@@ -503,6 +503,71 @@ export function buildDefaultPlatformerTilemap(
   };
 }
 
+export function buildNeutralCharacterTestLevel(
+  themeId: ThemeId = 'forest',
+  options?: {
+    disableJump?: boolean;
+    animFps?: number;
+  },
+): RunnerLevelConfig {
+  const cols = 48;
+  const rows = 12;
+  const tileSize = 45;
+  const cells: TilemapCell[] = [];
+  for (let c = 0; c < cols; c++) {
+    cells.push({
+      col: c,
+      row: 10,
+      ref: 'neutral:ground-top',
+      category: 'surface',
+      kind: 'solid',
+    });
+    cells.push({
+      col: c,
+      row: 11,
+      ref: 'neutral:ground-fill',
+      category: 'surface',
+      kind: 'solid',
+    });
+  }
+
+  return {
+    id: options?.disableJump ? 'neutral-run-check' : 'neutral-final-check',
+    name: options?.disableJump ? 'Тестовая площадка бега' : 'Тестовая площадка героя',
+    themeId,
+    gameplayMode: 'platformer',
+    backgroundRef: '',
+    groundRef: '',
+    portalRef: '',
+    groundColor: '#DCE6E4',
+    groundAccentColor: '#20B5A7',
+    obstacleRefs: [],
+    collectibleRefs: [],
+    enemyRefs: [],
+    collectiblePoints: 1,
+    speedPreset: 'normal',
+    jumpPreset: 'standard',
+    density: 'low',
+    pattern: 'classic',
+    durationSeconds: 30,
+    targetScore: 1,
+    tilemap: {
+      cols,
+      rows,
+      tileSize,
+      cells,
+      spawn: { col: 8, row: 9 },
+      portal: { col: 47, row: 9 },
+      moveSpeedPxSec: 265,
+      jumpVelocityPxSec: 720,
+      animFps: options?.animFps || 10,
+      difficultyPreset: 'easy',
+      neutralTestMode: true,
+      disableJump: Boolean(options?.disableJump),
+    },
+  };
+}
+
 export function createDefaultRunnerGame(
   themeId: ThemeId = 'forest',
   title = 'Прыжок через мир',
@@ -937,22 +1002,72 @@ export function normalizeCharacterPoseWorkflow(
   const normalizedJumpFrames = filterFrameRefs(character?.jumpFrames);
   const normalizedFallFrames = filterFrameRefs(character?.fallFrames);
 
+  const sanitizeMeta = (v: NonNullable<RunnerCharacterConfig['runVideoMeta']>) => ({
+    ...v,
+    ...(typeof v.recommendedBgHex === 'string' && v.recommendedBgHex.trim()
+      ? { recommendedBgHex: v.recommendedBgHex.trim() }
+      : {}),
+    ...(typeof v.globalVerticalOffset === 'number'
+      ? { globalVerticalOffset: Math.max(-72, Math.min(72, Math.round(v.globalVerticalOffset))) }
+      : {}),
+    ...(typeof v.appliedGlobalVerticalOffset === 'number'
+      ? {
+          appliedGlobalVerticalOffset: Math.max(
+            -72,
+            Math.min(72, Math.round(v.appliedGlobalVerticalOffset)),
+          ),
+        }
+      : {}),
+    ...(v.extractionDensity === 'less' ||
+    v.extractionDensity === 'standard' ||
+    v.extractionDensity === 'more'
+      ? { extractionDensity: v.extractionDensity }
+      : {}),
+    ...(Array.isArray(v.manualOffsets)
+      ? {
+          manualOffsets: v.manualOffsets.map((o) => ({
+            dx: Number(o.dx) || 0,
+            dy: Number(o.dy) || 0,
+          })),
+        }
+      : {}),
+    ...(Array.isArray(v.frameMaskRecords)
+      ? {
+          frameMaskRecords: v.frameMaskRecords
+            .filter((rec) => rec && typeof rec.slotIndex === 'number')
+            .map((rec) => ({
+              slotIndex: Math.max(0, Math.round(rec.slotIndex)),
+              ...(typeof rec.originalAssetId === 'string' && rec.originalAssetId
+                ? { originalAssetId: rec.originalAssetId }
+                : {}),
+              ...(typeof rec.autoMaskAssetId === 'string' && rec.autoMaskAssetId
+                ? { autoMaskAssetId: rec.autoMaskAssetId }
+                : {}),
+              ...(typeof rec.effectiveMaskAssetId === 'string' && rec.effectiveMaskAssetId
+                ? { effectiveMaskAssetId: rec.effectiveMaskAssetId }
+                : {}),
+              ...(typeof rec.manualTouchedAssetId === 'string' && rec.manualTouchedAssetId
+                ? { manualTouchedAssetId: rec.manualTouchedAssetId }
+                : {}),
+              hasManualEdits: Boolean(rec.hasManualEdits),
+              status:
+                rec.status === 'manual' || rec.status === 'needs_review' || rec.status === 'processed'
+                  ? rec.status
+                  : undefined,
+              reviewReasons: Array.isArray(rec.reviewReasons)
+                ? rec.reviewReasons.filter((r): r is string => typeof r === 'string' && r.length > 0)
+                : undefined,
+            })),
+        }
+      : {}),
+  });
+
   const normalizedMotionMethods = character?.motionMethods
     ? { ...character.motionMethods }
     : undefined;
   const normalizedMotionVideoMeta = character?.motionVideoMeta
     ? Object.fromEntries(
-        Object.entries(character.motionVideoMeta).map(([k, v]) => [
-          k,
-          v
-            ? {
-                ...v,
-                ...(Array.isArray(v.manualOffsets)
-                  ? { manualOffsets: v.manualOffsets.map((o) => ({ dx: Number(o.dx) || 0, dy: Number(o.dy) || 0 })) }
-                  : {}),
-              }
-            : v,
-        ]),
+        Object.entries(character.motionVideoMeta).map(([k, v]) => [k, v ? sanitizeMeta(v) : v]),
       )
     : undefined;
   const normalizedMotionStatuses = character?.motionStatuses
@@ -967,11 +1082,18 @@ export function normalizeCharacterPoseWorkflow(
     baselineOffset: typeof character?.baselineOffset === 'number' ? character.baselineOffset : 0,
     poses: safePoses,
     ...(preservedLesson1HeroRef ? { lesson1HeroRef: preservedLesson1HeroRef } : {}),
+    ...(character?.lesson2Stage ? { lesson2Stage: character.lesson2Stage } : {}),
+    ...(character?.idleSidePoseConfirmed !== undefined
+      ? { idleSidePoseConfirmed: Boolean(character.idleSidePoseConfirmed) }
+      : {}),
+    ...(character?.runCheckConfirmed !== undefined
+      ? { runCheckConfirmed: Boolean(character.runCheckConfirmed) }
+      : {}),
     ...(normalizedIdleFrames ? { idleFrames: normalizedIdleFrames } : {}),
     ...(normalizedRunFrames ? { runFrames: normalizedRunFrames } : {}),
     ...(normalizedJumpFrames ? { jumpFrames: normalizedJumpFrames } : {}),
     ...(normalizedFallFrames ? { fallFrames: normalizedFallFrames } : {}),
-    ...(character?.runVideoMeta ? { runVideoMeta: { ...character.runVideoMeta } } : {}),
+    ...(character?.runVideoMeta ? { runVideoMeta: sanitizeMeta(character.runVideoMeta) } : {}),
     ...(normalizedMotionMethods ? { motionMethods: normalizedMotionMethods } : {}),
     ...(normalizedMotionVideoMeta ? { motionVideoMeta: normalizedMotionVideoMeta } : {}),
     ...(normalizedMotionStatuses ? { motionStatuses: normalizedMotionStatuses } : {}),
@@ -1124,6 +1246,8 @@ export function normalizeLoadedProject(project: Project): Project {
           jumpVelocityPxSec: lvl.tilemap.jumpVelocityPxSec,
           animFps: lvl.tilemap.animFps,
           difficultyPreset: lvl.tilemap.difficultyPreset,
+          ...(lvl.tilemap.neutralTestMode ? { neutralTestMode: true } : {}),
+          ...(lvl.tilemap.disableJump ? { disableJump: true } : {}),
         }
       : undefined;
     return {

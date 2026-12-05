@@ -1,3 +1,55 @@
+import type { ExtractionDensity } from '../types/project';
+
+export const DEFAULT_EXTRACTION_DENSITY: ExtractionDensity = 'standard';
+
+export const VIDEO_EXTRACTION_DENSITY_PRESETS: Record<
+  ExtractionDensity,
+  {
+    id: ExtractionDensity;
+    label: string;
+    hint: string;
+    runTargetCount: number;
+    jumpTargetCount: number;
+    sampleCount: number;
+  }
+> = {
+  less: {
+    id: 'less',
+    label: 'Меньше кадров',
+    hint: 'До 6 ключевых фаз',
+    runTargetCount: 6,
+    jumpTargetCount: 5,
+    sampleCount: 14,
+  },
+  standard: {
+    id: 'standard',
+    label: 'Стандартно',
+    hint: '8–10 фаз для плавного бега',
+    runTargetCount: 9,
+    jumpTargetCount: 6,
+    sampleCount: 22,
+  },
+  more: {
+    id: 'more',
+    label: 'Больше кадров',
+    hint: 'До 12 фаз движения',
+    runTargetCount: 12,
+    jumpTargetCount: 8,
+    sampleCount: 28,
+  },
+};
+
+export function getExtractionTargets(
+  motion: 'run' | 'jump' | 'idle' | 'fall',
+  density: ExtractionDensity = DEFAULT_EXTRACTION_DENSITY,
+): { targetCount: number; sampleCount: number } {
+  const preset = VIDEO_EXTRACTION_DENSITY_PRESETS[density] || VIDEO_EXTRACTION_DENSITY_PRESETS.standard;
+  return {
+    targetCount: motion === 'run' ? preset.runTargetCount : preset.jumpTargetCount,
+    sampleCount: preset.sampleCount,
+  };
+}
+
 export const VIDEO_RUN_CONFIG = {
   supportedMimeTypes: ['video/mp4', 'video/webm'] as const,
   supportedExtensions: ['.mp4', '.webm', '.mov', '.m4v', '.ogg'] as const,
@@ -51,7 +103,7 @@ export const VIDEO_STAGE_LABELS: Record<VideoProcessingStage, string> = {
   metadata_load: '3. Чтение метаданных видео',
   video_decode: '4. Декодирование видео',
   frame_extraction: '5. Извлечение кадров',
-  frame_selection: '6. Выбор 6 фаз движения',
+  frame_selection: '6. Выбор ключевых фаз движения',
   bg_removal: '7. Удаление фона',
   frame_alignment: '8. Выравнивание кадров',
   preview_build: '9. Формирование предпросмотра',

@@ -523,16 +523,18 @@ export const STANDALONE_RUNNER_JS = `
         var prCol = clampNum(Math.floor(Number(pr.col) || (cols - 4)), 0, cols - 1);
         var prRow = clampNum(Math.floor(Number(pr.row) || (rows - 3)), 0, rows - 1);
         var prFootY = (prRow + 1) * ts;
-        state.portalBox = {
-          x: prCol * ts - 6,
-          y: prFootY - 108,
-          w: ts + 12,
-          h: 108,
-          col: prCol,
-          row: prRow,
-          drawX: prCol * ts,
-          footY: prFootY
-        };
+        state.portalBox = tm.neutralTestMode
+          ? null
+          : {
+              x: prCol * ts - 6,
+              y: prFootY - 108,
+              w: ts + 12,
+              h: 108,
+              col: prCol,
+              row: prRow,
+              drawX: prCol * ts,
+              footY: prFootY
+            };
 
         var platItems = [];
         var platObstacles = [];
@@ -868,6 +870,9 @@ export const STANDALONE_RUNNER_JS = `
       if (state.mode !== 'playing') return;
       if (!state.isGrounded) return;
       var lvl = currentLevel();
+      if (isPlatformerLevel(lvl) && lvl.tilemap && lvl.tilemap.disableJump) {
+        return;
+      }
       if (isPlatformerLevel(lvl) && lvl.tilemap && lvl.tilemap.jumpVelocityPxSec) {
         state.playerVy = -Math.abs(Number(lvl.tilemap.jumpVelocityPxSec) || 710);
       } else {
@@ -1860,6 +1865,26 @@ export const STANDALONE_RUNNER_JS = `
 
     function drawBackground(bgRef, opts) {
       var cfgOpts = opts || {};
+      if (cfgOpts.neutralTestMode) {
+        var ng = ctx.createLinearGradient(0, 0, 0, H);
+        ng.addColorStop(0, '#F7FBFA');
+        ng.addColorStop(1, '#E8F2F0');
+        ctx.fillStyle = ng;
+        ctx.fillRect(0, 0, W, H);
+        var gridStep = 90;
+        var gridOff = Math.floor((state.scrollX || 0) % gridStep);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(32, 181, 167, 0.08)';
+        ctx.lineWidth = 1;
+        for (var gx = -gridOff; gx < W; gx += gridStep) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, H);
+          ctx.stroke();
+        }
+        ctx.restore();
+        return true;
+      }
       var entry = getImgEntry(bgRef);
       var bgImg = entry ? entry.img : null;
       if (bgImg && bgImg.complete && bgImg.naturalWidth > 0 && entry.status !== 'error') {
@@ -2321,7 +2346,8 @@ export const STANDALONE_RUNNER_JS = `
     function drawGameplay() {
       var lvl = currentLevel();
       var isPlat = isPlatformerLevel(lvl);
-      drawBackground(lvl.backgroundRef, { mirrorScroll: true, applyBrightness: true });
+      var isNeutralTest = Boolean(isPlat && lvl.tilemap && lvl.tilemap.neutralTestMode);
+      drawBackground(lvl.backgroundRef, { mirrorScroll: true, applyBrightness: true, neutralTestMode: isNeutralTest });
 
       if (isPlat) {
         // Decorative tiles behind solids
@@ -2340,6 +2366,17 @@ export const STANDALONE_RUNNER_JS = `
           var stile = state.solidTiles[ti];
           var tx = stile.x - state.scrollX;
           if (tx < -stile.w - 10 || tx > W + 10) continue;
+          if (isNeutralTest || stile.ref.indexOf('neutral:') === 0) {
+            ctx.fillStyle = stile.row === 10 ? '#DCE8E5' : '#CFDFDC';
+            ctx.fillRect(tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+            if (!state.solidMap[stile.col + ',' + (stile.row - 1)]) {
+              ctx.fillStyle = '#20B5A7';
+              ctx.fillRect(tx, stile.y, stile.w + 0.6, 5);
+              ctx.fillStyle = 'rgba(38, 61, 69, 0.14)';
+              ctx.fillRect(tx, stile.y + 12, 2, 10);
+            }
+            continue;
+          }
           var sImg = getImg(stile.ref);
           if (sImg && sImg.complete && sImg.naturalWidth > 0) {
             ctx.drawImage(sImg, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
@@ -2660,11 +2697,11 @@ export const STANDALONE_RUNNER_JS = `
           || (charCfg.runVideoMeta && charCfg.runVideoMeta.fps)
           || 10;
         var runPick = pickLoadedSequenceFrame(runFrames, animClock, configuredRunFps, false);
-        if (runPick.img && runFrames && runFrames.length >= 2) {
+        if (runPick.img && runFrames && runFrames.length >= 1) {
           poseRef = runPick.ref;
           pImg = runPick.img;
-          activeSequence = runFrames;
-          multiRunActive = true;
+          activeSequence = runFrames.length >= 2 ? runFrames : null;
+          multiRunActive = runFrames.length >= 2;
         } else {
           poseKey = Math.floor(animClock * 7) % 2 === 0 ? 'runA' : 'runB';
           poseRef = charPoses[poseKey] || charPoses.idle;
@@ -2678,6 +2715,13 @@ export const STANDALONE_RUNNER_JS = `
         ctx.save();
         var isSingleRunPose = animState === 'run' && !multiRunActive && charPoses.runA === charPoses.runB;
         var fallbackBob = (animState === 'run' && isSingleRunPose) ? Math.abs(Math.sin(animClock * 10)) * 4 : 0;
+        var activeMotionKey = (animState === 'jump' || animState === 'fall' || animState === 'idle')
+          ? animState
+          : (animState === 'land' ? 'fall' : 'run');
+        var activeMotionMeta = motionMeta[activeMotionKey] || (activeMotionKey === 'run' ? charCfg.runVideoMeta : null);
+        var savedGlobalDy = activeMotionMeta
+          ? ((Number(activeMotionMeta.globalVerticalOffset) || 0) + (Number(activeMotionMeta.appliedGlobalVerticalOffset) || 0))
+          : 0;
         var playerFootY = state.playerY + (charCfg.baselineOffset || 0) - fallbackBob;
         var tiltAngle = 0;
         if (!state.isGrounded && poseRef === charPoses.idle) {
@@ -2704,6 +2748,10 @@ export const STANDALONE_RUNNER_JS = `
             heroScreenX,
             playerFootY
           );
+          if (savedGlobalDy !== 0) {
+            var globalScaleY = pRect.h / Math.max(1, pImg.naturalHeight || pRect.h);
+            pRect.y += savedGlobalDy * globalScaleY;
+          }
           if (landSquashY !== 1) {
             ctx.translate(heroScreenX, playerFootY);
             ctx.scale(1.04, landSquashY);
@@ -2737,7 +2785,28 @@ export const STANDALONE_RUNNER_JS = `
         ctx.strokeRect(dbgPx, dbgPlayerBox.y, dbgPlayerBox.w, dbgPlayerBox.h);
       }
 
-      // Top HUD inside canvas
+      // Top HUD inside canvas (minimal state badge in neutralTestMode, full HUD in real levels)
+      if (isNeutralTest) {
+        var stateLabel = animState === 'run'
+          ? 'Бег (Run)'
+          : animState === 'jump'
+            ? 'Прыжок (Jump)'
+            : animState === 'fall'
+              ? 'Падение (Fall)'
+              : 'Поза покоя (Idle)';
+        ctx.save();
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.fillRect(16, 14, 248, 36);
+        ctx.strokeStyle = 'rgba(32, 181, 167, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(16, 14, 248, 36);
+        ctx.fillStyle = '#1F373F';
+        ctx.font = '800 14px Onest, sans-serif';
+        ctx.fillText('Движение: ' + stateLabel, 28, 37);
+        ctx.restore();
+        return;
+      }
+
       var pgHud = getLevelPrimaryGoal(lvl, getRules());
       ctx.save();
       ctx.fillStyle = 'rgba(255,255,255,0.92)';

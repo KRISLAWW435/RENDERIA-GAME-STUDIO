@@ -1,5 +1,5 @@
 import { VIDEO_RUN_CONFIG } from './videoRunConfig';
-import type { RgbaFrame } from './videoSpriteProcessor';
+import type { FrameProcessingStatus, RgbaFrame } from './videoSpriteProcessor';
 
 export interface TrimWindowEvaluation {
   startSec: number;
@@ -112,12 +112,20 @@ export interface EditableFrameSlot {
   frame: RgbaFrame | null;
   deleted: boolean;
   sourceTimeSec?: number;
+  autoMask?: Uint8Array;
+  effectiveMask?: Uint8Array;
+  manualTouched?: Uint8Array;
+  hasManualEdits?: boolean;
+  frameStatus?: FrameProcessingStatus;
+  reviewReasons?: string[];
+  originalAssetId?: string;
 }
 
 export interface FrameDeletionHistoryItem {
   slotIndex: number;
   previousFrame: RgbaFrame;
   previousSourceTimeSec?: number;
+  previousSlot?: EditableFrameSlot;
 }
 
 export function createEditableFrameSlots(selectedFrames: RgbaFrame[]): EditableFrameSlot[] {
@@ -154,6 +162,7 @@ export function deleteFrameSlot(
       slotIndex,
       previousFrame: target.frame,
       previousSourceTimeSec: target.sourceTimeSec,
+      previousSlot: { ...target },
     },
   ];
   return { slots: nextSlots, undoStack: nextUndo };
@@ -171,6 +180,7 @@ export function undoLastFrameDeletion(
   const nextSlots = slots.map((s, idx) =>
     idx === last.slotIndex
       ? {
+          ...(last.previousSlot || {}),
           slotIndex: idx,
           frame: last.previousFrame,
           deleted: false,
@@ -234,3 +244,146 @@ export function getCandidatePoolAlternatives(
     };
   });
 }
+
+export interface FrameOffset {
+  dx: number;
+  dy: number;
+}
+
+export interface CompactedFrameUndoItem {
+  removedAtIdx: number;
+  slot: EditableFrameSlot;
+  previousOffset: FrameOffset;
+}
+
+/**
+ * Deletes an unwanted frame and immediately compacts & renumbers the remaining frames
+ * while preserving each surviving frame's individual manual offset.
+ */
+export function removeFrameAndCompact(
+  slots: EditableFrameSlot[],
+  manualOffsets: FrameOffset[],
+  undoStack: CompactedFrameUndoItem[],
+  slotIndex: number,
+): {
+  slots: EditableFrameSlot[];
+  manualOffsets: FrameOffset[];
+  undoStack: CompactedFrameUndoItem[];
+} {
+  const target = slots[slotIndex];
+  if (!target) {
+    return { slots, manualOffsets, undoStack };
+  }
+  const previousOffset = manualOffsets[slotIndex]
+    ? { dx: manualOffsets[slotIndex].dx || 0, dy: manualOffsets[slotIndex].dy || 0 }
+    : { dx: 0, dy: 0 };
+
+  const nextSlots = slots
+    .filter((_, idx) => idx !== slotIndex)
+    .map((s, newIdx) => ({ ...s, slotIndex: newIdx }));
+  const nextOffsets = manualOffsets
+    .filter((_, idx) => idx !== slotIndex)
+    .map((o) => ({ dx: o.dx || 0, dy: o.dy || 0 }));
+
+  return {
+    slots: nextSlots,
+    manualOffsets: nextOffsets,
+    undoStack: [
+      ...undoStack,
+      {
+        removedAtIdx: slotIndex,
+        slot: target,
+        previousOffset,
+      },
+    ],
+  };
+}
+
+/**
+ * Undoes the most recent compacted frame deletion, restoring the frame and its individual offset
+ * at its original ordinal position.
+ */
+export function undoCompactFrameRemoval(
+  slots: EditableFrameSlot[],
+  manualOffsets: FrameOffset[],
+  undoStack: CompactedFrameUndoItem[],
+): {
+  slots: EditableFrameSlot[];
+  manualOffsets: FrameOffset[];
+  undoStack: CompactedFrameUndoItem[];
+} {
+  if (undoStack.length === 0) {
+    return { slots, manualOffsets, undoStack };
+  }
+  const last = undoStack[undoStack.length - 1];
+  const insertAt = Math.max(0, Math.min(slots.length, last.removedAtIdx));
+  const nextSlots = [
+    ...slots.slice(0, insertAt),
+    last.slot,
+    ...slots.slice(insertAt),
+  ].map((s, idx) => ({ ...s, slotIndex: idx }));
+
+  const paddedOffsets = slots.map((_, idx) =>
+    manualOffsets[idx] ? { ...manualOffsets[idx] } : { dx: 0, dy: 0 },
+  );
+  const nextOffsets = [
+    ...paddedOffsets.slice(0, insertAt),
+    { ...last.previousOffset },
+    ...paddedOffsets.slice(insertAt),
+  ];
+
+  return {
+    slots: nextSlots,
+    manualOffsets: nextOffsets,
+    undoStack: undoStack.slice(0, -1),
+  };
+}
+
+/**
+ * Checks whether at least 1 active frame remains (blocks saving completely empty animation).
+ */
+export function evaluateAnimationFramesReadiness(slots: EditableFrameSlot[]): {
+  ready: boolean;
+  isEmpty: boolean;
+  activeFrames: RgbaFrame[];
+  activeCount: number;
+} {
+  const activeFrames = slots
+    .filter((s): s is EditableFrameSlot & { frame: RgbaFrame } => !s.deleted && Boolean(s.frame))
+    .map((s) => s.frame);
+  return {
+    ready: activeFrames.length >= 1,
+    isEmpty: activeFrames.length === 0,
+    activeFrames,
+    activeCount: activeFrames.length,
+  };
+}
+
+/**
+ * Combines per-frame manual offsets with global vertical offset non-destructively.
+ */
+export function computeEffectiveFrameOffsets(
+  manualOffsets: FrameOffset[],
+  globalVerticalOffset: number,
+): FrameOffset[] {
+  const gDy = Number(globalVerticalOffset) || 0;
+  return manualOffsets.map((o) => ({
+    dx: Number(o?.dx) || 0,
+    dy: (Number(o?.dy) || 0) + gDy,
+  }));
+}
+
+/**
+ * Bakes global vertical offset into each frame's individual offset without losing existing tweaks.
+ */
+export function bakeGlobalVerticalOffset(
+  manualOffsets: FrameOffset[],
+  globalVerticalOffset: number,
+): FrameOffset[] {
+  const gDy = Number(globalVerticalOffset) || 0;
+  return manualOffsets.map((o) => ({
+    dx: Number(o?.dx) || 0,
+    dy: Math.max(-72, Math.min(72, (Number(o?.dy) || 0) + gDy)),
+  }));
+}
+

@@ -35,6 +35,9 @@ interface PlayPreviewStageProps {
   previewTarget: 'menu' | 'level';
   allowDebugToggles?: boolean;
   defaultShowSafeZones?: boolean;
+  autoStartLevel?: boolean;
+  neutralTestMode?: boolean;
+  disableJump?: boolean;
   onModeChange?: (isPlaying: boolean) => void;
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
@@ -60,6 +63,9 @@ export function PlayPreviewStage({
   previewTarget,
   allowDebugToggles = true,
   defaultShowSafeZones = true,
+  autoStartLevel = false,
+  neutralTestMode = false,
+  disableJump = false,
   onModeChange,
   onPlayTested,
   onLevelCompleted,
@@ -77,7 +83,7 @@ export function PlayPreviewStage({
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(false);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(autoStartLevel);
   const [showSafeZones, setShowSafeZones] = useState(defaultShowSafeZones);
   const [showHitboxes, setShowHitboxes] = useState(false);
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
@@ -89,7 +95,7 @@ export function PlayPreviewStage({
     startArtworkStatus: project.runnerGame.startScreen.startScreenArtworkRef ? 'unresolved' : 'none',
   });
   const [snap, setSnap] = useState<RunnerEngineSnapshot>({
-    mode: 'menu',
+    mode: autoStartLevel ? 'playing' : 'menu',
     levelIndex: 0,
     totalLevels: project.runnerGame.levels.length,
     levelName: project.runnerGame.levels[0]?.name || 'Уровень 1',
@@ -340,7 +346,7 @@ export function PlayPreviewStage({
       config: project.runnerGame,
       assetUrls: assetUrlMap,
       customAudioData: blobUrls,
-      initialState: 'menu',
+      initialState: autoStartLevel ? 'playing' : 'menu',
       initialLevelIndex: activeLevelIndex,
       showHitboxes,
       onStateChange: (nextSnap) => {
@@ -396,10 +402,11 @@ export function PlayPreviewStage({
   const btnMetrics = useMemo(() => resolveButtonMetrics(sc), [sc]);
 
   const hasArtworkError =
-    missingUserAssets.length > 0 ||
-    (blobsLoaded &&
-      Boolean(sc.startScreenArtworkRef) &&
-      assetStatus.startArtworkStatus === 'error');
+    !neutralTestMode &&
+    (missingUserAssets.length > 0 ||
+      (blobsLoaded &&
+        Boolean(sc.startScreenArtworkRef) &&
+        assetStatus.startArtworkStatus === 'error'));
 
   const isArtworkLoading =
     snap.mode === 'menu' &&
@@ -547,7 +554,7 @@ export function PlayPreviewStage({
             </button>
           )}
 
-          {snap.mode !== 'menu' && (
+          {snap.mode !== 'menu' && !neutralTestMode && (
             <button
               type="button"
               onClick={() => engineRef.current?.returnToMenu()}
@@ -559,7 +566,7 @@ export function PlayPreviewStage({
           )}
         </div>
 
-        {allowDebugToggles && !isFullscreenPlay && (
+        {allowDebugToggles && !neutralTestMode && !isFullscreenPlay && (
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -825,10 +832,17 @@ export function PlayPreviewStage({
       >
         <div className={isFullscreenPlay ? 'text-xs text-[#C7DCDD]' : 'text-xs text-[#667D82]'}>
           {isPlatformerMode ? (
-            <>
-              Управление: <strong>A / D</strong> или <strong>← / →</strong> — движение ·{' '}
-              <strong>Пробел / ↑</strong> — прыжок · <strong>P</strong> — пауза
-            </>
+            disableJump ? (
+              <>
+                Управление: <strong>A / D</strong> или <strong>← / →</strong> — движение вправо и влево ·{' '}
+                <strong>P</strong> — пауза
+              </>
+            ) : (
+              <>
+                Управление: <strong>A / D</strong> или <strong>← / →</strong> — движение ·{' '}
+                <strong>Пробел / ↑</strong> — прыжок · <strong>P</strong> — пауза
+              </>
+            )
           ) : (
             <>
               Управление: <strong>Пробел</strong>, <strong>Стрелка вверх</strong> или{' '}
@@ -869,17 +883,19 @@ export function PlayPreviewStage({
               </button>
             </>
           )}
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              engineRef.current?.jump();
-            }}
-            disabled={!isPlaying}
-            className="min-h-[48px] px-7 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] disabled:opacity-45 text-white font-display font-extrabold text-sm touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
-          >
-            {isPlatformerMode ? 'ПРЫЖОК' : 'ПРЫЖОК (Touch / Click)'}
-          </button>
+          {!disableJump && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                engineRef.current?.jump();
+              }}
+              disabled={!isPlaying}
+              className="min-h-[48px] px-7 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] disabled:opacity-45 text-white font-display font-extrabold text-sm touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
+            >
+              {isPlatformerMode ? 'ПРЫЖОК' : 'ПРЫЖОК (Touch / Click)'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

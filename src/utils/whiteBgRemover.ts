@@ -1,14 +1,19 @@
+import {
+  segmentCharacterSilhouetteMask,
+  type HeroBgContrastAnalysis,
+} from './videoSpriteProcessor';
+
 export interface WhiteBgRemovalResult {
   removedPixels: number;
   remainingOpaquePixels: number;
   totalPixels: number;
+  contrastAnalysis?: HeroBgContrastAnalysis;
 }
 
 /**
- * Pure border-seeded BFS flood-fill background remover.
- * Removes near-white pixels connected to the image edges while keeping enclosed interior
- * white/light pixels (eyes, teeth, clothing highlights) intact.
- * Works both in browser ImageData and in Node unit tests.
+ * Silhouette- and edge-aware border-seeded background remover for static pose PNGs.
+ * Removes connected solid/near-white background while using Sobel edge barriers to protect
+ * white/silver hair, light clothing, enclosed eyes, and soft highlights.
  */
 export function removeWhiteBackgroundFloodFill(
   rgbaData: Uint8ClampedArray,
@@ -21,98 +26,20 @@ export function removeWhiteBackgroundFloodFill(
     return { removedPixels: 0, remainingOpaquePixels: 0, totalPixels: 0 };
   }
 
-  const tol = Math.max(4, Math.min(95, tolerance));
-  const minChannelThreshold = Math.max(120, 255 - tol * 1.45);
-  const chromaThreshold = Math.max(12, Math.round(tol * 0.72));
-  const softEdgeRange = Math.max(10, Math.round(tol * 0.45));
-
-  const visited = new Uint8Array(totalPixels);
-  const queue = new Int32Array(totalPixels);
-  let head = 0;
-  let tail = 0;
-
-  const isBgCandidate = (idx: number): boolean => {
-    const o = idx * 4;
-    const a = rgbaData[o + 3];
-    if (a <= 12) return true;
-    const r = rgbaData[o];
-    const g = rgbaData[o + 1];
-    const b = rgbaData[o + 2];
-    const minC = Math.min(r, g, b);
-    const maxC = Math.max(r, g, b);
-    return minC >= minChannelThreshold && maxC - minC <= chromaThreshold;
-  };
-
-  const enqueue = (x: number, y: number) => {
-    if (x < 0 || y < 0 || x >= width || y >= height) return;
-    const idx = y * width + x;
-    if (visited[idx]) return;
-    if (!isBgCandidate(idx)) return;
-    visited[idx] = 1;
-    queue[tail++] = idx;
-  };
-
-  // Seed BFS from all 4 outer borders
-  for (let x = 0; x < width; x++) {
-    enqueue(x, 0);
-    enqueue(x, height - 1);
-  }
-  for (let y = 1; y < height - 1; y++) {
-    enqueue(0, y);
-    enqueue(width - 1, y);
-  }
-
-  let removedPixels = 0;
-  while (head < tail) {
-    const idx = queue[head++];
-    const o = idx * 4;
-    if (rgbaData[o + 3] > 0) {
-      rgbaData[o + 3] = 0;
-      removedPixels++;
-    }
-    const x = idx % width;
-    const y = (idx - x) / width;
-    enqueue(x - 1, y);
-    enqueue(x + 1, y);
-    enqueue(x, y - 1);
-    enqueue(x, y + 1);
-  }
-
-  // Light feathering for 1px semi-white halo bordering newly transparent pixels
-  for (let y = 1; y < height - 1; y++) {
-    for (let x = 1; x < width - 1; x++) {
-      const idx = y * width + x;
-      if (visited[idx]) continue;
-      const o = idx * 4;
-      const a = rgbaData[o + 3];
-      if (a <= 20) continue;
-
-      const hasClearedNeighbor =
-        visited[idx - 1] || visited[idx + 1] || visited[idx - width] || visited[idx + width];
-      if (!hasClearedNeighbor) continue;
-
-      const r = rgbaData[o];
-      const g = rgbaData[o + 1];
-      const b = rgbaData[o + 2];
-      const minC = Math.min(r, g, b);
-      const maxC = Math.max(r, g, b);
-      const nearThreshold = minChannelThreshold - softEdgeRange;
-      if (minC >= nearThreshold && maxC - minC <= chromaThreshold + 12) {
-        const dist = Math.max(0, Math.min(1, (minChannelThreshold - minC) / softEdgeRange));
-        rgbaData[o + 3] = Math.round(a * dist * 0.72);
-      }
-    }
-  }
-
-  let remainingOpaquePixels = 0;
-  for (let i = 0; i < totalPixels; i++) {
-    if (rgbaData[i * 4 + 3] > 16) remainingOpaquePixels++;
+  const seg = segmentCharacterSilhouetteMask(rgbaData, width, height, {
+    tolerance,
+    edgeFeather: true,
+    despill: true,
+  });
+  if (seg.despillRgba.length === rgbaData.length) {
+    rgbaData.set(seg.despillRgba);
   }
 
   return {
-    removedPixels,
-    remainingOpaquePixels,
-    totalPixels,
+    removedPixels: seg.removal.removedPixels,
+    remainingOpaquePixels: seg.removal.remainingOpaquePixels,
+    totalPixels: seg.removal.totalPixels,
+    contrastAnalysis: seg.contrastAnalysis,
   };
 }
 
@@ -123,6 +50,10 @@ export async function removeWhiteBackgroundFromFile(
   file: File;
   previewUrl: string;
   stats: WhiteBgRemovalResult;
+  originalRgba: Uint8ClampedArray;
+  autoMask: Uint8Array;
+  width: number;
+  height: number;
 }> {
   const srcUrl = URL.createObjectURL(file);
   try {
@@ -142,7 +73,13 @@ export async function removeWhiteBackgroundFromFile(
     ctx.drawImage(img, 0, 0, width, height);
 
     const imageData = ctx.getImageData(0, 0, width, height);
-    const stats = removeWhiteBackgroundFloodFill(imageData.data, width, height, tolerance);
+    const originalRgba = new Uint8ClampedArray(imageData.data);
+    const seg = segmentCharacterSilhouetteMask(originalRgba, width, height, {
+      tolerance,
+      edgeFeather: true,
+      despill: true,
+    });
+    imageData.data.set(seg.despillRgba);
     ctx.putImageData(imageData, 0, 0);
 
     const blob = await new Promise<Blob>((resolve, reject) => {
@@ -154,8 +91,22 @@ export async function removeWhiteBackgroundFromFile(
     const baseName = file.name.replace(/\.[^.]+$/, '');
     const outFile = new File([blob], `${baseName}_nobg.png`, { type: 'image/png' });
     const previewUrl = URL.createObjectURL(outFile);
-    return { file: outFile, previewUrl, stats };
+    return {
+      file: outFile,
+      previewUrl,
+      stats: {
+        removedPixels: seg.removal.removedPixels,
+        remainingOpaquePixels: seg.removal.remainingOpaquePixels,
+        totalPixels: seg.removal.totalPixels,
+        contrastAnalysis: seg.contrastAnalysis,
+      },
+      originalRgba,
+      autoMask: seg.mask,
+      width,
+      height,
+    };
   } finally {
     URL.revokeObjectURL(srcUrl);
   }
 }
+

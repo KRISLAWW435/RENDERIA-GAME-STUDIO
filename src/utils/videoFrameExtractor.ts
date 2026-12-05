@@ -254,9 +254,9 @@ export function isCanvasFrameNonEmpty(
 }
 
 /**
- * Selects `targetCount` (default 6) distinct movement phases in chronological order
+ * Selects up to `targetCount` genuinely distinct movement phases in chronological order
  * from a pool of candidate frames extracted from the video.
- * Avoids near-duplicate adjacent frames and reports exact distinct count + cause.
+ * Never invents or keeps near-duplicate frames just to inflate frame count.
  */
 export function selectDistinctRunFrames(
   candidates: RgbaFrame[],
@@ -273,50 +273,27 @@ export function selectDistinctRunFrames(
     };
   }
 
-  if (candidates.length <= targetCount) {
-    let totalDiff = 0;
-    let distinctCount = 1;
-    for (let i = 1; i < candidates.length; i++) {
-      const d = computeFrameDifference(
-        candidates[i - 1].rgba,
-        candidates[i].rgba,
-        candidates[i].width,
-        candidates[i].height,
-      );
-      totalDiff += d;
-      if (d >= VIDEO_RUN_CONFIG.duplicateFrameThreshold) distinctCount++;
-    }
-    const avg = candidates.length > 1 ? totalDiff / (candidates.length - 1) : 0;
-    const tooSimilar = avg < VIDEO_RUN_CONFIG.minDistinctFrameDiff;
-    const insufficientMotion = candidates.length < targetCount || avg < 0.002;
-    return {
-      selectedFrames: candidates.slice(),
-      distinctCount,
-      tooSimilar,
-      insufficientMotion,
-      averageDiff: avg,
-      warning: insufficientMotion
-        ? `Найдено только ${distinctCount} из ${targetCount} разных кадров движения — ${VIDEO_RUN_WARNING_MESSAGES.tooSimilar.toLowerCase()}.`
-        : tooSimilar
-          ? VIDEO_RUN_WARNING_MESSAGES.tooSimilar
-          : undefined,
-    };
-  }
-
-  // Build candidate pool dropping adjacent near-duplicates unless doing so shrinks below targetCount
+  // Filter out adjacent near-duplicates without re-adding duplicates just to reach targetCount
   const filtered: RgbaFrame[] = [candidates[0]];
-  let distinctCount = 1;
   for (let i = 1; i < candidates.length; i++) {
     const prev = filtered[filtered.length - 1];
     const curr = candidates[i];
     const diff = computeFrameDifference(prev.rgba, curr.rgba, curr.width, curr.height);
-    const remaining = candidates.length - i;
     if (diff >= VIDEO_RUN_CONFIG.duplicateFrameThreshold) {
-      distinctCount++;
-      filtered.push(curr);
-    } else if (filtered.length + remaining <= targetCount) {
       filtered.push(curr);
     }
+  }
+
+  const distinctCount = filtered.length;
+  if (distinctCount < 2) {
+    return {
+      selectedFrames: filtered.slice(),
+      distinctCount: 1,
+      tooSimilar: true,
+      insufficientMotion: true,
+      averageDiff: 0,
+      warning: `Найдено только 1 из ${targetCount} разных кадров движения — ${VIDEO_RUN_ERROR_MESSAGES.notEnoughDistinctFrames}`,
+    };
   }
 
   const n = filtered.length;

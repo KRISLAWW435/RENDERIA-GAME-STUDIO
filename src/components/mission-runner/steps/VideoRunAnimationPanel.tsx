@@ -1376,7 +1376,7 @@ export function VideoRunAnimationPanel({
                   onClick={() => setStage('upload')}
                   className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-current/25 font-bold cursor-pointer"
                 >
-                  Загрузить другое видео
+                  Заменить видео
                 </button>
               </div>
             </div>

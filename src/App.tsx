@@ -52,6 +52,7 @@ import { buildLevel1AssetPlan } from './utils/levelAssetPlan';
 import { soundFx } from './utils/soundFx';
 import {
   evaluateCharacterPosesReadiness,
+  evaluateFourMotionsReadiness,
   evaluateStepRequirements,
 } from './utils/stepGating';
 
@@ -517,31 +518,50 @@ export default function App() {
     } else if (activeStep.id === 'm2-s1-intro') {
       markEmotion = project.runnerGame.character.poses.idle ? 'welcome' : 'thinking';
       markHint = project.runnerGame.character.poses.idle
-        ? 'Отлично! Твой герой из Урока 1 уже загружен. Выбери «Создать движение из видео» и нажми «Выбрать способ и начать».'
-        : 'Выбери готового героя студии прямо здесь или вернись в Урок 1, чтобы загрузить своего персонажа.';
-    } else if (activeStep.id === 'm2-s2-video-prompt') {
-      markEmotion = 'explaining';
-      markHint =
-        '1) Скачай картинку героя PNG, 2) Нажми «Скопировать промпт», 3) Нажми «Открыть Студию Яндекса», загрузи героя с промптом и скачай MP4.';
-    } else if (activeStep.id === 'm2-s3-video-trim') {
-      markEmotion = 'explaining';
-      markHint =
-        'Загрузи видео, при необходимости убери концовку с логотипом или лишние края на шкале времени и нажми «Извлечь кадры».';
-    } else if (activeStep.id === 'm2-s4-frames') {
-      const readiness = evaluateCharacterPosesReadiness(project, activeStepState);
-      markEmotion = readiness.canAdvance ? 'celebrating' : 'thinking';
-      markHint =
-        'Проверь 6 кадров: любой неудачный кадр можно удалить и заменить другим кадром из видео или картинкой PNG.';
-    } else if (activeStep.id === 'm2-s5-motion-check') {
-      const readiness = evaluateCharacterPosesReadiness(project, activeStepState);
-      if (readiness.canAdvance) {
-        markEmotion = 'celebrating';
-        markHint =
-          'Анимация бега подключена к игре! Можешь нажать «Запустить игру» и проверить бег или сразу перейти к строительству уровня.';
-      } else {
+        ? 'Твой герой из Урока 1 готов. Можешь скачать его картинку как референс или заменить, а затем нажать «Начать оживление героя».'
+        : 'Выбери или загрузи героя, чтобы начать оживление.';
+    } else if (
+      activeStep.id === 'm2-s2-video-prompt' ||
+      activeStep.id === 'm2-s3-video-trim' ||
+      activeStep.id === 'm2-s4-frames' ||
+      activeStep.id === 'm2-s5-motion-check'
+    ) {
+      const stage = project.runnerGame.character.lesson2Stage;
+      if (stage === 'idle') {
         markEmotion = 'explaining';
-        markHint =
-          'Проверь бег в большом плеере, подбери скорость и нажми «Сохранить анимацию героя»!';
+        markTaskTitle = 'Создай позу своего героя';
+        markHint = 'Скопируй промпт, сгенерируй боковую позу покоя (PNG) на белом фоне #FFFFFF и загрузи её прямо под промптом.';
+      } else if (stage === 'run-prompt') {
+        markEmotion = 'explaining';
+        markTaskTitle = 'Теперь научим героя бегать!';
+        markHint = 'Используй сохранённую боковую позу, сгенерируй видео бега и загрузи его на этой же странице.';
+      } else if (stage === 'run-trim') {
+        markEmotion = 'thinking';
+        markTaskTitle = 'Выбери лучшие моменты бега';
+        markHint = 'Сначала выбери нужный отрезок на ленте, потом посмотри результат, а затем извлеки кадры.';
+      } else if (stage === 'run-check') {
+        markEmotion = 'celebrating';
+        markTaskTitle = 'Попробуй управлять своим героем!';
+        markHint = 'Нажимай ← / → или кнопки на экране, чтобы проверить бег и возврат в спокойную позу.';
+      } else if (stage === 'jump-prompt') {
+        markEmotion = 'explaining';
+        markTaskTitle = 'Научим героя прыгать!';
+        markHint = 'Сгенерируй короткое видео прыжка по готовому промпту и загрузи его под промптом.';
+      } else if (stage === 'jump-trim') {
+        markEmotion = 'thinking';
+        markTaskTitle = 'Выбери лучшие моменты прыжка';
+        markHint = 'Выбери фрагмент с прыжком, посмотри результат и извлеки кадры.';
+      } else if (stage === 'fall') {
+        markEmotion = 'explaining';
+        markTaskTitle = 'Подготовим героя к приземлению';
+        markHint = 'Для падения нужна одна статичная PNG-поза в воздухе на белом фоне #FFFFFF.';
+      } else {
+        const four = evaluateFourMotionsReadiness(project, activeStepState);
+        markEmotion = four.allReady ? 'celebrating' : 'explaining';
+        markTaskTitle = 'Финальная проверка героя';
+        markHint = four.allReady
+          ? 'Проверь все движения на ровной площадке и переходи к созданию своего уровня!'
+          : 'Заверши оставшееся движение, чтобы открыть финальную проверку.';
       }
     } else if (activeStep.id === 'm2-s6-level-build') {
       markEmotion = 'explaining';

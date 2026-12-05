@@ -7,6 +7,7 @@ import { STANDALONE_RUNNER_JS } from '../src/engine/runnerRuntimeScript';
 import { buildStandaloneGameHtml } from '../src/storage/htmlExport';
 import {
   buildDefaultPlatformerTilemap,
+  buildNeutralCharacterTestLevel,
   createNewProject,
   normalizeLoadedProject,
 } from '../src/storage/projectFactory';
@@ -16,6 +17,8 @@ import {
   LESSON2_MARK_QUESTIONS,
   buildCleanRussianHeroPrompt,
   buildMotionVideoPrompt,
+  buildStage2IdlePngPrompt,
+  buildStage8FallPngPrompt,
   cleanDuplicatedHeroText,
   createDefaultHeroAppearance,
   extractHeroPassport,
@@ -324,8 +327,9 @@ test('TZ Тест 2: последовательный поток Idle -> Run -> 
     path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson2VideoWorkshop.tsx'),
     'utf8',
   );
-  assert.ok(workshopSrc.includes('Оставить эту позу'));
-  assert.ok(workshopSrc.includes('Изменить позу'));
+  assert.ok(workshopSrc.includes('Создай позу своего героя'));
+  assert.ok(workshopSrc.includes('Поза подходит, продолжить'));
+  assert.ok(workshopSrc.includes('Заменить позу'));
   assert.ok(workshopSrc.includes('из 4'));
   assert.ok(workshopSrc.includes('Назад к '));
   assert.ok(workshopSrc.includes('Итоговая таблица движений'));
@@ -834,5 +838,178 @@ test('TZ Тест 7: сохранение, перезагрузка, ZIP и offl
     }
   } finally {
     env.restore();
+  }
+});
+
+test('TZ Тест 8: 9-этапная последовательность Урока 2, нейтральная площадка (без платформ/порталов), блокировка прыжка на этапе 5 и одиночный Fall PNG', () => {
+  // 1. Запрещённые старые формулировки отсутствуют во всех компонентах Урока 2
+  const banned = [
+    'Создать движение из видео',
+    'Создать движение через PNG',
+    'Из видео (по умолчанию)',
+    'Загрузить другое видео',
+    'Выровнять автоматически',
+  ];
+  const files = [
+    'src/components/mission-runner/steps/Lesson2VideoWorkshop.tsx',
+    'src/components/mission-runner/steps/VisualVideoTrimmer.tsx',
+    'src/components/mission-runner/MissionRunner.tsx',
+    'src/data/missionsV3.ts',
+    'src/components/mission-runner/steps/VideoRunAnimationPanel.tsx',
+  ];
+  for (const rel of files) {
+    const content = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+    for (const phrase of banned) {
+      assert.equal(content.includes(phrase), false, `Фраза "${phrase}" не должна оставаться в ${rel}`);
+    }
+  }
+
+  // 2. Промпты этапа 2 (Idle) и этапа 8 (Fall) — статичный PNG в профиль вправо на чистом #FFFFFF
+  const brief = createNewProject('Тимур', 'Лебедев').gameBrief;
+  brief.hero = 'Лисичка-путешественница в зелёном плаще';
+  const app = createDefaultHeroAppearance();
+  const idlePrompt = buildStage2IdlePngPrompt(brief, app, true);
+  const fallPrompt = buildStage8FallPngPrompt(brief, app, true);
+  assert.ok(idlePrompt.includes('#FFFFFF'));
+  assert.ok(idlePrompt.includes('боковой ракурс') || idlePrompt.includes('профиль вправо'));
+  assert.ok(fallPrompt.includes('#FFFFFF'));
+  assert.ok(fallPrompt.includes('паден') || fallPrompt.includes('приземлен'));
+
+  // 3. Одиночный кадр Fall PNG честно засчитывается как готовый (4/4), при этом не заменяет не подтверждённый Idle
+  const proj = createNewProject('Милана', 'Соколова');
+  proj.runnerGame.character.lesson1HeroRef = 'blob:l1-hero';
+  proj.runnerGame.character.idleFrames = ['blob:idle-side'];
+  proj.runnerGame.character.idleSidePoseConfirmed = true;
+  proj.runnerGame.character.runFrames = ['blob:run-1', 'blob:run-2'];
+  proj.runnerGame.character.jumpFrames = ['blob:jump-1', 'blob:jump-2'];
+  proj.runnerGame.character.fallFrames = ['blob:fall-png-1'];
+  proj.runnerGame.character.poses = {
+    idle: 'blob:idle-side',
+    runA: 'blob:run-1',
+    runB: 'blob:run-2',
+    jump: 'blob:jump-1',
+    fall: 'blob:fall-png-1',
+  };
+  proj.runnerGame.character.motionStatuses = {
+    idle: 'ready',
+    run: 'ready',
+    jump: 'ready',
+    fall: 'ready',
+  };
+  const four = evaluateFourMotionsReadiness(proj);
+  assert.equal(four.motions.fall.ready, true);
+  assert.equal(four.readyCount, 4);
+  assert.equal(four.allReady, true);
+
+  // 4. Нейтральная тестовая площадка: ровный пол без платформ, монет, шипов, врагов и портала, с disableJump на этапе 5
+  const neutralRun = buildNeutralCharacterTestLevel('forest', { disableJump: true, animFps: 10 });
+  assert.equal(neutralRun.tilemap?.neutralTestMode, true);
+  assert.equal(neutralRun.tilemap?.disableJump, true);
+  assert.equal(neutralRun.collectibleRefs.length, 0);
+  assert.equal(neutralRun.obstacleRefs.length, 0);
+  assert.equal(neutralRun.enemyRefs?.length ?? 0, 0);
+  assert.equal(
+    neutralRun.tilemap?.cells.some((cell) => !cell.ref.startsWith('neutral:ground')),
+    false,
+  );
+
+  // Проверяем в движке disableJump и neutralTestMode (portalBox === null, прыжок заблокирован)
+  const g = globalThis as unknown as { document?: unknown; Image?: unknown; performance?: unknown; requestAnimationFrame?: unknown; cancelAnimationFrame?: unknown };
+  const prevDoc = g.document;
+  const prevImg = g.Image;
+  const prevPerf = g.performance;
+  const prevRaf = g.requestAnimationFrame;
+  const prevCaf = g.cancelAnimationFrame;
+  const listeners: Record<string, Array<(e: unknown) => void>> = {};
+  let rafCb: ((t: number) => void) | null = null;
+  let nowMs = 0;
+  const mockCanvas = {
+    width: 800,
+    height: 450,
+    getContext: () => ({
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      globalAlpha: 1,
+      imageSmoothingEnabled: true,
+      save() {},
+      restore() {},
+      clearRect() {},
+      fillRect() {},
+      strokeRect() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      fill() {},
+      arc() {},
+      ellipse() {},
+      roundRect() {},
+      quadraticCurveTo() {},
+      clip() {},
+      translate() {},
+      scale() {},
+      drawImage() {},
+      fillText() {},
+      measureText: (t: string) => ({ width: t.length * 8 }),
+      createLinearGradient: () => ({ addColorStop() {} }),
+    }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const mockWindow = {
+    Image: class { complete = true; naturalWidth = 100; naturalHeight = 140; src = ''; },
+    devicePixelRatio: 1,
+    addEventListener: (evt: string, fn: (e: unknown) => void) => { (listeners[evt] = listeners[evt] || []).push(fn); },
+    removeEventListener: () => {},
+    requestAnimationFrame: (cb: (t: number) => void) => { rafCb = cb; return 1; },
+    cancelAnimationFrame: () => {},
+    performance: { now: () => nowMs },
+  };
+  g.document = { activeElement: mockCanvas, createElement: () => ({ width: 120, height: 120, getContext: () => mockCanvas.getContext() }) };
+  g.Image = mockWindow.Image;
+  g.performance = mockWindow.performance;
+  g.requestAnimationFrame = mockWindow.requestAnimationFrame;
+  g.cancelAnimationFrame = mockWindow.cancelAnimationFrame;
+
+  try {
+    const evalEngine = new Function('window', `${STANDALONE_RUNNER_JS}; return window.RenderiaRunnerEngine;`);
+    const engineNs = evalEngine(mockWindow) as {
+      createRunnerEngine: (opts: unknown) => {
+        getState: () => { isGrounded: boolean; playerVy: number; facing: number };
+        destroy: () => void;
+      };
+    };
+    const neutralProj = createNewProject('Тест', 'Арена');
+    neutralProj.runnerGame.levels = [neutralRun];
+    const engine = engineNs.createRunnerEngine({
+      canvas: mockCanvas,
+      config: neutralProj.runnerGame,
+      assetUrls: {},
+      initialState: 'playing',
+    });
+    const stepFrames = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        nowMs += 20;
+        if (rafCb) (rafCb as (t: number) => void)(nowMs);
+      }
+    };
+    stepFrames(4);
+    assert.equal(engine.getState().isGrounded, true);
+    (listeners.keydown || []).forEach((fn) => fn({ code: 'Space', key: 'Space', preventDefault() {} }));
+    stepFrames(4);
+    assert.equal(engine.getState().isGrounded, true, 'На этапе 5 прыжок должен быть заблокирован');
+    assert.equal(engine.getState().playerVy, 0);
+    engine.destroy();
+  } finally {
+    g.document = prevDoc;
+    g.Image = prevImg;
+    g.performance = prevPerf;
+    g.requestAnimationFrame = prevRaf;
+    g.cancelAnimationFrame = prevCaf;
   }
 });

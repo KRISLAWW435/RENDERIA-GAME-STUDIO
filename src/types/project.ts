@@ -373,25 +373,57 @@ export type MotionCreationMethod = 'video' | 'manual-png';
 
 export type MotionStatus = 'not_started' | 'in_progress' | 'needs_fix' | 'ready';
 
+export type ExtractionDensity = 'less' | 'standard' | 'more';
+
+export type FrameProcessingStatus = 'processed' | 'needs_review' | 'manual';
+
+export interface FrameMaskPersistenceRecord {
+  slotIndex: number;
+  originalAssetId?: string;
+  autoMaskAssetId?: string;
+  effectiveMaskAssetId?: string;
+  manualTouchedAssetId?: string;
+  hasManualEdits?: boolean;
+  status?: FrameProcessingStatus;
+  reviewReasons?: string[];
+}
+
 export interface RunVideoMeta {
   source: 'video' | 'manual-png';
   fps: number;
   bgColorHex?: string;
+  recommendedBgHex?: string;
   updatedAt: string;
   warnings?: string[];
   frameAssetIds?: string[];
+  frameMaskRecords?: FrameMaskPersistenceRecord[];
   sourceVideoAssetId?: string;
   sourceVideoFileName?: string;
   sourceVideoDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  extractionDensity?: ExtractionDensity;
   animationMethod?: 'video' | 'manual-png';
   confirmedInStage5?: boolean;
   footStatusLabel?: string;
   distinctFromRun?: boolean;
   distinctFromJump?: boolean;
+  globalVerticalOffset?: number;
+  appliedGlobalVerticalOffset?: number;
   manualOffsets?: Array<{ dx: number; dy: number }>;
 }
+
+export type Lesson2CharacterStage =
+  | 'hero'
+  | 'idle'
+  | 'run-prompt'
+  | 'run-trim'
+  | 'run-check'
+  | 'jump-prompt'
+  | 'jump-trim'
+  | 'fall'
+  | 'final-check'
+  | 'completed';
 
 export interface RunnerCharacterConfig {
   presetId: string;
@@ -400,6 +432,9 @@ export interface RunnerCharacterConfig {
   baselineOffset: number;
   poses: Record<PoseKey, string>;
   lesson1HeroRef?: string;
+  lesson2Stage?: Lesson2CharacterStage;
+  idleSidePoseConfirmed?: boolean;
+  runCheckConfirmed?: boolean;
   idleFrames?: string[];
   runFrames?: string[];
   jumpFrames?: string[];
@@ -436,6 +471,8 @@ export interface TilemapLevelData {
   jumpVelocityPxSec?: number;
   animFps?: number;
   difficultyPreset?: PlatformerDifficultyPreset;
+  neutralTestMode?: boolean;
+  disableJump?: boolean;
 }
 
 export interface RunnerLevelConfig {

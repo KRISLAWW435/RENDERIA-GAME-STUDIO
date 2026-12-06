@@ -2625,7 +2625,8 @@ export const STANDALONE_RUNNER_JS = `
       if (animState === 'jump') {
         poseKey = 'jump';
         var jumpFps = (motionMeta.jump && motionMeta.jump.fps) || 9;
-        var jumpPick = pickLoadedSequenceFrame(jumpFrames, airClock, jumpFps, true);
+        var jumpClampToEnd = Boolean(jumpFrames && jumpFrames.length > 2);
+        var jumpPick = pickLoadedSequenceFrame(jumpFrames, airClock, jumpFps, jumpClampToEnd);
         if (jumpPick.img) {
           poseRef = jumpPick.ref;
           pImg = jumpPick.img;
@@ -2646,7 +2647,7 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = charPoses.fall;
           pImg = getImg(poseRef);
         } else {
-          var fallbackJumpPick = pickLoadedSequenceFrame(jumpFrames, airClock, 8, true);
+          var fallbackJumpPick = pickLoadedSequenceFrame(jumpFrames, airClock, 8, Boolean(jumpFrames && jumpFrames.length > 2));
           if (fallbackJumpPick.img) {
             poseRef = fallbackJumpPick.ref;
             pImg = fallbackJumpPick.img;

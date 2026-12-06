@@ -1589,6 +1589,41 @@ export function buildStage8FallPngPrompt(
   ].join(' ');
 }
 
+export function buildStageJumpPosePngPrompt(
+  brief: GameBrief,
+  appInput: HeroAppearanceConfig | undefined,
+  _hasHeroReference = true,
+  bgColorOption?: VideoBgColorOption,
+): string {
+  const passport = extractHeroPassport(brief, appInput);
+  const bgOption = bgColorOption || getWhiteCleanBgOption();
+  const traitsChunk = [
+    passport.creatureType.toLowerCase(),
+    passport.roleTrait.toLowerCase(),
+    passport.faceAndTraits.toLowerCase(),
+    `одежда/корпус: ${passport.clothing.toLowerCase()}`,
+    `аксессуары: ${passport.accessories.toLowerCase()}`,
+    `основные цвета: ${passport.colors.toLowerCase()}`,
+    `стиль: ${passport.visualStyle}`,
+  ].join(', ');
+
+  const bgSentence =
+    bgOption.id === 'clean-white'
+      ? 'Фон: однотонный контрастный чистый белый цвет (#FFFFFF), заметно отличающийся от волос и одежды персонажа, без теней, узоров, градиентов, земли, пола и декораций.'
+      : `Фон: однотонный контрастный цвет — ${bgOption.label.toLowerCase()} (${bgOption.hex}), заметно отличающийся от волос и одежды персонажа, без теней, узоров, градиентов, земли, пола и декораций.`;
+
+  return [
+    `Используй загруженного персонажа как главный визуальный референс. Создай одно статичное изображение этого же игрового героя в выразительной позе прыжка: ${traitsChunk}.`,
+    'Сохрани внешность персонажа, лицо, причёску, цвет волос, одежду, пропорции, аксессуары, художественный стиль и все отличительные детали оригинала. Не изменяй дизайн героя.',
+    'Поза: персонаж находится в воздухе в верхней точке прыжка. Обе ноги согнуты в коленях и немного подняты, ступни не касаются земли и чётко отделены друг от друга. Корпус слегка приподнят, руки естественно помогают удерживать равновесие. Поза должна однозначно читаться как прыжок, а не как бег, ходьба или обычное стояние.',
+    'Ракурс: строго боковой вид, профиль вправо (side view, facing right). Персонаж смотрит и направлен вправо. Не поворачивай его лицом к камере.',
+    'Композиция: полный рост, персонаж полностью помещается в кадре от головы до обуви, масштаб совпадает с позой покоя. Не обрезай волосы, руки, ноги, одежду и аксессуары. Оставь свободное пространство вокруг силуэта.',
+    'Изображение должно быть одним неподвижным снимком — без последовательности действий, без нескольких поз, без серии картинок и без эффекта движения камеры.',
+    bgSentence,
+    'Без текста, надписей, логотипов, дополнительных персонажей и посторонних предметов.',
+  ].join('\n\n');
+}
+
 export function buildHeroRunVideoPrompt(
   brief: GameBrief,
   appInput: HeroAppearanceConfig | undefined,
@@ -1699,6 +1734,9 @@ export function buildMotionPosePngPrompt(
 ): string {
   if (motion === 'idle') {
     return buildStage2IdlePngPrompt(brief, appInput, hasHeroReference);
+  }
+  if (motion === 'jump') {
+    return buildStageJumpPosePngPrompt(brief, appInput, hasHeroReference);
   }
   if (motion === 'fall') {
     return buildStage8FallPngPrompt(brief, appInput, hasHeroReference);

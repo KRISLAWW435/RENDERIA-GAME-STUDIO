@@ -1417,16 +1417,22 @@ export function MissionRunner({
                         prev.runnerGame.character.lesson1HeroRef ||
                         prev.runnerGame.character.poses.idle ||
                         undefined;
-                      const nextStage =
+                      const rawNextStage =
                         prev.runnerGame.character.lesson2Stage &&
                         prev.runnerGame.character.lesson2Stage !== 'hero' &&
                         prev.runnerGame.character.lesson2Stage !== 'completed'
                           ? prev.runnerGame.character.lesson2Stage
                           : 'idle';
+                      const nextStage =
+                        rawNextStage === 'jump-prompt' ||
+                        rawNextStage === 'jump-trim' ||
+                        rawNextStage === 'jump-photoroom'
+                          ? 'jump-pose'
+                          : rawNextStage;
                       const nextStepId =
-                        nextStage === 'run-photoroom' || nextStage === 'jump-photoroom'
+                        nextStage === 'run-photoroom'
                           ? 'm2-s4-frames'
-                          : nextStage === 'run-trim' || nextStage === 'jump-trim'
+                          : nextStage === 'run-trim'
                             ? 'm2-s3-video-trim'
                             : nextStage === 'run-check' || nextStage === 'final-check'
                               ? 'm2-s5-motion-check'

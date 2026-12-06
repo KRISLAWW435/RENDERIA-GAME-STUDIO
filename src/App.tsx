@@ -547,18 +547,16 @@ export default function App() {
         markEmotion = 'celebrating';
         markTaskTitle = 'Попробуй управлять своим героем!';
         markHint = 'Нажимай ← / → или кнопки на экране, чтобы проверить бег и возврат в спокойную позу.';
-      } else if (stage === 'jump-prompt') {
+      } else if (
+        stage === 'jump-pose' ||
+        stage === 'jump-prompt' ||
+        stage === 'jump-trim' ||
+        stage === 'jump-photoroom'
+      ) {
         markEmotion = 'explaining';
-        markTaskTitle = 'Научим героя прыгать!';
-        markHint = 'Сгенерируй короткое видео прыжка по готовому промпту и загрузи его под промптом.';
-      } else if (stage === 'jump-trim') {
-        markEmotion = 'thinking';
-        markTaskTitle = 'Выбери лучшие моменты прыжка';
-        markHint = 'Выбери фрагмент с прыжком, посмотри результат и извлеки кадры.';
-      } else if (stage === 'jump-photoroom') {
-        markEmotion = 'explaining';
-        markTaskTitle = 'Шаг 4. Удали фон у кадров прыжка';
-        markHint = 'Удали фон у кадров прыжка через PhotoRoom, загрузи прозрачные PNG и проверь их на трёх фонах.';
+        markTaskTitle = 'Создадим позу прыжка!';
+        markHint =
+          'Подготовь одну статичную PNG-картинку позы прыжка в воздухе, при необходимости убери фон в PhotoRoom и загрузи готовый PNG.';
       } else if (stage === 'fall') {
         markEmotion = 'explaining';
         markTaskTitle = 'Подготовим героя к приземлению';

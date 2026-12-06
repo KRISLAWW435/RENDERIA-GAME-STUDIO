@@ -73,10 +73,10 @@ import {
   LESSON2_MARK_QUESTIONS,
   VIDEO_BG_COLOR_OPTIONS,
   analyzeVideoBgRecommendation,
-  buildHeroJumpVideoPrompt,
   buildHeroRunVideoPrompt,
   buildStage2IdlePngPrompt,
   buildStage8FallPngPrompt,
+  buildStageJumpPosePngPrompt,
   extractHeroPassport,
   resolveHeroAppearance,
   type VideoBgColorOption,
@@ -127,10 +127,13 @@ import {
   PHOTOROOM_QUALITY_CHECKLIST,
   PHOTOROOM_URL,
   formatFrameExportFileName,
+  inspectSingleJumpPosePng,
+  type JumpPosePngInspection,
 } from '../../../utils/photoroomFramePipeline';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { FrameMaskEditorModal, type FrameMaskSavePayload } from './FrameMaskEditorModal';
+import { JumpPoseStage } from './JumpPoseStage';
 import { PhotoRoomFramesStage } from './PhotoRoomFramesStage';
 import { VisualVideoTrimmer } from './VisualVideoTrimmer';
 
@@ -506,9 +509,13 @@ const PROGRESS_NODES: Array<{
   { id: 'idle', label: '2. Поза (Idle)', stageTargets: ['idle'] },
   { id: 'run', label: '3–4. Бег (Run)', stageTargets: ['run-prompt', 'run-trim', 'run-photoroom'] },
   { id: 'run-check', label: '5. Тест бега', stageTargets: ['run-check'] },
-  { id: 'jump', label: '6–7. Прыжок (Jump)', stageTargets: ['jump-prompt', 'jump-trim', 'jump-photoroom'] },
-  { id: 'fall', label: '8. Падение (Fall)', stageTargets: ['fall'] },
-  { id: 'final', label: '9. Проверка 4/4', stageTargets: ['final-check'] },
+  {
+    id: 'jump',
+    label: '6. Прыжок (Jump)',
+    stageTargets: ['jump-pose', 'jump-prompt', 'jump-trim', 'jump-photoroom'],
+  },
+  { id: 'fall', label: '7. Падение (Fall)', stageTargets: ['fall'] },
+  { id: 'final', label: '8. Проверка 4/4', stageTargets: ['final-check'] },
 ];
 
 export function Lesson2VideoWorkshop({
@@ -531,16 +538,9 @@ export function Lesson2VideoWorkshop({
   const hasRunVideo = Boolean(
     motionSessions?.run.sourceVideoFile || getMotionVideoMeta(cfg.character, 'run')?.sourceVideoAssetId,
   );
-  const hasJumpVideo = Boolean(
-    motionSessions?.jump.sourceVideoFile || getMotionVideoMeta(cfg.character, 'jump')?.sourceVideoAssetId,
-  );
   const hasRunOriginals = Boolean(
     (motionSessions?.run.slots.length ?? 0) > 0 ||
       (getMotionVideoMeta(cfg.character, 'run')?.frameMaskRecords?.length ?? 0) > 0,
-  );
-  const hasJumpOriginals = Boolean(
-    (motionSessions?.jump.slots.length ?? 0) > 0 ||
-      (getMotionVideoMeta(cfg.character, 'jump')?.frameMaskRecords?.length ?? 0) > 0,
   );
   const idleConfirmed = Boolean(cfg.character.idleSidePoseConfirmed || fourMotions.motions.idle.ready);
   const runReady = fourMotions.motions.run.ready || getMotionFramesFromCharacter(cfg.character, 'run').length >= 1;
@@ -557,10 +557,16 @@ export function Lesson2VideoWorkshop({
       else if (!runReady) {
         candidate = hasRunOriginals ? 'run-photoroom' : hasRunVideo ? 'run-trim' : 'run-prompt';
       } else if (!runCheckConfirmed) candidate = 'run-check';
-      else if (!jumpReady) {
-        candidate = hasJumpOriginals ? 'jump-photoroom' : hasJumpVideo ? 'jump-trim' : 'jump-prompt';
-      } else if (!fallReady) candidate = 'fall';
+      else if (!jumpReady) candidate = 'jump-pose';
+      else if (!fallReady) candidate = 'fall';
       else candidate = 'final-check';
+    } else if (
+      raw === 'jump-prompt' ||
+      raw === 'jump-trim' ||
+      raw === 'jump-photoroom'
+    ) {
+      // Legacy saved Jump video stages always open in the simplified static PNG Jump stage
+      candidate = 'jump-pose';
     } else {
       candidate = raw;
     }
@@ -578,31 +584,21 @@ export function Lesson2VideoWorkshop({
       if (!idleConfirmed) return 'idle';
       if (!runReady) return hasRunOriginals ? 'run-photoroom' : hasRunVideo ? 'run-trim' : 'run-prompt';
     }
-    if (candidate === 'jump-prompt') {
+    if (candidate === 'jump-pose') {
       if (!idleConfirmed) return 'idle';
       if (!runReady) return hasRunOriginals ? 'run-photoroom' : hasRunVideo ? 'run-trim' : 'run-prompt';
       if (!runCheckConfirmed) return 'run-check';
     }
-    if (candidate === 'jump-trim') {
-      if (!idleConfirmed) return 'idle';
-      if (!runCheckConfirmed) return 'run-check';
-      if (!hasJumpVideo && !hasJumpOriginals && !jumpReady) return 'jump-prompt';
-    }
-    if (candidate === 'jump-photoroom') {
-      if (!idleConfirmed) return 'idle';
-      if (!runCheckConfirmed) return 'run-check';
-      if (!hasJumpOriginals && !jumpReady) return hasJumpVideo ? 'jump-trim' : 'jump-prompt';
-    }
     if (candidate === 'fall') {
       if (!idleConfirmed) return 'idle';
       if (!runCheckConfirmed) return 'run-check';
-      if (!jumpReady) return hasJumpOriginals ? 'jump-photoroom' : hasJumpVideo ? 'jump-trim' : 'jump-prompt';
+      if (!jumpReady) return 'jump-pose';
     }
     if (candidate === 'final-check' && !fourMotions.allReady) {
       if (!idleConfirmed) return 'idle';
       if (!runReady) return hasRunOriginals ? 'run-photoroom' : 'run-prompt';
       if (!runCheckConfirmed) return 'run-check';
-      if (!jumpReady) return hasJumpOriginals ? 'jump-photoroom' : 'jump-prompt';
+      if (!jumpReady) return 'jump-pose';
       return 'fall';
     }
     return candidate;
@@ -610,8 +606,6 @@ export function Lesson2VideoWorkshop({
     cfg.character.lesson2Stage,
     fallReady,
     fourMotions.allReady,
-    hasJumpOriginals,
-    hasJumpVideo,
     hasRunOriginals,
     hasRunVideo,
     idleConfirmed,
@@ -630,11 +624,7 @@ export function Lesson2VideoWorkshop({
     ) {
       return 'run';
     }
-    if (
-      currentStage === 'jump-prompt' ||
-      currentStage === 'jump-trim' ||
-      currentStage === 'jump-photoroom'
-    ) {
+    if (currentStage === 'jump-pose') {
       return 'jump';
     }
     if (currentStage === 'fall') return 'fall';
@@ -700,9 +690,9 @@ export function Lesson2VideoWorkshop({
   // Sync activeStepId cleanly with linear stage so sidebar / reload match
   useEffect(() => {
     const desiredStep =
-      currentStage === 'run-photoroom' || currentStage === 'jump-photoroom'
+      currentStage === 'run-photoroom'
         ? 'm2-s4-frames'
-        : currentStage === 'run-trim' || currentStage === 'jump-trim'
+        : currentStage === 'run-trim'
           ? 'm2-s3-video-trim'
           : currentStage === 'run-check' || currentStage === 'final-check'
             ? 'm2-s5-motion-check'
@@ -803,8 +793,8 @@ export function Lesson2VideoWorkshop({
     () => buildHeroRunVideoPrompt(brief, heroAppearance, activePromptBgOption, hasHeroReference),
     [brief, heroAppearance, activePromptBgOption, hasHeroReference],
   );
-  const stage6JumpPrompt = useMemo(
-    () => buildHeroJumpVideoPrompt(brief, heroAppearance, hasHeroReference, activePromptBgOption),
+  const stage6JumpPosePrompt = useMemo(
+    () => buildStageJumpPosePngPrompt(brief, heroAppearance, hasHeroReference, activePromptBgOption),
     [brief, heroAppearance, hasHeroReference, activePromptBgOption],
   );
   const stage8FallPrompt = useMemo(
@@ -828,7 +818,28 @@ export function Lesson2VideoWorkshop({
   const [isUploadingPose, setIsUploadingPose] = useState(false);
   const [pendingIdleReplaceFile, setPendingIdleReplaceFile] = useState<File | null>(null);
   const [videoReplaceConfirmOpen, setVideoReplaceConfirmOpen] = useState(false);
-  const [editingFromFinalCheck, setEditingFromFinalCheck] = useState(false);
+  const [editingFromFinalCheck, setEditingFromFinalCheckState] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem(`renderia-edit-final:${project.projectId}`) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setEditingFromFinalCheck = useCallback(
+    (next: boolean) => {
+      setEditingFromFinalCheckState(next);
+      if (typeof window === 'undefined') return;
+      try {
+        const key = `renderia-edit-final:${project.projectId}`;
+        if (next) window.sessionStorage.setItem(key, '1');
+        else window.sessionStorage.removeItem(key);
+      } catch {
+        // Ignore storage errors in restricted environments
+      }
+    },
+    [project.projectId],
+  );
 
   // Extraction & Frame Inspection States
   const [isExtracting, setIsExtracting] = useState(false);
@@ -859,9 +870,17 @@ export function Lesson2VideoWorkshop({
   const [staticAdvancedOpen, setStaticAdvancedOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [markAnswers, setMarkAnswers] = useState<Record<string, string>>({});
+  const [jumpUploadError, setJumpUploadError] = useState<{
+    message: string;
+    recommendation?: string;
+  } | null>(null);
+  const [jumpFrameInspections, setJumpFrameInspections] = useState<
+    Partial<Record<1 | 2, JumpPosePngInspection>>
+  >({});
 
   useEffect(() => {
     setErrorMsg(null);
+    setJumpUploadError(null);
     setNavNotice(null);
     setPromptCopiedLocal(false);
     setVideoReplaceConfirmOpen(false);
@@ -1334,10 +1353,7 @@ export function Lesson2VideoWorkshop({
       return;
     }
     if (
-      (currentStage !== 'run-trim' &&
-        currentStage !== 'jump-trim' &&
-        currentStage !== 'run-photoroom' &&
-        currentStage !== 'jump-photoroom') ||
+      (currentStage !== 'run-trim' && currentStage !== 'run-photoroom') ||
       session.slots.length === 0
     ) {
       return;
@@ -1883,6 +1899,231 @@ export function Lesson2VideoWorkshop({
       return;
     }
     await applyStaticPosePng('idle', file);
+  };
+
+  // Simplified Stage 6 (Jump): 1 mandatory transparent PNG + 1 optional 2nd transparent PNG
+  const applyJumpPosePng = async (slotNum: 1 | 2, rawFile: File) => {
+    setIsUploadingPose(true);
+    setJumpUploadError(null);
+    setErrorMsg(null);
+    try {
+      const { frame, inspection } = await inspectSingleJumpPosePng(rawFile, 1024);
+      if (!inspection.valid || !frame) {
+        soundFx.playError();
+        setJumpUploadError({
+          message:
+            inspection.errorMessage ||
+            'Не удалось принять файл: нужен PNG с прозрачным фоном без обрезки персонажа.',
+          recommendation: inspection.recommendation,
+        });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const assetId = `jump-pose-${slotNum}-${Date.now()}`;
+      const pngOut = await rgbaFrameToPngFile(
+        frame.rgba,
+        frame.width,
+        frame.height,
+        `jump_pose_${slotNum}.png`,
+      );
+      await saveAssetBlob(project.projectId, assetId, pngOut.file, pngOut.file.name);
+      const blobRef = `blob:${assetId}`;
+
+      const techCheck = analyzeCharacterRasterPixels(
+        frame.rgba,
+        frame.width,
+        frame.height,
+        frame.width,
+        frame.height,
+        { fileName: pngOut.file.name, mimeType: 'image/png' },
+      );
+
+      const assetRecord: Project['assets'][number] = {
+        assetId,
+        fileName: pngOut.file.name,
+        mimeType: 'image/png',
+        size: pngOut.file.size,
+        width: frame.width,
+        height: frame.height,
+        hasAlpha: techCheck.hasAlpha,
+        alphaRatio: techCheck.alphaRatio,
+        purpose: 'character',
+        label: `Поза прыжка Jump · Кадр ${slotNum} (PNG)`,
+        createdAt: now,
+      };
+
+      const slotMeta: PoseSlotMeta = {
+        status: 'verified',
+        identityConfirmed: true,
+        technicalCheck: techCheck,
+        updatedAt: now,
+        source: 'upload',
+      };
+
+      onUpdateProject((prev) => {
+        const prevChar = prev.runnerGame.character;
+        const existingFrames =
+          prevChar.jumpFrames && prevChar.jumpFrames.length > 0
+            ? [...prevChar.jumpFrames]
+            : prevChar.poses.jump && prevChar.poses.jump !== prevChar.poses.idle
+              ? [prevChar.poses.jump]
+              : [];
+
+        const nextFrames: string[] =
+          slotNum === 1
+            ? existingFrames.length >= 2
+              ? [blobRef, existingFrames[1]]
+              : [blobRef]
+            : existingFrames.length >= 1
+              ? [existingFrames[0], blobRef]
+              : [blobRef];
+
+        const prevMeta = getMotionVideoMeta(prevChar, 'jump');
+        const nextFrameAssetIds = nextFrames
+          .filter((r) => r.startsWith('blob:'))
+          .map((r) => r.slice(5));
+        const retainedIds = new Set(nextFrameAssetIds);
+        const obsoleteIds = new Set<string>();
+        for (const id of prevMeta?.frameAssetIds || []) {
+          if (!retainedIds.has(id)) obsoleteIds.add(id);
+        }
+        for (const r of prevMeta?.frameMaskRecords || []) {
+          if (r.originalAssetId && !retainedIds.has(r.originalAssetId)) obsoleteIds.add(r.originalAssetId);
+          if (r.processedAssetId && !retainedIds.has(r.processedAssetId)) obsoleteIds.add(r.processedAssetId);
+          if (r.autoMaskAssetId) obsoleteIds.add(r.autoMaskAssetId);
+          if (r.effectiveMaskAssetId) obsoleteIds.add(r.effectiveMaskAssetId);
+          if (r.manualTouchedAssetId) obsoleteIds.add(r.manualTouchedAssetId);
+        }
+        const replacedRef = existingFrames[slotNum - 1];
+        if (replacedRef?.startsWith('blob:')) {
+          const repId = replacedRef.slice(5);
+          if (!retainedIds.has(repId)) obsoleteIds.add(repId);
+        }
+
+        const nextAssets = [assetRecord, ...prev.assets.filter((a) => !obsoleteIds.has(a.assetId))];
+        const nextMeta: RunVideoMeta = {
+          source: 'manual-png',
+          animationMethod: 'manual-png',
+          bgRemovalMethod: 'photoroom',
+          fps: 6,
+          confirmedInStage5: true,
+          frameAssetIds: nextFrameAssetIds,
+          updatedAt: now,
+        };
+
+        return {
+          ...prev,
+          assets: nextAssets,
+          runnerGame: {
+            ...prev.runnerGame,
+            character: {
+              ...prevChar,
+              singlePoseMode: false,
+              jumpFrames: nextFrames,
+              poses: {
+                ...prevChar.poses,
+                jump: nextFrames[0],
+              },
+              poseWorkflow: {
+                ...(prevChar.poseWorkflow || {}),
+                jump: slotMeta,
+              },
+              motionMethods: {
+                ...(prevChar.motionMethods || {}),
+                jump: 'manual-png',
+              },
+              motionStatuses: {
+                ...(prevChar.motionStatuses || {}),
+                jump: 'ready',
+              },
+              motionVideoMeta: {
+                ...(prevChar.motionVideoMeta || {}),
+                jump: nextMeta,
+              },
+            },
+          },
+          achievements: unlockAchievementOnce(prev.achievements, 'my-hero', prev.activeMissionId),
+          buildEvents: appendBuildEvent(
+            prev.buildEvents,
+            slotNum === 1 ? 'Загружена поза прыжка Jump (PNG)' : 'Добавлен 2-й кадр прыжка Jump',
+            nextFrames.length >= 2
+              ? 'Прыжок будет воспроизводиться циклом из 2 прозрачных PNG-кадров.'
+              : 'Один прозрачный PNG прыжка подключён к игровому движку.',
+          ),
+        };
+      });
+
+      setJumpFrameInspections((prev) => ({ ...prev, [slotNum]: inspection }));
+      soundFx.playSuccess();
+    } catch (err) {
+      soundFx.playError();
+      setJumpUploadError({
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Не удалось прочитать PNG-файл. Проверь, что он сохранён как прозрачный PNG.',
+        recommendation: 'Скачай из PhotoRoom PNG с прозрачным фоном и загрузи снова.',
+      });
+    } finally {
+      setIsUploadingPose(false);
+    }
+  };
+
+  const removeOptionalSecondJumpFrame = () => {
+    const now = new Date().toISOString();
+    onUpdateProject((prev) => {
+      const prevChar = prev.runnerGame.character;
+      const existing = prevChar.jumpFrames || [];
+      if (existing.length <= 1) return prev;
+      const keptFirst = existing[0];
+      const removedRef = existing[1];
+      const removedId = removedRef?.startsWith('blob:') ? removedRef.slice(5) : null;
+      const nextFrameAssetIds = keptFirst.startsWith('blob:') ? [keptFirst.slice(5)] : [];
+      const prevMeta = getMotionVideoMeta(prevChar, 'jump');
+      const nextMeta: RunVideoMeta = {
+        ...(prevMeta || {
+          source: 'manual-png' as const,
+          fps: 6,
+          updatedAt: now,
+        }),
+        source: 'manual-png',
+        animationMethod: 'manual-png',
+        confirmedInStage5: true,
+        frameAssetIds: nextFrameAssetIds,
+        updatedAt: now,
+      };
+
+      return {
+        ...prev,
+        assets: removedId ? prev.assets.filter((a) => a.assetId !== removedId) : prev.assets,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prevChar,
+            jumpFrames: [keptFirst],
+            poses: {
+              ...prevChar.poses,
+              jump: keptFirst,
+            },
+            motionVideoMeta: {
+              ...(prevChar.motionVideoMeta || {}),
+              jump: nextMeta,
+            },
+          },
+        },
+        buildEvents: appendBuildEvent(
+          prev.buildEvents,
+          'Удалён дополнительный 2-й кадр прыжка',
+          'Прыжок снова использует основной одиночный PNG-кадр.',
+        ),
+      };
+    });
+    setJumpFrameInspections((prev) => {
+      const next = { ...prev };
+      delete next[2];
+      return next;
+    });
   };
 
   // Stage 3 & Stage 6 video upload (replacing a video resets ONLY that motion's trim/frames!)
@@ -2516,7 +2757,7 @@ export function Lesson2VideoWorkshop({
       session.globalVerticalOffset,
       session.extractionWarnings,
     );
-    if (currentStage === 'run-photoroom' || currentStage === 'jump-photoroom') {
+    if (currentStage === 'run-photoroom') {
       await persistPhotoRoomDraftToProject(stageMotion as 'run' | 'jump', nextSlots);
     }
   };
@@ -3141,7 +3382,7 @@ export function Lesson2VideoWorkshop({
       }
     }
 
-    if (currentStage === 'run-photoroom' || currentStage === 'jump-photoroom') {
+    if (currentStage === 'run-photoroom') {
       nextSlots = await persistPhotoRoomDraftToProject(targetMotion, nextSlots);
     }
 
@@ -3473,11 +3714,11 @@ export function Lesson2VideoWorkshop({
         if (!runCheckConfirmed) return { allowed: false, reason: 'Сначала проверь бег на тестовой площадке.' };
         return {
           allowed: true,
-          stage: hasJumpOriginals ? 'jump-photoroom' : hasJumpVideo ? 'jump-trim' : 'jump-prompt',
+          stage: 'jump-pose',
         };
       case 'fall':
         if (!runCheckConfirmed) return { allowed: false, reason: 'Сначала проверь бег на тестовой площадке.' };
-        if (!jumpReady) return { allowed: false, reason: 'Сначала подготовь кадры прыжка в PhotoRoom.' };
+        if (!jumpReady) return { allowed: false, reason: 'Сначала подготовь позу прыжка в формате прозрачного PNG.' };
         return { allowed: true, stage: 'fall' };
       case 'final':
         if (!fourMotions.allReady) return { allowed: false, reason: 'Сначала подготовь все 4 движения (Idle, Run, Jump и Fall).' };
@@ -3756,12 +3997,11 @@ export function Lesson2VideoWorkshop({
     </div>
   );
 
-  const renderTrimAndFramesStage = (targetMotion: 'run' | 'jump') => {
-    const isRun = targetMotion === 'run';
-    const stageTitle = isRun ? 'Выбери лучшие моменты бега' : 'Выбери лучшие моменты прыжка';
-    const backStage: Lesson2CharacterStage = isRun ? 'run-prompt' : 'jump-prompt';
-    const backLabel = isRun ? 'Назад к видео бега' : 'Назад к видео прыжка';
-    const photoroomStage: Lesson2CharacterStage = isRun ? 'run-photoroom' : 'jump-photoroom';
+  const renderTrimAndFramesStage = (targetMotion: 'run') => {
+    const stageTitle = 'Выбери лучшие моменты бега';
+    const backStage: Lesson2CharacterStage = 'run-prompt';
+    const backLabel = 'Назад к видео бега';
+    const photoroomStage: Lesson2CharacterStage = 'run-photoroom';
     const extractedActiveSlots = session.slots.filter((s) => !s.deleted && Boolean(s.frame));
     const hasExtractedFrames = extractedActiveSlots.length >= 1;
 
@@ -3770,9 +4010,7 @@ export function Lesson2VideoWorkshop({
         <div className="p-4 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 space-y-1">
           <h2 className="font-display font-extrabold text-xl text-[#263D45]">{stageTitle}</h2>
           <p className="text-xs sm:text-sm text-[#4C656C]">
-            {isRun
-              ? 'Отметь удачный цикл бега без лишней паузы, выбери плотность нарезки и извлеки чёткие кадры.'
-              : 'Выдели момент толчка и взлёта вверх, затем проверь извлечённые кадры прыжка.'}
+            Отметь удачный цикл бега без лишней паузы, выбери плотность нарезки и извлеки чёткие кадры.
           </p>
         </div>
 
@@ -3789,7 +4027,7 @@ export function Lesson2VideoWorkshop({
             progressPercent={progressPercent}
             progressLabel={progressLabel}
             playerVideoRef={playerVideoRef}
-            motionLabel={isRun ? 'бега' : 'прыжка'}
+            motionLabel="бега"
             onVideoLoadedMetadata={(dur) => {
               updateSpecificMotionSession(targetMotion, (prev) => ({
                 ...prev,
@@ -3894,14 +4132,11 @@ export function Lesson2VideoWorkshop({
     );
   };
 
-  const renderPhotoRoomStage = (targetMotion: 'run' | 'jump') => {
-    const isRun = targetMotion === 'run';
+  const renderPhotoRoomStage = (targetMotion: 'run') => {
     const nextStage: Lesson2CharacterStage = editingFromFinalCheck
       ? 'final-check'
-      : isRun
-        ? 'run-check'
-        : 'fall';
-    const trimStage: Lesson2CharacterStage = isRun ? 'run-trim' : 'jump-trim';
+      : 'run-check';
+    const trimStage: Lesson2CharacterStage = 'run-trim';
     const meta = getMotionVideoMeta(cfg.character, targetMotion);
     const checklistIds = meta?.photoroomChecklistIds || [];
 
@@ -4212,7 +4447,7 @@ export function Lesson2VideoWorkshop({
         </div>
 
         <MarkContextQuestionCard
-          targetQuestionId={isRun ? 'ground' : 'jump'}
+          targetQuestionId="ground"
           answers={markAnswers}
           onSelectAnswer={(qId, optId) => setMarkAnswers((prev) => ({ ...prev, [qId]: optId }))}
         />
@@ -4220,21 +4455,18 @@ export function Lesson2VideoWorkshop({
     );
   };
 
-  const renderVideoPromptStage = (targetMotion: 'run' | 'jump') => {
-    const isRun = targetMotion === 'run';
-    const title = isRun ? 'Теперь научим героя бегать!' : 'Научим героя прыгать!';
-    const subtitle = isRun
-      ? 'Возьми подтверждённую боковую позу героя, создай короткое видео бега в Студии Яндекса и загрузи файл прямо сюда.'
-      : 'Используй свою позу героя как основу, сгенерируй видео прыжка на чистом белом фоне и загрузи файл.';
-    const promptText = isRun ? stage3RunPrompt : stage6JumpPrompt;
-    const uploadLabel = isRun ? 'Загрузить видео бега' : 'Загрузить видео прыжка';
-    const replaceLabel = isRun ? 'Заменить видео бега' : 'Заменить видео прыжка';
-    const replaceWarning = isRun
-      ? 'Новое видео заменит предыдущий ролик. Кадры, извлечённые из старого видео бега, потребуется создать заново.'
-      : 'Новое видео заменит предыдущий ролик. Кадры, извлечённые из старого видео прыжка, потребуется создать заново.';
-    const backStage: Lesson2CharacterStage = isRun ? 'idle' : 'run-check';
-    const backLabel = isRun ? 'Назад к позе героя' : 'Назад к проверке бега';
-    const trimStage: Lesson2CharacterStage = isRun ? 'run-trim' : 'jump-trim';
+  const renderVideoPromptStage = (targetMotion: 'run') => {
+    const title = 'Теперь научим героя бегать!';
+    const subtitle =
+      'Возьми подтверждённую боковую позу героя, создай короткое видео бега в Студии Яндекса и загрузи файл прямо сюда.';
+    const promptText = stage3RunPrompt;
+    const uploadLabel = 'Загрузить видео бега';
+    const replaceLabel = 'Заменить видео бега';
+    const replaceWarning =
+      'Новое видео заменит предыдущий ролик. Кадры, извлечённые из старого видео бега, потребуется создать заново.';
+    const backStage: Lesson2CharacterStage = 'idle';
+    const backLabel = 'Назад к позе героя';
+    const trimStage: Lesson2CharacterStage = 'run-trim';
 
     const meta = getMotionVideoMeta(cfg.character, targetMotion);
     const hasUploadedVideo = Boolean(session.sourceVideoFile || meta?.sourceVideoAssetId);
@@ -4253,7 +4485,7 @@ export function Lesson2VideoWorkshop({
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#20B5A7]" />
               <span className="font-display font-extrabold text-sm text-[#263D45]">
-                Промпт для видео ({isRun ? 'Бег' : 'Прыжок'}) на фоне {activePromptBgOption.hex}
+                Промпт для видео (Бег) на фоне {activePromptBgOption.hex}
               </span>
             </div>
 
@@ -4276,7 +4508,7 @@ export function Lesson2VideoWorkshop({
 
               <button
                 type="button"
-                onClick={() => void handleCopyPrompt(promptText, isRun ? 'Видео бега' : 'Видео прыжка')}
+                onClick={() => void handleCopyPrompt(promptText, 'Видео бега')}
                 className="min-h-[34px] px-3 py-1 rounded-xl bg-[#20B5A7] hover:bg-[#199D91] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {promptCopiedLocal ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -4294,7 +4526,7 @@ export function Lesson2VideoWorkshop({
           <p className="text-[11px] text-[#667D82]">{AI_GENERATOR_MOTION_DISCLAIMER}</p>
         </div>
 
-        {renderYandexAliceGuide(isRun ? 'бег на месте' : 'прыжок вверх')}
+        {renderYandexAliceGuide('бег на месте')}
 
         {/* Inline Video Upload / Existing Video Management directly beneath prompt */}
         <div
@@ -4447,7 +4679,7 @@ export function Lesson2VideoWorkshop({
               type="button"
               onClick={() => {
                 soundFx.playClick();
-                setLesson2CharacterStage(backStage, isRun ? 'm2-s2-video-prompt' : 'm2-s5-motion-check');
+                setLesson2CharacterStage(backStage, 'm2-s2-video-prompt');
               }}
               className="btn-game btn-game-ghost min-h-[44px] px-4 py-2 text-sm"
             >
@@ -4533,9 +4765,9 @@ export function Lesson2VideoWorkshop({
                   }
                   if (navCheck.stage) {
                     const stepTarget =
-                      navCheck.stage === 'run-photoroom' || navCheck.stage === 'jump-photoroom'
+                      navCheck.stage === 'run-photoroom'
                         ? 'm2-s4-frames'
-                        : navCheck.stage === 'run-trim' || navCheck.stage === 'jump-trim'
+                        : navCheck.stage === 'run-trim'
                           ? 'm2-s3-video-trim'
                           : navCheck.stage === 'run-check' || navCheck.stage === 'final-check'
                             ? 'm2-s5-motion-check'
@@ -4930,7 +5162,7 @@ export function Lesson2VideoWorkshop({
                       lesson2Stage:
                         editingFromFinalCheck && fourMotions.allReady
                           ? 'final-check'
-                          : 'jump-prompt',
+                          : 'jump-pose',
                     },
                   },
                 }));
@@ -4947,12 +5179,53 @@ export function Lesson2VideoWorkshop({
         </div>
       )}
 
-      {/* STAGE 6: JUMP PROMPT + INLINE VIDEO UPLOAD */}
-      {currentStage === 'jump-prompt' && renderVideoPromptStage('jump')}
-
-      {/* STAGE 7: JUMP TRIM + STEP 4 PHOTOROOM */}
-      {currentStage === 'jump-trim' && renderTrimAndFramesStage('jump')}
-      {currentStage === 'jump-photoroom' && renderPhotoRoomStage('jump')}
+      {/* STAGE 6: SIMPLIFIED JUMP POSE (1 MANDATORY PNG + OPTIONAL 2ND PNG) */}
+      {currentStage === 'jump-pose' && (
+        <JumpPoseStage
+          projectId={project.projectId}
+          characterName={cfg.character.name || brief.hero || 'Герой'}
+          idleRef={cfg.character.poses.idle || l1HeroRef}
+          jumpPrompt={stage6JumpPosePrompt}
+          bgColorHex={activePromptBgOption.hex}
+          promptCopied={promptCopiedLocal}
+          jumpFrames={getMotionFramesFromCharacter(cfg.character, 'jump')}
+          jumpReady={jumpReady}
+          isUploading={isUploadingPose}
+          uploadError={jumpUploadError}
+          frameInspections={jumpFrameInspections}
+          editingFromFinalCheck={editingFromFinalCheck}
+          allFourReady={fourMotions.allReady}
+          contrastBgSelector={renderContrastBgSelector()}
+          markQuestionCard={
+            <MarkContextQuestionCard
+              targetQuestionId="jump"
+              answers={markAnswers}
+              onSelectAnswer={(qId, optId) =>
+                setMarkAnswers((prev) => ({ ...prev, [qId]: optId }))
+              }
+            />
+          }
+          onCopyPrompt={() => void handleCopyPrompt(stage6JumpPosePrompt, 'Поза прыжка Jump')}
+          onDownloadIdleRef={() =>
+            void handleDownloadSpriteRef(
+              cfg.character.poses.idle || l1HeroRef,
+              `${(cfg.character.name || 'hero').replace(/\s+/g, '_')}_idle_ref.png`,
+            )
+          }
+          onUploadFrame={(slot, file) => applyJumpPosePng(slot, file)}
+          onRemoveSecondFrame={removeOptionalSecondJumpFrame}
+          onClearError={() => setJumpUploadError(null)}
+          onBack={() => setLesson2CharacterStage('run-check', 'm2-s5-motion-check')}
+          onContinue={() => {
+            if (editingFromFinalCheck && fourMotions.allReady) {
+              setEditingFromFinalCheck(false);
+              setLesson2CharacterStage('final-check', 'm2-s5-motion-check');
+            } else {
+              setLesson2CharacterStage('fall', 'm2-s2-video-prompt');
+            }
+          }}
+        />
+      )}
 
       {/* STAGE 8: FALL POSE (STATIC PNG ONLY) */}
       {currentStage === 'fall' && (
@@ -5159,12 +5432,12 @@ export function Lesson2VideoWorkshop({
               type="button"
               onClick={() => {
                 soundFx.playClick();
-                setLesson2CharacterStage(hasJumpOriginals ? 'jump-photoroom' : 'jump-trim', hasJumpOriginals ? 'm2-s4-frames' : 'm2-s3-video-trim');
+                setLesson2CharacterStage('jump-pose', 'm2-s2-video-prompt');
               }}
               className="btn-game btn-game-ghost min-h-[44px] px-4 py-2 text-sm"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Назад к кадрам прыжка</span>
+              <span>Назад к позе прыжка</span>
             </button>
 
             <button
@@ -5236,7 +5509,7 @@ export function Lesson2VideoWorkshop({
                     : m === 'run'
                       ? 'run-prompt'
                       : m === 'jump'
-                        ? 'jump-prompt'
+                        ? 'jump-pose'
                         : 'fall';
 
                 return (

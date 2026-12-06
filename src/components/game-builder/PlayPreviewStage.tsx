@@ -311,13 +311,13 @@ export function PlayPreviewStage({
       (ref) => ref.startsWith('blob:') && !blobUrls[ref],
     );
     if (jumpFramesMissing) {
-      missing.push('кадры прыжка');
+      missing.push('позу прыжка (PNG)');
     }
     const fallFramesMissing = (project.runnerGame.character.fallFrames || []).some(
       (ref) => ref.startsWith('blob:') && !blobUrls[ref],
     );
     if (fallFramesMissing) {
-      missing.push('кадры падения');
+      missing.push('позу падения (PNG)');
     }
     const idleFramesMissing = (project.runnerGame.character.idleFrames || []).some(
       (ref) => ref.startsWith('blob:') && !blobUrls[ref],

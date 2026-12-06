@@ -264,6 +264,204 @@ export async function inspectUploadedFramePng(
   };
 }
 
+export interface JumpPosePngInspection extends TransparentPngInspection {
+  isClipped: boolean;
+  borderClean: boolean;
+  width: number;
+  height: number;
+  recommendation?: string;
+}
+
+export function inspectJumpPosePngBuffer(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  fileName: string,
+  mimeType?: string,
+): JumpPosePngInspection {
+  const base = inspectTransparentPngBuffer(rgba, width, height, fileName, mimeType);
+  if (!base.valid) {
+    let recommendation: string | undefined;
+    if (isJpgFileNameOrType(fileName, mimeType)) {
+      recommendation =
+        'Открой PhotoRoom, удали фон и скачай файл именно в формате PNG с прозрачным фоном (не JPG).';
+    } else if (base.isEmpty) {
+      recommendation =
+        'Похоже, кадр пустой. Сгенерируй позу прыжка ещё раз с контрастным фоном и удали фон в PhotoRoom.';
+    } else if (!base.hasTransparency) {
+      recommendation =
+        'У этого PNG нет прозрачности. В PhotoRoom выбери «Download» → «Transparent PNG» и загрузи полученный файл.';
+    }
+    return {
+      ...base,
+      isClipped: false,
+      borderClean: false,
+      width,
+      height,
+      recommendation,
+    };
+  }
+
+  let topTouch = 0;
+  let bottomTouch = 0;
+  let leftTouch = 0;
+  let rightTouch = 0;
+  for (let x = 0; x < width; x++) {
+    if (rgba[x * 4 + 3] > 60) topTouch++;
+    if (rgba[((height - 1) * width + x) * 4 + 3] > 60) bottomTouch++;
+  }
+  for (let y = 0; y < height; y++) {
+    if (rgba[y * width * 4 + 3] > 60) leftTouch++;
+    if (rgba[(y * width + width - 1) * 4 + 3] > 60) rightTouch++;
+  }
+
+  const maxEdgeTouchRatio = Math.max(
+    topTouch / Math.max(1, width),
+    bottomTouch / Math.max(1, width),
+    leftTouch / Math.max(1, height),
+    rightTouch / Math.max(1, height),
+  );
+  const isClipped = maxEdgeTouchRatio > 0.35 || base.borderTransparentRatio < 0.72;
+  const borderClean = base.borderTransparentRatio >= 0.88 && !isClipped;
+
+  if (isClipped && base.borderTransparentRatio < 0.65) {
+    return {
+      ...base,
+      valid: false,
+      isClipped: true,
+      borderClean: false,
+      width,
+      height,
+      errorMessage:
+        'По краям кадра остался фон или герой сильно обрезан — проверь картинку и очисти фон в PhotoRoom.',
+      recommendation:
+        'Убедись, что герой полностью помещается в кадре со свободными отступами, удали фон в PhotoRoom и скачай PNG с прозрачностью.',
+    };
+  }
+
+  const warningMessage = isClipped
+    ? 'Кажется, герой касается края кадра — лучше оставить небольшие отступы вокруг позы, чтобы ноги и руки не обрезались.'
+    : !borderClean
+      ? 'На границах кадра могут оставаться мелкие следы фона — проверь позу на тёмном и светлом фоне.'
+      : base.warningMessage;
+
+  return {
+    ...base,
+    isClipped,
+    borderClean,
+    width,
+    height,
+    warningMessage,
+    recommendation: warningMessage
+      ? 'Переключи фон предпросмотра на Тёмный и Светлый. Если заметны пятна, дочисти картинку в PhotoRoom.'
+      : undefined,
+  };
+}
+
+export async function inspectSingleJumpPosePng(
+  file: File,
+  maxDim = 1024,
+): Promise<{
+  frame?: RgbaFrame;
+  inspection: JumpPosePngInspection;
+}> {
+  if (isJpgFileNameOrType(file.name, file.type)) {
+    return {
+      inspection: {
+        valid: false,
+        hasTransparency: false,
+        isEmpty: false,
+        isClipped: false,
+        borderClean: false,
+        width: 0,
+        height: 0,
+        transparentRatio: 0,
+        borderTransparentRatio: 0,
+        opaqueRatio: 1,
+        errorMessage: JPG_REJECT_ERROR,
+        recommendation:
+          'Открой PhotoRoom, удали фон и нажми Download в формате PNG с прозрачным фоном (не JPG).',
+      },
+    };
+  }
+
+  try {
+    const headerBuf = await file.slice(0, 16).arrayBuffer();
+    const header = new Uint8Array(headerBuf);
+    if (hasJpegMagicBytes(header)) {
+      return {
+        inspection: {
+          valid: false,
+          hasTransparency: false,
+          isEmpty: false,
+          isClipped: false,
+          borderClean: false,
+          width: 0,
+          height: 0,
+          transparentRatio: 0,
+          borderTransparentRatio: 0,
+          opaqueRatio: 1,
+          errorMessage: JPG_REJECT_ERROR,
+          recommendation:
+            'Файл внутри оказался JPG, хотя расширение может быть другим. Сохрани из PhotoRoom настоящий PNG с прозрачностью.',
+        },
+      };
+    }
+    if (header.length >= 8 && !hasPngMagicBytes(header)) {
+      return {
+        inspection: {
+          valid: false,
+          hasTransparency: false,
+          isEmpty: false,
+          isClipped: false,
+          borderClean: false,
+          width: 0,
+          height: 0,
+          transparentRatio: 0,
+          borderTransparentRatio: 0,
+          opaqueRatio: 1,
+          errorMessage: 'Нужен именно PNG-файл с прозрачным фоном (JPG и другие форматы не подходят).',
+          recommendation: 'Скачай из PhotoRoom картинку в формате PNG с прозрачным фоном.',
+        },
+      };
+    }
+  } catch {
+    // Fallback to image decode below
+  }
+
+  try {
+    const frame = await imageFileToRgbaFrame(file, maxDim);
+    const inspection = inspectJumpPosePngBuffer(
+      frame.rgba,
+      frame.width,
+      frame.height,
+      file.name,
+      file.type,
+    );
+    return {
+      ...(inspection.valid ? { frame } : {}),
+      inspection,
+    };
+  } catch {
+    return {
+      inspection: {
+        valid: false,
+        hasTransparency: false,
+        isEmpty: true,
+        isClipped: false,
+        borderClean: false,
+        width: 0,
+        height: 0,
+        transparentRatio: 0,
+        borderTransparentRatio: 0,
+        opaqueRatio: 0,
+        errorMessage: 'Не удалось прочитать изображение. Попробуй сохранить PNG из PhotoRoom ещё раз.',
+        recommendation: 'Проверь, что файл не повреждён и действительно сохранён как PNG.',
+      },
+    };
+  }
+}
+
 export interface ParsedFrameOrdinal {
   slotIndex: number | null;
   confidence: 'exact' | 'ordinal' | 'ambiguous';

@@ -432,6 +432,7 @@ export type Lesson2CharacterStage =
   | 'run-trim'
   | 'run-photoroom'
   | 'run-check'
+  | 'jump-pose'
   | 'jump-prompt'
   | 'jump-trim'
   | 'jump-photoroom'

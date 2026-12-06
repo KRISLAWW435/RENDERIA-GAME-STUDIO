@@ -156,7 +156,10 @@ export function evaluateFourMotionsReadiness(
 
   // 3. JUMP (strictly independent of Run — ignore unconfirmed Lesson 1 idle clone)
   const jumpFramesCount = char.jumpFrames?.length || 0;
-  const jumpMethod = methods.jump || metaMap.jump?.animationMethod || 'video';
+  const jumpMethod =
+    methods.jump ||
+    metaMap.jump?.animationMethod ||
+    (metaMap.jump?.source === 'video' ? 'video' : 'manual-png');
   const jumpIsUnconfirmedIdleClone = Boolean(
     poses.idle &&
       poses.jump === poses.idle &&
@@ -290,7 +293,7 @@ export function evaluateFourMotionsReadiness(
       method: jumpMethod,
       message: jumpReady
         ? `Готово (${jumpFramesCount || 1} кадр.)`
-        : 'Загрузи видео прыжка и извлеки кадры',
+        : 'Создай позу прыжка и загрузи прозрачный PNG',
     },
     fall: {
       motion: 'fall',
@@ -396,7 +399,11 @@ export function evaluateCharacterPosesReadiness(
         missingItems.push(`${POSE_SLOT_TITLE[slot]}: подтверди выбранного героя студии`);
       } else {
         missingItems.push(
-          `${POSE_SLOT_TITLE[slot]}: создай через видео или загрузи проверенный PNG`,
+          `${POSE_SLOT_TITLE[slot]}: ${
+            slot === 'runA' || slot === 'runB'
+              ? 'загрузи видео бега и извлеки кадры'
+              : 'загрузи проверенный PNG'
+          }`,
         );
       }
     }
@@ -472,7 +479,7 @@ export function evaluateStepRequirements(
       checklistItems: [
         {
           id: 'm2-video-prompt-ready',
-          label: 'Поза покоя (Idle) и видео для движений подготовлены',
+          label: 'Поза покоя (Idle) и материалы движений подготовлены',
           done,
         },
       ],

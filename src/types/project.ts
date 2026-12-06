@@ -321,8 +321,15 @@ export type SfxEvent =
   | 'game_start'
   | 'jump'
   | 'collect'
+  | 'coin_collect'
   | 'obstacle_hit'
+  | 'player_damage'
   | 'life_lost'
+  | 'bomb_warning'
+  | 'bomb_explosion'
+  | 'enemy_hit'
+  | 'enemy_defeat'
+  | 'portal_open'
   | 'level_complete'
   | 'victory'
   | 'game_over';
@@ -523,6 +530,39 @@ export type GamePlayMode = 'auto-runner' | 'platformer';
 export type TileCategory = 'surface' | 'platform' | 'decor' | 'object';
 export type PlatformerDifficultyPreset = 'easy' | 'medium' | 'hard';
 
+export type PlatformBehaviorType =
+  | 'normal'
+  | 'moving'
+  | 'breakable'
+  | 'disappearing'
+  | 'slippery'
+  | 'conveyor'
+  | 'sticky'
+  | 'bouncy';
+
+export interface PlatformBehaviorConfig {
+  type: PlatformBehaviorType;
+  direction?: 'horizontal' | 'vertical' | 'left' | 'right';
+  distanceCells?: number;
+  speedPxSec?: number;
+  breakDelaySec?: number;
+  respawnDelaySec?: number;
+  fadeDelaySec?: number;
+  intensity?: number;
+  holdDurationSec?: number;
+  bounceMultiplier?: number;
+}
+
+export interface HazardBehaviorConfig {
+  fuseSec?: number;
+  warningSec?: number;
+  blastRadiusPx?: number;
+  damage?: number;
+  respawnSec?: number;
+  fallIntervalSec?: number;
+  rollSpeedPxSec?: number;
+}
+
 export interface TilemapCell {
   col: number;
   row: number;
@@ -530,6 +570,8 @@ export interface TilemapCell {
   category: TileCategory;
   kind?: 'solid' | 'decor' | 'collectible' | 'hazard' | 'enemy' | 'spring' | 'checkpoint';
   enemyConfig?: Partial<EnemyProfileConfig>;
+  platformConfig?: PlatformBehaviorConfig;
+  hazardConfig?: HazardBehaviorConfig;
 }
 
 export interface TilemapLevelData {

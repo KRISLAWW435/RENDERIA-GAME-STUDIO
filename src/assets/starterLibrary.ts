@@ -4,6 +4,7 @@ import {
   getDefaultPlatformSetForTheme,
   getPlatformSetPreviewDataUrl,
   resolvePlatformSetIdFromRef,
+  svgToDataUri,
 } from '../utils/platformSets';
 import { GENERATED_IMAGES, getExtractedSpriteUrl } from '../utils/spriteAssets';
 
@@ -1002,14 +1003,12 @@ function renderObjectPreset(key: string): string {
   const id = key.split(':')[2] || 'forest-berry';
 
   if (id === 'forest-roots') {
-    ctx.fillStyle = '#6E4730';
-    roundRectPath(ctx, 20, 48, 88, 66, 16);
-    ctx.fill();
-    ctx.fillStyle = '#4E9F72';
-    ctx.beginPath();
-    ctx.arc(42, 46, 22, 0, Math.PI * 2);
-    ctx.arc(78, 42, 26, 0, Math.PI * 2);
-    ctx.fill();
+    return svgToDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+      <path d="M14 114 Q28 74 44 58 Q56 46 64 24 Q72 48 86 58 Q102 72 114 114 Z" fill="#5C3A22" stroke="#3D2412" stroke-width="4" stroke-linejoin="round"/>
+      <path d="M22 114 C28 84 44 64 56 42 M104 114 C96 86 84 68 72 44" fill="none" stroke="#7E5233" stroke-width="9" stroke-linecap="round"/>
+      <path d="M40 72 L24 54 L36 62 M88 74 L104 54 L92 64 M64 46 L52 24 L64 34 L76 22 L68 46" fill="#479C66" stroke="#2D6A44" stroke-width="2.5" stroke-linejoin="round"/>
+      <ellipse cx="64" cy="112" rx="48" ry="8" fill="#3B2313"/>
+    </svg>`);
   } else if (id === 'forest-thorns') {
     ctx.fillStyle = '#336B53';
     for (let i = 0; i < 4; i++) {
@@ -1036,15 +1035,15 @@ function renderObjectPreset(key: string): string {
     roundRectPath(ctx, 59, 22, 10, 68, 5);
     ctx.fill();
   } else if (id === 'space-meteor') {
-    ctx.fillStyle = '#6C648B';
-    ctx.beginPath();
-    ctx.arc(64, 68, 44, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#4B4466';
-    ctx.beginPath();
-    ctx.arc(48, 54, 11, 0, Math.PI * 2);
-    ctx.arc(80, 78, 9, 0, Math.PI * 2);
-    ctx.fill();
+    return svgToDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+      <path d="M36 52 L92 14 L76 50 L108 32 L78 72 Z" fill="#F97316" opacity="0.88"/>
+      <path d="M44 58 L84 26 L68 56 L92 46 L72 74 Z" fill="#FACC15"/>
+      <circle cx="56" cy="78" r="34" fill="#635A80" stroke="#3E3754" stroke-width="4"/>
+      <circle cx="44" cy="68" r="9" fill="#463E5E"/>
+      <circle cx="68" cy="88" r="7" fill="#463E5E"/>
+      <circle cx="66" cy="66" r="5" fill="#8C83AD"/>
+      <path d="M26 70 A32 32 0 0 1 60 46" fill="none" stroke="#FB923C" stroke-width="3.5" stroke-linecap="round"/>
+    </svg>`);
   } else if (id === 'desert-cactus') {
     ctx.fillStyle = '#3D9970';
     roundRectPath(ctx, 48, 22, 32, 92, 16);
@@ -1057,8 +1056,15 @@ function renderObjectPreset(key: string): string {
     ctx.beginPath();
     ctx.arc(64, 20, 7, 0, Math.PI * 2);
     ctx.fill();
-  } else if (id === 'desert-rock' || id === 'ice-spike') {
-    ctx.fillStyle = id === 'ice-spike' ? '#67E8F9' : '#A8673C';
+  } else if (id === 'desert-rock') {
+    return svgToDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+      <circle cx="64" cy="70" r="42" fill="#B8733B" stroke="#7A441C" stroke-width="4"/>
+      <path d="M36 48 Q58 34 84 44 Q98 56 96 76 Q82 46 36 48 Z" fill="#DC9556"/>
+      <path d="M44 62 L58 72 L52 88 M72 56 L82 68 L74 82" fill="none" stroke="#7A441C" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="48" cy="84" r="5" fill="#9A5927"/>
+    </svg>`);
+  } else if (id === 'ice-spike') {
+    ctx.fillStyle = '#67E8F9';
     ctx.beginPath();
     ctx.moveTo(16, 114);
     ctx.lineTo(38, 42);
@@ -1152,19 +1158,33 @@ function renderObjectPreset(key: string): string {
     }
     ctx.closePath();
     ctx.fill();
-  } else if (id === 'forest-bomb' || id === 'space-mine') {
-    ctx.fillStyle = id === 'space-mine' ? '#334155' : '#2D3748';
+  } else if (id === 'forest-bomb') {
+    return svgToDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+      <defs>
+        <radialGradient id="bg" cx="38%" cy="35%" r="65%">
+          <stop offset="0%" stop-color="#64748B"/>
+          <stop offset="45%" stop-color="#1E293B"/>
+          <stop offset="100%" stop-color="#0F172A"/>
+        </radialGradient>
+      </defs>
+      <rect x="50" y="28" width="28" height="14" rx="5" fill="#D97706" stroke="#92400E" stroke-width="2.5"/>
+      <circle cx="64" cy="76" r="38" fill="url(#bg)" stroke="#0F172A" stroke-width="3.5"/>
+      <ellipse cx="48" cy="60" rx="11" ry="7" transform="rotate(-28 48 60)" fill="#FFFFFF" opacity="0.32"/>
+      <path d="M64 28 Q70 14 88 18" fill="none" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round"/>
+      <polygon points="92,6 96,15 106,15 98,21 101,30 92,24 83,30 86,21 78,15 88,15" fill="#EF4444"/>
+      <circle cx="92" cy="19" r="5" fill="#FDE047"/>
+    </svg>`);
+  } else if (id === 'space-mine') {
+    ctx.fillStyle = '#334155';
     ctx.beginPath();
     ctx.arc(64, 72, 34, 0, Math.PI * 2);
     ctx.fill();
-    if (id === 'space-mine') {
-      ctx.fillStyle = '#F25C54';
-      for (let i = 0; i < 6; i++) {
-        const a = (Math.PI / 3) * i;
-        ctx.beginPath();
-        ctx.arc(64 + Math.cos(a) * 34, 72 + Math.sin(a) * 34, 6, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    ctx.fillStyle = '#F25C54';
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i;
+      ctx.beginPath();
+      ctx.arc(64 + Math.cos(a) * 34, 72 + Math.sin(a) * 34, 6, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.fillStyle = '#4A5568';
     roundRectPath(ctx, 52, 32, 24, 12, 5);
@@ -1375,15 +1395,11 @@ export const OBJECT_SPRITE_LOOKUP: Record<string, string> = {
   'preset:col:cyber-chip': 'obj-crystal-red',
   'preset:col:ice-gem': 'obj-crystal-green',
   'preset:col:clouds-feather': 'obj-star-gold',
-  // Obstacles & Hazards -> crisp 3x3 raster PNGs
-  'preset:obs:forest-roots': 'obj-boulder-moss',
+  // Obstacles & Hazards -> crisp 3x3 raster PNGs (forest-roots, forest-bomb, space-meteor, desert-rock use distinct SVG art)
   'preset:obs:forest-thorns': 'obj-spikes-wood',
-  'preset:obs:forest-bomb': 'obj-bomb-classic',
   'preset:obs:space-laser': 'obj-laser-gate',
-  'preset:obs:space-meteor': 'obj-boulder-moss',
   'preset:obs:space-mine': 'obj-mine-space',
   'preset:obs:desert-cactus': 'obj-cactus',
-  'preset:obs:desert-rock': 'obj-boulder-moss',
   'preset:obs:desert-trap': 'obj-trap-jaw',
   'preset:obs:underwater-coral': 'obj-spikes-ice',
   'preset:obs:cyber-barrier': 'obj-laser-gate',

@@ -45,6 +45,12 @@ export const PLATFORMER_PRESETS: Record<PlatformerDifficultyPreset, PlatformerPr
 
 export type PassabilityStatus = 'passable' | 'risky' | 'unpassable';
 
+export interface PassabilityProblemCell {
+  col: number;
+  row: number;
+  reason: string;
+}
+
 export interface PlatformerPassabilityReport {
   status: PassabilityStatus;
   label: string;
@@ -52,6 +58,7 @@ export interface PlatformerPassabilityReport {
   issues: string[];
   hints: string[];
   markTip: string;
+  problemCells: PassabilityProblemCell[];
   portalReachable: boolean;
   reachablePercent: number;
   jumpHeightPx: number;
@@ -165,6 +172,46 @@ export function analyzePlatformerPassability(
 
   const issues: string[] = [];
   const hints: string[] = [];
+  const problemCells: PassabilityProblemCell[] = [];
+  const addedProblemKeys = new Set<string>();
+  const addProblemCell = (col: number, row: number, reason: string) => {
+    const safeC = Math.max(0, Math.min(cols - 1, Math.round(col)));
+    const safeR = Math.max(0, Math.min(rows - 1, Math.round(row)));
+    const k = keyOf(safeC, safeR);
+    if (addedProblemKeys.has(k)) return;
+    addedProblemKeys.add(k);
+    problemCells.push({ col: safeC, row: safeR, reason });
+  };
+
+  // Record exact pit gap columns exceeding jump reach along the active route
+  {
+    const maxSafePit = Math.max(3, Math.floor(jumpReachTiles));
+    let pitStart = -1;
+    for (let c = routeStartCol; c <= routeEndCol; c++) {
+      let colHasSolid = false;
+      for (let r = 0; r < rows; r++) {
+        if (solidSet.has(keyOf(c, r))) {
+          colHasSolid = true;
+          break;
+        }
+      }
+      if (!colHasSolid) {
+        if (pitStart === -1) pitStart = c;
+      } else {
+        if (pitStart !== -1 && c - pitStart > maxSafePit) {
+          for (let pc = pitStart; pc < c; pc++) {
+            addProblemCell(pc, Math.max(0, sp.row + 1), 'Слишком широкая пропасть — добавь сюда платформу');
+          }
+        }
+        pitStart = -1;
+      }
+    }
+    if (pitStart !== -1 && routeEndCol - pitStart + 1 > maxSafePit) {
+      for (let pc = pitStart; pc <= routeEndCol; pc++) {
+        addProblemCell(pc, Math.max(0, sp.row + 1), 'Слишком широкая пропасть — добавь сюда платформу');
+      }
+    }
+  }
 
   const inBounds = (c: number, r: number) => c >= 0 && c < cols && r >= 0 && r < rows;
   const hasStandRoom = (c: number, r: number) =>
@@ -174,10 +221,13 @@ export function analyzePlatformerPassability(
   let startNode: { col: number; row: number } | null = null;
   if (!inBounds(sp.col, sp.row)) {
     issues.push('Точка старта героя выходит за границы уровня.');
+    addProblemCell(sp.col, sp.row, 'Старт за границами уровня');
   } else if (solidSet.has(keyOf(sp.col, sp.row))) {
     issues.push('Герой на старте застрял внутри твёрдого блока — перенеси точку старта выше.');
+    addProblemCell(sp.col, sp.row, 'Старт внутри блока');
   } else if (hazardSet.has(keyOf(sp.col, sp.row))) {
     issues.push('На клетке старта лежит опасное препятствие — убери шипы со старта.');
+    addProblemCell(sp.col, sp.row, 'Опасность на старте');
   } else {
     for (let r = sp.row; r < rows - 1; r++) {
       if (solidSet.has(keyOf(sp.col, r))) break;
@@ -188,6 +238,7 @@ export function analyzePlatformerPassability(
     }
     if (!startNode) {
       issues.push('Под точкой старта нет твёрдой опоры — герой сразу упадёт в пропасть.');
+      addProblemCell(sp.col, Math.min(rows - 1, sp.row + 1), 'Нет опоры под стартом');
     }
   }
 
@@ -199,10 +250,13 @@ export function analyzePlatformerPassability(
   let portalHasFloor = false;
   if (!inBounds(pr.col, pr.row)) {
     issues.push('Финишный портал выходит за границы карты.');
+    addProblemCell(pr.col, pr.row, 'Портал за границами карты');
   } else if (solidSet.has(keyOf(pr.col, pr.row))) {
     issues.push('Финишный портал замурован в твёрдом блоке — освободи для него место.');
+    addProblemCell(pr.col, pr.row, 'Портал замурован в блоке');
   } else if (hazardSet.has(keyOf(pr.col, pr.row))) {
     issues.push('На клетке финишного портала стоят шипы — убери опасность с финиша.');
+    addProblemCell(pr.col, pr.row, 'Опасность на клетке портала');
   } else {
     for (let r = pr.row; r < Math.min(rows - 1, pr.row + 3); r++) {
       if (solidSet.has(keyOf(pr.col, r + 1))) {
@@ -212,6 +266,7 @@ export function analyzePlatformerPassability(
     }
     if (!portalHasFloor) {
       issues.push('Финишный портал висит над пропастью — поставь платформу прямо под ним.');
+      addProblemCell(pr.col, Math.min(rows - 1, pr.row + 1), 'Поставь платформу под порталом');
     }
   }
 
@@ -360,6 +415,22 @@ export function analyzePlatformerPassability(
       `Герой не может добраться от старта до финишного портала (прыжок: ${jumpHeightTiles} кл. вверх, ${jumpReachTiles} кл. в длину).`,
     );
     hints.push('Сократи слишком широкие пропасти или поставь промежуточную платформу / пружину-батут.');
+    // Flag rightmost reachable edge + portal cell if not already flagged
+    let maxVisitedCol = startNode.col;
+    let maxVisitedRow = startNode.row;
+    for (const vk of visited) {
+      const [vcStr, vrStr] = vk.split(',');
+      const vc = Number(vcStr);
+      const vr = Number(vrStr);
+      if (vc > maxVisitedCol) {
+        maxVisitedCol = vc;
+        maxVisitedRow = vr;
+      }
+    }
+    if (maxVisitedCol < pr.col - 1) {
+      addProblemCell(maxVisitedCol + 1, Math.min(rows - 1, maxVisitedRow + 1), 'Дальше нет достижимой платформы');
+    }
+    addProblemCell(pr.col, pr.row, 'Финиш пока недостижим со старта');
   }
 
   if (maxPitTiles > Math.max(3, Math.floor(jumpReachTiles))) {
@@ -409,6 +480,7 @@ export function analyzePlatformerPassability(
     issues,
     hints,
     markTip,
+    problemCells,
     portalReachable,
     reachablePercent,
     jumpHeightPx,

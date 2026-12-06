@@ -50,8 +50,15 @@ export const SFX_LABELS: Record<SfxEvent, string> = {
   game_start: 'Старт игры',
   jump: 'Прыжок героя',
   collect: 'Сбор предмета',
+  coin_collect: 'Сбор монеты',
   obstacle_hit: 'Столкновение с препятствием',
+  player_damage: 'Урон герою',
   life_lost: 'Потеря жизни',
+  bomb_warning: 'Сигнал бомбы',
+  bomb_explosion: 'Взрыв бомбы',
+  enemy_hit: 'Удар по врагу',
+  enemy_defeat: 'Победа над врагом',
+  portal_open: 'Активация портала',
   level_complete: 'Уровень пройден',
   victory: 'Победа в игре',
   game_over: 'Игра окончена',
@@ -73,8 +80,21 @@ export const SFX_ALTERNATIVES: Record<SfxEvent, SfxOptionMeta[]> = {
     { id: 'collect-crystal', title: 'Искры кристалла', event: 'collect' },
     { id: 'collect-berry', title: 'Сочный сбор', event: 'collect' },
   ],
+  coin_collect: [
+    { id: 'coin-sparkle', title: 'Звонкая монетка', event: 'coin_collect' },
+    { id: 'coin-chime', title: 'Двойной звон', event: 'coin_collect' },
+  ],
   obstacle_hit: [{ id: 'hit-thud', title: 'Удар о преграду', event: 'obstacle_hit' }],
+  player_damage: [
+    { id: 'damage-crunch', title: 'Резкий урон', event: 'player_damage' },
+    { id: 'damage-zap', title: 'Импульс урона', event: 'player_damage' },
+  ],
   life_lost: [{ id: 'life-down', title: 'Минус сердце', event: 'life_lost' }],
+  bomb_warning: [{ id: 'bomb-beep', title: 'Тревожный писк', event: 'bomb_warning' }],
+  bomb_explosion: [{ id: 'bomb-boom', title: 'Басовый взрыв', event: 'bomb_explosion' }],
+  enemy_hit: [{ id: 'enemy-tap', title: 'Попадание по врагу', event: 'enemy_hit' }],
+  enemy_defeat: [{ id: 'enemy-pop', title: 'Победа над врагом', event: 'enemy_defeat' }],
+  portal_open: [{ id: 'portal-whoosh', title: 'Сияние портала', event: 'portal_open' }],
   level_complete: [{ id: 'level-fanfare', title: 'Фанфары уровня', event: 'level_complete' }],
   victory: [{ id: 'victory-fanfare', title: 'Победный салют', event: 'victory' }],
   game_over: [{ id: 'gameover-soft', title: 'Мягкий финал', event: 'game_over' }],
@@ -97,8 +117,15 @@ class StudioAudioEngine {
       game_start: 'start-chime',
       jump: 'jump-boing',
       collect: 'collect-coin',
+      coin_collect: 'coin-sparkle',
       obstacle_hit: 'hit-thud',
+      player_damage: 'damage-crunch',
       life_lost: 'life-down',
+      bomb_warning: 'bomb-beep',
+      bomb_explosion: 'bomb-boom',
+      enemy_hit: 'enemy-tap',
+      enemy_defeat: 'enemy-pop',
+      portal_open: 'portal-whoosh',
       level_complete: 'level-fanfare',
       victory: 'victory-fanfare',
       game_over: 'gameover-soft',
@@ -218,9 +245,37 @@ class StudioAudioEngine {
           this.playTone(1046.5, 0.14, 0.06, v, 'triangle');
         }
         break;
+      case 'coin_collect':
+        if (preset === 'coin-chime') {
+          this.playTone(987.77, 0.06, 0, v, 'triangle');
+          this.playTone(1318.5, 0.14, 0.05, v, 'sine');
+        } else {
+          this.playTone(1046.5, 0.06, 0, v, 'sine');
+          this.playTone(1567.98, 0.14, 0.05, v * 0.9, 'triangle');
+        }
+        break;
       case 'obstacle_hit':
+      case 'player_damage':
       case 'life_lost':
-        this.playTone(190, 0.18, 0, v * 1.1, 'sawtooth', 95);
+        this.playTone(preset === 'damage-zap' ? 240 : 190, 0.18, 0, v * 1.1, 'sawtooth', 85);
+        break;
+      case 'bomb_warning':
+        this.playTone(880, 0.08, 0, v * 0.85, 'square', 660);
+        break;
+      case 'bomb_explosion':
+        this.playTone(140, 0.32, 0, v * 1.35, 'sawtooth', 42);
+        this.playTone(95, 0.36, 0.04, v * 1.1, 'triangle', 38);
+        break;
+      case 'enemy_hit':
+        this.playTone(320, 0.09, 0, v, 'square', 180);
+        break;
+      case 'enemy_defeat':
+        this.playTone(440, 0.08, 0, v, 'triangle', 660);
+        this.playTone(880, 0.16, 0.07, v, 'sine');
+        break;
+      case 'portal_open':
+        this.playTone(440, 0.14, 0, v * 0.9, 'sine', 659);
+        this.playTone(659, 0.18, 0.09, v, 'sine', 987);
         break;
       case 'level_complete':
         this.playTone(523.25, 0.11, 0, v, 'triangle');

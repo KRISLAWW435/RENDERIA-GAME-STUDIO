@@ -8,6 +8,8 @@ import {
 import type {
   AssetRecord,
   EnemyProfileConfig,
+  HazardBehaviorConfig,
+  PlatformBehaviorConfig,
   ThemeId,
   TileCategory,
   TilemapCell,
@@ -75,6 +77,9 @@ export interface LevelEditorCatalogItem {
   roleLabel: string;
   description?: string;
   isPlatformSet?: boolean;
+  obstacleTier?: 'simple' | 'advanced';
+  defaultPlatformConfig?: PlatformBehaviorConfig;
+  defaultHazardConfig?: HazardBehaviorConfig;
   enemyTier?: 'normal' | 'elite' | 'boss';
   enemyStats?: EnemyProfileConfig;
   themeIds?: ThemeId[];
@@ -182,7 +187,46 @@ const TILE_DISPLAY_TITLES: Record<string, string> = {
   'preset:tile:plat-long': 'Деревянные мостики',
   'preset:tile:plat-steps': 'Каменные ступени',
   'preset:tile:plat-floating': 'Парящая платформа',
+  'preset:tile:cloud-moving': 'Движущееся облако',
 };
+
+const SIMPLE_HAZARD_REFS = new Set([
+  'preset:obs:forest-thorns',
+  'preset:obs:forest-roots',
+  'preset:obs:desert-cactus',
+  'preset:obs:ice-spike',
+  'preset:obs:underwater-coral',
+  'preset:tile:forest-thorns',
+]);
+
+function inferDefaultHazardConfig(ref: string): HazardBehaviorConfig | undefined {
+  if (ref.includes('forest-bomb') || ref.includes('space-mine')) {
+    return {
+      type: 'bomb',
+      fuseSeconds: 1.8,
+      blastRadiusCells: 2,
+      respawnSeconds: 5,
+    };
+  }
+  if (ref.includes('space-meteor')) {
+    return {
+      type: 'falling_meteor',
+      fallSpeedPxSec: 340,
+      respawnSeconds: 3.5,
+    };
+  }
+  if (ref.includes('desert-rock')) {
+    return {
+      type: 'rolling_boulder',
+      rollSpeedPxSec: 110,
+      rollSpanCells: 5,
+    };
+  }
+  if (ref.includes('forest-roots')) {
+    return { type: 'roots' };
+  }
+  return undefined;
+}
 
 const UNIVERSAL_BONUS_REFS = new Set([
   'preset:col:desert-coin',
@@ -224,8 +268,16 @@ export function buildLevelEditorCatalog(params: {
   assets: AssetRecord[];
   customWorldName?: string;
   objectSettings?: Record<string, import('../types/project').ObjectItemSettings>;
+  simplifiedLesson2?: boolean;
 }): Record<LevelEditorLibraryTab, LevelEditorCatalogItem[]> {
-  const { themeId, showAllWorlds, assets, customWorldName, objectSettings } = params;
+  const {
+    themeId,
+    showAllWorlds,
+    assets,
+    customWorldName,
+    objectSettings,
+    simplifiedLesson2 = false,
+  } = params;
   const isCastleWorld = /замок|castle|подзем/i.test(customWorldName || '');
 
   const blocks: LevelEditorCatalogItem[] = [];
@@ -256,6 +308,43 @@ export function buildLevelEditorCatalog(params: {
       description: pSet.description,
       isPlatformSet: true,
       themeIds: pSet.themes,
+    });
+  }
+
+  // Always offer static & moving cloud islands for easy sky routes
+  if (!seenBlocks.has('preset:tile:set:cloud')) {
+    const cloudSet = PLATFORM_SETS.find((s) => s.id === 'cloud');
+    if (cloudSet) {
+      seenBlocks.add(cloudSet.ref);
+      blocks.push({
+        ref: cloudSet.ref,
+        category: 'surface',
+        kind: 'solid',
+        title: cloudSet.title,
+        roleLabel: 'Облачная платформа',
+        description: cloudSet.description,
+        isPlatformSet: true,
+        themeIds: cloudSet.themes,
+      });
+    }
+  }
+  if (!seenBlocks.has('preset:tile:cloud-moving')) {
+    seenBlocks.add('preset:tile:cloud-moving');
+    blocks.push({
+      ref: 'preset:tile:cloud-moving',
+      category: 'platform',
+      kind: 'solid',
+      title: 'Движущееся облако',
+      roleLabel: 'Подъём до 3 кл.',
+      description: 'Плавно двигается вверх и вниз (или по горизонтали)',
+      isPlatformSet: true,
+      defaultPlatformConfig: {
+        type: 'moving',
+        direction: 'vertical',
+        distanceCells: 3,
+        speedPxSec: 75,
+      },
+      themeIds: ['clouds', 'forest', 'ice'],
     });
   }
 
@@ -307,12 +396,15 @@ export function buildLevelEditorCatalog(params: {
       if (!matchesWorld(itemTheme)) continue;
       if (seenHazards.has(tile.ref)) continue;
       seenHazards.add(tile.ref);
+      const tier = SIMPLE_HAZARD_REFS.has(tile.ref) ? 'simple' : 'advanced';
       hazards.push({
         ref: tile.ref,
         category: 'object',
         kind: 'hazard',
         title: tile.title,
-        roleLabel: 'Опасная преграда',
+        roleLabel: tier === 'simple' ? 'Простая преграда' : 'Особая преграда',
+        obstacleTier: tier,
+        defaultHazardConfig: inferDefaultHazardConfig(tile.ref),
         themeIds: itemTheme ? [itemTheme] : undefined,
       });
     }
@@ -340,15 +432,33 @@ export function buildLevelEditorCatalog(params: {
     } else if (obj.kind === 'obstacle') {
       if (seenHazards.has(obj.ref)) continue;
       seenHazards.add(obj.ref);
+      const tier = SIMPLE_HAZARD_REFS.has(obj.ref) ? 'simple' : 'advanced';
       hazards.push({
         ref: obj.ref,
         category: 'object',
         kind: 'hazard',
         title: obj.title,
-        roleLabel: obj.effect === 'lose_points' ? 'Минус очки' : 'Опасная преграда',
+        roleLabel:
+          obj.effect === 'lose_points'
+            ? 'Минус очки'
+            : tier === 'simple'
+              ? 'Простая преграда'
+              : obj.subtype === 'bomb'
+                ? 'Таймер взрыва'
+                : 'Особая преграда',
+        obstacleTier: tier,
+        defaultHazardConfig: inferDefaultHazardConfig(obj.ref),
         themeIds: [obj.themeId],
       });
     }
+  }
+
+  if (simplifiedLesson2) {
+    hazards.sort((a, b) => {
+      const aRank = a.obstacleTier === 'simple' ? 0 : 1;
+      const bRank = b.obstacleTier === 'simple' ? 0 : 1;
+      return aRank - bRank;
+    });
   }
 
   // Unified built-in SVG enemies & bosses (deduplicated strictly by ref)

@@ -211,3 +211,35 @@ export function resolveEffectiveHeroConfig(
     lvl?.tilemap,
   );
 }
+
+export interface HeroWorldRenderMetrics {
+  hitW: number;
+  hitH: number;
+  drawBoxH: number;
+  drawMaxW: number;
+}
+
+export function computeHeroWorldMetrics(
+  tileSize: number = DEFAULT_TILE_SIZE,
+  gameplay?: Pick<HeroGameplayConfig, 'widthCells' | 'heightCells'> | null,
+  charScale: number = 1,
+): HeroWorldRenderMetrics {
+  const ts = Math.max(20, tileSize || DEFAULT_TILE_SIZE);
+  const wCells = clampNumber(
+    Number(gameplay?.widthCells) || 0.76,
+    HERO_LIMITS.minWidthCells,
+    HERO_LIMITS.maxWidthCells,
+  );
+  const hCells = clampNumber(
+    Number(gameplay?.heightCells) || 1.56,
+    HERO_LIMITS.minHeightCells,
+    HERO_LIMITS.maxHeightCells,
+  );
+  const s = clampNumber(Number(charScale) || 1, 0.6, 1.8);
+  return {
+    hitW: Math.round(clampNumber(ts * wCells * s, Math.round(ts * 0.52), Math.round(ts * 1.45))),
+    hitH: Math.round(clampNumber(ts * hCells * s, Math.round(ts * 0.9), Math.round(ts * 2.4))),
+    drawBoxH: Math.round(clampNumber(ts * hCells * 1.06 * s, Math.round(ts * 0.95), 240)),
+    drawMaxW: Math.round(clampNumber(ts * wCells * 1.48 * s, Math.round(ts * 0.7), 240)),
+  };
+}

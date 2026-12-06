@@ -850,8 +850,15 @@ export function createDefaultRunnerGame(
         game_start: 'start-chime',
         jump: 'jump-boing',
         collect: 'collect-coin',
+        coin_collect: 'collect-coin',
         obstacle_hit: 'hit-thud',
+        player_damage: 'damage-ouch',
         life_lost: 'life-down',
+        bomb_warning: 'bomb-beep',
+        bomb_explosion: 'bomb-boom',
+        enemy_hit: 'enemy-bonk',
+        enemy_defeat: 'enemy-poof',
+        portal_open: 'portal-whoosh',
         level_complete: 'level-fanfare',
         victory: 'victory-fanfare',
         game_over: 'gameover-soft',
@@ -1505,7 +1512,12 @@ export function normalizeLoadedProject(project: Project): Project {
           rows: Math.max(8, Math.min(20, Number(lvl.tilemap.rows) || 12)),
           tileSize: Math.max(32, Math.min(72, Number(lvl.tilemap.tileSize) || 45)),
           cells: Array.isArray(lvl.tilemap.cells)
-            ? lvl.tilemap.cells.map((c) => ({ ...c }))
+            ? lvl.tilemap.cells.map((c) => ({
+                ...c,
+                ...(c.platformConfig ? { platformConfig: { ...c.platformConfig } } : {}),
+                ...(c.hazardConfig ? { hazardConfig: { ...c.hazardConfig } } : {}),
+                ...(c.enemyConfig ? { enemyConfig: { ...c.enemyConfig } } : {}),
+              }))
             : [],
           spawn: lvl.tilemap.spawn ? { ...lvl.tilemap.spawn } : { col: 2, row: 9 },
           portal: lvl.tilemap.portal ? { ...lvl.tilemap.portal } : { col: 44, row: 9 },
@@ -1670,6 +1682,39 @@ export function normalizeLoadedProject(project: Project): Project {
       },
       levels,
       character: normalizedChar,
+      audio: {
+        enabled: project.runnerGame?.audio?.enabled ?? true,
+        musicVolume:
+          typeof project.runnerGame?.audio?.musicVolume === 'number'
+            ? project.runnerGame.audio.musicVolume
+            : 0.45,
+        sfxVolume:
+          typeof project.runnerGame?.audio?.sfxVolume === 'number'
+            ? project.runnerGame.audio.sfxVolume
+            : 0.75,
+        menuMusicId: project.runnerGame?.audio?.menuMusicId || 'calm',
+        gameplayMusicId: project.runnerGame?.audio?.gameplayMusicId || 'adventure',
+        sfxPresets: {
+          ui_click: 'click-pop',
+          game_start: 'start-chime',
+          jump: 'jump-boing',
+          collect: 'collect-coin',
+          coin_collect: 'collect-coin',
+          obstacle_hit: 'hit-thud',
+          player_damage: 'damage-ouch',
+          life_lost: 'life-down',
+          bomb_warning: 'bomb-beep',
+          bomb_explosion: 'bomb-boom',
+          enemy_hit: 'enemy-bonk',
+          enemy_defeat: 'enemy-poof',
+          portal_open: 'portal-whoosh',
+          level_complete: 'level-fanfare',
+          victory: 'victory-fanfare',
+          game_over: 'gameover-soft',
+          ...(project.runnerGame?.audio?.sfxPresets || {}),
+        },
+        customAudioMeta: project.runnerGame?.audio?.customAudioMeta || {},
+      },
       gameRules: migratedRules,
       objectSettings: project.runnerGame?.objectSettings || {},
     },

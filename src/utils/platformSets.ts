@@ -164,7 +164,7 @@ export const PLATFORM_SETS: PlatformSetMeta[] = [
     ref: 'preset:tile:set:cloud',
     title: 'Облачные островки',
     description: 'Пушистые воздушные платформы для прыжков в небе',
-    themes: ['clouds'],
+    themes: ['clouds', 'forest', 'ice'],
     palette: {
       body: '#CFE7F7',
       dark: '#A3CCE8',
@@ -237,6 +237,7 @@ const LEGACY_SET_ALIASES: Record<string, PlatformSetId> = {
   sand: 'sand',
   asphalt: 'asphalt',
   cloud: 'cloud',
+  'cloud-moving': 'cloud',
   coral: 'underwater-coral',
   'underwater-coral': 'underwater-coral',
   neon: 'neon',
@@ -288,6 +289,31 @@ const previewCache = new Map<string, string>();
 export function getPlatformSetPreviewDataUrl(setId: PlatformSetId | string): string {
   const cached = previewCache.get(setId);
   if (cached) return cached;
+
+  if (setId === 'cloud' || setId === 'cloud-moving') {
+    const isMoving = setId === 'cloud-moving';
+    const cloudSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+      <defs>
+        <linearGradient id="cg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#FFFFFF"/>
+          <stop offset="55%" stop-color="#E6F4FE"/>
+          <stop offset="100%" stop-color="#B9DCF5"/>
+        </linearGradient>
+      </defs>
+      <path d="M16 44 C8 44 4 38 5 31 C6 24 12 20 19 20 C22 14 28 11 35 12 C42 12 47 16 49 21 C56 21 60 26 60 33 C60 39 55 44 48 44 Z" fill="url(#cg)" stroke="#88BFE4" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M13 21 Q32 17 51 21" fill="none" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cx="24" cy="31" r="6" fill="#FFFFFF" opacity="0.55"/>
+      <circle cx="40" cy="33" r="5" fill="#FFFFFF" opacity="0.45"/>
+      ${
+        isMoving
+          ? '<path d="M32 48 L36 53 L33.5 53 L33.5 57 L36 57 L32 62 L28 57 L30.5 57 L30.5 53 L28 53 Z" fill="#0EA5E9" stroke="#FFFFFF" stroke-width="1"/>'
+          : ''
+      }
+    </svg>`;
+    const uri = svgToDataUri(cloudSvg);
+    previewCache.set(setId, uri);
+    return uri;
+  }
 
   const meta =
     PLATFORM_SETS.find((s) => s.id === setId) ?? PLATFORM_SETS[0];

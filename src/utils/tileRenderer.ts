@@ -1,4 +1,8 @@
-import { PLATFORM_SETS, resolvePlatformSetIdFromRef } from './platformSets';
+import {
+  PLATFORM_SETS,
+  getPlatformSetPreviewDataUrl,
+  resolvePlatformSetIdFromRef,
+} from './platformSets';
 
 export interface TileNeighbors {
   top: boolean;
@@ -22,6 +26,7 @@ const MODULAR_TILE_KEYS = new Set([
   'sand',
   'asphalt',
   'cloud',
+  'cloud-moving',
   'coral',
   'neon',
   'plat-small',
@@ -74,6 +79,78 @@ export function drawModularTileCell(
     const hasBottom = Boolean(neighbors.bottom);
     const hasLeft = Boolean(neighbors.left);
     const hasRight = Boolean(neighbors.right);
+
+    if (setId === 'cloud') {
+      const rw = w + 0.6;
+      const topY = y;
+      const deckH = Math.max(6, Math.round(h * 0.24));
+      const padL = hasLeft ? 0 : Math.max(2, w * 0.08);
+      const padR = hasRight ? 0 : Math.max(2, w * 0.08);
+      const leftX = x + padL;
+      const rightX = x + rw - padR;
+      const midX = (leftX + rightX) * 0.5;
+      const bottomY = y + h * 0.88;
+
+      ctx.save();
+      ctx.beginPath();
+      if (hasLeft) {
+        ctx.moveTo(x, topY + 2);
+      } else {
+        ctx.moveTo(leftX + w * 0.14, topY + 2);
+      }
+      ctx.lineTo(hasRight ? x + rw : rightX - w * 0.14, topY + 2);
+      if (!hasRight) {
+        ctx.quadraticCurveTo(rightX + w * 0.04, topY + 2, rightX, topY + h * 0.36);
+        ctx.quadraticCurveTo(rightX + w * 0.02, bottomY, rightX - w * 0.2, bottomY);
+      } else {
+        ctx.lineTo(x + rw, bottomY);
+      }
+      if (typeof ctx.bezierCurveTo === 'function') {
+        ctx.bezierCurveTo(midX + w * 0.18, bottomY + h * 0.12, midX + w * 0.04, bottomY + h * 0.14, midX, bottomY - h * 0.04);
+        ctx.bezierCurveTo(midX - w * 0.08, bottomY + h * 0.14, leftX + w * 0.18, bottomY + h * 0.12, hasLeft ? x : leftX + w * 0.2, bottomY);
+      } else {
+        ctx.lineTo(hasLeft ? x : leftX + w * 0.2, bottomY);
+      }
+      if (!hasLeft) {
+        ctx.quadraticCurveTo(leftX - w * 0.02, bottomY, leftX, topY + h * 0.36);
+        ctx.quadraticCurveTo(leftX - w * 0.04, topY + 2, leftX + w * 0.14, topY + 2);
+      } else {
+        ctx.lineTo(x, topY + 2);
+      }
+      ctx.closePath();
+
+      ctx.fillStyle = pal.body;
+      ctx.fill();
+      ctx.strokeStyle = pal.edge;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Fluffy internal puffs + flat walkable snow-white deck flush near top
+      ctx.fillStyle = pal.light;
+      ctx.beginPath();
+      ctx.arc(x + w * 0.3, y + h * 0.44, Math.max(4, w * 0.2), 0, Math.PI * 2);
+      ctx.arc(x + w * 0.68, y + h * 0.46, Math.max(4, w * 0.18), 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFFFF';
+      const deckLeft = hasLeft ? x : leftX + w * 0.08;
+      const deckRight = hasRight ? x + rw : rightX - w * 0.08;
+      ctx.fillRect(deckLeft, topY, Math.max(4, deckRight - deckLeft), deckH);
+      ctx.fillStyle = pal.shade;
+      ctx.fillRect(deckLeft, topY + deckH - 1.5, Math.max(4, deckRight - deckLeft), 1.5);
+
+      if (raw === 'cloud-moving') {
+        ctx.fillStyle = '#0284C7';
+        ctx.font = `900 ${Math.max(10, Math.round(h * 0.3))}px Onest, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('↕', x + w * 0.5, y + h * 0.62);
+      }
+
+      ctx.restore();
+      return true;
+    }
+
     const r = Math.min(pal.r, Math.max(2, Math.round(Math.min(w, h) * 0.14)));
     const rTL = !hasTop && !hasLeft ? r : 0;
     const rTR = !hasTop && !hasRight ? r : 0;
@@ -367,6 +444,12 @@ export function drawModularTileCell(
 const modularThumbCache = new Map<string, string>();
 
 export function getModularTileThumbDataUrl(ref: string): string {
+  if (ref === 'preset:tile:set:cloud') {
+    return getPlatformSetPreviewDataUrl('cloud');
+  }
+  if (ref === 'preset:tile:cloud-moving') {
+    return getPlatformSetPreviewDataUrl('cloud-moving');
+  }
   const key = normalizeModularTileKey(ref);
   if (!key) return '';
   const cached = modularThumbCache.get(key);

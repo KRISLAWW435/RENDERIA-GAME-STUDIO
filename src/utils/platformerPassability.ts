@@ -412,7 +412,7 @@ export function analyzePlatformerPassability(
 
   if (startNode && portalValidBase && portalHasFloor && !portalReachable) {
     issues.push(
-      `Герой не может добраться от старта до финишного портала (прыжок: ${jumpHeightTiles} кл. вверх, ${jumpReachTiles} кл. в длину).`,
+      'Герой пока не может добраться от старта до финишного портала — проверь расстояние между платформами.',
     );
     hints.push('Сократи слишком широкие пропасти или поставь промежуточную платформу / пружину-батут.');
     // Flag rightmost reachable edge + portal cell if not already flagged
@@ -434,8 +434,8 @@ export function analyzePlatformerPassability(
   }
 
   if (maxPitTiles > Math.max(3, Math.floor(jumpReachTiles))) {
-    issues.push(`Найдена пропасть шириной ${maxPitTiles} кл. — её нельзя перепрыгнуть с одного разбега.`);
-    hints.push('Добавь островок или уменьши ширину пропасти до 2–4 клеток.');
+    issues.push('Между платформами слишком большой разрыв — герой не сможет его перепрыгнуть.');
+    hints.push('Добавь промежуточную платформу, чтобы сократить расстояние прыжка.');
   }
 
   if (collectibleCount === 0) {
@@ -455,16 +455,16 @@ export function analyzePlatformerPassability(
     status = 'risky';
     label = 'Есть сложные места';
     if (jumpHeightTiles < 2.1) {
-      hints.push('Высота прыжка меньше 2.1 клетки — приподними параметр прыжка или используй пружину.');
+      hints.push('Для высоких платформ приподними силу прыжка или добавь пружину-батут.');
     }
   }
 
   const summary =
     status === 'passable'
-      ? `Маршрут от старта до портала проверен! Прыжок героя: ~${jumpHeightTiles} кл. вверх и ~${jumpReachTiles} кл. вдаль.`
+      ? 'Маршрут от старта до финишного портала проходим!'
       : status === 'risky'
-        ? issues[0] || 'Часть платформ труднодоступна — проверь расстояния перед тестом.'
-        : issues[0] || 'От старта до финиша нет проходимого пути.';
+        ? issues[0] || 'Часть платформ труднодоступна — проверь расстояния в тестовой игре.'
+        : issues[0] || 'От старта до финиша пока нет проходимого пути.';
 
   const markTip =
     status === 'passable'

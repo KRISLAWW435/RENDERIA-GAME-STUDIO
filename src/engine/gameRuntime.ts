@@ -88,6 +88,7 @@ export function createRunnerEngineInstance(options: {
   showHitboxes?: boolean;
   onStateChange: (snap: RunnerEngineSnapshot) => void;
   onAssetStatusChange?: (status: RunnerAssetStatus) => void;
+  onSfx?: (event: string) => void;
 }): RunnerEngineInstance {
   ensureRuntimeLoaded();
   const win = window as unknown as {

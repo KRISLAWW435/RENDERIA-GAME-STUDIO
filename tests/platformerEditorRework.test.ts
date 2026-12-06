@@ -200,27 +200,23 @@ test('Starter Manual Platformer Tilemap and Finish Hazard Passability Check', ()
   const starter = buildStarterManualPlatformerTilemap('forest', 'easy');
   assert.ok(starter.spawn);
   assert.ok(starter.portal);
+  assert.ok(starter.cols >= 90, 'Starter level covers 4-5 viewports');
   assert.ok(starter.cells.some((c) => c.kind === 'solid'));
   assert.equal(
-    starter.cells.some((c) => c.kind === 'hazard' || c.kind === 'enemy'),
+    starter.cells.some((c) => c.kind === 'enemy'),
     false,
-    'Starter manual template keeps level clean without clutter',
+    'Starter Lesson 2 template has 0 enemies for friendly onboarding',
   );
-  // Bridge the starter gap so level becomes passable, then verify hazard on portal blocks it
-  const bridged = structuredClone(starter);
-  for (let c = 5; c <= 13; c++) {
-    bridged.cells.push({
-      col: c,
-      row: 10,
-      ref: 'preset:tile:stone',
-      category: 'surface',
-      kind: 'solid',
-    });
-  }
-  const bridgedReport = analyzePlatformerPassability(bridged);
-  assert.equal(bridgedReport.status, 'passable');
+  assert.ok(
+    starter.cells.filter((c) => c.kind === 'hazard').length <= 2,
+    'Starter Lesson 2 template has at most 2 simple avoidable hazards',
+  );
 
-  const hazardOnPortal = structuredClone(bridged);
+  const starterReport = analyzePlatformerPassability(starter);
+  assert.equal(starterReport.status, 'passable');
+  assert.equal(starterReport.portalReachable, true);
+
+  const hazardOnPortal = structuredClone(starter);
   hazardOnPortal.cells.push({
     col: hazardOnPortal.portal.col,
     row: hazardOnPortal.portal.row,

@@ -571,8 +571,9 @@ export default function App() {
       }
     } else if (activeStep.id === 'm2-s6-level-build') {
       markEmotion = 'explaining';
+      markTaskTitle = 'Построй свой первый игровой маршрут!';
       markHint =
-        'Выбери «Земля» или «Платформы», нарисуй дорожку от Старта до Портала и проверь прыжки кнопкой «Запустить игру».';
+        '1. Старт · 2. Платформы и препятствия · 3. Финишный портал · 4. Нажми «Тест игры», чтобы проверить маршрут.';
     } else if (activeStep.id === 'm2-s7-items-hazards') {
       const assetPlan = buildLevel1AssetPlan(project);
       markHint = assetPlan.nextContextualHint;

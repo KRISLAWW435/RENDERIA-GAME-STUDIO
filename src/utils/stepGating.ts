@@ -588,12 +588,12 @@ export function evaluateStepRequirements(
     const items: DirectorChecklistItem[] = [
       {
         id: 'm2-level-ground',
-        label: 'На сетке нарисованы земля, платформы, Старт и Портал',
+        label: 'На карте размещены старт, платформы и финишный портал',
         done: hasPlatformsOrGround,
       },
       {
         id: 'm2-level-built-confirm',
-        label: 'Проверен маршрут прыжков по платформам',
+        label: 'Маршрут собран и запущен в тестовой игре',
         done: testedOrEdited,
       },
     ];

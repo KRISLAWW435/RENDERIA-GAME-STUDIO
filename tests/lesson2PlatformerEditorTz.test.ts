@@ -5,7 +5,6 @@ import test from 'node:test';
 
 import { MISSION_02_V3 } from '../src/data/missionsV3.ts';
 import {
-  buildDefaultPlatformerTilemap,
   buildStarterManualPlatformerTilemap,
   createNewProject,
 } from '../src/storage/projectFactory.ts';
@@ -161,21 +160,21 @@ test('Level Editor Library: 5 tabs, strict ref deduplication, and world filterin
   assert.ok(allWorlds.hazards.length > forestOnly.hazards.length);
 });
 
-test('Lesson 2 Starter Map: buildStarterManualPlatformerTilemap creates clean manual canvas without prebuilt route', () => {
+test('Lesson 2 Starter Map: buildStarterManualPlatformerTilemap creates rich multi-screen starter route with varied platforms and zero enemies', () => {
   const starter = buildStarterManualPlatformerTilemap('forest', 'easy');
-  const fullDefault = buildDefaultPlatformerTilemap('forest', 'easy');
 
   const starterCollectibles = starter.cells.filter((c) => c.kind === 'collectible').length;
-  const starterHazards = starter.cells.filter((c) => c.kind === 'hazard' || c.kind === 'enemy').length;
+  const starterEnemies = starter.cells.filter((c) => c.kind === 'enemy').length;
+  const starterHazards = starter.cells.filter((c) => c.kind === 'hazard').length;
   const starterSolids = starter.cells.filter((c) => c.kind === 'solid').length;
-  const defaultSolids = fullDefault.cells.filter((c) => c.kind === 'solid').length;
 
-  assert.equal(starterCollectibles, 0);
-  assert.equal(starterHazards, 0);
-  assert.equal(starterSolids, 20);
-  assert.ok(defaultSolids > starterSolids);
+  assert.equal(starter.cols, 100);
+  assert.equal(starterEnemies, 0);
+  assert.ok(starterHazards >= 1 && starterHazards <= 2);
+  assert.ok(starterCollectibles >= 6);
+  assert.ok(starterSolids >= 80);
   assert.deepEqual(starter.spawn, { col: 2, row: 9 });
-  assert.deepEqual(starter.portal, { col: 16, row: 9 });
+  assert.deepEqual(starter.portal, { col: 95, row: 7 });
 });
 
 test('Lesson 2 UI & Runtime Guards: No Auto-Runner toggle in Lesson 2, 12 editor tools present, and ground/tile flush bounds', () => {

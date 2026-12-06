@@ -187,6 +187,9 @@ const TILE_DISPLAY_TITLES: Record<string, string> = {
   'preset:tile:plat-long': 'Деревянные мостики',
   'preset:tile:plat-steps': 'Каменные ступени',
   'preset:tile:plat-floating': 'Парящая платформа',
+  'preset:tile:cloud-short': 'Короткое облако',
+  'preset:tile:cloud-long': 'Длинное облако',
+  'preset:tile:cloud-puff': 'Парящее облачко',
   'preset:tile:cloud-moving': 'Движущееся облако',
 };
 
@@ -311,7 +314,7 @@ export function buildLevelEditorCatalog(params: {
     });
   }
 
-  // Always offer static & moving cloud islands for easy sky routes
+  // Always offer static, sized, puff & moving cloud islands for expressive sky routes
   if (!seenBlocks.has('preset:tile:set:cloud')) {
     const cloudSet = PLATFORM_SETS.find((s) => s.id === 'cloud');
     if (cloudSet) {
@@ -321,12 +324,53 @@ export function buildLevelEditorCatalog(params: {
         category: 'surface',
         kind: 'solid',
         title: cloudSet.title,
-        roleLabel: 'Облачная платформа',
+        roleLabel: 'Авто-облако (1 кл.)',
         description: cloudSet.description,
         isPlatformSet: true,
         themeIds: cloudSet.themes,
       });
     }
+  }
+  if (!seenBlocks.has('preset:tile:cloud-short')) {
+    seenBlocks.add('preset:tile:cloud-short');
+    blocks.push({
+      ref: 'preset:tile:cloud-short',
+      category: 'platform',
+      kind: 'solid',
+      title: 'Короткое облако',
+      roleLabel: 'Ширина 2 кл.',
+      description: 'Компактное пушистое облачко для ступенек в воздухе',
+      isPlatformSet: true,
+      brushSpanCols: 2,
+      themeIds: ['clouds', 'forest', 'ice'],
+    });
+  }
+  if (!seenBlocks.has('preset:tile:cloud-long')) {
+    seenBlocks.add('preset:tile:cloud-long');
+    blocks.push({
+      ref: 'preset:tile:cloud-long',
+      category: 'platform',
+      kind: 'solid',
+      title: 'Длинное облако',
+      roleLabel: 'Ширина 4 кл.',
+      description: 'Широкий облачный мост для небесного маршрута',
+      isPlatformSet: true,
+      brushSpanCols: 4,
+      themeIds: ['clouds', 'forest', 'ice'],
+    });
+  }
+  if (!seenBlocks.has('preset:tile:cloud-puff')) {
+    seenBlocks.add('preset:tile:cloud-puff');
+    blocks.push({
+      ref: 'preset:tile:cloud-puff',
+      category: 'platform',
+      kind: 'solid',
+      title: 'Парящее облачко',
+      roleLabel: 'Островок 1 кл.',
+      description: 'Объёмный пушистый комочек для точных прыжков',
+      isPlatformSet: true,
+      themeIds: ['clouds', 'forest', 'ice'],
+    });
   }
   if (!seenBlocks.has('preset:tile:cloud-moving')) {
     seenBlocks.add('preset:tile:cloud-moving');
@@ -335,7 +379,7 @@ export function buildLevelEditorCatalog(params: {
       category: 'platform',
       kind: 'solid',
       title: 'Движущееся облако',
-      roleLabel: 'Подъём до 3 кл.',
+      roleLabel: 'Лифт до 3 кл.',
       description: 'Плавно двигается вверх и вниз (или по горизонтали)',
       isPlatformSet: true,
       defaultPlatformConfig: {

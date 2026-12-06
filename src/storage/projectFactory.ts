@@ -25,6 +25,7 @@ import type {
   RunnerCharacterConfig,
   RunnerGameConfig,
   RunnerLevelConfig,
+  SfxEvent,
   StartScreenPipelineState,
   ThemeId,
   TilemapCell,
@@ -515,19 +516,155 @@ export function buildStarterManualPlatformerTilemap(
   preset: PlatformerDifficultyPreset = 'easy',
 ): TilemapLevelData {
   const { topRef, fillRef } = getDefaultSurfaceTileRefForTheme(themeId);
-  const cols = 30;
+  const cols = 100;
   const rows = 12;
   const tileSize = 45;
   const cells: TilemapCell[] = [];
 
-  for (let c = 0; c <= 4; c++) {
-    cells.push({ col: c, row: 10, ref: topRef, category: 'surface', kind: 'solid' });
-    cells.push({ col: c, row: 11, ref: fillRef, category: 'surface', kind: 'solid' });
+  const put = (
+    col: number,
+    row: number,
+    ref: string,
+    category: TilemapCell['category'],
+    kind: TilemapCell['kind'],
+  ) => {
+    cells.push({ col, row, ref, category, kind });
+  };
+
+  const bridgeRef =
+    themeId === 'cyber' || themeId === 'space'
+      ? 'preset:tile:set:asphalt'
+      : 'preset:tile:set:wood-bridge';
+  const ledgeRef =
+    themeId === 'ice'
+      ? 'preset:tile:set:ice'
+      : themeId === 'desert'
+        ? 'preset:tile:set:sand'
+        : 'preset:tile:set:stone';
+
+  const coinRef =
+    OBJECT_PRESETS.find((o) => o.themeId === themeId && o.kind === 'collectible' && o.effect === 'points')
+      ?.ref || 'preset:col:desert-coin';
+  const bonusRef =
+    OBJECT_PRESETS.find((o) => o.themeId === themeId && o.kind === 'collectible' && o.effect === 'bonus')
+      ?.ref || 'preset:col:forest-crystal';
+  const simpleHazardRef =
+    OBJECT_PRESETS.find((o) => o.themeId === themeId && o.kind === 'obstacle' && o.subtype !== 'bomb')
+      ?.ref || 'preset:obs:forest-thorns';
+
+  // Zone 1: Safe start terrace (cols 0..8, row 10..11) + first gentle raised step (cols 11..16, row 9..11)
+  for (let c = 0; c <= 8; c++) {
+    put(c, 10, topRef, 'surface', 'solid');
+    put(c, 11, fillRef, 'surface', 'solid');
   }
-  for (let c = 14; c <= 18; c++) {
-    cells.push({ col: c, row: 10, ref: topRef, category: 'surface', kind: 'solid' });
-    cells.push({ col: c, row: 11, ref: fillRef, category: 'surface', kind: 'solid' });
+  put(4, 9, 'preset:tile:decor-sign', 'decor', 'decor');
+  put(6, 9, 'preset:tile:decor-plant', 'decor', 'decor');
+  put(7, 9, coinRef, 'object', 'collectible');
+
+  for (let c = 11; c <= 16; c++) {
+    put(c, 9, topRef, 'surface', 'solid');
+    put(c, 10, fillRef, 'surface', 'solid');
+    put(c, 11, fillRef, 'surface', 'solid');
   }
+  put(12, 8, coinRef, 'object', 'collectible');
+  put(14, 8, coinRef, 'object', 'collectible');
+
+  // Zone 2: Slim wood bridge (cols 18..23, row 8) + lower safety stone ledge (cols 20..24, row 10..11) + wide stone plaza (cols 26..33, row 9..11)
+  for (let c = 18; c <= 23; c++) {
+    put(c, 8, bridgeRef, 'platform', 'solid');
+  }
+  put(19, 7, coinRef, 'object', 'collectible');
+  put(21, 7, coinRef, 'object', 'collectible');
+
+  for (let c = 20; c <= 24; c++) {
+    put(c, 10, ledgeRef, 'surface', 'solid');
+    put(c, 11, ledgeRef, 'surface', 'solid');
+  }
+
+  for (let c = 26; c <= 33; c++) {
+    put(c, 9, ledgeRef, 'surface', 'solid');
+    put(c, 10, ledgeRef, 'surface', 'solid');
+    put(c, 11, ledgeRef, 'surface', 'solid');
+  }
+  put(27, 8, 'preset:tile:decor-rock', 'decor', 'decor');
+  put(29, 8, simpleHazardRef, 'object', 'hazard');
+  put(29, 6, coinRef, 'object', 'collectible');
+
+  // Zone 3: Sky ascent via stone island (cols 36..40, row 7) & puffy cloud (cols 43..45, row 6) to checkpoint plateau (cols 48..55, row 8..11)
+  for (let c = 36; c <= 40; c++) {
+    put(c, 7, ledgeRef, 'platform', 'solid');
+  }
+  put(38, 6, coinRef, 'object', 'collectible');
+
+  for (let c = 43; c <= 45; c++) {
+    put(c, 6, 'preset:tile:cloud-short', 'platform', 'solid');
+  }
+  put(44, 5, bonusRef, 'object', 'collectible');
+
+  for (let c = 48; c <= 55; c++) {
+    put(c, 8, topRef, 'surface', 'solid');
+    put(c, 9, fillRef, 'surface', 'solid');
+    put(c, 10, fillRef, 'surface', 'solid');
+    put(c, 11, fillRef, 'surface', 'solid');
+  }
+  put(49, 7, 'preset:tile:decor-lantern', 'decor', 'decor');
+  put(51, 7, 'preset:tile:obj-checkpoint', 'object', 'checkpoint');
+  put(54, 7, 'preset:tile:decor-glow', 'decor', 'decor');
+
+  // Zone 4: Two-level choice section — Upper cloud & canopy bridge OR Lower stepping path
+  // Upper route: puff cloud (58..59, row 6) -> long cloud (62..65, row 5) -> high wood bridge (68..73, row 5)
+  for (let c = 58; c <= 59; c++) {
+    put(c, 6, 'preset:tile:cloud-puff', 'platform', 'solid');
+  }
+  for (let c = 62; c <= 65; c++) {
+    put(c, 5, 'preset:tile:cloud-long', 'platform', 'solid');
+  }
+  put(63, 4, coinRef, 'object', 'collectible');
+  put(64, 4, coinRef, 'object', 'collectible');
+
+  for (let c = 68; c <= 73; c++) {
+    put(c, 5, bridgeRef, 'platform', 'solid');
+  }
+  put(70, 4, bonusRef, 'object', 'collectible');
+
+  // Lower route: earth step (58..63, row 9..11) -> wood bridge (66..71, row 8) with 1 easy jumpable hazard -> reunion stone island (74..78, row 7)
+  for (let c = 58; c <= 63; c++) {
+    put(c, 9, topRef, 'surface', 'solid');
+    put(c, 10, fillRef, 'surface', 'solid');
+    put(c, 11, fillRef, 'surface', 'solid');
+  }
+  put(60, 8, coinRef, 'object', 'collectible');
+
+  for (let c = 66; c <= 71; c++) {
+    put(c, 8, bridgeRef, 'platform', 'solid');
+  }
+  put(69, 7, simpleHazardRef, 'object', 'hazard');
+  put(69, 5, coinRef, 'object', 'collectible');
+
+  for (let c = 74; c <= 78; c++) {
+    put(c, 7, ledgeRef, 'platform', 'solid');
+  }
+  put(76, 6, 'preset:tile:obj-spring', 'object', 'spring');
+
+  // Zone 5: Final sky cloud (81..84, row 7) -> stone threshold (87..89, row 8) -> celebratory finish plaza (91..98, row 8..11)
+  for (let c = 81; c <= 84; c++) {
+    put(c, 7, 'preset:tile:cloud-short', 'platform', 'solid');
+  }
+  put(82, 6, coinRef, 'object', 'collectible');
+  put(83, 6, coinRef, 'object', 'collectible');
+
+  for (let c = 87; c <= 89; c++) {
+    put(c, 8, ledgeRef, 'platform', 'solid');
+  }
+
+  for (let c = 91; c <= 98; c++) {
+    put(c, 8, topRef, 'surface', 'solid');
+    put(c, 9, fillRef, 'surface', 'solid');
+    put(c, 10, fillRef, 'surface', 'solid');
+    put(c, 11, fillRef, 'surface', 'solid');
+  }
+  put(92, 7, 'preset:tile:decor-crystals', 'decor', 'decor');
+  put(97, 7, 'preset:tile:decor-lantern', 'decor', 'decor');
 
   return {
     cols,
@@ -535,7 +672,7 @@ export function buildStarterManualPlatformerTilemap(
     tileSize,
     cells,
     spawn: { col: 2, row: 9 },
-    portal: { col: 16, row: 9 },
+    portal: { col: 95, row: 7 },
     moveSpeedPxSec: preset === 'hard' ? 320 : preset === 'medium' ? 290 : 265,
     jumpVelocityPxSec: preset === 'hard' ? 680 : 720,
     animFps: 10,
@@ -1711,7 +1848,7 @@ export function normalizeLoadedProject(project: Project): Project {
           level_complete: 'level-fanfare',
           victory: 'victory-fanfare',
           game_over: 'gameover-soft',
-          ...(project.runnerGame?.audio?.sfxPresets || {}),
+          ...((project.runnerGame?.audio?.sfxPresets || {}) as Partial<Record<SfxEvent, string>>),
         },
         customAudioMeta: project.runnerGame?.audio?.customAudioMeta || {},
       },

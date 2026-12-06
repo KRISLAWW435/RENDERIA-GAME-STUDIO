@@ -554,13 +554,20 @@ export interface PlatformBehaviorConfig {
 }
 
 export interface HazardBehaviorConfig {
+  type?: 'bomb' | 'falling_meteor' | 'rolling_boulder' | 'roots' | 'static' | string;
+  name?: string;
   fuseSec?: number;
+  fuseSeconds?: number;
   warningSec?: number;
   blastRadiusPx?: number;
+  blastRadiusCells?: number;
   damage?: number;
   respawnSec?: number;
+  respawnSeconds?: number;
   fallIntervalSec?: number;
+  fallSpeedPxSec?: number;
   rollSpeedPxSec?: number;
+  rollSpanCells?: number;
 }
 
 export interface TilemapCell {

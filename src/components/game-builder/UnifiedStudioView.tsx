@@ -96,6 +96,7 @@ export function UnifiedStudioView({
     isLesson2 && initialTab === 'enemies' ? 'level' : initialTab,
   );
   const [worldDrawerOpen, setWorldDrawerOpen] = useState(false);
+  const [fullscreenNonce, setFullscreenNonce] = useState(0);
 
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [creatorCategory, setCreatorCategory] = useState<CustomMaterialCategory>('block');
@@ -176,13 +177,69 @@ export function UnifiedStudioView({
 
   return (
     <div className="space-y-3" data-testid="unified-studio-root">
-      {/* Lesson 2 Clear Instruction Banner */}
+      {/* Lesson 2 Clear Step 6 Start Screen / Instruction Banner */}
       {isLesson2 && (
-        <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/45 flex items-start gap-2.5">
-          <Sparkles className="w-5 h-5 text-[#168E86] shrink-0 mt-0.5" />
-          <div className="text-xs sm:text-sm font-bold text-[#1B3A40] leading-snug">
-            Построй первый игровой маршрут! Игрок должен пройти от старта до финиша. Это первый уровень твоей игры, поэтому сделай его интересным, но лёгким.
+        <div
+          data-testid="lesson2-step6-intro"
+          className="p-4 sm:p-5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/45 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <Sparkles className="w-5 h-5 text-[#168E86] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="font-display font-extrabold text-sm sm:text-base text-[#1B3A40] leading-snug">
+                  {lesson2Stage === 'items-hazards'
+                    ? 'Добавь сокровища и простые преграды!'
+                    : 'Построй свой первый игровой маршрут!'}
+                </h3>
+                <p className="text-xs sm:text-sm font-medium text-[#264D53] leading-relaxed">
+                  {lesson2Stage === 'items-hazards'
+                    ? 'Размести на маршруте монетки и до 3 простых препятствий, а затем нажми «Тест игры», чтобы проверить весь путь.'
+                    : 'Создай путь от старта до финиша. Размести платформы, добавь несколько препятствий и проверь, сможет ли твой герой пройти весь маршрут.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setActiveTab('level');
+                setFullscreenNonce((n) => n + 1);
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+            >
+              <span>Открыть редактор на весь экран</span>
+            </button>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+            <div className="px-3 py-2 rounded-xl bg-white/90 border border-[#20B5A7]/25 text-[#263D45]">
+              <strong className="text-[#168E86]">Что делаем:</strong> строим путь из платформ разной высоты и длины от старта до портала.
+            </div>
+            <div className="px-3 py-2 rounded-xl bg-white/90 border border-[#20B5A7]/25 text-[#263D45]">
+              <strong className="text-[#168E86]">Зачем:</strong> герой проверит прыжки по твоему маршруту в реальной игре.
+            </div>
+            <div className="px-3 py-2 rounded-xl bg-white/90 border border-[#20B5A7]/25 text-[#263D45]">
+              <strong className="text-[#168E86]">С чего начать:</strong> выбери платформу справа и рисуй «Кистью» или двигай блоки «Выбором».
+            </div>
+          </div>
+
+          <ol className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {[
+              '1. Старт.',
+              '2. Платформы и препятствия.',
+              '3. Финишный портал.',
+              '4. Проверка игры.',
+            ].map((stepLabel) => (
+              <li
+                key={stepLabel}
+                className="px-3 py-2 rounded-xl bg-white/85 border border-[#20B5A7]/30 text-xs font-extrabold text-[#1B3A40] leading-tight"
+              >
+                {stepLabel}
+              </li>
+            ))}
+          </ol>
         </div>
       )}
 
@@ -260,7 +317,8 @@ export function UnifiedStudioView({
           externalBrushSelection={externalBrush}
           simplifiedLesson2={isLesson2}
           lesson2Focus={lesson2Stage}
-          defaultFullscreen={false}
+          defaultFullscreen={isLesson2 && lesson2Stage === 'level-build'}
+          fullscreenRequestNonce={fullscreenNonce}
           hideBackButtonInFullscreen={false}
           onPlayTestRequest={onPlayTestRequest}
           onPlayTested={onPlayTested}

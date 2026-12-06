@@ -1,6 +1,6 @@
 export const STANDALONE_RUNNER_JS = `
 (function(global) {
-  function createAudioController(audioConfig, customAudioData) {
+  function createAudioController(audioConfig, customAudioData, onSfx) {
     var ctx = null;
     var bgmTimer = null;
     var bgmStep = 0;
@@ -16,39 +16,48 @@ export const STANDALONE_RUNNER_JS = `
 
     function ensureCtx() {
       if (!audioConfig || !audioConfig.enabled) return null;
-      if (!ctx) {
-        var Ctor = global.AudioContext || global.webkitAudioContext;
-        if (!Ctor) return null;
-        ctx = new Ctor();
+      try {
+        if (!ctx) {
+          var Ctor = global.AudioContext || global.webkitAudioContext;
+          if (!Ctor) return null;
+          ctx = new Ctor();
+        }
+        if (ctx && ctx.state === 'suspended' && ctx.resume) {
+          ctx.resume().catch(function(){});
+        }
+        return ctx;
+      } catch (e) {
+        return null;
       }
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(function(){});
-      }
-      return ctx;
     }
 
     function playTone(freq, dur, delay, vol, type, endFreq) {
       var c = ensureCtx();
       if (!c) return;
-      var now = c.currentTime + (delay || 0);
-      var osc = c.createOscillator();
-      var gain = c.createGain();
-      osc.type = type || 'triangle';
-      osc.frequency.setValueAtTime(freq, now);
-      if (endFreq) osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, vol), now + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-      osc.connect(gain);
-      gain.connect(c.destination);
-      osc.start(now);
-      osc.stop(now + dur + 0.02);
+      try {
+        var now = c.currentTime + (delay || 0);
+        var osc = c.createOscillator();
+        var gain = c.createGain();
+        osc.type = type || 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        if (endFreq) osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, vol), now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(gain);
+        gain.connect(c.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.02);
+      } catch (e) {}
     }
 
     function playSfx(eventName) {
       if (!audioConfig || !audioConfig.enabled) return;
       var sv = typeof audioConfig.sfxVolume === 'number' ? audioConfig.sfxVolume : 0.7;
       if (sv <= 0.01) return;
+      if (onSfx) {
+        try { onSfx(eventName); } catch (e) {}
+      }
       var preset = (audioConfig.sfxPresets && audioConfig.sfxPresets[eventName]) || '';
       if (preset && customAudioData && customAudioData[preset]) {
         try {
@@ -67,7 +76,31 @@ export const STANDALONE_RUNNER_JS = `
         else if (preset === 'collect-berry') { playTone(520, 0.08, 0, v, 'triangle', 780); }
         else { playTone(740, 0.07, 0, v, 'triangle'); playTone(1046, 0.14, 0.06, v, 'triangle'); }
       }
-      else if (eventName === 'obstacle_hit' || eventName === 'life_lost') playTone(190, 0.18, 0, v * 1.1, 'sawtooth', 95);
+      else if (eventName === 'coin_collect') {
+        if (preset === 'coin-chime') { playTone(987.77, 0.06, 0, v, 'triangle'); playTone(1318.5, 0.14, 0.05, v, 'sine'); }
+        else { playTone(1046.5, 0.06, 0, v, 'sine'); playTone(1567.98, 0.14, 0.05, v * 0.9, 'triangle'); }
+      }
+      else if (eventName === 'obstacle_hit' || eventName === 'player_damage' || eventName === 'life_lost') {
+        playTone(preset === 'damage-zap' ? 240 : 190, 0.18, 0, v * 1.1, 'sawtooth', 85);
+      }
+      else if (eventName === 'bomb_warning') {
+        playTone(880, 0.08, 0, v * 0.85, 'square', 660);
+      }
+      else if (eventName === 'bomb_explosion') {
+        playTone(140, 0.32, 0, v * 1.35, 'sawtooth', 42);
+        playTone(95, 0.36, 0.04, v * 1.1, 'triangle', 38);
+      }
+      else if (eventName === 'enemy_hit') {
+        playTone(320, 0.09, 0, v, 'square', 180);
+      }
+      else if (eventName === 'enemy_defeat') {
+        playTone(440, 0.08, 0, v, 'triangle', 660);
+        playTone(880, 0.16, 0.07, v, 'sine');
+      }
+      else if (eventName === 'portal_open') {
+        playTone(440, 0.14, 0, v * 0.9, 'sine', 659);
+        playTone(659, 0.18, 0.09, v, 'sine', 987);
+      }
       else if (eventName === 'level_complete') { playTone(523, 0.11, 0, v); playTone(659, 0.11, 0.09, v); playTone(784, 0.22, 0.18, v); }
       else if (eventName === 'victory') { playTone(523, 0.11, 0, v); playTone(659, 0.11, 0.09, v); playTone(784, 0.11, 0.18, v); playTone(1046, 0.3, 0.27, v * 1.1, 'sine'); }
       else if (eventName === 'game_over') { playTone(392, 0.16, 0, v, 'sine'); playTone(330, 0.16, 0.14, v, 'sine'); playTone(261, 0.28, 0.28, v, 'sine'); }
@@ -250,7 +283,7 @@ export const STANDALONE_RUNNER_JS = `
       return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.62;
     }
 
-    var audio = createAudioController(projectConfig.audio, options.customAudioData || {});
+    var audio = createAudioController(projectConfig.audio, options.customAudioData || {}, options.onSfx);
 
     var state = {
       mode: startMode,
@@ -283,7 +316,10 @@ export const STANDALONE_RUNNER_JS = `
       projectiles: [],
       heroProjectiles: [],
       popups: [],
+      particles: [],
       solidTiles: [],
+      movingPlatforms: [],
+      ridingPlatformId: null,
       decorTiles: [],
       springs: [],
       checkpoints: [],
@@ -296,8 +332,10 @@ export const STANDALONE_RUNNER_JS = `
       checkpointX: 112,
       checkpointY: 450,
       portalBox: null,
+      portalOpenedSfxPlayed: false,
       levelLength: 3600,
       jumpHeld: false,
+      jumpBufferTimer: 0,
       heldLeft: false,
       heldRight: false,
       touchLeft: false,
@@ -317,6 +355,43 @@ export const STANDALONE_RUNNER_JS = `
       timeUp: false,
       levelCompleteReason: ''
     };
+
+    function spawnParticles(px, py, color, count, speed, grav) {
+      var n = Math.min(24, Math.max(1, count || 8));
+      var spd = speed || 130;
+      var gVal = typeof grav === 'number' ? grav : 260;
+      for (var pi = 0; pi < n; pi++) {
+        var ang = (Math.PI * 2 * pi) / n + (pi % 2 === 0 ? 0.18 : -0.14);
+        var mag = spd * (0.55 + ((pi * 37) % 10) * 0.06);
+        state.particles.push({
+          x: px,
+          y: py,
+          vx: Math.cos(ang) * mag,
+          vy: Math.sin(ang) * mag - spd * 0.32,
+          r: 2.5 + (pi % 3) * 1.1,
+          color: color || '#FACC15',
+          life: 0.42,
+          maxLife: 0.42,
+          gravity: gVal
+        });
+      }
+      if (state.particles.length > 150) {
+        state.particles.splice(0, state.particles.length - 150);
+      }
+    }
+
+    function updateParticles(dt) {
+      for (var pi = state.particles.length - 1; pi >= 0; pi--) {
+        var pt = state.particles[pi];
+        pt.vy += (pt.gravity || 0) * dt;
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.life -= dt;
+        if (pt.life <= 0) {
+          state.particles.splice(pi, 1);
+        }
+      }
+    }
 
     var SPEED_MAP = { calm: 265, normal: 340, fast: 425 };
     var JUMP_MAP = { low: -610, standard: -710, high: -810 };
@@ -450,6 +525,11 @@ export const STANDALONE_RUNNER_JS = `
       );
     }
 
+    function isCoinCollectible(it) {
+      var r = (it && it.ref) ? String(it.ref).toLowerCase() : '';
+      return r.indexOf('coin') !== -1 || r.indexOf('монет') !== -1;
+    }
+
     function inferHazardEffect(ref, lvlEffect) {
       if (ref && ref.indexOf('trap') !== -1) return lvlEffect || 'lose_points';
       return lvlEffect || 'lose_life';
@@ -486,6 +566,8 @@ export const STANDALONE_RUNNER_JS = `
       state.timeUp = false;
       state.levelCompleteReason = '';
       state.solidTiles = [];
+      state.movingPlatforms = [];
+      state.ridingPlatformId = null;
       state.decorTiles = [];
       state.springs = [];
       state.checkpoints = [];
@@ -496,7 +578,10 @@ export const STANDALONE_RUNNER_JS = `
       state.heroSlashTimer = 0;
       state.heroSlashBox = null;
       state.popups = [];
+      state.particles = [];
       state.portalBox = null;
+      state.portalOpenedSfxPlayed = false;
+      state.jumpBufferTimer = 0;
 
       var rules = getRules();
       var pg = getLevelPrimaryGoal(lvl, rules);
@@ -528,20 +613,72 @@ export const STANDALONE_RUNNER_JS = `
         };
       }
 
-      function makeObstacle(ox, oy, ow, oh, ref) {
+      function makeObstacle(ox, oy, ow, oh, ref, extraCfg, cellCol, cellRow, tsVal) {
         var os = objSettings[ref] || {};
         var eff = os.effect || inferHazardEffect(ref, lvl.hazardEffect);
         var hScale = (typeof os.hitboxScale === 'number' && os.hitboxScale > 0.5) ? os.hitboxScale : 1;
-        return {
+        var hc = extraCfg || {};
+        var ts = tsVal || 45;
+        var inferredType = hc.type || '';
+        if (!inferredType) {
+          if (ref.indexOf('bomb') !== -1 || ref.indexOf('mine') !== -1) inferredType = 'bomb';
+          else if (ref.indexOf('meteor') !== -1) inferredType = 'falling_meteor';
+          else if (ref.indexOf('desert-rock') !== -1 || ref.indexOf('boulder') !== -1) inferredType = 'rolling_boulder';
+          else inferredType = 'static';
+        }
+        var obs = {
           x: ox,
           y: oy,
+          baseX: ox,
+          baseY: oy,
+          col: typeof cellCol === 'number' ? cellCol : 0,
+          row: typeof cellRow === 'number' ? cellRow : 0,
           w: ow,
           h: oh,
           ref: ref,
           effect: eff,
           hitboxScale: hScale,
-          hit: false
+          hit: false,
+          hazardType: inferredType,
+          damage: Math.max(1, Number(hc.damage) || 1)
         };
+        if (inferredType === 'bomb') {
+          var fuseSec = clampNum(Number(hc.fuseSec || hc.fuseSeconds) || 1.8, 0.3, 10);
+          var blastR = Number(hc.blastRadiusPx) || clampNum(Number(hc.blastRadiusCells) || 2, 0.8, 6) * ts;
+          obs.bombState = 'idle';
+          obs.fuseSec = fuseSec;
+          obs.fuseTimer = fuseSec;
+          obs.blastRadiusPx = blastR;
+          obs.triggerRadiusPx = Math.max(blastR, ts * 2.1);
+          obs.explosionTimer = 0;
+          obs.warningBeepTimer = 0;
+        } else if (inferredType === 'falling_meteor') {
+          var warnSec = typeof hc.warningSec === 'number' ? Math.max(0, hc.warningSec) : 0.65;
+          var fallSpd = clampNum(Number(hc.fallSpeedPxSec) || 340, 120, 900);
+          var intervalVal = typeof hc.fallIntervalSec === 'number'
+            ? hc.fallIntervalSec
+            : (typeof hc.respawnSec === 'number' ? hc.respawnSec : (typeof hc.respawnSeconds === 'number' ? hc.respawnSeconds : 3.2));
+          obs.meteorState = 'waiting';
+          obs.warningSec = warnSec;
+          obs.fallSpeed = fallSpd;
+          obs.fallIntervalSec = Math.max(0, Number(intervalVal) || 0);
+          obs.stateTimer = 0;
+          obs.y = -oh - 24;
+        } else if (inferredType === 'rolling_boulder') {
+          var rSpeed = clampNum(Number(hc.rollSpeedPxSec) || 110, 40, 420);
+          var rSpanCells = clampNum(Number(hc.rollSpanCells) || 5, 1, 16);
+          obs.boulderState = 'idle';
+          obs.rollSpeed = rSpeed;
+          obs.rollSpanPx = rSpanCells * ts;
+          obs.dir = -1;
+          obs.vy = 0;
+          obs.rotation = 0;
+          obs.traveledPx = 0;
+          obs.maxTravelPx = rSpanCells * ts * 2;
+          obs.minX = Math.max(0, ox - rSpanCells * ts);
+          obs.maxX = ox + rSpanCells * ts;
+        }
+        return obs;
       }
 
       if (isPlat) {
@@ -605,18 +742,62 @@ export const STANDALONE_RUNNER_JS = `
           }
 
           if (cKind === 'solid') {
-            var sTile = {
-              col: c,
-              row: r,
-              x: c * ts,
-              y: r * ts,
-              w: ts,
-              h: ts,
-              ref: cell.ref,
-              category: cell.category || 'surface'
-            };
-            state.solidTiles.push(sTile);
-            state.solidMap[c + ',' + r] = sTile;
+            var isMovingTile = Boolean((cell.platformConfig && cell.platformConfig.type === 'moving') || cell.ref === 'preset:tile:cloud-moving');
+            if (isMovingTile) {
+              var pCfg = cell.platformConfig || {};
+              var pDirMode = (pCfg.direction === 'horizontal' || pCfg.direction === 'left' || pCfg.direction === 'right')
+                ? 'horizontal'
+                : 'vertical';
+              var distPx = clampNum(Number(pCfg.distanceCells) || 3, 1, 10) * ts;
+              var pSpeed = clampNum(Number(pCfg.speedPxSec) || 75, 20, 260);
+              var mBaseX = c * ts;
+              var mBaseY = r * ts;
+              var mMinX = pDirMode === 'horizontal'
+                ? (pCfg.direction === 'left' ? Math.max(0, mBaseX - distPx) : mBaseX)
+                : mBaseX;
+              var mMaxX = pDirMode === 'horizontal'
+                ? (pCfg.direction === 'left' ? mBaseX : Math.min(state.levelLength - ts, mBaseX + distPx))
+                : mBaseX;
+              var mMinY = pDirMode === 'vertical' ? Math.max(ts * 0.5, mBaseY - distPx) : mBaseY;
+              var mMaxY = pDirMode === 'vertical' ? Math.min(H - ts, mMinY + distPx) : mBaseY;
+              var mInitDir = (pDirMode === 'horizontal' && pCfg.direction === 'left') || pDirMode === 'vertical' ? -1 : 1;
+              state.movingPlatforms.push({
+                id: 'mp-' + c + ',' + r,
+                col: c,
+                row: r,
+                x: mBaseX,
+                y: mBaseY,
+                prevX: mBaseX,
+                prevY: mBaseY,
+                dx: 0,
+                dy: 0,
+                w: ts,
+                h: ts,
+                baseX: mBaseX,
+                baseY: mBaseY,
+                minX: mMinX,
+                maxX: mMaxX,
+                minY: mMinY,
+                maxY: mMaxY,
+                direction: pDirMode,
+                speed: pSpeed,
+                dir: mInitDir,
+                ref: cell.ref
+              });
+            } else {
+              var sTile = {
+                col: c,
+                row: r,
+                x: c * ts,
+                y: r * ts,
+                w: ts,
+                h: ts,
+                ref: cell.ref,
+                category: cell.category || 'surface'
+              };
+              state.solidTiles.push(sTile);
+              state.solidMap[c + ',' + r] = sTile;
+            }
           } else if (cKind === 'decor') {
             state.decorTiles.push({
               col: c,
@@ -660,9 +841,33 @@ export const STANDALONE_RUNNER_JS = `
             var isThorns = cell.ref.indexOf('thorns') !== -1;
             var hH = isThorns ? Math.round(ts * 0.62) : ts - 4;
             var hY = r * ts + (ts - hH);
-            platObstacles.push(makeObstacle(c * ts + 2, hY, ts - 4, hH, cell.ref));
+            platObstacles.push(makeObstacle(c * ts + 2, hY, ts - 4, hH, cell.ref, cell.hazardConfig, c, r, ts));
           } else if (cKind === 'enemy') {
             pendingEnemies.push({ col: c, row: r, ref: cell.ref, enemyConfig: cell.enemyConfig || null });
+          }
+        }
+
+        // Constrain rolling boulder trajectories by solid walls along their row
+        for (var obi = 0; obi < platObstacles.length; obi++) {
+          var obItem = platObstacles[obi];
+          if (obItem.hazardType === 'rolling_boulder') {
+            var leftWallX = 0;
+            for (var lc = obItem.col - 1; lc >= 0; lc--) {
+              if (state.solidMap[lc + ',' + obItem.row]) {
+                leftWallX = (lc + 1) * ts + 2;
+                break;
+              }
+            }
+            var rightWallX = state.levelLength - obItem.w;
+            for (var rc = obItem.col + 1; rc < cols; rc++) {
+              if (state.solidMap[rc + ',' + obItem.row]) {
+                rightWallX = rc * ts - obItem.w - 2;
+                break;
+              }
+            }
+            obItem.minX = Math.max(leftWallX, obItem.baseX - obItem.rollSpanPx);
+            obItem.maxX = Math.min(rightWallX, obItem.baseX + obItem.rollSpanPx);
+            if (obItem.maxX < obItem.minX) obItem.maxX = obItem.minX;
           }
         }
 
@@ -776,6 +981,16 @@ export const STANDALONE_RUNNER_JS = `
         }
 
         state.isGrounded = Boolean(state.solidMap[spCol + ',' + (spRow + 1)]);
+        if (!state.isGrounded) {
+          for (var mpi = 0; mpi < state.movingPlatforms.length; mpi++) {
+            var mpInit = state.movingPlatforms[mpi];
+            if (mpInit.col === spCol && mpInit.row === spRow + 1) {
+              state.isGrounded = true;
+              state.ridingPlatformId = mpInit.id;
+              break;
+            }
+          }
+        }
         state.scrollX = clampNum(state.playerX - W * 0.36, 0, Math.max(0, state.levelLength - W));
         state.bgOffset = state.scrollX * 0.25;
         state.obstacles = platObstacles;
@@ -923,14 +1138,14 @@ export const STANDALONE_RUNNER_JS = `
     function getActiveSpriteMetrics(lvl) {
       var isPlat = isPlatformerLevel(lvl);
       var gp = getHeroGameplay();
-      var ts = state.tileSize || 45;
-      var charScale = (projectConfig.character && projectConfig.character.scale) || 1;
-      var platTargetH = clampNum(ts * gp.heightCells * 1.12 * charScale, 28, 220);
-      var platMaxW = clampNum(ts * gp.widthCells * 1.65 * charScale, 28, 220);
+      var ts = Math.max(20, state.tileSize || 45);
+      var charScale = clampNum(Number((projectConfig.character && projectConfig.character.scale) || 1), 0.6, 1.8);
+      var platTargetH = Math.round(clampNum(ts * gp.heightCells * 1.06 * charScale, Math.round(ts * 0.95), 240));
+      var platMaxW = Math.round(clampNum(ts * gp.widthCells * 1.48 * charScale, Math.round(ts * 0.7), 240));
       var pMaxW = isPlat ? platMaxW : 118 * charScale;
       var pTargetH = isPlat ? platTargetH : 115 * charScale;
-      var hitWPlat = clampNum(ts * gp.widthCells * charScale, 16, ts * 2.2);
-      var hitHPlat = clampNum(ts * gp.heightCells * charScale, 24, ts * 2.8);
+      var hitWPlat = Math.round(clampNum(ts * gp.widthCells * charScale, Math.round(ts * 0.52), Math.round(ts * 1.45)));
+      var hitHPlat = Math.round(clampNum(ts * gp.heightCells * charScale, Math.round(ts * 0.9), Math.round(ts * 2.4)));
       var poses = (projectConfig.character && projectConfig.character.poses) || {};
       var runFrames = (projectConfig.character && projectConfig.character.runFrames) || null;
       var idleFrames = (projectConfig.character && projectConfig.character.idleFrames) || null;
@@ -944,11 +1159,20 @@ export const STANDALONE_RUNNER_JS = `
           var drawScale = Math.min(Math.max(8, pMaxW) / b.w, Math.max(8, pTargetH) / b.h);
           var visW = b.w * drawScale;
           var visH = b.h * drawScale;
+          var footVisW = ((b.footW && b.footW > 0) ? b.footW : b.w) * drawScale;
+          var tightPlatHitW = Math.min(
+            hitWPlat,
+            Math.max(Math.round(ts * 0.42), Math.round(Math.max(visW * 0.88, footVisW * 0.96)))
+          );
+          var tightPlatHitH = Math.min(
+            hitHPlat,
+            Math.max(Math.round(ts * 0.8), Math.round(visH))
+          );
           return {
             pMaxW: pMaxW,
             pTargetH: pTargetH,
-            hitW: isPlat ? hitWPlat : visW * 0.64,
-            hitH: isPlat ? hitHPlat : visH * 0.82
+            hitW: isPlat ? tightPlatHitW : visW * 0.64,
+            hitH: isPlat ? tightPlatHitH : visH * 0.82
           };
         }
       }
@@ -1005,9 +1229,12 @@ export const STANDALONE_RUNNER_JS = `
 
     function triggerJump() {
       if (state.mode !== 'playing') return;
-      if (!state.isGrounded) return;
       var lvl = currentLevel();
       if (isPlatformerLevel(lvl) && lvl.tilemap && lvl.tilemap.disableJump) {
+        return;
+      }
+      if (!state.isGrounded) {
+        state.jumpBufferTimer = 0.09;
         return;
       }
       var gp = getHeroGameplay();
@@ -1019,6 +1246,8 @@ export const STANDALONE_RUNNER_JS = `
       }
       state.isGrounded = false;
       state.wasGrounded = false;
+      state.ridingPlatformId = null;
+      state.jumpBufferTimer = 0;
       state.landTimer = 0;
       state.airAnimTimer = 0;
       state.animState = 'jump';
@@ -1073,6 +1302,8 @@ export const STANDALONE_RUNNER_JS = `
       state.playerVy = 0;
       state.isGrounded = true;
       state.wasGrounded = true;
+      state.ridingPlatformId = null;
+      state.jumpBufferTimer = 0;
       state.landTimer = 0;
       state.airAnimTimer = 0;
       state.animState = 'idle';
@@ -1278,6 +1509,30 @@ export const STANDALONE_RUNNER_JS = `
       state.levelCompleteReason = reasonText || 'Финиш пройден!';
     }
 
+    function applyHeroDamage(dmgAmount, sfxEvent, effectType) {
+      if (state.invulnTimer > 0 || state.mode !== 'playing') return;
+      var dmg = Math.max(1, Number(dmgAmount) || 1);
+      state.damageTaken += dmg;
+      state.invulnTimer = 1.1;
+      audio.playSfx(sfxEvent || 'player_damage');
+      if (effectType === 'lose_points') {
+        state.score = Math.max(0, state.score - 5);
+      } else {
+        state.lives -= dmg;
+        if (state.lives <= 0) {
+          state.lives = 0;
+          state.mode = 'gameOver';
+          audio.stopMusic();
+          audio.playSfx('game_over');
+        } else {
+          state.playerVy = -300;
+          state.isGrounded = false;
+          state.ridingPlatformId = null;
+        }
+      }
+      notifyState();
+    }
+
     function updatePlatformer(dt, lvl, rules) {
       var tm = lvl.tilemap;
       var ts = state.tileSize || 45;
@@ -1288,6 +1543,35 @@ export const STANDALONE_RUNNER_JS = `
         state.heroSlashTimer = Math.max(0, state.heroSlashTimer - dt);
         if (state.heroSlashTimer <= 0) state.heroSlashBox = null;
       }
+      if (state.jumpBufferTimer > 0) {
+        state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
+      }
+      updateParticles(dt);
+
+      // Update moving platforms & compute per-frame deltas
+      var ridingDeltaX = 0;
+      var ridingDeltaY = 0;
+      for (var mpi = 0; mpi < state.movingPlatforms.length; mpi++) {
+        var mp = state.movingPlatforms[mpi];
+        mp.prevX = mp.x;
+        mp.prevY = mp.y;
+        if (mp.direction === 'horizontal') {
+          mp.x += mp.dir * mp.speed * dt;
+          if (mp.x <= mp.minX) { mp.x = mp.minX; mp.dir = 1; }
+          else if (mp.x >= mp.maxX) { mp.x = mp.maxX; mp.dir = -1; }
+        } else {
+          mp.y += mp.dir * mp.speed * dt;
+          if (mp.y <= mp.minY) { mp.y = mp.minY; mp.dir = 1; }
+          else if (mp.y >= mp.maxY) { mp.y = mp.maxY; mp.dir = -1; }
+        }
+        mp.dx = mp.x - mp.prevX;
+        mp.dy = mp.y - mp.prevY;
+        if (state.isGrounded && state.ridingPlatformId === mp.id) {
+          ridingDeltaX = mp.dx;
+          ridingDeltaY = mp.dy;
+        }
+      }
+
       var moveDir = 0;
       if (state.heldLeft || state.touchLeft) moveDir -= 1;
       if (state.heldRight || state.touchRight) moveDir += 1;
@@ -1320,7 +1604,14 @@ export const STANDALONE_RUNNER_JS = `
       var halfW = m.hitW * 0.5;
       var hitH = m.hitH;
 
+      // Apply carried platform delta before hero horizontal movement
+      if (ridingDeltaX !== 0 || ridingDeltaY !== 0) {
+        state.playerX += ridingDeltaX;
+        state.playerY += ridingDeltaY;
+      }
+
       // X axis movement + solid AABB collision
+      var totalDx = state.playerVx * dt + ridingDeltaX;
       state.playerX += state.playerVx * dt;
       if (state.playerX - halfW < 0) {
         state.playerX = halfW;
@@ -1333,28 +1624,28 @@ export const STANDALONE_RUNNER_JS = `
 
       var xMinCol = Math.floor((state.playerX - halfW) / ts);
       var xMaxCol = Math.floor((state.playerX + halfW - 0.01) / ts);
-      var xMinRow = Math.floor((state.playerY - hitH + 3) / ts);
-      var xMaxRow = Math.floor((state.playerY - 3) / ts);
-      if (state.playerVx > 0) {
+      var xMinRow = Math.floor((state.playerY - hitH + 1) / ts);
+      var xMaxRow = Math.floor((state.playerY - 1) / ts);
+      if (totalDx > 0) {
         for (var xc = xMinCol; xc <= xMaxCol; xc++) {
           var hitR = false;
           for (var xr = xMinRow; xr <= xMaxRow; xr++) {
             if (state.solidMap[xc + ',' + xr]) {
               state.playerX = xc * ts - halfW - 0.01;
-              state.playerVx = 0;
+              if (state.playerVx > 0) state.playerVx = 0;
               hitR = true;
               break;
             }
           }
           if (hitR) break;
         }
-      } else if (state.playerVx < 0) {
+      } else if (totalDx < 0) {
         for (var xcL = xMaxCol; xcL >= xMinCol; xcL--) {
           var hitL = false;
           for (var xrL = xMinRow; xrL <= xMaxRow; xrL++) {
             if (state.solidMap[xcL + ',' + xrL]) {
               state.playerX = (xcL + 1) * ts + halfW + 0.01;
-              state.playerVx = 0;
+              if (state.playerVx < 0) state.playerVx = 0;
               hitL = true;
               break;
             }
@@ -1363,40 +1654,71 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Y axis gravity + solid AABB collision
+      // Y axis gravity + solid AABB & moving platform collision
       var prevGroundedPlat = Boolean(state.isGrounded);
       var prevBottom = state.playerY;
+      var prevTop = state.playerY - hitH;
       state.playerVy = Math.min(1150, state.playerVy + GRAVITY * dt);
       state.playerY += state.playerVy * dt;
       state.isGrounded = false;
+      state.ridingPlatformId = null;
 
-      var yMinCol = Math.floor((state.playerX - halfW + 2) / ts);
-      var yMaxCol = Math.floor((state.playerX + halfW - 2) / ts);
+      var footInset = Math.min(2, Math.max(0.5, halfW * 0.08));
+      var footLeft = state.playerX - halfW + footInset;
+      var footRight = state.playerX + halfW - footInset;
+      var yMinCol = Math.floor(footLeft / ts);
+      var yMaxCol = Math.floor((footRight - 0.01) / ts);
       var yMinRow = Math.floor((state.playerY - hitH) / ts);
       var yMaxRow = Math.floor(state.playerY / ts);
 
       if (state.playerVy >= 0) {
         var landStartRow = Math.max(0, Math.floor((prevBottom - 2) / ts));
+        var bestLandY = null;
+        var bestRideId = null;
         for (var yr = landStartRow; yr <= yMaxRow; yr++) {
+          var tileTop = yr * ts;
+          if (prevBottom > tileTop + Math.max(4, Math.abs(ridingDeltaY) + 2)) {
+            continue;
+          }
           var landed = false;
           for (var yc = yMinCol; yc <= yMaxCol; yc++) {
             if (state.solidMap[yc + ',' + yr]) {
-              state.playerY = yr * ts;
-              state.playerVy = 0;
-              state.isGrounded = true;
+              bestLandY = tileTop;
               landed = true;
               break;
             }
           }
           if (landed) break;
         }
+        for (var mpl = 0; mpl < state.movingPlatforms.length; mpl++) {
+          var mpCand = state.movingPlatforms[mpl];
+          if (
+            footRight > mpCand.x &&
+            footLeft < mpCand.x + mpCand.w &&
+            prevBottom <= mpCand.prevY + Math.max(6, Math.abs(mpCand.dy) + 3) &&
+            state.playerY >= mpCand.y - 1
+          ) {
+            if (bestLandY === null || mpCand.y < bestLandY) {
+              bestLandY = mpCand.y;
+              bestRideId = mpCand.id;
+            }
+          }
+        }
+        if (bestLandY !== null) {
+          state.playerY = bestLandY;
+          state.playerVy = 0;
+          state.isGrounded = true;
+          state.ridingPlatformId = bestRideId;
+        }
       } else {
-        var headStartRow = Math.floor((prevBottom - hitH) / ts);
+        var headStartRow = Math.floor(prevTop / ts);
         for (var yrU = headStartRow; yrU >= yMinRow; yrU--) {
+          var tileBot = (yrU + 1) * ts;
+          if (prevTop < tileBot - 2) continue;
           var bonked = false;
           for (var ycU = yMinCol; ycU <= yMaxCol; ycU++) {
             if (state.solidMap[ycU + ',' + yrU]) {
-              state.playerY = (yrU + 1) * ts + hitH + 0.01;
+              state.playerY = tileBot + hitH + 0.01;
               state.playerVy = 0;
               bonked = true;
               break;
@@ -1404,6 +1726,10 @@ export const STANDALONE_RUNNER_JS = `
           }
           if (bonked) break;
         }
+      }
+
+      if (state.isGrounded && state.jumpBufferTimer > 0 && !(tm && tm.disableJump)) {
+        triggerJump();
       }
 
       if (!prevGroundedPlat && state.isGrounded) {
@@ -1468,6 +1794,7 @@ export const STANDALONE_RUNNER_JS = `
           var baseJ = Math.abs(gp.jumpVelocityPxSec || Number(tm.jumpVelocityPxSec) || Math.abs(JUMP_MAP[lvl.jumpPreset] || 710));
           state.playerVy = -(baseJ * 1.38);
           state.isGrounded = false;
+          state.ridingPlatformId = null;
           sp.bounceTimer = 0.28;
           audio.playSfx('jump');
         }
@@ -1487,6 +1814,7 @@ export const STANDALONE_RUNNER_JS = `
           state.activeCheckpointId = cp.id;
           state.checkpointX = cp.footX;
           state.checkpointY = cp.footY;
+          spawnParticles(cp.x + cp.w * 0.5, cp.y + cp.h * 0.35, '#20B5A7', 8, 120, 180);
           audio.playSfx('collect');
         }
       }
@@ -1514,8 +1842,14 @@ export const STANDALONE_RUNNER_JS = `
             state.score += it.points;
           }
           state.collectFlash = 0.25;
-          audio.playSfx('collect');
+          var isCoin = isCoinCollectible(it);
+          spawnParticles(it.x + it.w * 0.5, it.y + it.h * 0.5, isCoin ? '#FACC15' : '#38BDF8', 10, 145, 220);
+          audio.playSfx(isCoin ? 'coin_collect' : 'collect');
           var collectGoalTarget = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
+          if (pg.type === 'collect_and_portal' && !state.portalOpenedSfxPlayed && state.collectedCount >= collectGoalTarget) {
+            state.portalOpenedSfxPlayed = true;
+            audio.playSfx('portal_open');
+          }
           if (pg.type === 'collect_n' && state.collectedCount >= collectGoalTarget) {
             applyLevelCompleteRewards('Собрано нужное число предметов (' + collectGoalTarget + ')!');
             if (state.levelIndex + 1 < projectConfig.levels.length) {
@@ -1533,10 +1867,168 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Obstacles / Hazards (world coordinates)
-      if (state.invulnTimer <= 0) {
-        for (var oj = 0; oj < state.obstacles.length; oj++) {
-          var ob = state.obstacles[oj];
+      // Obstacles / Dynamic Hazards (bombs, falling meteors, rolling boulders, static hazards)
+      for (var oj = 0; oj < state.obstacles.length; oj++) {
+        var ob = state.obstacles[oj];
+        if (ob.hazardType === 'bomb') {
+          var bCx = ob.x + ob.w * 0.5;
+          var bCy = ob.y + ob.h * 0.5;
+          var nearX = clampNum(bCx, playerBox.x, playerBox.x + playerBox.w);
+          var nearY = clampNum(bCy, playerBox.y, playerBox.y + playerBox.h);
+          var distToHero = Math.hypot(bCx - nearX, bCy - nearY);
+          if (ob.bombState === 'idle') {
+            if (distToHero <= ob.triggerRadiusPx) {
+              ob.bombState = 'warning';
+              ob.fuseTimer = ob.fuseSec;
+              ob.warningBeepTimer = 0.34;
+              audio.playSfx('bomb_warning');
+            }
+          } else if (ob.bombState === 'warning') {
+            ob.fuseTimer -= dt;
+            ob.warningBeepTimer -= dt;
+            if (ob.warningBeepTimer <= 0 && ob.fuseTimer > 0.08) {
+              ob.warningBeepTimer = clampNum(ob.fuseTimer * 0.35, 0.16, 0.42);
+              audio.playSfx('bomb_warning');
+            }
+            if (ob.fuseTimer <= 0) {
+              ob.fuseTimer = 0;
+              ob.bombState = 'exploded';
+              ob.explosionTimer = 0.45;
+              audio.playSfx('bomb_explosion');
+              spawnParticles(bCx, bCy, '#F97316', 18, 210, 180);
+              spawnParticles(bCx, bCy, '#FACC15', 10, 150, 90);
+              if (distToHero <= ob.blastRadiusPx) {
+                applyHeroDamage(ob.damage || 1, 'player_damage', ob.effect);
+                if (state.mode !== 'playing') return;
+              }
+            }
+          } else if (ob.bombState === 'exploded') {
+            if (ob.explosionTimer > 0) {
+              ob.explosionTimer = Math.max(0, ob.explosionTimer - dt);
+            }
+          }
+          continue;
+        }
+
+        if (ob.hazardType === 'falling_meteor') {
+          var mHorizDist = Math.abs(state.playerX - (ob.baseX + ob.w * 0.5));
+          if (ob.meteorState === 'waiting') {
+            if (mHorizDist <= ts * 6.5) {
+              if (ob.warningSec > 0) {
+                ob.meteorState = 'warning';
+                ob.stateTimer = ob.warningSec;
+              } else {
+                ob.meteorState = 'falling';
+                ob.y = -ob.h - 10;
+                ob.stateTimer = 0;
+              }
+            }
+          } else if (ob.meteorState === 'warning') {
+            ob.stateTimer -= dt;
+            if (ob.stateTimer <= 0) {
+              ob.meteorState = 'falling';
+              ob.y = -ob.h - 10;
+              ob.stateTimer = 0;
+            }
+          } else if (ob.meteorState === 'falling') {
+            ob.y += ob.fallSpeed * dt;
+            var mBox = getObstacleHitbox(ob, ob.x);
+            if (
+              playerBox.x < mBox.x + mBox.w &&
+              playerBox.x + playerBox.w > mBox.x &&
+              playerBox.y < mBox.y + mBox.h &&
+              playerBox.y + playerBox.h > mBox.y
+            ) {
+              spawnParticles(ob.x + ob.w * 0.5, ob.y + ob.h * 0.5, '#FB7185', 12, 160, 220);
+              applyHeroDamage(ob.damage || 1, 'player_damage', ob.effect);
+              ob.meteorState = ob.fallIntervalSec > 0 ? 'cooldown' : 'done';
+              ob.stateTimer = ob.fallIntervalSec;
+              ob.y = -ob.h - 24;
+              if (state.mode !== 'playing') return;
+              continue;
+            }
+            var mCol = Math.floor((ob.x + ob.w * 0.5) / ts);
+            var mBotRow = Math.floor((ob.y + ob.h) / ts);
+            var hitGround = mBotRow >= 0 && mBotRow < state.tileRows && Boolean(state.solidMap[mCol + ',' + mBotRow]) && (ob.y + ob.h >= mBotRow * ts);
+            if (hitGround || ob.y > H + 32) {
+              if (hitGround) {
+                spawnParticles(ob.x + ob.w * 0.5, mBotRow * ts, '#F97316', 10, 140, 240);
+              }
+              ob.meteorState = ob.fallIntervalSec > 0 ? 'cooldown' : 'done';
+              ob.stateTimer = ob.fallIntervalSec;
+              ob.y = -ob.h - 24;
+            }
+          } else if (ob.meteorState === 'cooldown') {
+            ob.stateTimer -= dt;
+            if (ob.stateTimer <= 0) {
+              ob.meteorState = 'waiting';
+              ob.stateTimer = 0;
+            }
+          }
+          continue;
+        }
+
+        if (ob.hazardType === 'rolling_boulder') {
+          if (ob.boulderState === 'idle') {
+            var bTriggerDist = Math.max(ts * 8, ob.rollSpanPx + ts * 2);
+            if (Math.abs(state.playerX - (ob.x + ob.w * 0.5)) <= bTriggerDist) {
+              ob.boulderState = 'rolling';
+              ob.dir = state.playerX <= ob.x ? -1 : 1;
+              if (ob.dir < 0 && ob.x <= ob.minX && ob.maxX > ob.minX) ob.dir = 1;
+              else if (ob.dir > 0 && ob.x >= ob.maxX && ob.maxX > ob.minX) ob.dir = -1;
+            }
+          } else if (ob.boulderState === 'rolling') {
+            var bCenterCol = Math.floor((ob.x + ob.w * 0.5) / ts);
+            var bFootRow = Math.floor((ob.y + ob.h + 2) / ts);
+            if (!state.solidMap[bCenterCol + ',' + bFootRow]) {
+              ob.vy = Math.min(900, (ob.vy || 0) + GRAVITY * dt);
+              ob.y += ob.vy * dt;
+              var bLandRow = Math.floor((ob.y + ob.h) / ts);
+              if (state.solidMap[bCenterCol + ',' + bLandRow]) {
+                ob.y = bLandRow * ts - ob.h;
+                ob.vy = 0;
+              }
+            }
+            var bStep = ob.dir * ob.rollSpeed * dt;
+            ob.x += bStep;
+            ob.traveledPx += Math.abs(bStep);
+            ob.rotation += bStep / Math.max(12, ob.w * 0.5);
+
+            var frontCol = ob.dir < 0 ? Math.floor(ob.x / ts) : Math.floor((ob.x + ob.w) / ts);
+            var midRow = Math.floor((ob.y + ob.h * 0.5) / ts);
+            if (ob.y > H + 40) {
+              ob.boulderState = 'removed';
+              continue;
+            }
+            if (
+              state.solidMap[frontCol + ',' + midRow] ||
+              (ob.dir < 0 && ob.x <= ob.minX) ||
+              (ob.dir > 0 && ob.x >= ob.maxX) ||
+              ob.traveledPx >= ob.maxTravelPx
+            ) {
+              ob.x = clampNum(ob.x, ob.minX, ob.maxX);
+              ob.boulderState = 'stopped';
+              spawnParticles(ob.x + ob.w * 0.5, ob.y + ob.h, '#94A3B8', 8, 110, 260);
+              continue;
+            }
+            if (state.invulnTimer <= 0 && state.mode === 'playing') {
+              var bBox = getObstacleHitbox(ob, ob.x);
+              if (
+                playerBox.x < bBox.x + bBox.w &&
+                playerBox.x + playerBox.w > bBox.x &&
+                playerBox.y < bBox.y + bBox.h &&
+                playerBox.y + playerBox.h > bBox.y
+              ) {
+                applyHeroDamage(ob.damage || 1, 'player_damage', ob.effect);
+                if (state.mode !== 'playing') return;
+              }
+            }
+          }
+          continue;
+        }
+
+        // Static hazard AABB contact
+        if (state.invulnTimer <= 0 && state.mode === 'playing') {
           var hitBox = getObstacleHitbox(ob, ob.x);
           if (
             playerBox.x < hitBox.x + hitBox.w &&
@@ -1544,24 +2036,8 @@ export const STANDALONE_RUNNER_JS = `
             playerBox.y < hitBox.y + hitBox.h &&
             playerBox.y + playerBox.h > hitBox.y
           ) {
-            state.damageTaken += 1;
-            state.invulnTimer = 1.1;
-            audio.playSfx('obstacle_hit');
-            if (ob.effect === 'lose_points') {
-              state.score = Math.max(0, state.score - 5);
-            } else {
-              state.lives -= 1;
-              if (state.lives <= 0) {
-                state.lives = 0;
-                state.mode = 'gameOver';
-                audio.stopMusic();
-                audio.playSfx('game_over');
-              } else {
-                state.playerVy = -320;
-                state.isGrounded = false;
-              }
-            }
-            notifyState();
+            applyHeroDamage(ob.damage || 1, 'player_damage', ob.effect);
+            if (state.mode !== 'playing') return;
             break;
           }
         }
@@ -1585,9 +2061,10 @@ export const STANDALONE_RUNNER_JS = `
         var dmg = Math.max(1, Number(dmgAmount) || 1);
         en.hp = Math.max(0, (en.hp || 1) - dmg);
         en.hitFlashTimer = 0.28;
-        audio.playSfx('collect');
         if (en.hp <= 0) {
           en.dead = true;
+          audio.playSfx('enemy_defeat');
+          spawnParticles(en.x + en.w * 0.5, en.y + en.h * 0.5, '#A855F7', 12, 160, 220);
           var pts = typeof en.rewardPoints === 'number' ? en.rewardPoints : 25;
           state.score += pts;
           state.popups.push({
@@ -1611,6 +2088,8 @@ export const STANDALONE_RUNNER_JS = `
             }
           }
         } else {
+          audio.playSfx('enemy_hit');
+          spawnParticles(en.x + en.w * 0.5, en.y + en.h * 0.4, '#FB7185', 6, 120, 200);
           state.popups.push({
             x: en.x + en.w * 0.5,
             y: en.y,
@@ -1856,25 +2335,8 @@ export const STANDALONE_RUNNER_JS = `
 
             if (state.invulnTimer <= 0) {
               var dmgAmount = Math.max(1, en.damage || 1);
-              state.damageTaken += dmgAmount;
-              state.invulnTimer = 1.1;
               en.windupTimer = 0.25;
-              audio.playSfx('obstacle_hit');
-              if (en.effect === 'lose_points') {
-                state.score = Math.max(0, state.score - 5);
-              } else {
-                state.lives -= dmgAmount;
-                if (state.lives <= 0) {
-                  state.lives = 0;
-                  state.mode = 'gameOver';
-                  audio.stopMusic();
-                  audio.playSfx('game_over');
-                } else {
-                  state.playerVy = -320;
-                  state.isGrounded = false;
-                }
-              }
-              notifyState();
+              applyHeroDamage(dmgAmount, 'player_damage', en.effect);
               break;
             }
           }
@@ -1906,21 +2368,7 @@ export const STANDALONE_RUNNER_JS = `
           prj.y - prj.r < playerBox.y + playerBox.h
         ) {
           state.projectiles.splice(prjIdx, 1);
-          var pDmg = Math.max(1, prj.damage || 1);
-          state.damageTaken += pDmg;
-          state.invulnTimer = 1.1;
-          audio.playSfx('obstacle_hit');
-          state.lives -= pDmg;
-          if (state.lives <= 0) {
-            state.lives = 0;
-            state.mode = 'gameOver';
-            audio.stopMusic();
-            audio.playSfx('game_over');
-          } else {
-            state.playerVy = -280;
-            state.isGrounded = false;
-          }
-          notifyState();
+          applyHeroDamage(Math.max(1, prj.damage || 1), 'player_damage', 'lose_life');
           break;
         }
       }
@@ -2041,6 +2489,8 @@ export const STANDALONE_RUNNER_JS = `
         state.animState = state.landTimer > 0 ? 'land' : 'run';
       }
 
+      updateParticles(dt);
+
       var playerBox = getPlayerHitbox();
       var pg = getLevelPrimaryGoal(lvl, rules);
 
@@ -2069,8 +2519,14 @@ export const STANDALONE_RUNNER_JS = `
             state.score += it.points;
           }
           state.collectFlash = 0.25;
-          audio.playSfx('collect');
+          var isCoinAuto = isCoinCollectible(it);
+          spawnParticles(it.x + it.w * 0.5, it.y + it.h * 0.5, isCoinAuto ? '#FACC15' : '#38BDF8', 10, 145, 220);
+          audio.playSfx(isCoinAuto ? 'coin_collect' : 'collect');
           var collectGoalTarget = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
+          if (pg.type === 'collect_and_portal' && !state.portalOpenedSfxPlayed && state.collectedCount >= collectGoalTarget) {
+            state.portalOpenedSfxPlayed = true;
+            audio.playSfx('portal_open');
+          }
           if (pg.type === 'collect_n' && state.collectedCount >= collectGoalTarget) {
             applyLevelCompleteRewards('Собрано нужное число предметов (' + collectGoalTarget + ')!');
             if (state.levelIndex + 1 < projectConfig.levels.length) {
@@ -2103,7 +2559,7 @@ export const STANDALONE_RUNNER_JS = `
           ) {
             state.damageTaken += 1;
             state.invulnTimer = 1.1;
-            audio.playSfx('obstacle_hit');
+            audio.playSfx('player_damage');
             if (ob.effect === 'lose_points') {
               state.score = Math.max(0, state.score - 5);
             } else {
@@ -2243,7 +2699,7 @@ export const STANDALONE_RUNNER_JS = `
       }
       var w = Math.max(1, img.naturalWidth || 1);
       var h = Math.max(1, img.naturalHeight || 1);
-      var fallback = { x: 0, y: 0, w: w, h: h };
+      var fallback = { x: 0, y: 0, w: w, h: h, footW: w };
       if (typeof document === 'undefined' || !document.createElement) return fallback;
       try {
         var sampleScale = Math.min(1, 160 / Math.max(w, h));
@@ -2274,11 +2730,29 @@ export const STANDALONE_RUNNER_JS = `
           if (spriteBoundsCache) spriteBoundsCache.set(img, fallback);
           return fallback;
         }
+        var footStartY = Math.max(minY, maxY - Math.floor((maxY - minY + 1) * 0.25));
+        var footMinX = maxX;
+        var footMaxX = minX;
+        var foundFoot = false;
+        for (var fy = footStartY; fy <= maxY; fy++) {
+          for (var fx = minX; fx <= maxX; fx++) {
+            if (data[(fy * sw + fx) * 4 + 3] > 80) {
+              if (fx < footMinX) footMinX = fx;
+              if (fx > footMaxX) footMaxX = fx;
+              foundFoot = true;
+            }
+          }
+        }
+        var resW = Math.max(1, Math.ceil((maxX - minX + 1) / sampleScale));
+        var resFootW = foundFoot && footMaxX >= footMinX
+          ? Math.max(1, Math.ceil((footMaxX - footMinX + 1) / sampleScale))
+          : resW;
         var res = {
           x: Math.floor(minX / sampleScale),
           y: Math.floor(minY / sampleScale),
-          w: Math.max(1, Math.ceil((maxX - minX + 1) / sampleScale)),
-          h: Math.max(1, Math.ceil((maxY - minY + 1) / sampleScale))
+          w: resW,
+          h: Math.max(1, Math.ceil((maxY - minY + 1) / sampleScale)),
+          footW: resFootW
         };
         if (spriteBoundsCache) spriteBoundsCache.set(img, res);
         return res;
@@ -2376,9 +2850,110 @@ export const STANDALONE_RUNNER_JS = `
       'sand': 'sand',
       'asphalt': 'asphalt',
       'cloud': 'cloud',
+      'cloud-short': 'cloud',
+      'cloud-long': 'cloud',
+      'cloud-puff': 'cloud',
+      'cloud-moving': 'cloud',
       'coral': 'underwater-coral',
+      'underwater-coral': 'underwater-coral',
       'neon': 'neon'
     };
+
+    function drawModularCloudTile(x, y, w, h, raw, hasTop, hasBottom, hasLeft, hasRight) {
+      var rw = w + 0.6;
+      var rh = h + 0.6;
+      var padL = hasLeft ? 0 : Math.max(2, w * 0.06);
+      var padR = hasRight ? 0 : Math.max(2, w * 0.06);
+      var leftX = x + padL;
+      var rightX = x + rw - padR;
+      var spanW = Math.max(6, rightX - leftX);
+      var midX = (leftX + rightX) * 0.5;
+      var isPuff = raw === 'cloud-puff';
+      var colIdx = Math.abs(Math.round(x / Math.max(1, w)));
+      var billowDip = hasBottom ? h : (isPuff ? h * 0.92 : (colIdx % 2 === 0 ? h * 0.88 : h * 0.82));
+      var sideY = y + h * 0.44;
+      var topY = y + (hasTop ? 0 : 1);
+
+      ctx.save();
+      ctx.beginPath();
+      if (hasTop) {
+        ctx.moveTo(hasLeft ? x : leftX, y);
+        ctx.lineTo(hasRight ? x + rw : rightX, y);
+      } else {
+        var crestL = hasLeft ? x : leftX + Math.min(w * 0.18, 9);
+        var crestR = hasRight ? x + rw : rightX - Math.min(w * 0.18, 9);
+        ctx.moveTo(crestL, topY);
+        if (isPuff && !hasLeft && !hasRight && ctx.quadraticCurveTo) {
+          ctx.quadraticCurveTo(midX, y - h * 0.04, crestR, topY);
+        } else {
+          ctx.lineTo(crestR, topY);
+        }
+      }
+
+      if (!hasRight && ctx.bezierCurveTo) {
+        ctx.bezierCurveTo(rightX + w * 0.03, topY + 1, rightX + w * 0.06, sideY - h * 0.1, rightX, sideY);
+        ctx.bezierCurveTo(rightX + w * 0.05, sideY + h * 0.24, rightX - w * 0.04, y + billowDip, rightX - spanW * 0.18, y + billowDip);
+      } else if (!hasRight && ctx.quadraticCurveTo) {
+        ctx.quadraticCurveTo(rightX + w * 0.04, sideY, rightX - spanW * 0.16, y + billowDip);
+      } else {
+        ctx.lineTo(x + rw, hasBottom ? y + rh : y + billowDip);
+      }
+
+      if (!hasBottom && ctx.bezierCurveTo) {
+        var startBX = hasRight ? x + rw : rightX - spanW * 0.18;
+        var endBX = hasLeft ? x : leftX + spanW * 0.18;
+        var bSpan = startBX - endBX;
+        var midDip = y + Math.min(h * 0.96, billowDip + h * 0.11);
+        ctx.bezierCurveTo(startBX - bSpan * 0.18, y + billowDip + h * 0.12, midX + bSpan * 0.14, midDip, midX, y + billowDip - h * 0.04);
+        ctx.bezierCurveTo(midX - bSpan * 0.14, midDip, endBX + bSpan * 0.18, y + billowDip + h * 0.12, endBX, y + billowDip);
+      } else {
+        ctx.lineTo(hasLeft ? x : leftX + spanW * 0.18, hasBottom ? y + rh : y + billowDip);
+      }
+
+      if (!hasLeft && ctx.bezierCurveTo) {
+        ctx.bezierCurveTo(leftX + w * 0.04, y + billowDip, leftX - w * 0.05, sideY + h * 0.24, leftX, sideY);
+        ctx.bezierCurveTo(leftX - w * 0.06, sideY - h * 0.1, leftX - w * 0.03, topY + 1, hasTop ? leftX : leftX + Math.min(w * 0.18, 9), topY);
+      } else if (!hasLeft && ctx.quadraticCurveTo) {
+        ctx.quadraticCurveTo(leftX - w * 0.04, sideY, leftX + Math.min(w * 0.18, 9), topY);
+      } else {
+        ctx.lineTo(x, topY);
+      }
+      ctx.closePath();
+
+      if (ctx.createLinearGradient) {
+        var cg = ctx.createLinearGradient(0, y, 0, y + h);
+        cg.addColorStop(0, '#FFFFFF');
+        cg.addColorStop(0.45, '#EAF6FF');
+        cg.addColorStop(1, '#BCE0F7');
+        ctx.fillStyle = cg;
+      } else {
+        ctx.fillStyle = '#E6F4FE';
+      }
+      ctx.fill();
+      ctx.strokeStyle = '#7DB4DC';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      if (ctx.arc) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.beginPath();
+        ctx.arc(x + w * 0.3, y + h * 0.38, Math.max(4, w * 0.18), 0, Math.PI * 2);
+        ctx.arc(x + w * 0.68, y + h * 0.42, Math.max(4, w * 0.16), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (!hasTop) {
+        var deckL = hasLeft ? x : leftX + Math.min(w * 0.12, 6);
+        var deckR = hasRight ? x + rw : rightX - Math.min(w * 0.12, 6);
+        var deckW = Math.max(4, deckR - deckL);
+        var deckH = Math.max(5, Math.round(h * 0.18));
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(deckL, y, deckW, deckH);
+        ctx.fillStyle = '#D7EEFC';
+        ctx.fillRect(deckL, y + deckH - 1.5, deckW, 1.5);
+      }
+      ctx.restore();
+    }
 
     function drawModularSolidTile(x, y, w, h, ref, neighbors) {
       if (!ref || ref.indexOf('preset:tile:') !== 0) return false;
@@ -2393,75 +2968,124 @@ export const STANDALONE_RUNNER_JS = `
       var hasBottom = Boolean(neighbors.bottom);
       var hasLeft = Boolean(neighbors.left);
       var hasRight = Boolean(neighbors.right);
-      var r = Math.min(pal.r, Math.max(2, Math.round(Math.min(w, h) * 0.14)));
+
+      if (setId === 'cloud') {
+        drawModularCloudTile(x, y, w, h, raw, hasTop, hasBottom, hasLeft, hasRight);
+        return true;
+      }
+
+      var isSlimDeck = !hasTop && !hasBottom && (setId === 'wood-bridge' || setId === 'neon' || setId === 'asphalt' || raw === 'plat-long' || raw === 'plat-medium');
+      var bodyH = isSlimDeck
+        ? Math.round(h * (setId === 'wood-bridge' ? 0.68 : (setId === 'neon' ? 0.72 : 0.76)))
+        : ((setId === 'ice' && !hasBottom) ? Math.round(h * 0.84) : rh);
+
+      var chamf = (setId === 'stone' || setId === 'neon' || setId === 'ice')
+        ? Math.max(3, Math.round(Math.min(w, h) * 0.14))
+        : 0;
+      var r = Math.min((setId === 'grass-dirt' || setId === 'sand' || setId === 'underwater-coral') ? 8 : pal.r, Math.max(2, Math.round(Math.min(w, h) * 0.16)));
       var rTL = (!hasTop && !hasLeft) ? r : 0;
       var rTR = (!hasTop && !hasRight) ? r : 0;
       var rBR = (!hasBottom && !hasRight) ? r : 0;
       var rBL = (!hasBottom && !hasLeft) ? r : 0;
 
       ctx.save();
-      if (ctx.quadraticCurveTo) {
+      if (!hasBottom && ctx.quadraticCurveTo && ctx.clip) {
         ctx.beginPath();
-        ctx.moveTo(x + rTL, y);
-        ctx.lineTo(x + rw - rTR, y);
-        if (rTR > 0) ctx.quadraticCurveTo(x + rw, y, x + rw, y + rTR); else ctx.lineTo(x + rw, y);
-        ctx.lineTo(x + rw, y + rh - rBR);
-        if (rBR > 0) ctx.quadraticCurveTo(x + rw, y + rh, x + rw - rBR, y + rh); else ctx.lineTo(x + rw, y + rh);
-        ctx.lineTo(x + rBL, y + rh);
-        if (rBL > 0) ctx.quadraticCurveTo(x, y + rh, x, y + rh - rBL); else ctx.lineTo(x, y + rh);
-        ctx.lineTo(x, y + rTL);
-        if (rTL > 0) ctx.quadraticCurveTo(x, y, x + rTL, y); else ctx.lineTo(x, y);
+        if (chamf > 0) {
+          var cTL = (!hasTop && !hasLeft) ? chamf : 0;
+          var cTR = (!hasTop && !hasRight) ? chamf : 0;
+          var cBR = (!hasBottom && !hasRight) ? chamf : 0;
+          var cBL = (!hasBottom && !hasLeft) ? chamf : 0;
+          ctx.moveTo(x + cTL, y);
+          ctx.lineTo(x + rw - cTR, y);
+          if (cTR > 0) ctx.lineTo(x + rw, y + cTR);
+          ctx.lineTo(x + rw, y + bodyH - cBR);
+          if (cBR > 0) ctx.lineTo(x + rw - cBR, y + bodyH);
+          ctx.lineTo(x + cBL, y + bodyH);
+          if (cBL > 0) ctx.lineTo(x, y + bodyH - cBL);
+          ctx.lineTo(x, y + cTL);
+          if (cTL > 0) ctx.lineTo(x + cTL, y);
+        } else {
+          ctx.moveTo(x + rTL, y);
+          ctx.lineTo(x + rw - rTR, y);
+          if (rTR > 0) ctx.quadraticCurveTo(x + rw, y, x + rw, y + rTR); else ctx.lineTo(x + rw, y);
+          ctx.lineTo(x + rw, y + bodyH - rBR);
+          if (rBR > 0) ctx.quadraticCurveTo(x + rw, y + bodyH, x + rw - rBR, y + bodyH); else ctx.lineTo(x + rw, y + bodyH);
+          if (setId === 'underwater-coral' && !hasBottom) {
+            ctx.quadraticCurveTo(x + rw * 0.72, y + bodyH + 4, x + rw * 0.5, y + bodyH - 1);
+            ctx.quadraticCurveTo(x + rw * 0.25, y + bodyH + 4, x + rBL, y + bodyH);
+          } else {
+            ctx.lineTo(x + rBL, y + bodyH);
+          }
+          if (rBL > 0) ctx.quadraticCurveTo(x, y + bodyH, x, y + bodyH - rBL); else ctx.lineTo(x, y + bodyH);
+          ctx.lineTo(x, y + rTL);
+          if (rTL > 0) ctx.quadraticCurveTo(x, y, x + rTL, y); else ctx.lineTo(x, y);
+        }
         ctx.closePath();
-        if (ctx.clip) ctx.clip();
+        ctx.clip();
       }
 
       ctx.fillStyle = pal.body;
-      ctx.fillRect(x, y, rw, rh);
+      ctx.fillRect(x, y, rw, bodyH);
 
-      if (setId === 'grass-dirt' || setId === 'sand') {
+      if (setId === 'grass-dirt') {
         ctx.fillStyle = pal.dark;
-        ctx.fillRect(x + w * 0.14, y + h * 0.5, Math.max(2, w * 0.18), Math.max(2, h * 0.09));
-        ctx.fillRect(x + w * 0.62, y + h * 0.7, Math.max(2, w * 0.2), Math.max(2, h * 0.1));
+        ctx.fillRect(x + w * 0.14, y + bodyH * 0.48, Math.max(2, w * 0.18), Math.max(2, bodyH * 0.1));
+        ctx.fillRect(x + w * 0.62, y + bodyH * 0.7, Math.max(2, w * 0.2), Math.max(2, bodyH * 0.11));
         ctx.fillStyle = pal.light;
-        ctx.fillRect(x + w * 0.36, y + h * 0.56, Math.max(2, w * 0.14), Math.max(2, h * 0.07));
+        ctx.fillRect(x + w * 0.36, y + bodyH * 0.56, Math.max(2, w * 0.14), Math.max(2, bodyH * 0.08));
+      } else if (setId === 'sand') {
+        ctx.fillStyle = pal.dark;
+        ctx.fillRect(x, y + bodyH * 0.44, rw, Math.max(2, bodyH * 0.14));
+        ctx.fillStyle = pal.light;
+        ctx.fillRect(x + w * 0.12, y + bodyH * 0.66, w * 0.52, Math.max(2, bodyH * 0.12));
       } else if (setId === 'stone') {
         ctx.fillStyle = pal.light;
-        ctx.fillRect(x + 2, y + h * 0.32, w * 0.42, h * 0.24);
-        ctx.fillRect(x + w * 0.12, y + h * 0.64, w * 0.5, h * 0.24);
+        ctx.fillRect(x + 2, y + bodyH * 0.28, w * 0.43, bodyH * 0.26);
+        ctx.fillRect(x + w * 0.12, y + bodyH * 0.62, w * 0.5, bodyH * 0.25);
         ctx.fillStyle = pal.dark;
-        ctx.fillRect(x + w * 0.5, y + h * 0.32, w * 0.44, h * 0.24);
+        ctx.fillRect(x + w * 0.51, y + bodyH * 0.28, w * 0.43, bodyH * 0.26);
+        ctx.fillRect(x + w * 0.66, y + bodyH * 0.62, w * 0.28, bodyH * 0.25);
       } else if (setId === 'wood-bridge') {
+        ctx.fillStyle = pal.light;
+        ctx.fillRect(x, y + bodyH * 0.26, rw, Math.max(2, bodyH * 0.22));
         ctx.fillStyle = pal.dark;
-        ctx.fillRect(x, y + h * 0.35, rw, Math.max(2, h * 0.06));
-        ctx.fillRect(x, y + h * 0.68, rw, Math.max(2, h * 0.06));
+        ctx.fillRect(x, y + bodyH * 0.56, rw, Math.max(2, bodyH * 0.1));
+        ctx.fillRect(x + w * 0.33, y + 2, Math.max(1.5, w * 0.04), bodyH - 4);
+        ctx.fillRect(x + w * 0.67, y + 2, Math.max(1.5, w * 0.04), bodyH - 4);
         ctx.fillStyle = pal.accent;
-        ctx.fillRect(x + w * 0.14, y + h * 0.2, 3, 3);
-        ctx.fillRect(x + w * 0.8, y + h * 0.2, 3, 3);
+        ctx.fillRect(x + w * 0.12, y + bodyH * 0.36, 3, 3);
+        ctx.fillRect(x + w * 0.82, y + bodyH * 0.36, 3, 3);
       } else if (setId === 'asphalt') {
+        ctx.fillStyle = pal.dark;
+        ctx.fillRect(x + w * 0.1, y + bodyH * 0.36, w * 0.8, bodyH * 0.44);
         ctx.fillStyle = pal.accent;
-        ctx.fillRect(x + w * 0.16, y + h * 0.48, w * 0.28, Math.max(2, h * 0.07));
-        ctx.fillRect(x + w * 0.6, y + h * 0.48, w * 0.24, Math.max(2, h * 0.07));
-      } else if (setId === 'cloud') {
-        ctx.fillStyle = pal.light;
-        ctx.beginPath();
-        ctx.arc(x + w * 0.28, y + h * 0.56, w * 0.18, 0, Math.PI * 2);
-        ctx.arc(x + w * 0.72, y + h * 0.58, w * 0.16, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(x + w * 0.14, y + bodyH * 0.48, w * 0.26, Math.max(2, bodyH * 0.1));
+        ctx.fillRect(x + w * 0.6, y + bodyH * 0.48, w * 0.26, Math.max(2, bodyH * 0.1));
       } else if (setId === 'underwater-coral') {
-        ctx.fillStyle = pal.accent;
-        ctx.beginPath();
-        ctx.arc(x + w * 0.26, y + h * 0.56, Math.max(2, w * 0.08), 0, Math.PI * 2);
-        ctx.fill();
+        if (ctx.arc) {
+          ctx.fillStyle = pal.accent;
+          ctx.beginPath();
+          ctx.arc(x + w * 0.26, y + bodyH * 0.56, Math.max(2, w * 0.09), 0, Math.PI * 2);
+          ctx.arc(x + w * 0.72, y + bodyH * 0.68, Math.max(2, w * 0.07), 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.fillStyle = pal.light;
-        ctx.fillRect(x + w * 0.42, y + h * 0.44, w * 0.24, Math.max(3, h * 0.1));
+        ctx.fillRect(x + w * 0.4, y + bodyH * 0.42, w * 0.24, Math.max(3, bodyH * 0.12));
       } else if (setId === 'ice') {
-        ctx.fillStyle = 'rgba(255,255,255,0.32)';
-        ctx.fillRect(x + w * 0.16, y + h * 0.26, w * 0.22, h * 0.52);
+        ctx.fillStyle = 'rgba(255,255,255,0.34)';
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.18, y + bodyH * 0.24);
+        ctx.lineTo(x + w * 0.42, y + bodyH * 0.24);
+        ctx.lineTo(x + w * 0.28, y + bodyH * 0.82);
+        ctx.lineTo(x + w * 0.1, y + bodyH * 0.82);
+        ctx.closePath();
+        ctx.fill();
       } else if (setId === 'neon') {
         ctx.fillStyle = pal.accent;
-        ctx.fillRect(x + w * 0.12, y + h * 0.46, w * 0.76, Math.max(2, h * 0.06));
+        ctx.fillRect(x + w * 0.12, y + bodyH * 0.48, w * 0.76, Math.max(2, bodyH * 0.09));
         ctx.fillStyle = pal.edge;
-        ctx.fillRect(x + w * 0.2, y + h * 0.7, w * 0.6, Math.max(2, h * 0.05));
+        ctx.fillRect(x + w * 0.22, y + bodyH * 0.74, w * 0.56, Math.max(2, bodyH * 0.08));
       }
 
       if (!hasTop) {
@@ -2474,13 +3098,23 @@ export const STANDALONE_RUNNER_JS = `
         ctx.fillRect(x, y + capH - 2, rw, 2);
         if (setId === 'grass-dirt' || setId === 'underwater-coral') {
           ctx.fillStyle = pal.cap;
-          ctx.fillRect(x + w * 0.1, y + capH - 1, Math.max(2, w * 0.2), Math.max(2, h * 0.08));
-          ctx.fillRect(x + w * 0.56, y + capH - 1, Math.max(2, w * 0.26), Math.max(2, h * 0.09));
+          if (ctx.quadraticCurveTo) {
+            ctx.beginPath();
+            ctx.moveTo(x, y + capH - 1);
+            ctx.quadraticCurveTo(x + w * 0.16, y + capH + h * 0.12, x + w * 0.34, y + capH - 1);
+            ctx.quadraticCurveTo(x + w * 0.5, y + capH + h * 0.08, x + w * 0.64, y + capH - 1);
+            ctx.quadraticCurveTo(x + w * 0.82, y + capH + h * 0.14, x + rw, y + capH - 1);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.fillRect(x + w * 0.1, y + capH - 1, Math.max(2, w * 0.2), Math.max(2, h * 0.08));
+            ctx.fillRect(x + w * 0.56, y + capH - 1, Math.max(2, w * 0.26), Math.max(2, h * 0.09));
+          }
         }
       }
-      if (!hasLeft) { ctx.fillStyle = pal.edge; ctx.fillRect(x, y, Math.max(2, w * 0.06), rh); }
-      if (!hasRight) { ctx.fillStyle = pal.edge; ctx.fillRect(x + w - Math.max(2, w * 0.06), y, Math.max(2, w * 0.06), rh); }
-      if (!hasBottom) { ctx.fillStyle = pal.bottom; ctx.fillRect(x, y + h - Math.max(3, h * 0.08), rw, Math.max(3, h * 0.08)); }
+      if (!hasLeft) { ctx.fillStyle = pal.edge; ctx.fillRect(x, y, Math.max(2, w * 0.06), bodyH); }
+      if (!hasRight) { ctx.fillStyle = pal.edge; ctx.fillRect(x + w - Math.max(2, w * 0.06), y, Math.max(2, w * 0.06), bodyH); }
+      if (!hasBottom) { ctx.fillStyle = pal.bottom; ctx.fillRect(x, y + bodyH - Math.max(3, h * 0.08), rw, Math.max(3, h * 0.08)); }
 
       var jointS = Math.max(4, Math.round(Math.min(w, h) * 0.14));
       if (hasTop && hasLeft && neighbors.topLeft === false) {
@@ -2493,14 +3127,47 @@ export const STANDALONE_RUNNER_JS = `
       }
       if (hasBottom && hasLeft && neighbors.bottomLeft === false) {
         ctx.fillStyle = pal.bottom;
-        ctx.fillRect(x, y + h - jointS * 0.65, jointS * 0.65, jointS * 0.65);
+        ctx.fillRect(x, y + bodyH - jointS * 0.65, jointS * 0.65, jointS * 0.65);
       }
       if (hasBottom && hasRight && neighbors.bottomRight === false) {
         ctx.fillStyle = pal.bottom;
-        ctx.fillRect(x + w - jointS * 0.65, y + h - jointS * 0.65, jointS * 0.65, jointS * 0.65);
+        ctx.fillRect(x + w - jointS * 0.65, y + bodyH - jointS * 0.65, jointS * 0.65, jointS * 0.65);
       }
 
       ctx.restore();
+
+      if (!hasBottom) {
+        if (setId === 'ice') {
+          ctx.save();
+          ctx.fillStyle = pal.light;
+          ctx.strokeStyle = pal.edge;
+          ctx.lineWidth = 1;
+          var baseIY = y + bodyH - 1;
+          var teeth = [[0.14, 0.24, 0.34, 0.99], [0.44, 0.54, 0.64, 0.96], [0.72, 0.82, 0.9, 0.99]];
+          for (var iti = 0; iti < teeth.length; iti++) {
+            var tc = teeth[iti];
+            ctx.beginPath();
+            ctx.moveTo(x + w * tc[0], baseIY);
+            ctx.lineTo(x + w * tc[1], y + h * tc[3]);
+            ctx.lineTo(x + w * tc[2], baseIY);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (setId === 'neon') {
+          ctx.save();
+          ctx.fillStyle = pal.accent;
+          ctx.fillRect(x + w * 0.18, y + bodyH, w * 0.22, Math.max(3, h * 0.09));
+          ctx.fillRect(x + w * 0.6, y + bodyH, w * 0.22, Math.max(3, h * 0.09));
+          ctx.restore();
+        } else if (setId === 'wood-bridge' && isSlimDeck) {
+          ctx.save();
+          ctx.fillStyle = pal.edge;
+          ctx.fillRect(x + w * 0.14, y + bodyH, w * 0.72, Math.max(2, h * 0.07));
+          ctx.restore();
+        }
+      }
       return true;
     }
 
@@ -3070,6 +3737,28 @@ export const STANDALONE_RUNNER_JS = `
           }
         }
 
+        // Moving platforms
+        for (var mpiDraw = 0; mpiDraw < state.movingPlatforms.length; mpiDraw++) {
+          var mpD = state.movingPlatforms[mpiDraw];
+          var mpx = mpD.x - state.scrollX;
+          if (mpx < -mpD.w - 10 || mpx > W + 10) continue;
+          if (!drawModularSolidTile(mpx, mpD.y, mpD.w, mpD.h, mpD.ref, { top: false, bottom: false, left: false, right: false })) {
+            var mpImg = getImg(mpD.ref);
+            if (mpImg && mpImg.complete && mpImg.naturalWidth > 0) {
+              ctx.drawImage(mpImg, mpx, mpD.y, mpD.w, mpD.h);
+            } else {
+              ctx.fillStyle = '#E0F2FE';
+              ctx.fillRect(mpx, mpD.y, mpD.w, mpD.h);
+            }
+          }
+          ctx.save();
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+          ctx.font = '800 11px Onest, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(mpD.direction === 'horizontal' ? '↔' : '↕', mpx + mpD.w * 0.5, mpD.y + mpD.h * 0.62);
+          ctx.restore();
+        }
+
         // Springs
         for (var spi = 0; spi < state.springs.length; spi++) {
           var sp = state.springs[spi];
@@ -3196,14 +3885,25 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Collectibles (proportional contain)
+      // Collectibles (bob + coin spin + proportional contain)
       for (var i = 0; i < state.items.length; i++) {
         var it = state.items[i];
         if (it.collected) continue;
         var sx = worldToScreenX(it.x);
         if (sx < -60 || sx > W + 60) continue;
-        var bob = Math.sin(state.runTimer * 5 + i) * 5;
+        var bob = Math.sin(state.runTimer * 4.5 + i) * 5;
         var img = getImg(it.ref);
+        var isCoinItem = isCoinCollectible(it);
+        ctx.save();
+        if (isCoinItem) {
+          var spinCos = Math.cos(state.runTimer * 4.4 + i * 0.9);
+          var spinScaleX = (spinCos >= 0 ? 1 : -1) * Math.max(0.2, Math.abs(spinCos));
+          var cxCoin = sx + it.w * 0.5;
+          var cyCoin = it.y + it.h * 0.5 + bob;
+          ctx.translate(cxCoin, cyCoin);
+          ctx.scale(spinScaleX, 1);
+          ctx.translate(-cxCoin, -cyCoin);
+        }
         if (img && img.complete && img.naturalWidth > 0) {
           drawObjectContain(img, sx, it.y + bob, it.w, it.h, false);
         } else {
@@ -3212,14 +3912,126 @@ export const STANDALONE_RUNNER_JS = `
           ctx.arc(sx + it.w / 2, it.y + it.h / 2 + bob, 18, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.restore();
       }
 
-      // Obstacles (proportional contain anchored bottom)
+      // Obstacles & Dynamic Hazards
       for (var j = 0; j < state.obstacles.length; j++) {
         var ob = state.obstacles[j];
         var ox = worldToScreenX(ob.x);
-        if (ox < -80 || ox > W + 80) continue;
         var oImg = getImg(ob.ref);
+
+        if (ob.hazardType === 'bomb') {
+          var bScreenCx = ox + ob.w * 0.5;
+          var bScreenCy = ob.y + ob.h * 0.5;
+          if (ob.bombState === 'exploded') {
+            if (ob.explosionTimer > 0) {
+              var expProg = 1 - clampNum(ob.explosionTimer / 0.45, 0, 1);
+              var expR = Math.max(16, ob.blastRadiusPx * (0.35 + expProg * 0.72));
+              ctx.save();
+              ctx.globalAlpha = clampNum(1 - expProg, 0.05, 0.92);
+              var expGrad = ctx.createRadialGradient(bScreenCx, bScreenCy, 6, bScreenCx, bScreenCy, expR);
+              expGrad.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+              expGrad.addColorStop(0.5, 'rgba(249, 115, 22, 0.78)');
+              expGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+              ctx.fillStyle = expGrad;
+              ctx.beginPath();
+              ctx.arc(bScreenCx, bScreenCy, expR, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+            continue;
+          }
+          if (ox < -80 || ox > W + 80) continue;
+          ctx.save();
+          if (ob.bombState === 'warning') {
+            var pulseRate = clampNum(8 + (1 - ob.fuseTimer / Math.max(0.2, ob.fuseSec)) * 18, 8, 26);
+            var pulse = 1 + Math.sin(state.runTimer * pulseRate) * 0.14;
+            ctx.globalAlpha = 0.24 + Math.abs(Math.sin(state.runTimer * pulseRate)) * 0.25;
+            ctx.strokeStyle = '#EF4444';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(bScreenCx, bScreenCy, ob.blastRadiusPx, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+            ctx.translate(bScreenCx, bScreenCy);
+            ctx.scale(pulse, pulse);
+            ctx.translate(-bScreenCx, -bScreenCy);
+          }
+          if (oImg && oImg.complete && oImg.naturalWidth > 0) {
+            drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true);
+          } else {
+            ctx.fillStyle = ob.bombState === 'warning' ? '#EF4444' : '#334155';
+            ctx.beginPath();
+            ctx.arc(bScreenCx, bScreenCy, ob.w * 0.38, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          if (ob.bombState === 'warning') {
+            var fuseBlink = Math.floor(state.runTimer * 18) % 2 === 0;
+            ctx.fillStyle = fuseBlink ? '#FEF08A' : '#F97316';
+            ctx.beginPath();
+            ctx.arc(bScreenCx + ob.w * 0.14, ob.y + 4, fuseBlink ? 6 : 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+          continue;
+        }
+
+        if (ob.hazardType === 'falling_meteor') {
+          var mBaseScreenX = worldToScreenX(ob.baseX);
+          if (ob.meteorState === 'warning') {
+            if (mBaseScreenX > -80 && mBaseScreenX < W + 80) {
+              ctx.save();
+              var warnPulse = 0.45 + Math.abs(Math.sin(state.runTimer * 14)) * 0.45;
+              ctx.globalAlpha = warnPulse;
+              ctx.strokeStyle = '#F97316';
+              ctx.lineWidth = 2.5;
+              ctx.beginPath();
+              ctx.arc(mBaseScreenX + ob.w * 0.5, ob.baseY + ob.h * 0.5, ob.w * 0.45, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.fillStyle = '#EF4444';
+              ctx.font = '900 18px Onest, sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillText('!', mBaseScreenX + ob.w * 0.5, 36);
+              ctx.restore();
+            }
+            continue;
+          }
+          if (ob.meteorState !== 'falling') continue;
+          if (ox < -80 || ox > W + 80) continue;
+          if (oImg && oImg.complete && oImg.naturalWidth > 0) {
+            drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true);
+          } else {
+            ctx.fillStyle = '#F97316';
+            ctx.beginPath();
+            ctx.arc(ox + ob.w * 0.5, ob.y + ob.h * 0.5, ob.w * 0.42, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          continue;
+        }
+
+        if (ob.hazardType === 'rolling_boulder') {
+          if (ob.boulderState === 'removed') continue;
+          if (ox < -80 || ox > W + 80) continue;
+          var rCx = ox + ob.w * 0.5;
+          var rCy = ob.y + ob.h * 0.5;
+          ctx.save();
+          ctx.translate(rCx, rCy);
+          ctx.rotate(ob.rotation || 0);
+          ctx.translate(-rCx, -rCy);
+          if (oImg && oImg.complete && oImg.naturalWidth > 0) {
+            drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true);
+          } else {
+            ctx.fillStyle = '#78716C';
+            ctx.beginPath();
+            ctx.arc(rCx, rCy, ob.w * 0.44, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+          continue;
+        }
+
+        if (ox < -80 || ox > W + 80) continue;
         if (oImg && oImg.complete && oImg.naturalWidth > 0) {
           drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true);
         } else {
@@ -3232,6 +4044,20 @@ export const STANDALONE_RUNNER_JS = `
           ctx.lineWidth = 2;
           ctx.strokeRect(dbgObsBox.x, dbgObsBox.y, dbgObsBox.w, dbgObsBox.h);
         }
+      }
+
+      // Particles (coins, bomb explosion, enemy hits)
+      for (var pti = 0; pti < state.particles.length; pti++) {
+        var ptDraw = state.particles[pti];
+        var ptx = worldToScreenX(ptDraw.x);
+        if (ptx < -40 || ptx > W + 40) continue;
+        ctx.save();
+        ctx.globalAlpha = clampNum(ptDraw.life / Math.max(0.05, ptDraw.maxLife || 0.4), 0, 1);
+        ctx.fillStyle = ptDraw.color || '#FACC15';
+        ctx.beginPath();
+        ctx.arc(ptx, ptDraw.y, ptDraw.r || 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
 
       // Enemies (SVG + custom animation frames + directional flip + telegraph + HP bar + name)

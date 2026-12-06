@@ -1424,11 +1424,13 @@ export function MissionRunner({
                           ? prev.runnerGame.character.lesson2Stage
                           : 'idle';
                       const nextStepId =
-                        nextStage === 'run-trim' || nextStage === 'jump-trim'
-                          ? 'm2-s3-video-trim'
-                          : nextStage === 'run-check' || nextStage === 'final-check'
-                            ? 'm2-s5-motion-check'
-                            : 'm2-s2-video-prompt';
+                        nextStage === 'run-photoroom' || nextStage === 'jump-photoroom'
+                          ? 'm2-s4-frames'
+                          : nextStage === 'run-trim' || nextStage === 'jump-trim'
+                            ? 'm2-s3-video-trim'
+                            : nextStage === 'run-check' || nextStage === 'final-check'
+                              ? 'm2-s5-motion-check'
+                              : 'm2-s2-video-prompt';
                       return {
                         ...prev,
                         activeStepId: nextStepId,

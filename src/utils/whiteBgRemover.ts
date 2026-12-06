@@ -74,6 +74,56 @@ export async function removeWhiteBackgroundFromFile(
 
     const imageData = ctx.getImageData(0, 0, width, height);
     const originalRgba = new Uint8ClampedArray(imageData.data);
+    const totalPixels = width * height;
+    let transparentPixels = 0;
+    for (let i = 0; i < totalPixels; i++) {
+      if (originalRgba[i * 4 + 3] <= 24) transparentPixels++;
+    }
+    let borderTransparent = 0;
+    let borderTotal = 0;
+    for (let x = 0; x < width; x++) {
+      borderTotal += 2;
+      if (originalRgba[x * 4 + 3] <= 24) borderTransparent++;
+      if (originalRgba[((height - 1) * width + x) * 4 + 3] <= 24) borderTransparent++;
+    }
+    for (let y = 1; y < height - 1; y++) {
+      borderTotal += 2;
+      if (originalRgba[y * width * 4 + 3] <= 24) borderTransparent++;
+      if (originalRgba[(y * width + width - 1) * 4 + 3] <= 24) borderTransparent++;
+    }
+    const borderTransparentRatio = borderTotal > 0 ? borderTransparent / borderTotal : 0;
+    const transparentRatio = totalPixels > 0 ? transparentPixels / totalPixels : 0;
+    const isAlreadyTransparent = borderTransparentRatio >= 0.45 && transparentRatio >= 0.04;
+
+    if (isAlreadyTransparent) {
+      const alphaMask = new Uint8Array(totalPixels);
+      for (let i = 0; i < totalPixels; i++) {
+        alphaMask[i] = originalRgba[i * 4 + 3];
+      }
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('Не удалось сохранить PNG с прозрачностью'))),
+          'image/png',
+        );
+      });
+      const baseName = file.name.replace(/\.[^.]+$/, '');
+      const outFile = new File([blob], `${baseName}.png`, { type: 'image/png' });
+      const previewUrl = URL.createObjectURL(outFile);
+      return {
+        file: outFile,
+        previewUrl,
+        stats: {
+          removedPixels: 0,
+          remainingOpaquePixels: totalPixels - transparentPixels,
+          totalPixels,
+        },
+        originalRgba,
+        autoMask: alphaMask,
+        width,
+        height,
+      };
+    }
+
     const seg = segmentCharacterSilhouetteMask(originalRgba, width, height, {
       tolerance,
       edgeFeather: true,

@@ -119,6 +119,12 @@ export interface EditableFrameSlot {
   frameStatus?: FrameProcessingStatus;
   reviewReasons?: string[];
   originalAssetId?: string;
+  processedFrame?: RgbaFrame;
+  processedFileName?: string;
+  processedAssetId?: string;
+  bgRemovalSource?: 'photoroom' | 'auto' | 'manual';
+  transparentCheckPassed?: boolean;
+  transparentCheckWarning?: string;
 }
 
 export interface FrameDeletionHistoryItem {

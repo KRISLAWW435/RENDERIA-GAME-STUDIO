@@ -539,6 +539,10 @@ export default function App() {
         markEmotion = 'thinking';
         markTaskTitle = 'Выбери лучшие моменты бега';
         markHint = 'Сначала выбери нужный отрезок на ленте, потом посмотри результат, а затем извлеки кадры.';
+      } else if (stage === 'run-photoroom') {
+        markEmotion = 'explaining';
+        markTaskTitle = 'Шаг 4. Удали фон у своего героя';
+        markHint = 'Скачай кадры, удали фон в PhotoRoom и загрузи прозрачные PNG (не JPG). Затем проверь их по 7 пунктам.';
       } else if (stage === 'run-check') {
         markEmotion = 'celebrating';
         markTaskTitle = 'Попробуй управлять своим героем!';
@@ -551,10 +555,14 @@ export default function App() {
         markEmotion = 'thinking';
         markTaskTitle = 'Выбери лучшие моменты прыжка';
         markHint = 'Выбери фрагмент с прыжком, посмотри результат и извлеки кадры.';
+      } else if (stage === 'jump-photoroom') {
+        markEmotion = 'explaining';
+        markTaskTitle = 'Шаг 4. Удали фон у кадров прыжка';
+        markHint = 'Удали фон у кадров прыжка через PhotoRoom, загрузи прозрачные PNG и проверь их на трёх фонах.';
       } else if (stage === 'fall') {
         markEmotion = 'explaining';
         markTaskTitle = 'Подготовим героя к приземлению';
-        markHint = 'Для падения нужна одна статичная PNG-поза в воздухе на белом фоне #FFFFFF.';
+        markHint = 'Для падения нужна одна статичная PNG-поза в воздухе (лучше с прозрачным фоном из PhotoRoom).';
       } else {
         const four = evaluateFourMotionsReadiness(project, activeStepState);
         markEmotion = four.allReady ? 'celebrating' : 'explaining';

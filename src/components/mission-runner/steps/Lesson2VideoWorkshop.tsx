@@ -123,9 +123,15 @@ import {
   type EditableFrameSlot,
 } from '../../../utils/videoTrimSession';
 import { removeWhiteBackgroundFromFile } from '../../../utils/whiteBgRemover';
+import {
+  PHOTOROOM_QUALITY_CHECKLIST,
+  PHOTOROOM_URL,
+  formatFrameExportFileName,
+} from '../../../utils/photoroomFramePipeline';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { FrameMaskEditorModal, type FrameMaskSavePayload } from './FrameMaskEditorModal';
+import { PhotoRoomFramesStage } from './PhotoRoomFramesStage';
 import { VisualVideoTrimmer } from './VisualVideoTrimmer';
 
 export type Lesson2WorkshopStage =
@@ -498,9 +504,9 @@ const PROGRESS_NODES: Array<{
 }> = [
   { id: 'hero', label: '1. Персонаж', stageTargets: ['hero'] },
   { id: 'idle', label: '2. Поза (Idle)', stageTargets: ['idle'] },
-  { id: 'run', label: '3–4. Бег (Run)', stageTargets: ['run-prompt', 'run-trim'] },
+  { id: 'run', label: '3–4. Бег (Run)', stageTargets: ['run-prompt', 'run-trim', 'run-photoroom'] },
   { id: 'run-check', label: '5. Тест бега', stageTargets: ['run-check'] },
-  { id: 'jump', label: '6–7. Прыжок (Jump)', stageTargets: ['jump-prompt', 'jump-trim'] },
+  { id: 'jump', label: '6–7. Прыжок (Jump)', stageTargets: ['jump-prompt', 'jump-trim', 'jump-photoroom'] },
   { id: 'fall', label: '8. Падение (Fall)', stageTargets: ['fall'] },
   { id: 'final', label: '9. Проверка 4/4', stageTargets: ['final-check'] },
 ];
@@ -522,26 +528,24 @@ export function Lesson2VideoWorkshop({
   const cfg = project.runnerGame;
   const fourMotions = useMemo(() => evaluateFourMotionsReadiness(project), [project]);
 
-  const activeRunFramesCount = useMemo(() => {
-    const sessFrames = motionSessions?.run.framePreviews.filter((f) => !f.deleted && Boolean(f.dataUrl)).length ?? 0;
-    return Math.max(sessFrames, getMotionFramesFromCharacter(cfg.character, 'run').length);
-  }, [cfg.character, motionSessions]);
-
-  const activeJumpFramesCount = useMemo(() => {
-    const sessFrames = motionSessions?.jump.framePreviews.filter((f) => !f.deleted && Boolean(f.dataUrl)).length ?? 0;
-    return Math.max(sessFrames, getMotionFramesFromCharacter(cfg.character, 'jump').length);
-  }, [cfg.character, motionSessions]);
-
   const hasRunVideo = Boolean(
     motionSessions?.run.sourceVideoFile || getMotionVideoMeta(cfg.character, 'run')?.sourceVideoAssetId,
   );
   const hasJumpVideo = Boolean(
     motionSessions?.jump.sourceVideoFile || getMotionVideoMeta(cfg.character, 'jump')?.sourceVideoAssetId,
   );
+  const hasRunOriginals = Boolean(
+    (motionSessions?.run.slots.length ?? 0) > 0 ||
+      (getMotionVideoMeta(cfg.character, 'run')?.frameMaskRecords?.length ?? 0) > 0,
+  );
+  const hasJumpOriginals = Boolean(
+    (motionSessions?.jump.slots.length ?? 0) > 0 ||
+      (getMotionVideoMeta(cfg.character, 'jump')?.frameMaskRecords?.length ?? 0) > 0,
+  );
   const idleConfirmed = Boolean(cfg.character.idleSidePoseConfirmed || fourMotions.motions.idle.ready);
-  const runReady = fourMotions.motions.run.ready || activeRunFramesCount >= 1;
+  const runReady = fourMotions.motions.run.ready || getMotionFramesFromCharacter(cfg.character, 'run').length >= 1;
   const runCheckConfirmed = Boolean(cfg.character.runCheckConfirmed);
-  const jumpReady = fourMotions.motions.jump.ready || activeJumpFramesCount >= 1;
+  const jumpReady = fourMotions.motions.jump.ready || getMotionFramesFromCharacter(cfg.character, 'jump').length >= 1;
   const fallReady = fourMotions.motions.fall.ready;
 
   // Derive valid linear stage and clamp any out-of-order stored state
@@ -550,10 +554,12 @@ export function Lesson2VideoWorkshop({
     let candidate: Lesson2CharacterStage;
     if (!raw || raw === 'hero' || raw === 'completed') {
       if (!idleConfirmed) candidate = 'idle';
-      else if (!runReady) candidate = hasRunVideo ? 'run-trim' : 'run-prompt';
-      else if (!runCheckConfirmed) candidate = 'run-check';
-      else if (!jumpReady) candidate = hasJumpVideo ? 'jump-trim' : 'jump-prompt';
-      else if (!fallReady) candidate = 'fall';
+      else if (!runReady) {
+        candidate = hasRunOriginals ? 'run-photoroom' : hasRunVideo ? 'run-trim' : 'run-prompt';
+      } else if (!runCheckConfirmed) candidate = 'run-check';
+      else if (!jumpReady) {
+        candidate = hasJumpOriginals ? 'jump-photoroom' : hasJumpVideo ? 'jump-trim' : 'jump-prompt';
+      } else if (!fallReady) candidate = 'fall';
       else candidate = 'final-check';
     } else {
       candidate = raw;
@@ -562,32 +568,41 @@ export function Lesson2VideoWorkshop({
     if (candidate === 'run-prompt' && !idleConfirmed) return 'idle';
     if (candidate === 'run-trim') {
       if (!idleConfirmed) return 'idle';
-      if (!hasRunVideo && !runReady) return 'run-prompt';
+      if (!hasRunVideo && !hasRunOriginals && !runReady) return 'run-prompt';
+    }
+    if (candidate === 'run-photoroom') {
+      if (!idleConfirmed) return 'idle';
+      if (!hasRunOriginals && !runReady) return hasRunVideo ? 'run-trim' : 'run-prompt';
     }
     if (candidate === 'run-check') {
       if (!idleConfirmed) return 'idle';
-      if (!runReady) return hasRunVideo ? 'run-trim' : 'run-prompt';
+      if (!runReady) return hasRunOriginals ? 'run-photoroom' : hasRunVideo ? 'run-trim' : 'run-prompt';
     }
     if (candidate === 'jump-prompt') {
       if (!idleConfirmed) return 'idle';
-      if (!runReady) return hasRunVideo ? 'run-trim' : 'run-prompt';
+      if (!runReady) return hasRunOriginals ? 'run-photoroom' : hasRunVideo ? 'run-trim' : 'run-prompt';
       if (!runCheckConfirmed) return 'run-check';
     }
     if (candidate === 'jump-trim') {
       if (!idleConfirmed) return 'idle';
       if (!runCheckConfirmed) return 'run-check';
-      if (!hasJumpVideo && !jumpReady) return 'jump-prompt';
+      if (!hasJumpVideo && !hasJumpOriginals && !jumpReady) return 'jump-prompt';
+    }
+    if (candidate === 'jump-photoroom') {
+      if (!idleConfirmed) return 'idle';
+      if (!runCheckConfirmed) return 'run-check';
+      if (!hasJumpOriginals && !jumpReady) return hasJumpVideo ? 'jump-trim' : 'jump-prompt';
     }
     if (candidate === 'fall') {
       if (!idleConfirmed) return 'idle';
       if (!runCheckConfirmed) return 'run-check';
-      if (!jumpReady) return hasJumpVideo ? 'jump-trim' : 'jump-prompt';
+      if (!jumpReady) return hasJumpOriginals ? 'jump-photoroom' : hasJumpVideo ? 'jump-trim' : 'jump-prompt';
     }
     if (candidate === 'final-check' && !fourMotions.allReady) {
       if (!idleConfirmed) return 'idle';
-      if (!runReady) return 'run-prompt';
+      if (!runReady) return hasRunOriginals ? 'run-photoroom' : 'run-prompt';
       if (!runCheckConfirmed) return 'run-check';
-      if (!jumpReady) return 'jump-prompt';
+      if (!jumpReady) return hasJumpOriginals ? 'jump-photoroom' : 'jump-prompt';
       return 'fall';
     }
     return candidate;
@@ -595,7 +610,9 @@ export function Lesson2VideoWorkshop({
     cfg.character.lesson2Stage,
     fallReady,
     fourMotions.allReady,
+    hasJumpOriginals,
     hasJumpVideo,
+    hasRunOriginals,
     hasRunVideo,
     idleConfirmed,
     jumpReady,
@@ -605,15 +622,24 @@ export function Lesson2VideoWorkshop({
 
   const stageMotion: MotionKey = useMemo(() => {
     if (currentStage === 'idle') return 'idle';
-    if (currentStage === 'run-prompt' || currentStage === 'run-trim' || currentStage === 'run-check') {
+    if (
+      currentStage === 'run-prompt' ||
+      currentStage === 'run-trim' ||
+      currentStage === 'run-photoroom' ||
+      currentStage === 'run-check'
+    ) {
       return 'run';
     }
-    if (currentStage === 'jump-prompt' || currentStage === 'jump-trim') return 'jump';
+    if (
+      currentStage === 'jump-prompt' ||
+      currentStage === 'jump-trim' ||
+      currentStage === 'jump-photoroom'
+    ) {
+      return 'jump';
+    }
     if (currentStage === 'fall') return 'fall';
     return 'run';
   }, [currentStage]);
-
-  const activeMotion = controlledMotion ?? stageMotion;
 
   useEffect(() => {
     if (onActiveMotionChange && controlledMotion !== stageMotion) {
@@ -674,11 +700,13 @@ export function Lesson2VideoWorkshop({
   // Sync activeStepId cleanly with linear stage so sidebar / reload match
   useEffect(() => {
     const desiredStep =
-      currentStage === 'run-trim' || currentStage === 'jump-trim'
-        ? 'm2-s3-video-trim'
-        : currentStage === 'run-check' || currentStage === 'final-check'
-          ? 'm2-s5-motion-check'
-          : 'm2-s2-video-prompt';
+      currentStage === 'run-photoroom' || currentStage === 'jump-photoroom'
+        ? 'm2-s4-frames'
+        : currentStage === 'run-trim' || currentStage === 'jump-trim'
+          ? 'm2-s3-video-trim'
+          : currentStage === 'run-check' || currentStage === 'final-check'
+            ? 'm2-s5-motion-check'
+            : 'm2-s2-video-prompt';
     if (project.activeMissionId === 'mission-02' && project.activeStepId !== desiredStep) {
       onUpdateProject((prev) => ({
         ...prev,
@@ -828,6 +856,7 @@ export function Lesson2VideoWorkshop({
   const [previewFrameIdx, setPreviewFrameIdx] = useState(0);
   const [gameScalePreviewOpen, setGameScalePreviewOpen] = useState(false);
   const [tempamailGuideOpen, setTempamailGuideOpen] = useState(false);
+  const [staticAdvancedOpen, setStaticAdvancedOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [markAnswers, setMarkAnswers] = useState<Record<string, string>>({});
 
@@ -893,7 +922,19 @@ export function Lesson2VideoWorkshop({
         globalOffset,
       );
 
+      const framesForNormalization: RgbaFrame[] = activeIndexed.map(({ s }) =>
+        s.processedFrame ? s.processedFrame : s.frame,
+      );
+
       const precomputedMasks: PrecomputedFrameMaskInput[] = activeIndexed.map(({ s }) => {
+        if (s.processedFrame) {
+          return {
+            skipBgRemoval: true,
+            hasManualEdits: Boolean(s.hasManualEdits),
+            status: s.frameStatus || 'processed',
+            reviewReasons: s.reviewReasons,
+          };
+        }
         const totalPixels = s.frame.width * s.frame.height;
         if (s.effectiveMask && s.effectiveMask.length === totalPixels) {
           return {
@@ -903,19 +944,22 @@ export function Lesson2VideoWorkshop({
             reviewReasons: s.reviewReasons,
           };
         }
+        if (s.bgRemovalSource === 'photoroom') {
+          return {
+            skipBgRemoval: true,
+            status: 'processed',
+          };
+        }
         return {};
       });
 
-      const normalized = analyzeAndNormalizeFrames(
-        activeIndexed.map((item) => item.s.frame),
-        {
-          targetRgb,
-          tolerance: tol,
-          manualOffsets: activeOffsets,
-          motionType: motion,
-          precomputedMasks,
-        },
-      );
+      const normalized = analyzeAndNormalizeFrames(framesForNormalization, {
+        targetRgb,
+        tolerance: tol,
+        manualOffsets: activeOffsets,
+        motionType: motion,
+        precomputedMasks,
+      });
 
       const computedMasksBySlot = new Map<
         number,
@@ -1110,83 +1154,98 @@ export function Lesson2VideoWorkshop({
       }
 
       const savedRefs = getMotionFramesFromCharacter(cfg.character, motionToHydrate);
+      const savedRecords = meta?.frameMaskRecords || [];
       let restoredSlots = session.slots;
       if (
         restoredSlots.length === 0 &&
-        savedRefs.length > 0 &&
+        (savedRefs.length > 0 || savedRecords.length > 0) &&
         (motionToHydrate === 'run' || motionToHydrate === 'jump')
       ) {
-        const loadedFrames: RgbaFrame[] = [];
-        const loadedMasks: Array<{
-          autoMask: Uint8Array;
-          effectiveMask: Uint8Array;
-          manualTouched: Uint8Array;
-          hasManualEdits: boolean;
-          frameStatus: FrameProcessingStatus;
-          reviewReasons: string[];
-          originalAssetId?: string;
-        }> = [];
+        const countToRestore = Math.max(savedRefs.length, savedRecords.length);
+        const restoredList: EditableFrameSlot[] = [];
 
-        for (let i = 0; i < savedRefs.length; i++) {
+        for (let i = 0; i < countToRestore; i++) {
           const ref = savedRefs[i];
-          const rec = meta?.frameMaskRecords?.[i];
+          const rec = savedRecords[i];
           try {
-            if (rec?.originalAssetId) {
-              const orig = await loadStoredRgba(rec.originalAssetId);
-              if (orig) {
-                const total = orig.width * orig.height;
-                const autoRgba = await loadStoredRgba(rec.autoMaskAssetId);
-                const effRgba = await loadStoredRgba(rec.effectiveMaskAssetId);
-                const touchRgba = await loadStoredRgba(rec.manualTouchedAssetId);
+            const orig = rec?.originalAssetId ? await loadStoredRgba(rec.originalAssetId) : null;
+            const processed = rec?.processedAssetId ? await loadStoredRgba(rec.processedAssetId) : null;
 
-                const decodedAuto =
-                  autoRgba && autoRgba.width === orig.width && autoRgba.height === orig.height
-                    ? decodeSingleChannelMaskFromRgba(autoRgba.rgba, total)
-                    : null;
-                const autoMask =
-                  decodedAuto || segmentCharacterSilhouetteMask(orig.rgba, orig.width, orig.height).mask;
-
-                const decodedEff =
-                  effRgba && effRgba.width === orig.width && effRgba.height === orig.height
-                    ? decodeSingleChannelMaskFromRgba(effRgba.rgba, total)
-                    : null;
-                const effectiveMask = decodedEff || new Uint8Array(autoMask);
-
-                const decodedTouch =
-                  touchRgba && touchRgba.width === orig.width && touchRgba.height === orig.height
-                    ? decodeSingleChannelMaskFromRgba(touchRgba.rgba, total)
-                    : null;
-                const manualTouched = decodedTouch || new Uint8Array(total);
-
-                loadedFrames.push({ ...orig, timeSec: i });
-                loadedMasks.push({
-                  autoMask,
-                  effectiveMask,
-                  manualTouched,
-                  hasManualEdits: Boolean(rec.hasManualEdits),
-                  frameStatus: rec.status || (rec.hasManualEdits ? 'manual' : 'processed'),
-                  reviewReasons: rec.reviewReasons || [],
-                  originalAssetId: rec.originalAssetId,
-                });
-                continue;
-              }
+            if (orig && (processed || rec?.bgRemovalSource === 'photoroom')) {
+              restoredList.push({
+                slotIndex: restoredList.length,
+                frame: { ...orig, timeSec: i },
+                deleted: false,
+                sourceTimeSec: i,
+                originalAssetId: rec?.originalAssetId,
+                ...(processed ? { processedFrame: processed } : {}),
+                ...(rec?.processedAssetId ? { processedAssetId: rec.processedAssetId } : {}),
+                ...(rec?.processedFileName ? { processedFileName: rec.processedFileName } : {}),
+                bgRemovalSource: rec?.bgRemovalSource || 'photoroom',
+                transparentCheckPassed: processed ? rec?.transparentCheckPassed !== false : false,
+                transparentCheckWarning: rec?.transparentCheckWarning,
+                frameStatus: rec?.status || 'processed',
+                reviewReasons: rec?.reviewReasons || [],
+                hasManualEdits: Boolean(rec?.hasManualEdits),
+              });
+              continue;
             }
 
-            if (ref.startsWith('blob:')) {
-              const rgba = await loadStoredRgba(ref.slice(5));
-              if (!rgba) continue;
-              const total = rgba.width * rgba.height;
-              const alphaMask = new Uint8Array(total);
-              for (let p = 0; p < total; p++) {
-                alphaMask[p] = rgba.rgba[p * 4 + 3];
-              }
-              loadedFrames.push({ ...rgba, timeSec: i });
-              loadedMasks.push({
-                autoMask: new Uint8Array(alphaMask),
-                effectiveMask: new Uint8Array(alphaMask),
-                manualTouched: new Uint8Array(total),
+            if (orig) {
+              const total = orig.width * orig.height;
+              const autoRgba = await loadStoredRgba(rec?.autoMaskAssetId);
+              const effRgba = await loadStoredRgba(rec?.effectiveMaskAssetId);
+              const touchRgba = await loadStoredRgba(rec?.manualTouchedAssetId);
+
+              const decodedAuto =
+                autoRgba && autoRgba.width === orig.width && autoRgba.height === orig.height
+                  ? decodeSingleChannelMaskFromRgba(autoRgba.rgba, total)
+                  : null;
+              const autoMask =
+                decodedAuto || segmentCharacterSilhouetteMask(orig.rgba, orig.width, orig.height).mask;
+
+              const decodedEff =
+                effRgba && effRgba.width === orig.width && effRgba.height === orig.height
+                  ? decodeSingleChannelMaskFromRgba(effRgba.rgba, total)
+                  : null;
+              const effectiveMask = decodedEff || new Uint8Array(autoMask);
+
+              const decodedTouch =
+                touchRgba && touchRgba.width === orig.width && touchRgba.height === orig.height
+                  ? decodeSingleChannelMaskFromRgba(touchRgba.rgba, total)
+                  : null;
+              const manualTouched = decodedTouch || new Uint8Array(total);
+
+              restoredList.push({
+                slotIndex: restoredList.length,
+                frame: { ...orig, timeSec: i },
+                deleted: false,
+                sourceTimeSec: i,
+                autoMask,
+                effectiveMask,
+                manualTouched,
                 hasManualEdits: Boolean(rec?.hasManualEdits),
                 frameStatus: rec?.status || (rec?.hasManualEdits ? 'manual' : 'processed'),
+                reviewReasons: rec?.reviewReasons || [],
+                originalAssetId: rec?.originalAssetId,
+              });
+              continue;
+            }
+
+            if (ref && ref.startsWith('blob:')) {
+              const rgba = await loadStoredRgba(ref.slice(5));
+              if (!rgba) continue;
+              restoredList.push({
+                slotIndex: restoredList.length,
+                frame: { ...rgba, timeSec: i },
+                deleted: false,
+                sourceTimeSec: i,
+                processedFrame: rgba,
+                processedAssetId: ref.slice(5),
+                processedFileName: rec?.processedFileName || formatFrameExportFileName(motionToHydrate, i),
+                bgRemovalSource: rec?.bgRemovalSource || 'photoroom',
+                transparentCheckPassed: true,
+                frameStatus: rec?.status || 'processed',
                 reviewReasons: rec?.reviewReasons || [],
               });
             }
@@ -1194,11 +1253,8 @@ export function Lesson2VideoWorkshop({
             // Skip unreadable frame
           }
         }
-        if (loadedFrames.length > 0 && active) {
-          restoredSlots = createEditableFrameSlots(loadedFrames).map((slot, idx) => ({
-            ...slot,
-            ...(loadedMasks[idx] || {}),
-          }));
+        if (restoredList.length > 0 && active) {
+          restoredSlots = restoredList;
         }
       }
 
@@ -1277,7 +1333,13 @@ export function Lesson2VideoWorkshop({
       initialMountEffectRef.current = false;
       return;
     }
-    if ((currentStage !== 'run-trim' && currentStage !== 'jump-trim') || session.slots.length === 0) {
+    if (
+      (currentStage !== 'run-trim' &&
+        currentStage !== 'jump-trim' &&
+        currentStage !== 'run-photoroom' &&
+        currentStage !== 'jump-photoroom') ||
+      session.slots.length === 0
+    ) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -1847,7 +1909,17 @@ export function Lesson2VideoWorkshop({
       );
       onUpdateProject((prev) => {
         const oldMeta = getMotionVideoMeta(prev.runnerGame.character, targetMotion);
-        const oldFrameIds = resetExistingMotionFrames ? new Set(oldMeta?.frameAssetIds || []) : new Set<string>();
+        const oldFrameIds = new Set<string>();
+        if (resetExistingMotionFrames) {
+          for (const fid of oldMeta?.frameAssetIds || []) oldFrameIds.add(fid);
+          for (const rec of oldMeta?.frameMaskRecords || []) {
+            if (rec.originalAssetId) oldFrameIds.add(rec.originalAssetId);
+            if (rec.processedAssetId) oldFrameIds.add(rec.processedAssetId);
+            if (rec.autoMaskAssetId) oldFrameIds.add(rec.autoMaskAssetId);
+            if (rec.effectiveMaskAssetId) oldFrameIds.add(rec.effectiveMaskAssetId);
+            if (rec.manualTouchedAssetId) oldFrameIds.add(rec.manualTouchedAssetId);
+          }
+        }
         const kept = prev.assets.filter(
           (a) => a.assetId !== oldMeta?.sourceVideoAssetId && !oldFrameIds.has(a.assetId),
         );
@@ -1868,7 +1940,16 @@ export function Lesson2VideoWorkshop({
           sourceVideoDurationSec: undefined,
           trimStartSec: undefined,
           trimEndSec: undefined,
-          ...(resetExistingMotionFrames ? { frameAssetIds: undefined, confirmedInStage5: false } : {}),
+          ...(resetExistingMotionFrames
+            ? {
+                frameAssetIds: undefined,
+                frameMaskRecords: undefined,
+                bgRemovalMethod: undefined,
+                photoroomChecklistIds: undefined,
+                photoroomChecklistConfirmed: false,
+                confirmedInStage5: false,
+              }
+            : {}),
           updatedAt: new Date().toISOString(),
         };
 
@@ -1969,7 +2050,171 @@ export function Lesson2VideoWorkshop({
     soundFx.playSuccess();
   };
 
-  // Video Frame Extraction inside Stage 4 (`run-trim`) or Stage 7 (`jump-trim`)
+  // Immediately persist extracted originals and uploaded PhotoRoom PNGs to IndexedDB
+  const persistPhotoRoomDraftToProject = useCallback(
+    async (
+      targetMotion: 'run' | 'jump',
+      slotsSource: EditableFrameSlot[],
+      options?: {
+        nextStage?: Lesson2CharacterStage;
+        nextStepId?: string;
+        sourceVideoDurationSec?: number;
+        trimStartSec?: number;
+        trimEndSec?: number;
+        extractionDensity?: ExtractionDensity;
+        extractionWarnings?: string[];
+        checklistIds?: string[];
+      },
+    ): Promise<EditableFrameSlot[]> => {
+      const now = new Date().toISOString();
+      const batchTs = Date.now();
+      const newAssetRecords: Project['assets'] = [];
+      const frameMaskRecords: FrameMaskPersistenceRecord[] = [];
+      const updatedSlots: EditableFrameSlot[] = [...slotsSource];
+
+      for (let i = 0; i < updatedSlots.length; i++) {
+        const slot = updatedSlots[i];
+        if (!slot || slot.deleted || !slot.frame) continue;
+
+        let originalAssetId = slot.originalAssetId;
+        if (!originalAssetId) {
+          originalAssetId = `${targetMotion}-orig-${batchTs}-${i + 1}`;
+          const origName = formatFrameExportFileName(targetMotion, i);
+          const origOut = await rgbaFrameToPngFile(
+            slot.frame.rgba,
+            slot.frame.width,
+            slot.frame.height,
+            origName,
+          );
+          await saveAssetBlob(project.projectId, originalAssetId, origOut.file, origName);
+          newAssetRecords.push({
+            assetId: originalAssetId,
+            fileName: origName,
+            mimeType: 'image/png',
+            size: origOut.file.size,
+            width: slot.frame.width,
+            height: slot.frame.height,
+            hasAlpha: false,
+            purpose: 'other',
+            label: `Исходный кадр ${targetMotion} #${i + 1}`,
+            createdAt: now,
+          });
+        }
+
+        let processedAssetId = slot.processedAssetId;
+        if (slot.processedFrame && !processedAssetId) {
+          processedAssetId = `${targetMotion}-photoroom-${batchTs}-${i + 1}`;
+          const procName =
+            slot.processedFileName || formatFrameExportFileName(targetMotion, i);
+          const procOut = await rgbaFrameToPngFile(
+            slot.processedFrame.rgba,
+            slot.processedFrame.width,
+            slot.processedFrame.height,
+            procName,
+          );
+          await saveAssetBlob(project.projectId, processedAssetId, procOut.file, procName);
+          newAssetRecords.push({
+            assetId: processedAssetId,
+            fileName: procName,
+            mimeType: 'image/png',
+            size: procOut.file.size,
+            width: slot.processedFrame.width,
+            height: slot.processedFrame.height,
+            hasAlpha: true,
+            purpose: 'other',
+            label: `PhotoRoom ${targetMotion} #${i + 1}`,
+            createdAt: now,
+          });
+        }
+
+        updatedSlots[i] = {
+          ...slot,
+          originalAssetId,
+          ...(processedAssetId ? { processedAssetId } : {}),
+          bgRemovalSource: slot.bgRemovalSource || 'photoroom',
+        };
+
+        frameMaskRecords.push({
+          slotIndex: frameMaskRecords.length,
+          width: slot.frame.width,
+          height: slot.frame.height,
+          originalAssetId,
+          ...(processedAssetId ? { processedAssetId } : {}),
+          ...(slot.processedFileName ? { processedFileName: slot.processedFileName } : {}),
+          bgRemovalSource: slot.bgRemovalSource || 'photoroom',
+          transparentCheckPassed: Boolean(
+            slot.processedFrame && slot.transparentCheckPassed !== false,
+          ),
+          ...(slot.transparentCheckWarning
+            ? { transparentCheckWarning: slot.transparentCheckWarning }
+            : {}),
+          status: slot.frameStatus || 'processed',
+          reviewReasons: slot.reviewReasons || [],
+          hasManualEdits: Boolean(slot.hasManualEdits),
+        });
+      }
+
+      onUpdateProject((prev) => {
+        const existingMeta = getMotionVideoMeta(prev.runnerGame.character, targetMotion);
+        const existingChecklist =
+          options?.checklistIds ?? existingMeta?.photoroomChecklistIds ?? [];
+        const checklistConfirmed = PHOTOROOM_QUALITY_CHECKLIST.every((item) =>
+          existingChecklist.includes(item.id),
+        );
+
+        const nextMeta: RunVideoMeta = {
+          ...(existingMeta || {
+            source: 'video',
+            fps: MOTION_DEFINITIONS[targetMotion].defaultFps,
+            updatedAt: now,
+          }),
+          updatedAt: now,
+          bgRemovalMethod: 'photoroom',
+          photoroomChecklistIds: existingChecklist,
+          photoroomChecklistConfirmed: checklistConfirmed,
+          frameMaskRecords,
+          ...(options?.sourceVideoDurationSec !== undefined
+            ? { sourceVideoDurationSec: options.sourceVideoDurationSec }
+            : {}),
+          ...(options?.trimStartSec !== undefined ? { trimStartSec: options.trimStartSec } : {}),
+          ...(options?.trimEndSec !== undefined ? { trimEndSec: options.trimEndSec } : {}),
+          ...(options?.extractionDensity
+            ? { extractionDensity: options.extractionDensity }
+            : {}),
+          ...(options?.extractionWarnings
+            ? { warnings: options.extractionWarnings }
+            : {}),
+        };
+
+        const existingAssetIds = new Set(prev.assets.map((a) => a.assetId));
+        const uniqueNewAssets = newAssetRecords.filter((a) => !existingAssetIds.has(a.assetId));
+
+        return {
+          ...prev,
+          ...(options?.nextStepId ? { activeStepId: options.nextStepId } : {}),
+          assets: [...uniqueNewAssets, ...prev.assets],
+          runnerGame: {
+            ...prev.runnerGame,
+            character: {
+              ...prev.runnerGame.character,
+              ...(options?.nextStage ? { lesson2Stage: options.nextStage } : {}),
+              ...(targetMotion === 'run' ? { runVideoMeta: nextMeta } : {}),
+              motionVideoMeta: {
+                ...(prev.runnerGame.character.motionVideoMeta || {}),
+                [targetMotion]: nextMeta,
+              },
+            },
+          },
+        };
+      });
+
+      return updatedSlots;
+    },
+    [onUpdateProject, project.projectId],
+  );
+
+  // Video Frame Extraction inside Stage 3 (`run-trim`) or Stage 7 (`jump-trim`)
+  // Extracts original frames cleanly without auto-segmentation and opens PhotoRoom Step 4.
   const handleExtractFromTrimWindow = async (densityOverride?: ExtractionDensity) => {
     const targetMotion = stageMotion as 'run' | 'jump';
     const file = session.sourceVideoFile;
@@ -2096,9 +2341,33 @@ export function Lesson2VideoWorkshop({
         }),
       );
 
-      const slots = createEditableFrameSlots(selection.selectedFrames);
-      const offsets = slots.map(() => ({ dx: 0, dy: 0 }));
+      const initialSlots: EditableFrameSlot[] = createEditableFrameSlots(
+        selection.selectedFrames,
+      ).map((slot) => ({
+        ...slot,
+        bgRemovalSource: 'photoroom',
+        transparentCheckPassed: false,
+      }));
+      const offsets = initialSlots.map(() => ({ dx: 0, dy: 0 }));
       const extraWarnings = selection.tooSimilar && selection.warning ? [selection.warning] : [];
+
+      setProgressPercent(92);
+      setProgressLabel('Сохраняем исходные кадры для обработки в PhotoRoom…');
+      const nextPhotoroomStage: Lesson2CharacterStage =
+        targetMotion === 'run' ? 'run-photoroom' : 'jump-photoroom';
+
+      const persistedSlots = await persistPhotoRoomDraftToProject(targetMotion, initialSlots, {
+        nextStage: nextPhotoroomStage,
+        nextStepId: 'm2-s4-frames',
+        sourceVideoDurationSec: extracted.durationSec,
+        trimStartSec: extracted.trimStartSec,
+        trimEndSec: extracted.trimEndSec,
+        extractionDensity: activeDensity,
+        extractionWarnings: extraWarnings,
+        checklistIds: [],
+      });
+
+      if (controller.signal.aborted) return;
 
       updateSpecificMotionSession(targetMotion, (prev) => ({
         ...prev,
@@ -2108,7 +2377,7 @@ export function Lesson2VideoWorkshop({
         extractionDensity: activeDensity,
         candidatePool: extracted.candidates,
         candidateThumbUrls: candidateThumbs,
-        slots,
+        slots: persistedSlots,
         undoStack: [],
         lastPropagationBatch: null,
         tolerance: VIDEO_RUN_CONFIG.defaultBgTolerance,
@@ -2116,23 +2385,10 @@ export function Lesson2VideoWorkshop({
         globalVerticalOffset: 0,
         appliedGlobalVerticalOffset: 0,
         manualOffsets: offsets,
+        normResult: null,
+        framePreviews: [],
         extractionWarnings: extraWarnings,
       }));
-
-      activeStage = 'bg_removal';
-      setProgressPercent(92);
-      setProgressLabel('Очищаем фон и подготавливаем кадры…');
-      const normalized = await rebuildPreviewsForMotion(
-        targetMotion,
-        slots,
-        VIDEO_RUN_CONFIG.defaultBgTolerance,
-        null,
-        offsets,
-        0,
-        extraWarnings,
-      );
-
-      if (controller.signal.aborted || !normalized) return;
 
       commitDiag({
         finishedAt: new Date().toISOString(),
@@ -2196,7 +2452,7 @@ export function Lesson2VideoWorkshop({
     }
   };
 
-  const handleDeleteSlot = async (slotIdx: number) => {
+  const handleDeleteSlot = async (slotIdx: number): Promise<EditableFrameSlot[]> => {
     soundFx.playClick();
     const { slots: nextSlots, manualOffsets: nextOffsets, undoStack: nextUndo } =
       removeFrameAndCompact(session.slots, session.manualOffsets, session.undoStack, slotIdx);
@@ -2215,10 +2471,11 @@ export function Lesson2VideoWorkshop({
       session.globalVerticalOffset,
       session.extractionWarnings,
     );
+    return nextSlots;
   };
 
-  const handleUndoDelete = async () => {
-    if (session.undoStack.length === 0) return;
+  const handleUndoDelete = async (): Promise<EditableFrameSlot[]> => {
+    if (session.undoStack.length === 0) return session.slots;
     soundFx.playClick();
     const { slots: nextSlots, manualOffsets: nextOffsets, undoStack: nextUndo } =
       undoCompactFrameRemoval(session.slots, session.manualOffsets, session.undoStack);
@@ -2237,6 +2494,7 @@ export function Lesson2VideoWorkshop({
       session.globalVerticalOffset,
       session.extractionWarnings,
     );
+    return nextSlots;
   };
 
   const handleReplaceFromCandidate = async (slotIdx: number, candidateFrame: RgbaFrame) => {
@@ -2258,6 +2516,9 @@ export function Lesson2VideoWorkshop({
       session.globalVerticalOffset,
       session.extractionWarnings,
     );
+    if (currentStage === 'run-photoroom' || currentStage === 'jump-photoroom') {
+      await persistPhotoRoomDraftToProject(stageMotion as 'run' | 'jump', nextSlots);
+    }
   };
 
   const handleReplaceFromPngFile = async (slotIdx: number, file: File) => {
@@ -2403,84 +2664,152 @@ export function Lesson2VideoWorkshop({
         const origW = slot.frame.width;
         const origH = slot.frame.height;
         const totalPx = origW * origH;
-        const autoMask =
-          slot.autoMask && slot.autoMask.length === totalPx
-            ? slot.autoMask
-            : nf.autoMask || new Uint8Array(totalPx).fill(255);
-        const effectiveMask =
-          slot.effectiveMask && slot.effectiveMask.length === totalPx
-            ? slot.effectiveMask
-            : autoMask;
-        const manualTouched =
-          slot.manualTouched && slot.manualTouched.length === totalPx
-            ? slot.manualTouched
-            : new Uint8Array(totalPx);
+        const isPhotoRoom = slot.bgRemovalSource === 'photoroom' && Boolean(slot.processedFrame);
 
-        const originalAssetId = `${targetMotion}-orig-${batchTs}-${i + 1}`;
-        const autoMaskAssetId = `${targetMotion}-automask-${batchTs}-${i + 1}`;
-        const effectiveMaskAssetId = `${targetMotion}-effmask-${batchTs}-${i + 1}`;
-        const manualTouchedAssetId = `${targetMotion}-touchmask-${batchTs}-${i + 1}`;
-
-        const [origPng, autoPng, effPng, touchPng] = await Promise.all([
-          rgbaFrameToPngFile(slot.frame.rgba, origW, origH, `${targetMotion}_${i + 1}_orig.png`),
-          rgbaFrameToPngFile(
-            encodeSingleChannelMaskToRgba(autoMask, origW, origH),
+        let originalAssetId = slot.originalAssetId;
+        if (!originalAssetId) {
+          originalAssetId = `${targetMotion}-orig-${batchTs}-${i + 1}`;
+          const origPng = await rgbaFrameToPngFile(
+            slot.frame.rgba,
             origW,
             origH,
-            `${targetMotion}_${i + 1}_automask.png`,
-          ),
-          rgbaFrameToPngFile(
-            encodeSingleChannelMaskToRgba(effectiveMask, origW, origH),
-            origW,
-            origH,
-            `${targetMotion}_${i + 1}_effmask.png`,
-          ),
-          rgbaFrameToPngFile(
-            encodeSingleChannelMaskToRgba(manualTouched, origW, origH),
-            origW,
-            origH,
-            `${targetMotion}_${i + 1}_touched.png`,
-          ),
-        ]);
-
-        await Promise.all([
-          saveAssetBlob(project.projectId, originalAssetId, origPng.file, origPng.file.name),
-          saveAssetBlob(project.projectId, autoMaskAssetId, autoPng.file, autoPng.file.name),
-          saveAssetBlob(project.projectId, effectiveMaskAssetId, effPng.file, effPng.file.name),
-          saveAssetBlob(project.projectId, manualTouchedAssetId, touchPng.file, touchPng.file.name),
-        ]);
-
-        const pushMaskRecord = (id: string, file: File, label: string) => {
+            formatFrameExportFileName(targetMotion, i),
+          );
+          await saveAssetBlob(project.projectId, originalAssetId, origPng.file, origPng.file.name);
           newAssetRecords.push({
-            assetId: id,
-            fileName: file.name,
+            assetId: originalAssetId,
+            fileName: origPng.file.name,
             mimeType: 'image/png',
-            size: file.size,
+            size: origPng.file.size,
             width: origW,
             height: origH,
-            hasAlpha: true,
+            hasAlpha: false,
             purpose: 'other',
-            label,
+            label: `Исходник ${targetMotion} #${i + 1}`,
             createdAt: now,
           });
-        };
-        pushMaskRecord(originalAssetId, origPng.file, `Исходник ${targetMotion} #${i + 1}`);
-        pushMaskRecord(autoMaskAssetId, autoPng.file, `Автоочистка ${targetMotion} #${i + 1}`);
-        pushMaskRecord(effectiveMaskAssetId, effPng.file, `Итоговый контур ${targetMotion} #${i + 1}`);
-        pushMaskRecord(manualTouchedAssetId, touchPng.file, `Правки кистью ${targetMotion} #${i + 1}`);
+        }
 
-        frameMaskRecords.push({
-          slotIndex: i,
-          width: origW,
-          height: origH,
-          originalAssetId,
-          autoMaskAssetId,
-          effectiveMaskAssetId,
-          manualTouchedAssetId,
-          hasManualEdits: Boolean(slot.hasManualEdits),
-          status: preview.status || slot.frameStatus || 'processed',
-          reviewReasons: preview.reviewReasons || slot.reviewReasons || [],
-        });
+        if (isPhotoRoom && slot.processedFrame) {
+          let processedAssetId = slot.processedAssetId;
+          if (!processedAssetId) {
+            processedAssetId = `${targetMotion}-photoroom-${batchTs}-${i + 1}`;
+            const procName =
+              slot.processedFileName || formatFrameExportFileName(targetMotion, i);
+            const procPng = await rgbaFrameToPngFile(
+              slot.processedFrame.rgba,
+              slot.processedFrame.width,
+              slot.processedFrame.height,
+              procName,
+            );
+            await saveAssetBlob(project.projectId, processedAssetId, procPng.file, procName);
+            newAssetRecords.push({
+              assetId: processedAssetId,
+              fileName: procName,
+              mimeType: 'image/png',
+              size: procPng.file.size,
+              width: slot.processedFrame.width,
+              height: slot.processedFrame.height,
+              hasAlpha: true,
+              purpose: 'other',
+              label: `PhotoRoom ${targetMotion} #${i + 1}`,
+              createdAt: now,
+            });
+          }
+
+          frameMaskRecords.push({
+            slotIndex: i,
+            width: origW,
+            height: origH,
+            originalAssetId,
+            processedAssetId,
+            processedFileName:
+              slot.processedFileName || formatFrameExportFileName(targetMotion, i),
+            bgRemovalSource: 'photoroom',
+            transparentCheckPassed: true,
+            ...(slot.transparentCheckWarning
+              ? { transparentCheckWarning: slot.transparentCheckWarning }
+              : {}),
+            hasManualEdits: Boolean(slot.hasManualEdits),
+            status: preview.status || slot.frameStatus || 'processed',
+            reviewReasons: preview.reviewReasons || slot.reviewReasons || [],
+          });
+        } else {
+          const autoMask =
+            slot.autoMask && slot.autoMask.length === totalPx
+              ? slot.autoMask
+              : nf.autoMask || new Uint8Array(totalPx).fill(255);
+          const effectiveMask =
+            slot.effectiveMask && slot.effectiveMask.length === totalPx
+              ? slot.effectiveMask
+              : autoMask;
+          const manualTouched =
+            slot.manualTouched && slot.manualTouched.length === totalPx
+              ? slot.manualTouched
+              : new Uint8Array(totalPx);
+
+          const autoMaskAssetId = `${targetMotion}-automask-${batchTs}-${i + 1}`;
+          const effectiveMaskAssetId = `${targetMotion}-effmask-${batchTs}-${i + 1}`;
+          const manualTouchedAssetId = `${targetMotion}-touchmask-${batchTs}-${i + 1}`;
+
+          const [autoPng, effPng, touchPng] = await Promise.all([
+            rgbaFrameToPngFile(
+              encodeSingleChannelMaskToRgba(autoMask, origW, origH),
+              origW,
+              origH,
+              `${targetMotion}_${i + 1}_automask.png`,
+            ),
+            rgbaFrameToPngFile(
+              encodeSingleChannelMaskToRgba(effectiveMask, origW, origH),
+              origW,
+              origH,
+              `${targetMotion}_${i + 1}_effmask.png`,
+            ),
+            rgbaFrameToPngFile(
+              encodeSingleChannelMaskToRgba(manualTouched, origW, origH),
+              origW,
+              origH,
+              `${targetMotion}_${i + 1}_touched.png`,
+            ),
+          ]);
+
+          await Promise.all([
+            saveAssetBlob(project.projectId, autoMaskAssetId, autoPng.file, autoPng.file.name),
+            saveAssetBlob(project.projectId, effectiveMaskAssetId, effPng.file, effPng.file.name),
+            saveAssetBlob(project.projectId, manualTouchedAssetId, touchPng.file, touchPng.file.name),
+          ]);
+
+          const pushMaskRecord = (id: string, file: File, label: string) => {
+            newAssetRecords.push({
+              assetId: id,
+              fileName: file.name,
+              mimeType: 'image/png',
+              size: file.size,
+              width: origW,
+              height: origH,
+              hasAlpha: true,
+              purpose: 'other',
+              label,
+              createdAt: now,
+            });
+          };
+          pushMaskRecord(autoMaskAssetId, autoPng.file, `Автоочистка ${targetMotion} #${i + 1}`);
+          pushMaskRecord(effectiveMaskAssetId, effPng.file, `Итоговый контур ${targetMotion} #${i + 1}`);
+          pushMaskRecord(manualTouchedAssetId, touchPng.file, `Правки кистью ${targetMotion} #${i + 1}`);
+
+          frameMaskRecords.push({
+            slotIndex: i,
+            width: origW,
+            height: origH,
+            originalAssetId,
+            autoMaskAssetId,
+            effectiveMaskAssetId,
+            manualTouchedAssetId,
+            hasManualEdits: Boolean(slot.hasManualEdits),
+            status: preview.status || slot.frameStatus || 'processed',
+            reviewReasons: preview.reviewReasons || slot.reviewReasons || [],
+          });
+        }
       }
     }
 
@@ -2506,6 +2835,10 @@ export function Lesson2VideoWorkshop({
     const combinedWarnings = Array.from(
       new Set([...(options?.extractionWarnings ?? session.extractionWarnings), ...(normResult.warnings || [])]),
     );
+    const hasPhotoRoomFrames = activeSlots.some(
+      (s) => s.bgRemovalSource === 'photoroom' && Boolean(s.processedFrame),
+    );
+    const currentChecklistIds = existingMeta?.photoroomChecklistIds || [];
 
     const nextVideoMeta: RunVideoMeta = {
       source: 'video',
@@ -2528,13 +2861,28 @@ export function Lesson2VideoWorkshop({
       globalVerticalOffset: options?.globalVerticalOffset ?? session.globalVerticalOffset,
       appliedGlobalVerticalOffset: options?.appliedGlobalVerticalOffset ?? session.appliedGlobalVerticalOffset,
       manualOffsets: (options?.manualOffsets ?? session.manualOffsets).map((o) => ({ dx: o.dx, dy: o.dy })),
+      ...(hasPhotoRoomFrames
+        ? {
+            bgRemovalMethod: 'photoroom',
+            photoroomChecklistIds: currentChecklistIds,
+            photoroomChecklistConfirmed: PHOTOROOM_QUALITY_CHECKLIST.every((item) =>
+              currentChecklistIds.includes(item.id),
+            ),
+          }
+        : {}),
     };
 
     onUpdateProject((prev) => {
       const oldMeta = getMotionVideoMeta(prev.runnerGame.character, targetMotion);
+      const retainedAssetIds = new Set<string>();
+      for (const r of frameMaskRecords) {
+        if (r.originalAssetId) retainedAssetIds.add(r.originalAssetId);
+        if (r.processedAssetId) retainedAssetIds.add(r.processedAssetId);
+      }
       const oldMotionIds = new Set<string>(oldMeta?.frameAssetIds || []);
       for (const r of oldMeta?.frameMaskRecords || []) {
-        if (r.originalAssetId) oldMotionIds.add(r.originalAssetId);
+        if (r.originalAssetId && !retainedAssetIds.has(r.originalAssetId)) oldMotionIds.add(r.originalAssetId);
+        if (r.processedAssetId && !retainedAssetIds.has(r.processedAssetId)) oldMotionIds.add(r.processedAssetId);
         if (r.autoMaskAssetId) oldMotionIds.add(r.autoMaskAssetId);
         if (r.effectiveMaskAssetId) oldMotionIds.add(r.effectiveMaskAssetId);
         if (r.manualTouchedAssetId) oldMotionIds.add(r.manualTouchedAssetId);
@@ -2676,10 +3024,26 @@ export function Lesson2VideoWorkshop({
             editedSlot.frame.height,
           ).mask;
 
+    const composedEditedRgba = composeFrameFromOriginalAndMask(
+      editedSlot.frame.rgba,
+      payload.effectiveMask,
+      payload.manualTouched,
+    );
+
     let nextSlots: EditableFrameSlot[] = currentSlots.map((slot, idx) =>
       idx === slotIdx
         ? {
             ...slot,
+            ...(slot.bgRemovalSource === 'photoroom' || slot.processedFrame
+              ? {
+                  processedFrame: {
+                    ...editedSlot.frame!,
+                    rgba: composedEditedRgba,
+                  },
+                  processedAssetId: undefined,
+                  transparentCheckPassed: true,
+                }
+              : {}),
             autoMask: editedAutoMask,
             effectiveMask: new Uint8Array(payload.effectiveMask),
             manualTouched: new Uint8Array(payload.manualTouched),
@@ -2742,8 +3106,20 @@ export function Lesson2VideoWorkshop({
         nextSlots = nextSlots.map((slot, idx) => {
           const upd = updatedMap.get(idx);
           if (!upd) return slot;
+          const updComposed =
+            slot.frame && (slot.bgRemovalSource === 'photoroom' || slot.processedFrame)
+              ? {
+                  ...slot.frame,
+                  rgba: composeFrameFromOriginalAndMask(
+                    slot.frame.rgba,
+                    upd.effectiveMask,
+                    upd.manualTouched,
+                  ),
+                }
+              : slot.processedFrame;
           return {
             ...slot,
+            ...(updComposed ? { processedFrame: updComposed, processedAssetId: undefined } : {}),
             autoMask: new Uint8Array(upd.autoMask),
             effectiveMask: new Uint8Array(upd.effectiveMask),
             manualTouched: new Uint8Array(upd.manualTouched),
@@ -2763,6 +3139,10 @@ export function Lesson2VideoWorkshop({
       } else {
         setNavNotice('Кадр сохранён. Похожих кадров для автоматического переноса не нашлось.');
       }
+    }
+
+    if (currentStage === 'run-photoroom' || currentStage === 'jump-photoroom') {
+      nextSlots = await persistPhotoRoomDraftToProject(targetMotion, nextSlots);
     }
 
     setSession((prev) => ({
@@ -2854,35 +3234,210 @@ export function Lesson2VideoWorkshop({
     }
   };
 
-  // Save extracted Run/Jump frames & advance linearly to next stage
-  const handleSaveExtractedFramesAndAdvance = async (
+  // PhotoRoom Step 4 Upload & Quality Confirmation handlers
+  const handlePhotoRoomBatchUpload = async (
+    targetMotion: 'run' | 'jump',
+    assignments: Array<{
+      slotIndex: number;
+      file: File;
+      frame: RgbaFrame;
+      warningMessage?: string;
+    }>,
+  ) => {
+    const batchTs = Date.now();
+    const now = new Date().toISOString();
+    const uploadedAssets: Array<{ slotIndex: number; assetId: string; file: File; frame: RgbaFrame }> = [];
+
+    for (let k = 0; k < assignments.length; k++) {
+      const item = assignments[k];
+      const assetId = `${targetMotion}-photoroom-${batchTs}-${item.slotIndex + 1}`;
+      const pngOut = await rgbaFrameToPngFile(
+        item.frame.rgba,
+        item.frame.width,
+        item.frame.height,
+        item.file.name || formatFrameExportFileName(targetMotion, item.slotIndex),
+      );
+      await saveAssetBlob(project.projectId, assetId, pngOut.file, pngOut.file.name);
+      uploadedAssets.push({
+        slotIndex: item.slotIndex,
+        assetId,
+        file: pngOut.file,
+        frame: item.frame,
+      });
+    }
+
+    const bySlot = new Map(
+      uploadedAssets.map((u, idx) => [
+        u.slotIndex,
+        {
+          ...u,
+          warningMessage: assignments[idx].warningMessage,
+        },
+      ]),
+    );
+
+    const replacedOldAssetIds = new Set<string>();
+    for (const item of assignments) {
+      const prevAssetId = session.slots[item.slotIndex]?.processedAssetId;
+      if (prevAssetId) replacedOldAssetIds.add(prevAssetId);
+    }
+
+    const nextSlots: EditableFrameSlot[] = session.slots.map((slot, sIdx) => {
+      const upd = bySlot.get(sIdx);
+      if (!upd) return slot;
+      const total = upd.frame.width * upd.frame.height;
+      const alphaMask = new Uint8Array(total);
+      for (let p = 0; p < total; p++) {
+        alphaMask[p] = upd.frame.rgba[p * 4 + 3];
+      }
+      return {
+        ...slot,
+        processedFrame: upd.frame,
+        processedFileName: upd.file.name,
+        processedAssetId: upd.assetId,
+        bgRemovalSource: 'photoroom',
+        transparentCheckPassed: true,
+        transparentCheckWarning: upd.warningMessage,
+        autoMask: alphaMask,
+        effectiveMask: new Uint8Array(alphaMask),
+        manualTouched: new Uint8Array(total),
+        frameStatus: 'processed',
+        reviewReasons: upd.warningMessage ? [upd.warningMessage] : [],
+      };
+    });
+
+    updateSpecificMotionSession(targetMotion, (prev) => ({
+      ...prev,
+      slots: nextSlots,
+    }));
+
+    // Persist immediately to IndexedDB & project metadata so reloads keep uploaded PhotoRoom PNGs
+    await persistPhotoRoomDraftToProject(targetMotion, nextSlots);
+
+    onUpdateProject((prev) => {
+      const keptAssets = prev.assets.filter((a) => !replacedOldAssetIds.has(a.assetId));
+      const existingIds = new Set(keptAssets.map((a) => a.assetId));
+      const newRecs: Project['assets'] = uploadedAssets
+        .filter((u) => !existingIds.has(u.assetId))
+        .map((u) => ({
+          assetId: u.assetId,
+          fileName: u.file.name,
+          mimeType: 'image/png',
+          size: u.file.size,
+          width: u.frame.width,
+          height: u.frame.height,
+          hasAlpha: true,
+          purpose: 'other',
+          label: `PhotoRoom ${targetMotion} #${u.slotIndex + 1}`,
+          createdAt: now,
+        }));
+      return {
+        ...prev,
+        assets: [...newRecs, ...keptAssets],
+      };
+    });
+
+    await rebuildPreviewsForMotion(
+      targetMotion,
+      nextSlots,
+      session.tolerance,
+      session.customBgHex,
+      session.manualOffsets,
+      session.globalVerticalOffset,
+      session.extractionWarnings,
+    );
+  };
+
+  const handlePhotoRoomChecklistChange = (
+    targetMotion: 'run' | 'jump',
+    nextIds: string[],
+  ) => {
+    const confirmed = PHOTOROOM_QUALITY_CHECKLIST.every((item) => nextIds.includes(item.id));
+    onUpdateProject((prev) => {
+      const prevMeta = getMotionVideoMeta(prev.runnerGame.character, targetMotion) || {
+        source: 'video' as const,
+        fps: MOTION_DEFINITIONS[targetMotion].defaultFps,
+        updatedAt: new Date().toISOString(),
+      };
+      const updatedMeta: RunVideoMeta = {
+        ...prevMeta,
+        updatedAt: new Date().toISOString(),
+        bgRemovalMethod: 'photoroom',
+        photoroomChecklistIds: nextIds,
+        photoroomChecklistConfirmed: confirmed,
+      };
+      return {
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            ...(targetMotion === 'run' ? { runVideoMeta: updatedMeta } : {}),
+            motionVideoMeta: {
+              ...(prev.runnerGame.character.motionVideoMeta || {}),
+              [targetMotion]: updatedMeta,
+            },
+          },
+        },
+      };
+    });
+  };
+
+  const handleConfirmPhotoRoomAndAdvance = async (
     targetMotion: 'run' | 'jump',
     nextStage: Lesson2CharacterStage,
   ) => {
-    const readinessInfo = evaluateAnimationFramesReadiness(session.slots);
-    if (
-      !session.normResult ||
-      !readinessInfo.ready ||
-      activeStageFrames.length < 1 ||
-      session.normResult.blockingError
-    ) {
+    const activeSlots = session.slots.filter((s) => !s.deleted && Boolean(s.frame));
+    const missingProcessed = activeSlots.filter(
+      (s) => !s.processedFrame || s.transparentCheckPassed === false,
+    );
+    if (activeSlots.length === 0 || missingProcessed.length > 0) {
       setErrorMsg(
-        activeStageFrames.length === 0
-          ? 'Нельзя сохранить пустую анимацию — оставь хотя бы 1 кадр или нажми «Отменить удаление».'
-          : session.normResult?.blockingError ||
-            'Проверь, что из видео извлечён хотя бы 1 чистый кадр без ошибок.',
+        activeSlots.length === 0
+          ? 'Нельзя сохранить пустую анимацию — оставь хотя бы 1 кадр.'
+          : 'Загрузи прозрачные PNG из PhotoRoom для всех оставшихся кадров (или удали лишние кадры).',
       );
+      return;
+    }
+
+    const meta = getMotionVideoMeta(cfg.character, targetMotion);
+    const checklistIds = meta?.photoroomChecklistIds || [];
+    const checklistDone = PHOTOROOM_QUALITY_CHECKLIST.every((item) =>
+      checklistIds.includes(item.id),
+    );
+    if (!checklistDone) {
+      setErrorMsg('Отметь все 7 пунктов в проверке качества «Проверь, хорошо ли удалён фон».');
       return;
     }
 
     setIsSaving(true);
     setErrorMsg(null);
     try {
+      const normalized = await rebuildPreviewsForMotion(
+        targetMotion,
+        session.slots,
+        session.tolerance,
+        session.customBgHex,
+        session.manualOffsets,
+        session.globalVerticalOffset,
+        session.extractionWarnings,
+      );
+      if (!normalized || normalized.blockingError) {
+        setErrorMsg(
+          normalized?.blockingError || 'Один из PNG-файлов пустой — проверь кадры и попробуй снова.',
+        );
+        return;
+      }
+      const rebuiltPreviews = await buildPreviewsArrayFromNorm(
+        targetMotion,
+        session.slots,
+        normalized,
+      );
       await persistMotionFramesToProject(
         targetMotion,
         session.slots,
-        session.normResult,
-        activeStageFrames,
+        normalized,
+        rebuiltPreviews,
         {
           nextStage,
           signalStep: true,
@@ -2891,7 +3446,7 @@ export function Lesson2VideoWorkshop({
       soundFx.playSuccess();
     } catch (err) {
       soundFx.playError();
-      setErrorMsg(err instanceof Error ? err.message : 'Не удалось сохранить кадры анимации.');
+      setErrorMsg(err instanceof Error ? err.message : 'Не удалось сохранить прозрачные PNG.');
     } finally {
       setIsSaving(false);
     }
@@ -2906,17 +3461,23 @@ export function Lesson2VideoWorkshop({
         return { allowed: true, stage: 'idle' };
       case 'run':
         if (!idleConfirmed) return { allowed: false, reason: 'Сначала подготовь позу покоя (Idle) в профиль вправо.' };
-        return { allowed: true, stage: hasRunVideo ? 'run-trim' : 'run-prompt' };
+        return {
+          allowed: true,
+          stage: hasRunOriginals ? 'run-photoroom' : hasRunVideo ? 'run-trim' : 'run-prompt',
+        };
       case 'run-check':
         if (!idleConfirmed) return { allowed: false, reason: 'Сначала подготовь позу покоя (Idle).' };
-        if (!runReady) return { allowed: false, reason: 'Сначала загрузи видео бега и выбери кадры.' };
+        if (!runReady) return { allowed: false, reason: 'Сначала загрузи видео бега и удали фон у кадров в PhotoRoom.' };
         return { allowed: true, stage: 'run-check' };
       case 'jump':
         if (!runCheckConfirmed) return { allowed: false, reason: 'Сначала проверь бег на тестовой площадке.' };
-        return { allowed: true, stage: hasJumpVideo ? 'jump-trim' : 'jump-prompt' };
+        return {
+          allowed: true,
+          stage: hasJumpOriginals ? 'jump-photoroom' : hasJumpVideo ? 'jump-trim' : 'jump-prompt',
+        };
       case 'fall':
         if (!runCheckConfirmed) return { allowed: false, reason: 'Сначала проверь бег на тестовой площадке.' };
-        if (!jumpReady) return { allowed: false, reason: 'Сначала создай кадры прыжка.' };
+        if (!jumpReady) return { allowed: false, reason: 'Сначала подготовь кадры прыжка в PhotoRoom.' };
         return { allowed: true, stage: 'fall' };
       case 'final':
         if (!fourMotions.allReady) return { allowed: false, reason: 'Сначала подготовь все 4 движения (Idle, Run, Jump и Fall).' };
@@ -3200,50 +3761,9 @@ export function Lesson2VideoWorkshop({
     const stageTitle = isRun ? 'Выбери лучшие моменты бега' : 'Выбери лучшие моменты прыжка';
     const backStage: Lesson2CharacterStage = isRun ? 'run-prompt' : 'jump-prompt';
     const backLabel = isRun ? 'Назад к видео бега' : 'Назад к видео прыжка';
-    const nextStage: Lesson2CharacterStage = editingFromFinalCheck
-      ? 'final-check'
-      : isRun
-        ? 'run-check'
-        : 'fall';
-    const nextLabel = editingFromFinalCheck
-      ? 'Сохранить и вернуться к финальной проверке'
-      : isRun
-        ? 'Перейти к проверке бега'
-        : 'Перейти к позе падения';
-    const framesReadiness = evaluateAnimationFramesReadiness(session.slots);
-    const hasExtractedFrames = session.slots.length > 0 && activeStageFrames.length >= 1;
-    const isEmptyAfterDeletes =
-      session.slots.length === 0 && session.undoStack.length > 0 && Boolean(session.sourceVideoFile);
-
-    // Exact game sprite metrics matching runnerRuntimeScript.ts (isPlat: pMaxW = 76 * scale, pTargetH = 84 * scale)
-    const charScale = cfg.character.scale || 1;
-    const gameMaxW = 76 * charScale;
-    const gameTargetH = 84 * charScale;
-    const normFrames = session.normResult?.frames || [];
-    const normGroundY = session.normResult?.groundY ?? (normFrames[0]?.height ? normFrames[0].height - 16 : 124);
-    let unionMinX = Infinity;
-    let unionMinY = Infinity;
-    let unionMaxX = -Infinity;
-    let unionMaxY = -Infinity;
-    for (const nf of normFrames) {
-      if (!nf.normalizedBounds.isEmpty) {
-        unionMinX = Math.min(unionMinX, nf.normalizedBounds.minX);
-        unionMinY = Math.min(unionMinY, nf.normalizedBounds.minY);
-        unionMaxX = Math.max(unionMaxX, nf.normalizedBounds.maxX + 1);
-        unionMaxY = Math.max(unionMaxY, nf.normalizedBounds.maxY + 1);
-      }
-    }
-    const unionW = unionMaxX > unionMinX ? unionMaxX - unionMinX : normFrames[0]?.width || 120;
-    const unionH = unionMaxY > unionMinY ? unionMaxY - unionMinY : normFrames[0]?.height || 140;
-    const gameDrawScale = Math.min(
-      Math.max(8, gameMaxW) / Math.max(1, unionW),
-      Math.max(8, gameTargetH) / Math.max(1, unionH),
-    );
-    const previewSpriteW = (normFrames[0]?.width || 140) * gameDrawScale;
-    const previewSpriteH = (normFrames[0]?.height || 140) * gameDrawScale;
-    const gameFloorFromStageBottomPx = 38;
-    const previewBottomOffsetPx =
-      gameFloorFromStageBottomPx - (previewSpriteH - normGroundY * gameDrawScale);
+    const photoroomStage: Lesson2CharacterStage = isRun ? 'run-photoroom' : 'jump-photoroom';
+    const extractedActiveSlots = session.slots.filter((s) => !s.deleted && Boolean(s.frame));
+    const hasExtractedFrames = extractedActiveSlots.length >= 1;
 
     return (
       <div className="space-y-5">
@@ -3317,458 +3837,32 @@ export function Lesson2VideoWorkshop({
           </div>
         )}
 
-        {/* Extracted Frames Inspection, Game-Scale Collapsible Preview & Global Offset Editor */}
-        {(session.slots.length > 0 || isEmptyAfterDeletes) && (
-          <div className="p-4 sm:p-5 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* Summary Strip When Frames Already Extracted + Next Step CTA to PhotoRoom Step 4 */}
+        {hasExtractedFrames && (
+          <div className="p-4 sm:p-5 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="font-display font-extrabold text-base text-[#263D45]">
-                  Осмотр кадров и линия земли (активных кадров: {activeStageFrames.length})
-                </h3>
+                <div className="font-display font-extrabold text-base text-[#263D45]">
+                  Извлечено исходных кадров: {extractedActiveSlots.length}
+                </div>
                 <p className="text-xs text-[#667D82]">
-                  {isRun
-                    ? 'Следи, чтобы ступни героя касались бирюзовой линии земли. Лишние или неудачные кадры можно удалить.'
-                    : 'В прыжке герой естественно поднимается над землёй — не прижимай ноги к линии пола.'}
+                  Дальше — Шаг 4: скачай кадры, удали фон через PhotoRoom и загрузи прозрачные PNG.
                 </p>
               </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {session.lastPropagationBatch &&
-                  session.lastPropagationBatch.targetMotion === targetMotion && (
-                    <button
-                      type="button"
-                      onClick={() => void handleUndoPropagationBatch()}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Undo2 className="w-3.5 h-3.5" />
-                      <span>Отменить перенос на кадры</span>
-                    </button>
-                  )}
-
-                {session.undoStack.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleUndoDelete()}
-                    className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#FFF9E8] border border-[#F3C54A] text-xs font-extrabold text-[#6E5109] inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Undo2 className="w-3.5 h-3.5" />
-                    <span>Отменить удаление</span>
-                  </button>
-                )}
-
-                <div className="inline-flex rounded-xl bg-white border border-[#DFE9E7] p-0.5 text-[11px] font-bold">
-                  {(['checker', 'light', 'dark'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => {
-                        soundFx.playClick();
-                        setCardsBgMode(m);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg cursor-pointer ${
-                        cardsBgMode === m ? 'bg-[#EAF8F6] text-[#168E86]' : 'text-[#667D82]'
-                      }`}
-                    >
-                      {m === 'checker' ? 'Сетка' : m === 'light' ? 'Светлый' : 'Тёмный'}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playSuccess();
+                  setLesson2CharacterStage(photoroomStage, 'm2-s4-frames');
+                }}
+                className="btn-game btn-game-primary min-h-[42px] px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5"
+              >
+                <span>Шаг 4. Удалить фон (PhotoRoom)</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
-
-            {session.normResult?.hasReviewFrames && (
-              <div className="p-3 rounded-xl bg-[#FFF9E8] border border-[#F3C54A]/80 text-xs text-[#6E5109] flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-[#D99B16] shrink-0 mt-0.5" />
-                <span>
-                  У некоторых кадров светлые детали близки к фону. Анимация продолжит работать, но ты можешь нажать «Подправить фон» на любом таком кадре и аккуратно вернуть детали кистью.
-                </span>
-              </div>
-            )}
-
-            {isEmptyAfterDeletes && (
-              <div className="p-4 rounded-xl bg-[#FFF3EE] border border-[#E06B47] flex flex-wrap items-center justify-between gap-3 text-xs text-[#9A3314]">
-                <div className="flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-[#E06B47] shrink-0 mt-0.5" />
-                  <span>
-                    Все кадры удалены — невозможно сохранить пустую анимацию. Верни хотя бы один кадр кнопкой «Отменить удаление» или переизвлеки кадры выше.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleUndoDelete()}
-                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-white border border-[#E06B47]/60 text-xs font-extrabold text-[#9A3314] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Undo2 className="w-3.5 h-3.5" />
-                  <span>Отменить удаление</span>
-                </button>
-              </div>
-            )}
-
-            {/* Collapsible Game-Scale Preview («Как герой будет выглядеть в игре», collapsed by default) */}
-            {activeStageFrames.length > 0 && (
-              <div className="rounded-2xl bg-white border border-[#DFE9E7] overflow-hidden">
-                <div className="p-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <div className="text-sm font-extrabold text-[#263D45] inline-flex items-center gap-1.5">
-                      <Eye className="w-4 h-4 text-[#20B5A7]" />
-                      <span>Как герой будет выглядеть в игре</span>
-                    </div>
-                    <div className="text-[11px] text-[#667D82]">
-                      Масштаб как на игровом уровне · {activeStageFrames.length} кадр(ов) · {session.previewFps} FPS
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    aria-expanded={gameScalePreviewOpen}
-                    onClick={() => {
-                      soundFx.playClick();
-                      setGameScalePreviewOpen((v) => !v);
-                    }}
-                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/40 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>{gameScalePreviewOpen ? 'Скрыть предпросмотр' : 'Посмотреть анимацию'}</span>
-                    {gameScalePreviewOpen ? (
-                      <ChevronUp className="w-4 h-4" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-
-                {gameScalePreviewOpen && (
-                  <div className="p-4 pt-0 space-y-3 border-t border-[#EDF3F2]">
-                    <div className="pt-3 flex flex-wrap items-center justify-between gap-4">
-                      {/* Exact game-scale viewport */}
-                      <div
-                        className={`relative w-full sm:w-[320px] h-[168px] rounded-2xl border border-[#DFE9E7] overflow-hidden shrink-0 ${bgPreviewClass(cardsBgMode)}`}
-                      >
-                        {/* Game-proportion ground band */}
-                        <div
-                          className={`absolute inset-x-0 bottom-0 h-[38px] pointer-events-none ${
-                            cardsBgMode === 'dark'
-                              ? 'bg-[#283B44]/85 border-t border-white/20'
-                              : 'bg-[#DCECE9]/75 border-t border-[#9DBEB9]/60'
-                          }`}
-                        />
-
-                        {/* Ground level dashed guide */}
-                        {showGroundLine && (
-                          <div
-                            className="absolute inset-x-0 border-t-2 border-dashed border-[#20B5A7] pointer-events-none z-10"
-                            style={{ bottom: `${gameFloorFromStageBottomPx}px` }}
-                          />
-                        )}
-
-                        {/* Character rendered at true platformer game pixel scale */}
-                        <div
-                          className="absolute left-1/2 -translate-x-1/2 pointer-events-none flex items-end justify-center"
-                          style={{
-                            bottom: `${previewBottomOffsetPx}px`,
-                            width: `${previewSpriteW}px`,
-                            height: `${previewSpriteH}px`,
-                          }}
-                        >
-                          <img
-                            src={activeStageFrames[previewFrameIdx % activeStageFrames.length]?.dataUrl}
-                            alt="Анимация героя в масштабе игры"
-                            style={{
-                              width: `${previewSpriteW}px`,
-                              height: `${previewSpriteH}px`,
-                            }}
-                            className="object-contain select-none"
-                          />
-                        </div>
-
-                        <div className="absolute top-2 left-2.5 px-2 py-0.5 rounded-md bg-white/85 text-[10px] font-bold text-[#263D45] tabular-nums">
-                          Кадр {(previewFrameIdx % activeStageFrames.length) + 1} / {activeStageFrames.length}
-                        </div>
-                      </div>
-
-                      <div className="flex-1 min-w-[210px] space-y-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              soundFx.playClick();
-                              setPreviewPlaying((v) => !v);
-                            }}
-                            className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#199D91] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            {previewPlaying ? (
-                              <>
-                                <Pause className="w-3.5 h-3.5" />
-                                <span>Пауза</span>
-                              </>
-                            ) : (
-                              <>
-                                <Play className="w-3.5 h-3.5" />
-                                <span>Старт</span>
-                              </>
-                            )}
-                          </button>
-
-                          <label className="text-xs font-semibold text-[#4C656C] inline-flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={showGroundLine}
-                              onChange={(e) => setShowGroundLine(e.target.checked)}
-                              className="accent-[#20B5A7]"
-                            />
-                            <span>Линия земли</span>
-                          </label>
-                        </div>
-
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-xs font-bold text-[#4C656C]">
-                            <span>Скорость анимации</span>
-                            <span className="tabular-nums text-[#168E86]">{session.previewFps} FPS</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={4}
-                            max={16}
-                            step={1}
-                            value={session.previewFps}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              setSession((prev) => ({ ...prev, previewFps: val }));
-                            }}
-                            className="w-full accent-[#20B5A7]"
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#667D82]">
-                          <span>Фон окна:</span>
-                          {(['checker', 'light', 'dark'] as const).map((m) => (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => {
-                                soundFx.playClick();
-                                setCardsBgMode(m);
-                              }}
-                              className={`px-2 py-0.5 rounded-lg border font-bold cursor-pointer ${
-                                cardsBgMode === m
-                                  ? 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#168E86]'
-                                  : 'bg-white border-[#DFE9E7] text-[#667D82]'
-                              }`}
-                            >
-                              {m === 'checker' ? 'Прозрачный' : m === 'light' ? 'Светлый' : 'Тёмный'}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Global Vertical Offset Controls («Положение всех кадров») */}
-            {activeStageFrames.length > 0 && (
-              <div className="p-3.5 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-extrabold text-[#263D45]">
-                      Положение всех кадров
-                    </div>
-                    <p className="text-[11px] text-[#667D82]">
-                      Сдвигает все активные кадры сразу, сохраняя индивидуальные поправки отдельных кадров.
-                    </p>
-                  </div>
-                  <span className="text-xs font-extrabold text-[#168E86] tabular-nums">
-                    Общий сдвиг: {session.globalVerticalOffset > 0 ? `+${session.globalVerticalOffset}` : session.globalVerticalOffset} px
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleStepGlobalVerticalOffset(-3)}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-xs font-extrabold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5 text-[#168E86]" />
-                    <span>Поднять все кадры</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleStepGlobalVerticalOffset(3)}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-xs font-extrabold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5 text-[#168E86]" />
-                    <span>Опустить все кадры</span>
-                  </button>
-                  <div className="flex items-center gap-2 px-2">
-                    <span className="text-[11px] font-bold text-[#667D82]">Выше</span>
-                    <input
-                      type="range"
-                      aria-label="Положение всех кадров"
-                      min={-36}
-                      max={36}
-                      step={1}
-                      value={session.globalVerticalOffset}
-                      onChange={(e) => handleSetGlobalVerticalOffset(Number(e.target.value))}
-                      className="w-28 sm:w-36 accent-[#20B5A7]"
-                    />
-                    <span className="text-[11px] font-bold text-[#667D82]">Ниже</span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={session.globalVerticalOffset === 0}
-                    onClick={handleResetGlobalVerticalOffset}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white border border-[#DFE9E7] disabled:opacity-45 text-xs font-bold text-[#4C656C] cursor-pointer"
-                  >
-                    Сбросить смещение
-                  </button>
-                  <button
-                    type="button"
-                    disabled={session.globalVerticalOffset === 0}
-                    onClick={handleBakeGlobalOffsetToFrames}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 disabled:opacity-45 text-xs font-extrabold text-[#168E86] cursor-pointer"
-                  >
-                    Применить к кадрам
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Compacted Active Frames Grid */}
-            {activeStageFrames.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                {session.framePreviews.map((fp, idx) => {
-                  const offset = session.manualOffsets[idx] || { dx: 0, dy: 0 };
-                  return (
-                    <div
-                      key={`slot-${idx}`}
-                      className="p-2.5 rounded-xl bg-white border border-[#DFE9E7] space-y-2 flex flex-col justify-between"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold text-[#667D82]">
-                        <span>
-                          Кадр {idx + 1} / {activeStageFrames.length}
-                        </span>
-                        {offset.dy !== 0 && (
-                          <button
-                            type="button"
-                            onClick={() => handleResetSlotOffset(idx)}
-                            title="Сбросить индивидуальный сдвиг"
-                            className="text-[#168E86] hover:underline cursor-pointer tabular-nums"
-                          >
-                            dy {offset.dy > 0 ? `+${offset.dy}` : offset.dy}
-                          </button>
-                        )}
-                      </div>
-
-                      <div>{renderFrameStatusBadge(fp.status, fp.reviewReasons)}</div>
-
-                      <div
-                        className={`h-24 rounded-lg border border-[#EDF3F2] relative flex items-center justify-center overflow-hidden ${bgPreviewClass(cardsBgMode)}`}
-                      >
-                        <img
-                          src={fp.dataUrl}
-                          alt={`Кадр ${idx + 1}`}
-                          className="max-h-20 w-auto object-contain"
-                        />
-                        {showGroundLine && (
-                          <div className="absolute inset-x-0 bottom-2 border-t-2 border-dashed border-[#20B5A7]/80 pointer-events-none" />
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playClick();
-                          setEditorSlotIdx(idx);
-                        }}
-                        className="min-h-[30px] w-full px-2 py-1 rounded-lg bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/35 text-[11px] font-extrabold text-[#168E86] inline-flex items-center justify-center gap-1 cursor-pointer"
-                      >
-                        <Brush className="w-3 h-3" />
-                        <span>Подправить фон</span>
-                      </button>
-
-                      {/* Manual Vertical Adjustment: Поднять кадр / Опустить кадр */}
-                      <div className="grid grid-cols-2 gap-1">
-                        <button
-                          type="button"
-                          title="Поднять кадр"
-                          aria-label={`Поднять кадр ${idx + 1}`}
-                          onClick={() => handleNudgeSlot(idx, 0, -2)}
-                          className="min-h-[30px] px-1.5 py-1 rounded-lg bg-[#F4F8F7] hover:bg-[#EAF8F6] text-[10px] font-bold text-[#263D45] inline-flex items-center justify-center gap-0.5 cursor-pointer"
-                        >
-                          <ArrowUp className="w-3 h-3" />
-                          <span>Выше</span>
-                        </button>
-                        <button
-                          type="button"
-                          title="Опустить кадр"
-                          aria-label={`Опустить кадр ${idx + 1}`}
-                          onClick={() => handleNudgeSlot(idx, 0, 2)}
-                          className="min-h-[30px] px-1.5 py-1 rounded-lg bg-[#F4F8F7] hover:bg-[#EAF8F6] text-[10px] font-bold text-[#263D45] inline-flex items-center justify-center gap-0.5 cursor-pointer"
-                        >
-                          <ArrowDown className="w-3 h-3" />
-                          <span>Ниже</span>
-                        </button>
-                      </div>
-
-                      {/* Large clear buttons: Edit/Zoom, Replace, Delete */}
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <button
-                          type="button"
-                          title="Открыть крупно и подправить кадр"
-                          aria-label={`Увеличить кадр ${idx + 1}`}
-                          onClick={() => {
-                            soundFx.playClick();
-                            setEditorSlotIdx(idx);
-                          }}
-                          className="min-h-[34px] rounded-lg bg-[#F4F8F7] hover:bg-[#EAF8F6] text-[#4C656C] flex items-center justify-center cursor-pointer"
-                        >
-                          <ZoomIn className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Заменить кадр"
-                          aria-label={`Заменить кадр ${idx + 1}`}
-                          onClick={() => {
-                            soundFx.playClick();
-                            setReplaceSlotIdx(idx);
-                          }}
-                          className="min-h-[34px] rounded-lg bg-[#F4F8F7] hover:bg-[#EAF8F6] text-[#168E86] flex items-center justify-center cursor-pointer"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Удалить кадр"
-                          aria-label={`Удалить кадр ${idx + 1}`}
-                          onClick={() => void handleDeleteSlot(idx)}
-                          className="min-h-[34px] rounded-lg bg-[#FFF3EE] hover:bg-[#FFE3D9] text-[#C84A27] flex items-center justify-center cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {session.normResult?.warnings && session.normResult.warnings.length > 0 && (
-              <div className="p-3 rounded-xl bg-[#FFF9E8] border border-[#F3C54A]/70 text-xs text-[#6E5109] space-y-1">
-                {session.normResult.warnings.map((w, i) => (
-                  <div key={i} className="flex items-start gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-[#D99B16] shrink-0 mt-0.5" />
-                    <span>{w}</span>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         )}
-
-        <MarkContextQuestionCard
-          targetQuestionId={isRun ? 'ground' : 'jump'}
-          answers={markAnswers}
-          onSelectAnswer={(qId, optId) => setMarkAnswers((prev) => ({ ...prev, [qId]: optId }))}
-        />
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#EDF3F2]">
           <button
@@ -3785,23 +3879,343 @@ export function Lesson2VideoWorkshop({
 
           <button
             type="button"
-            disabled={!hasExtractedFrames || !framesReadiness.ready || isSaving || isExtracting}
-            onClick={() => void handleSaveExtractedFramesAndAdvance(targetMotion, nextStage)}
+            disabled={!hasExtractedFrames || isExtracting}
+            onClick={() => {
+              soundFx.playSuccess();
+              setLesson2CharacterStage(photoroomStage, 'm2-s4-frames');
+            }}
             className="btn-game btn-game-primary min-h-[46px] px-5 py-2.5 text-sm disabled:opacity-45 disabled:cursor-not-allowed"
           >
-            {isSaving ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Сохраняем кадры…</span>
-              </>
-            ) : (
-              <>
-                <span>{nextLabel}</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
+            <span>Перейти к Шагу 4 (PhotoRoom)</span>
+            <ArrowRight className="w-4 h-4" />
           </button>
         </div>
+      </div>
+    );
+  };
+
+  const renderPhotoRoomStage = (targetMotion: 'run' | 'jump') => {
+    const isRun = targetMotion === 'run';
+    const nextStage: Lesson2CharacterStage = editingFromFinalCheck
+      ? 'final-check'
+      : isRun
+        ? 'run-check'
+        : 'fall';
+    const trimStage: Lesson2CharacterStage = isRun ? 'run-trim' : 'jump-trim';
+    const meta = getMotionVideoMeta(cfg.character, targetMotion);
+    const checklistIds = meta?.photoroomChecklistIds || [];
+
+    const charScale = cfg.character.scale || 1;
+    const gameMaxW = 76 * charScale;
+    const gameTargetH = 84 * charScale;
+    const normFrames = session.normResult?.frames || [];
+    const normGroundY =
+      session.normResult?.groundY ?? (normFrames[0]?.height ? normFrames[0].height - 16 : 124);
+    let unionMinX = Infinity;
+    let unionMinY = Infinity;
+    let unionMaxX = -Infinity;
+    let unionMaxY = -Infinity;
+    for (const nf of normFrames) {
+      if (!nf.normalizedBounds.isEmpty) {
+        unionMinX = Math.min(unionMinX, nf.normalizedBounds.minX);
+        unionMinY = Math.min(unionMinY, nf.normalizedBounds.minY);
+        unionMaxX = Math.max(unionMaxX, nf.normalizedBounds.maxX + 1);
+        unionMaxY = Math.max(unionMaxY, nf.normalizedBounds.maxY + 1);
+      }
+    }
+    const unionW = unionMaxX > unionMinX ? unionMaxX - unionMinX : normFrames[0]?.width || 120;
+    const unionH = unionMaxY > unionMinY ? unionMaxY - unionMinY : normFrames[0]?.height || 140;
+    const gameDrawScale = Math.min(
+      Math.max(8, gameMaxW) / Math.max(1, unionW),
+      Math.max(8, gameTargetH) / Math.max(1, unionH),
+    );
+    const previewSpriteW = (normFrames[0]?.width || 140) * gameDrawScale;
+    const previewSpriteH = (normFrames[0]?.height || 140) * gameDrawScale;
+    const gameFloorFromStageBottomPx = 38;
+    const previewBottomOffsetPx =
+      gameFloorFromStageBottomPx - (previewSpriteH - normGroundY * gameDrawScale);
+
+    return (
+      <div className="space-y-5">
+        <PhotoRoomFramesStage
+          motion={targetMotion}
+          slots={session.slots}
+          manualOffsets={session.manualOffsets}
+          globalVerticalOffset={session.globalVerticalOffset}
+          previewFps={session.previewFps}
+          undoCount={session.undoStack.length}
+          checklistIds={checklistIds}
+          isSaving={isSaving}
+          editingFromFinalCheck={editingFromFinalCheck}
+          onChangeChecklistIds={(ids) => handlePhotoRoomChecklistChange(targetMotion, ids)}
+          onUploadProcessedForSlot={async (slotIndex, payload) => {
+            await handlePhotoRoomBatchUpload(targetMotion, [{ slotIndex, ...payload }]);
+          }}
+          onUploadProcessedBatch={async (assignments) => {
+            await handlePhotoRoomBatchUpload(targetMotion, assignments);
+          }}
+          onDeleteSlot={async (slotIndex) => {
+            const nextSlots = await handleDeleteSlot(slotIndex);
+            await persistPhotoRoomDraftToProject(targetMotion, nextSlots);
+          }}
+          onUndoDelete={async () => {
+            const nextSlots = await handleUndoDelete();
+            await persistPhotoRoomDraftToProject(targetMotion, nextSlots);
+          }}
+          onNudgeSlot={(slotIdx, dyDelta) => handleNudgeSlot(slotIdx, 0, dyDelta)}
+          onStepGlobalVerticalOffset={(delta) => handleStepGlobalVerticalOffset(delta)}
+          onOpenOptionalMaskEditor={(slotIdx) => {
+            soundFx.playClick();
+            setEditorSlotIdx(slotIdx);
+          }}
+          onChangeFps={(fps) => setSession((prev) => ({ ...prev, previewFps: fps }))}
+          onBackToTrim={() => setLesson2CharacterStage(trimStage, 'm2-s3-video-trim')}
+          onConfirmAndContinue={() => handleConfirmPhotoRoomAndAdvance(targetMotion, nextStage)}
+        />
+
+        {/* Collapsed Optional Game-Scale & Per-Frame Alignment Tools (Non-Mandatory) */}
+        <div className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] overflow-hidden">
+          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Eye className="w-4 h-4 text-[#20B5A7]" />
+              <span className="font-display font-extrabold text-sm text-[#263D45]">
+                Как герой будет выглядеть в игре
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {session.undoStack.length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const nextSlots = await handleUndoDelete();
+                    await persistPhotoRoomDraftToProject(targetMotion, nextSlots);
+                  }}
+                  className="min-h-[34px] px-3 py-1 rounded-xl bg-[#FFF9E8] border border-[#F3C54A] text-xs font-extrabold text-[#6E5109] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  <span>Отменить удаление</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                aria-expanded={gameScalePreviewOpen}
+                onClick={() => {
+                  soundFx.playClick();
+                  setGameScalePreviewOpen((v) => !v);
+                }}
+                className="min-h-[34px] px-3.5 py-1.5 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+                <span>{gameScalePreviewOpen ? 'Скрыть анимацию' : 'Посмотреть анимацию'}</span>
+              </button>
+            </div>
+          </div>
+
+          {gameScalePreviewOpen && (
+            <div className="p-4 pt-0 space-y-4 border-t border-[#EDF3F2]">
+              <div className="pt-3 flex flex-wrap items-center gap-4">
+                <div
+                  className={`relative w-[220px] h-[140px] rounded-2xl border border-[#DFE9E7] overflow-hidden shrink-0 ${bgPreviewClass(cardsBgMode)}`}
+                >
+                  {activeStageFrames.length > 0 && (
+                    <img
+                      src={activeStageFrames[previewFrameIdx % activeStageFrames.length]?.dataUrl}
+                      alt="Вид героя в игре"
+                      style={{
+                        width: `${Math.round(previewSpriteW)}px`,
+                        height: `${Math.round(previewSpriteH)}px`,
+                        bottom: `${Math.round(previewBottomOffsetPx)}px`,
+                      }}
+                      className="absolute left-1/2 -translate-x-1/2 object-contain pointer-events-none select-none"
+                    />
+                  )}
+                  {showGroundLine && (
+                    <div
+                      style={{ bottom: `${gameFloorFromStageBottomPx}px` }}
+                      className="absolute inset-x-0 border-t-2 border-dashed border-[#20B5A7]/80 pointer-events-none"
+                    />
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-[220px] space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewPlaying((v) => !v)}
+                      className="min-h-[34px] px-3 py-1 rounded-xl bg-[#20B5A7] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {previewPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      <span>{previewPlaying ? 'Пауза' : 'Старт'}</span>
+                    </button>
+
+                    <label className="text-xs font-semibold text-[#4C656C] inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showGroundLine}
+                        onChange={(e) => setShowGroundLine(e.target.checked)}
+                        className="accent-[#20B5A7]"
+                      />
+                      <span>Линия земли</span>
+                    </label>
+
+                    <div className="inline-flex rounded-lg bg-white border border-[#DFE9E7] p-0.5 text-[10px] font-bold">
+                      {(['checker', 'light', 'dark'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setCardsBgMode(m)}
+                          className={`px-2 py-0.5 rounded cursor-pointer ${
+                            cardsBgMode === m ? 'bg-[#EAF8F6] text-[#168E86]' : 'text-[#667D82]'
+                          }`}
+                        >
+                          {m === 'checker' ? 'Сетка' : m === 'light' ? 'Светлый' : 'Тёмный'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Global vertical offset controls */}
+                  <div className="p-3 rounded-xl bg-white border border-[#DFE9E7] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-extrabold text-[#263D45]">
+                        Положение всех кадров ({session.globalVerticalOffset} px)
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleStepGlobalVerticalOffset(-3)}
+                          className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                          <span>Поднять все кадры</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStepGlobalVerticalOffset(3)}
+                          className="px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                          <span>Опустить все кадры</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleResetGlobalVerticalOffset()}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-[#DFE9E7] font-bold text-[#667D82] cursor-pointer"
+                        >
+                          Сбросить смещение
+                        </button>
+                        <button
+                          type="button"
+                          disabled={session.globalVerticalOffset === 0}
+                          onClick={() => handleBakeGlobalOffsetToFrames()}
+                          className="px-2.5 py-1 rounded-lg bg-[#EAF8F6] text-[#168E86] font-extrabold cursor-pointer disabled:opacity-45"
+                        >
+                          Применить к кадрам
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      type="range"
+                      min={-48}
+                      max={48}
+                      step={1}
+                      value={session.globalVerticalOffset}
+                      onChange={(e) => handleSetGlobalVerticalOffset(Number(e.target.value))}
+                      className="w-full accent-[#20B5A7]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {session.lastPropagationBatch && (
+                <div className="p-2.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-[#146B65]">
+                    Перенесена правка на {session.lastPropagationBatch.updatedCount} похожих кадр(а).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleUndoPropagationBatch()}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#20B5A7]/40 font-bold text-[#168E86] cursor-pointer"
+                  >
+                    Отменить перенос
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {session.slots.map((slot, idx) =>
+                  !slot.deleted && slot.frame ? (
+                    <div
+                      key={`opt-slot-${idx}`}
+                      className="p-2 rounded-xl bg-white border border-[#DFE9E7] space-y-1.5 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between font-bold text-[#263D45]">
+                        <span>Кадр {idx + 1}</span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              setReplaceSlotIdx(idx);
+                            }}
+                            title="Заменить кадр"
+                            className="p-1 rounded bg-[#F4F8F7] text-[#168E86] cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextSlots = await handleDeleteSlot(idx);
+                              await persistPhotoRoomDraftToProject(targetMotion, nextSlots);
+                            }}
+                            title="Удалить кадр"
+                            className="p-1 rounded bg-[#FFF3EE] text-[#C84A27] cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleNudgeSlot(idx, 0, -2)}
+                          className="flex-1 py-1 rounded bg-[#F4F8F7] font-bold text-[#263D45] cursor-pointer"
+                        >
+                          Поднять кадр
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleNudgeSlot(idx, 0, 2)}
+                          className="flex-1 py-1 rounded bg-[#F4F8F7] font-bold text-[#263D45] cursor-pointer"
+                        >
+                          Опустить кадр
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleResetSlotOffset(idx)}
+                          title="Сбросить сдвиг кадра"
+                          className="px-1.5 py-1 rounded bg-white border border-[#DFE9E7] text-[#667D82] cursor-pointer"
+                        >
+                          0
+                        </button>
+                      </div>
+                    </div>
+                  ) : null,
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <MarkContextQuestionCard
+          targetQuestionId={isRun ? 'ground' : 'jump'}
+          answers={markAnswers}
+          onSelectAnswer={(qId, optId) => setMarkAnswers((prev) => ({ ...prev, [qId]: optId }))}
+        />
       </div>
     );
   };
@@ -4119,11 +4533,13 @@ export function Lesson2VideoWorkshop({
                   }
                   if (navCheck.stage) {
                     const stepTarget =
-                      navCheck.stage === 'run-trim' || navCheck.stage === 'jump-trim'
-                        ? 'm2-s3-video-trim'
-                        : navCheck.stage === 'run-check' || navCheck.stage === 'final-check'
-                          ? 'm2-s5-motion-check'
-                          : 'm2-s2-video-prompt';
+                      navCheck.stage === 'run-photoroom' || navCheck.stage === 'jump-photoroom'
+                        ? 'm2-s4-frames'
+                        : navCheck.stage === 'run-trim' || navCheck.stage === 'jump-trim'
+                          ? 'm2-s3-video-trim'
+                          : navCheck.stage === 'run-check' || navCheck.stage === 'final-check'
+                            ? 'm2-s5-motion-check'
+                            : 'm2-s2-video-prompt';
                     setLesson2CharacterStage(navCheck.stage, stepTarget);
                   }
                 }}
@@ -4248,7 +4664,16 @@ export function Lesson2VideoWorkshop({
                   Загрузка боковой позы (PNG)
                 </div>
                 <p className="text-xs text-[#667D82] leading-relaxed">
-                  Сгенерируй картинку по промпту выше с опорой на героя из Урока 1 и загрузи сюда. Однотонный фон удалится автоматически, а любые детали можно подправить вручную.
+                  Сгенерируй картинку по промпту выше с опорой на героя из Урока 1. Чтобы волосы и мелкие детали сохранились идеально, лучше удалить фон в{' '}
+                  <a
+                    href={PHOTOROOM_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#168E86] underline"
+                  >
+                    PhotoRoom
+                  </a>{' '}
+                  и загрузить готовый PNG с прозрачным фоном (не JPG).
                 </p>
 
                 <div className="flex flex-wrap gap-2">
@@ -4261,7 +4686,7 @@ export function Lesson2VideoWorkshop({
                     {isUploadingPose ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Очищаем фон…</span>
+                        <span>Проверяем PNG…</span>
                       </>
                     ) : (
                       <>
@@ -4273,18 +4698,42 @@ export function Lesson2VideoWorkshop({
                     )}
                   </button>
 
-                  {cfg.character.poses.idle && (idleConfirmed || cfg.character.idleFrames?.length) && (
+                  <a
+                    href={PHOTOROOM_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs sm:text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>PhotoRoom</span>
+                  </a>
+                </div>
+
+                {cfg.character.poses.idle && (idleConfirmed || cfg.character.idleFrames?.length) && (
+                  <div className="pt-1">
                     <button
                       type="button"
-                      disabled={isUploadingPose}
-                      onClick={() => void handleOpenStaticPoseEditor('idle')}
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs sm:text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      onClick={() => setStaticAdvancedOpen((v) => !v)}
+                      className="text-[11px] font-bold text-[#667D82] hover:text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Brush className="w-4 h-4" />
-                      <span>Подправить фон</span>
+                      <span>Дополнительно (необязательно)</span>
+                      {staticAdvancedOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                     </button>
-                  )}
-                </div>
+                    {staticAdvancedOpen && (
+                      <div className="mt-2">
+                        <button
+                          type="button"
+                          disabled={isUploadingPose}
+                          onClick={() => void handleOpenStaticPoseEditor('idle')}
+                          className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                        >
+                          <Brush className="w-3.5 h-3.5" />
+                          <span>Подправить фон</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {pendingIdleReplaceFile && (
                   <div className="p-3 rounded-xl bg-[#FFF9E8] border border-[#F3C54A] space-y-2 text-xs text-[#6E5109]">
@@ -4420,8 +4869,9 @@ export function Lesson2VideoWorkshop({
       {/* STAGE 3: RUN PROMPT + INLINE VIDEO UPLOAD */}
       {currentStage === 'run-prompt' && renderVideoPromptStage('run')}
 
-      {/* STAGE 4: RUN TRIM + FRAMES */}
+      {/* STAGE 4: RUN TRIM + STEP 4 PHOTOROOM */}
       {currentStage === 'run-trim' && renderTrimAndFramesStage('run')}
+      {currentStage === 'run-photoroom' && renderPhotoRoomStage('run')}
 
       {/* STAGE 5: RUN CHECK ON NEUTRAL ARENA (JUMP DISABLED) */}
       {currentStage === 'run-check' && (
@@ -4458,7 +4908,7 @@ export function Lesson2VideoWorkshop({
               type="button"
               onClick={() => {
                 soundFx.playClick();
-                setLesson2CharacterStage('run-trim', 'm2-s3-video-trim');
+                setLesson2CharacterStage(hasRunOriginals ? 'run-photoroom' : 'run-trim', hasRunOriginals ? 'm2-s4-frames' : 'm2-s3-video-trim');
               }}
               className="btn-game btn-game-ghost min-h-[44px] px-4 py-2 text-sm"
             >
@@ -4500,8 +4950,9 @@ export function Lesson2VideoWorkshop({
       {/* STAGE 6: JUMP PROMPT + INLINE VIDEO UPLOAD */}
       {currentStage === 'jump-prompt' && renderVideoPromptStage('jump')}
 
-      {/* STAGE 7: JUMP TRIM + FRAMES */}
+      {/* STAGE 7: JUMP TRIM + STEP 4 PHOTOROOM */}
       {currentStage === 'jump-trim' && renderTrimAndFramesStage('jump')}
+      {currentStage === 'jump-photoroom' && renderPhotoRoomStage('jump')}
 
       {/* STAGE 8: FALL POSE (STATIC PNG ONLY) */}
       {currentStage === 'fall' && (
@@ -4578,7 +5029,16 @@ export function Lesson2VideoWorkshop({
                   Одна статичная PNG-картинка падения
                 </div>
                 <p className="text-xs text-[#667D82] leading-relaxed">
-                  Загрузи готовую картинку позы падения на однотонном фоне — фон автоматически станет прозрачным, а детали можно доработать вручную.
+                  Загрузи готовую PNG-картинку с прозрачным фоном (удобно очистить в{' '}
+                  <a
+                    href={PHOTOROOM_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#168E86] underline"
+                  >
+                    PhotoRoom
+                  </a>
+                  ). Не используй JPG.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -4590,7 +5050,7 @@ export function Lesson2VideoWorkshop({
                     {isUploadingPose ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Очищаем фон…</span>
+                        <span>Проверяем PNG…</span>
                       </>
                     ) : (
                       <>
@@ -4600,18 +5060,42 @@ export function Lesson2VideoWorkshop({
                     )}
                   </button>
 
-                  {fallReady && (cfg.character.fallFrames?.[0] || cfg.character.poses.fall) && (
+                  <a
+                    href={PHOTOROOM_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs sm:text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>PhotoRoom</span>
+                  </a>
+                </div>
+
+                {fallReady && (cfg.character.fallFrames?.[0] || cfg.character.poses.fall) && (
+                  <div className="pt-1">
                     <button
                       type="button"
-                      disabled={isUploadingPose}
-                      onClick={() => void handleOpenStaticPoseEditor('fall')}
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs sm:text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      onClick={() => setStaticAdvancedOpen((v) => !v)}
+                      className="text-[11px] font-bold text-[#667D82] hover:text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Brush className="w-4 h-4" />
-                      <span>Подправить фон</span>
+                      <span>Дополнительно (необязательно)</span>
+                      {staticAdvancedOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                     </button>
-                  )}
-                </div>
+                    {staticAdvancedOpen && (
+                      <div className="mt-2">
+                        <button
+                          type="button"
+                          disabled={isUploadingPose}
+                          onClick={() => void handleOpenStaticPoseEditor('fall')}
+                          className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#D7F1ED] border border-[#20B5A7]/45 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                        >
+                          <Brush className="w-3.5 h-3.5" />
+                          <span>Подправить фон</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -4675,7 +5159,7 @@ export function Lesson2VideoWorkshop({
               type="button"
               onClick={() => {
                 soundFx.playClick();
-                setLesson2CharacterStage('jump-trim', 'm2-s3-video-trim');
+                setLesson2CharacterStage(hasJumpOriginals ? 'jump-photoroom' : 'jump-trim', hasJumpOriginals ? 'm2-s4-frames' : 'm2-s3-video-trim');
               }}
               className="btn-game btn-game-ghost min-h-[44px] px-4 py-2 text-sm"
             >

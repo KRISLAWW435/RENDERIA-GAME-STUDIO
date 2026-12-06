@@ -377,6 +377,8 @@ export type ExtractionDensity = 'less' | 'standard' | 'more';
 
 export type FrameProcessingStatus = 'processed' | 'needs_review' | 'manual';
 
+export type BgRemovalSource = 'photoroom' | 'auto' | 'manual';
+
 export interface FrameMaskPersistenceRecord {
   slotIndex: number;
   width?: number;
@@ -388,6 +390,11 @@ export interface FrameMaskPersistenceRecord {
   hasManualEdits?: boolean;
   status?: FrameProcessingStatus;
   reviewReasons?: string[];
+  bgRemovalSource?: BgRemovalSource;
+  processedAssetId?: string;
+  processedFileName?: string;
+  transparentCheckPassed?: boolean;
+  transparentCheckWarning?: string;
 }
 
 export interface RunVideoMeta {
@@ -413,6 +420,9 @@ export interface RunVideoMeta {
   globalVerticalOffset?: number;
   appliedGlobalVerticalOffset?: number;
   manualOffsets?: Array<{ dx: number; dy: number }>;
+  bgRemovalMethod?: BgRemovalSource;
+  photoroomChecklistIds?: string[];
+  photoroomChecklistConfirmed?: boolean;
 }
 
 export type Lesson2CharacterStage =
@@ -420,9 +430,11 @@ export type Lesson2CharacterStage =
   | 'idle'
   | 'run-prompt'
   | 'run-trim'
+  | 'run-photoroom'
   | 'run-check'
   | 'jump-prompt'
   | 'jump-trim'
+  | 'jump-photoroom'
   | 'fall'
   | 'final-check'
   | 'completed';

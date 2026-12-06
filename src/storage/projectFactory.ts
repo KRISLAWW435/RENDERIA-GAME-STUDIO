@@ -1023,6 +1023,21 @@ export function normalizeCharacterPoseWorkflow(
     v.extractionDensity === 'more'
       ? { extractionDensity: v.extractionDensity }
       : {}),
+    ...(v.bgRemovalMethod === 'photoroom' ||
+    v.bgRemovalMethod === 'auto' ||
+    v.bgRemovalMethod === 'manual'
+      ? { bgRemovalMethod: v.bgRemovalMethod }
+      : {}),
+    ...(Array.isArray(v.photoroomChecklistIds)
+      ? {
+          photoroomChecklistIds: v.photoroomChecklistIds.filter(
+            (id): id is string => typeof id === 'string' && id.length > 0,
+          ),
+        }
+      : {}),
+    ...(v.photoroomChecklistConfirmed !== undefined
+      ? { photoroomChecklistConfirmed: Boolean(v.photoroomChecklistConfirmed) }
+      : {}),
     ...(Array.isArray(v.manualOffsets)
       ? {
           manualOffsets: v.manualOffsets.map((o) => ({
@@ -1072,6 +1087,23 @@ export function normalizeCharacterPoseWorkflow(
                 reviewReasons: Array.isArray(rec.reviewReasons)
                   ? rec.reviewReasons.filter((r): r is string => typeof r === 'string' && r.length > 0)
                   : undefined,
+                ...(rec.bgRemovalSource === 'photoroom' ||
+                rec.bgRemovalSource === 'auto' ||
+                rec.bgRemovalSource === 'manual'
+                  ? { bgRemovalSource: rec.bgRemovalSource }
+                  : {}),
+                ...(typeof rec.processedAssetId === 'string' && rec.processedAssetId
+                  ? { processedAssetId: rec.processedAssetId }
+                  : {}),
+                ...(typeof rec.processedFileName === 'string' && rec.processedFileName
+                  ? { processedFileName: rec.processedFileName }
+                  : {}),
+                ...(rec.transparentCheckPassed !== undefined
+                  ? { transparentCheckPassed: Boolean(rec.transparentCheckPassed) }
+                  : {}),
+                ...(typeof rec.transparentCheckWarning === 'string' && rec.transparentCheckWarning
+                  ? { transparentCheckWarning: rec.transparentCheckWarning }
+                  : {}),
               };
             })
             .filter((rec): rec is NonNullable<typeof rec> => rec !== null),

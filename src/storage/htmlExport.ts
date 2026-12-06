@@ -48,6 +48,14 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   (cfg.character.runFrames || []).forEach((r) => refs.add(r));
   (cfg.character.jumpFrames || []).forEach((r) => refs.add(r));
   (cfg.character.fallFrames || []).forEach((r) => refs.add(r));
+  const addCustomEnemyFrames = (frames?: { idle?: string[]; run?: string[]; attack?: string[]; hit?: string[] }) => {
+    if (!frames) return;
+    [...(frames.idle || []), ...(frames.run || []), ...(frames.attack || []), ...(frames.hit || [])].forEach((r) => {
+      if (r) refs.add(r);
+    });
+  };
+  Object.values(cfg.objectSettings || {}).forEach((os) => addCustomEnemyFrames(os?.enemyConfig?.customFrames));
+  (project.assets || []).forEach((a) => addCustomEnemyFrames(a?.enemyProfile?.customFrames));
   cfg.levels.forEach((lvl) => {
     refs.add(lvl.backgroundRef);
     if (lvl.groundRef) refs.add(lvl.groundRef);
@@ -55,7 +63,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     lvl.obstacleRefs.forEach((r) => refs.add(r));
     lvl.collectibleRefs.forEach((r) => refs.add(r));
     (lvl.enemyRefs || []).forEach((r) => refs.add(r));
-    (lvl.tilemap?.cells || []).forEach((cell) => refs.add(cell.ref));
+    (lvl.tilemap?.cells || []).forEach((cell) => {
+      refs.add(cell.ref);
+      addCustomEnemyFrames(cell.enemyConfig?.customFrames);
+    });
   });
 
   const hasPlatformerLevel =
@@ -126,10 +137,48 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       overflow: hidden;
     }
     .shell {
-      width: min(98vw, 1020px);
+      width: min(98vw, 1140px);
       max-height: 100dvh;
       display: flex; flex-direction: column; gap: 10px; padding: 10px;
       align-items: center;
+    }
+    .shell:fullscreen,
+    .shell:-webkit-full-screen,
+    .shell.is-fullscreen {
+      width: 100vw;
+      height: 100dvh;
+      max-width: none;
+      max-height: none;
+      background: #0B1218;
+      color: #F8FAFC;
+      padding: 10px 16px;
+      justify-content: space-between;
+    }
+    .shell:fullscreen .topbar,
+    .shell:-webkit-full-screen .topbar,
+    .shell.is-fullscreen .topbar {
+      background: #111A24;
+      border-color: #26384B;
+      color: #F8FAFC;
+    }
+    .shell:fullscreen .author,
+    .shell:-webkit-full-screen .author,
+    .shell.is-fullscreen .author {
+      color: #94A3B8;
+    }
+    .shell:fullscreen .btn-ghost,
+    .shell:-webkit-full-screen .btn-ghost,
+    .shell.is-fullscreen .btn-ghost {
+      background: #1B2836;
+      color: #F8FAFC;
+      border-color: #33485E;
+    }
+    .shell:fullscreen .stage,
+    .shell:-webkit-full-screen .stage,
+    .shell.is-fullscreen .stage {
+      width: min(100%, calc((100dvh - 144px) * 16 / 9));
+      max-width: none;
+      border-color: #33485E;
     }
     .topbar {
       width: 100%;
@@ -140,7 +189,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     .title-wrap { display: flex; flex-direction: column; min-width: 0; }
     .game-title { font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .author { font-size: 12px; color: #667D82; }
-    .controls-row { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .controls-row { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
     button {
       font: inherit; cursor: pointer; border: none; border-radius: 12px;
       min-height: 40px; padding: 8px 14px; font-weight: 700;
@@ -235,7 +284,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   </style>
 </head>
 <body>
-  <div class="shell">
+  <div id="gameShell" class="shell">
     <div class="topbar">
       <div class="title-wrap">
         <div class="game-title">${safeTitle}</div>
@@ -244,6 +293,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       <div class="controls-row">
         <button id="muteBtn" class="btn-ghost" type="button">Звук: Вкл.</button>
         <button id="pauseBtn" class="btn-ghost" type="button">Пауза</button>
+        <button id="fullscreenBtn" class="btn-ghost" type="button">На весь экран</button>
       </div>
     </div>
 
@@ -293,6 +343,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var ASSET_URLS = ${JSON.stringify(assetUrls).replace(/</g, '\\u003c')};
       var CUSTOM_AUDIO = ${JSON.stringify(customAudioData).replace(/</g, '\\u003c')};
 
+      var gameShell = document.getElementById('gameShell');
       var stage = document.getElementById('gameStage');
       var canvas = document.getElementById('gameCanvas');
       var menuSlot = document.getElementById('menuStartSlot');
@@ -303,6 +354,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var ovBtn = document.getElementById('ovBtn');
       var muteBtn = document.getElementById('muteBtn');
       var pauseBtn = document.getElementById('pauseBtn');
+      var fullscreenBtn = document.getElementById('fullscreenBtn');
       var jumpBtn = document.getElementById('jumpBtn');
       var leftBtn = document.getElementById('leftBtn');
       var rightBtn = document.getElementById('rightBtn');
@@ -440,6 +492,50 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         muteBtn.textContent = GAME_CONFIG.audio.enabled ? 'Звук: Вкл.' : 'Звук: Выкл.';
         engine.updateConfig(GAME_CONFIG, ASSET_URLS, CUSTOM_AUDIO);
       });
+
+      function syncFullscreenUi() {
+        var nativeFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        var fallbackFs = Boolean(gameShell && gameShell.classList.contains('is-fullscreen'));
+        var isFs = nativeFs || fallbackFs;
+        if (fullscreenBtn) {
+          fullscreenBtn.textContent = isFs ? 'Свернуть экран' : 'На весь экран';
+        }
+        syncStageScale();
+      }
+      if (fullscreenBtn) {
+        fullscreenBtn.addEventListener('click', function() {
+          var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+          if (fsEl) {
+            if (document.exitFullscreen) {
+              document.exitFullscreen().catch(function(){});
+            } else if (document.webkitExitFullscreen) {
+              document.webkitExitFullscreen();
+            }
+            if (gameShell) gameShell.classList.remove('is-fullscreen');
+            syncFullscreenUi();
+            return;
+          }
+          if (gameShell && gameShell.classList.contains('is-fullscreen')) {
+            gameShell.classList.remove('is-fullscreen');
+            syncFullscreenUi();
+            return;
+          }
+          var target = gameShell || document.documentElement;
+          if (target && target.requestFullscreen) {
+            target.requestFullscreen().catch(function() {
+              if (gameShell) gameShell.classList.add('is-fullscreen');
+              syncFullscreenUi();
+            });
+          } else if (target && target.webkitRequestFullscreen) {
+            target.webkitRequestFullscreen();
+          } else if (gameShell) {
+            gameShell.classList.add('is-fullscreen');
+            syncFullscreenUi();
+          }
+        });
+      }
+      document.addEventListener('fullscreenchange', syncFullscreenUi);
+      document.addEventListener('webkitfullscreenchange', syncFullscreenUi);
     })();
   </script>
 </body>

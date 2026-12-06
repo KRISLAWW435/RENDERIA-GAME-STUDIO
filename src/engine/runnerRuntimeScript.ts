@@ -280,6 +280,8 @@ export const STANDALONE_RUNNER_JS = `
       items: [],
       obstacles: [],
       enemies: [],
+      projectiles: [],
+      popups: [],
       solidTiles: [],
       decorTiles: [],
       springs: [],
@@ -451,6 +453,8 @@ export const STANDALONE_RUNNER_JS = `
       state.springs = [];
       state.checkpoints = [];
       state.solidMap = {};
+      state.projectiles = [];
+      state.popups = [];
       state.portalBox = null;
 
       var rules = getRules();
@@ -617,42 +621,98 @@ export const STANDALONE_RUNNER_JS = `
             var hY = r * ts + (ts - hH);
             platObstacles.push(makeObstacle(c * ts + 2, hY, ts - 4, hH, cell.ref));
           } else if (cKind === 'enemy') {
-            pendingEnemies.push({ col: c, row: r, ref: cell.ref });
+            pendingEnemies.push({ col: c, row: r, ref: cell.ref, enemyConfig: cell.enemyConfig || null });
           }
         }
+
+        var BUILTIN_ENEMY_DEFAULTS = {
+          slime: { name: 'Лесной слизень', hp: 1, speed: 78, damage: 1, detectRadius: 150, attackRange: 38, attackType: 'contact', behavior: 'patrol', patrolSpan: 130, attackCooldown: 1.0 },
+          bat: { name: 'Летучая мышь', hp: 1, speed: 118, damage: 1, detectRadius: 230, attackRange: 54, attackType: 'melee', behavior: 'fly', patrolSpan: 175, attackCooldown: 1.3 },
+          golem: { name: 'Каменный голем', hp: 3, speed: 70, damage: 1, detectRadius: 200, attackRange: 58, attackType: 'melee', behavior: 'guard', patrolSpan: 110, attackCooldown: 1.4 },
+          bot: { name: 'Робот-страж', hp: 2, speed: 84, damage: 1, detectRadius: 310, attackRange: 270, attackType: 'ranged', behavior: 'ranged', patrolSpan: 145, attackCooldown: 1.85, projectileColor: '#38BDF8' },
+          drone: { name: 'Патрульный дрон', hp: 2, speed: 112, damage: 1, detectRadius: 280, attackRange: 230, attackType: 'ranged', behavior: 'ranged', patrolSpan: 170, attackCooldown: 2.0, projectileColor: '#F43F5E' },
+          crab: { name: 'Коралловый краб', hp: 2, speed: 96, damage: 1, detectRadius: 190, attackRange: 50, attackType: 'melee', behavior: 'chase', patrolSpan: 140, attackCooldown: 1.15 },
+          ghost: { name: 'Ледяной дух', hp: 2, speed: 95, damage: 1, detectRadius: 240, attackRange: 210, attackType: 'ranged', behavior: 'fly', patrolSpan: 170, attackCooldown: 2.1, projectileColor: '#67E8F9' },
+          spark: { name: 'Кибер-искра', hp: 1, speed: 128, damage: 1, detectRadius: 210, attackRange: 44, attackType: 'melee', behavior: 'chase', patrolSpan: 150, attackCooldown: 1.0 },
+          beetle: { name: 'Рогатый жук', hp: 2, speed: 108, damage: 1, detectRadius: 215, attackRange: 46, attackType: 'melee', behavior: 'chase', patrolSpan: 160, attackCooldown: 1.15 }
+        };
 
         var platEnemies = [];
         for (var pei = 0; pei < pendingEnemies.length; pei++) {
           var pe = pendingEnemies[pei];
           var es = objSettings[pe.ref] || {};
-          var behavior = es.behavior || lvl.enemyBehavior || (
-            (pe.ref.indexOf('drone') !== -1 || pe.ref.indexOf('ghost') !== -1 || pe.ref.indexOf('bat') !== -1)
-              ? 'fly'
-              : (pe.ref.indexOf('crab') !== -1 || pe.ref.indexOf('bot') !== -1 || pe.ref.indexOf('golem') !== -1)
-                ? 'guard'
-                : 'patrol'
-          );
+          var esCfg = es.enemyConfig || {};
+          var cellCfg = pe.enemyConfig || {};
+          var enKey = pe.ref.indexOf('preset:enemy:') === 0 ? pe.ref.slice('preset:enemy:'.length) : '';
+          var baseDef = BUILTIN_ENEMY_DEFAULTS[enKey] || {
+            name: es.title || 'Враг',
+            hp: 1,
+            speed: 88,
+            damage: 1,
+            detectRadius: 200,
+            attackRange: 48,
+            attackType: 'contact',
+            behavior: 'patrol',
+            patrolSpan: 135,
+            attackCooldown: 1.2
+          };
+          var behavior = cellCfg.behavior || esCfg.behavior || es.behavior || lvl.enemyBehavior || baseDef.behavior || 'patrol';
+          var attackType = cellCfg.attackType || esCfg.attackType || (behavior === 'ranged' ? 'ranged' : baseDef.attackType) || 'contact';
+          var hpVal = Math.max(1, Math.min(8, Number(cellCfg.hp || esCfg.hp || baseDef.hp) || 1));
+          var speedVal = Math.max(20, Math.min(260, Number(cellCfg.speed || esCfg.speed || baseDef.speed) || 85));
+          var dmgVal = Math.max(1, Math.min(3, Number(cellCfg.damage || esCfg.damage || baseDef.damage) || 1));
+          var detectR = Math.max(60, Math.min(480, Number(cellCfg.detectRadius || esCfg.detectRadius || baseDef.detectRadius) || 200));
+          var atkR = Math.max(32, Math.min(420, Number(cellCfg.attackRange || esCfg.attackRange || baseDef.attackRange) || 48));
+          var patrolSpanPx = Math.max(40, Math.min(460, Number(cellCfg.patrolSpan || esCfg.patrolSpan || baseDef.patrolSpan) || 135));
+          var atkCd = Math.max(0.5, Math.min(5, Number(cellCfg.attackCooldown || esCfg.attackCooldown || baseDef.attackCooldown) || 1.4));
+          var maxSideCols = Math.max(1, Math.round((patrolSpanPx * 0.5) / ts));
+
           var leftC = pe.col;
           var rightC = pe.col;
-          while (leftC > 0 && state.solidMap[(leftC - 1) + ',' + (pe.row + 1)] && !state.solidMap[(leftC - 1) + ',' + pe.row] && (pe.col - leftC) < 4) {
-            leftC -= 1;
-          }
-          while (rightC < cols - 1 && state.solidMap[(rightC + 1) + ',' + (pe.row + 1)] && !state.solidMap[(rightC + 1) + ',' + pe.row] && (rightC - pe.col) < 4) {
-            rightC += 1;
+          if (behavior === 'fly') {
+            leftC = Math.max(0, pe.col - maxSideCols);
+            rightC = Math.min(cols - 1, pe.col + maxSideCols);
+          } else {
+            while (leftC > 0 && state.solidMap[(leftC - 1) + ',' + (pe.row + 1)] && !state.solidMap[(leftC - 1) + ',' + pe.row] && (pe.col - leftC) < maxSideCols) {
+              leftC -= 1;
+            }
+            while (rightC < cols - 1 && state.solidMap[(rightC + 1) + ',' + (pe.row + 1)] && !state.solidMap[(rightC + 1) + ',' + pe.row] && (rightC - pe.col) < maxSideCols) {
+              rightC += 1;
+            }
           }
           var enSize = Math.round(ts * 1.08);
           var baseFootY = (pe.row + 1) * ts;
+          var startX = (pe.col + 0.5) * ts - enSize * 0.5;
+          var startY = baseFootY - enSize;
           platEnemies.push({
-            baseX: (pe.col + 0.5) * ts - enSize * 0.5,
-            baseY: baseFootY - enSize,
-            x: (pe.col + 0.5) * ts - enSize * 0.5,
-            y: baseFootY - enSize,
+            baseX: startX,
+            baseY: startY,
+            x: startX,
+            y: startY,
             minX: leftC * ts,
-            maxX: (rightC + 1) * ts - enSize,
+            maxX: Math.max(leftC * ts, (rightC + 1) * ts - enSize),
             w: enSize,
             h: enSize,
             ref: pe.ref,
+            name: cellCfg.name || esCfg.name || es.title || baseDef.name || 'Враг',
             behavior: behavior,
+            attackType: attackType,
+            hp: hpVal,
+            maxHp: hpVal,
+            speed: speedVal,
+            damage: dmgVal,
+            detectRadius: detectR,
+            attackRange: atkR,
+            patrolSpan: patrolSpanPx,
+            attackCooldown: atkCd,
+            projectileColor: cellCfg.projectileColor || esCfg.projectileColor || baseDef.projectileColor || '#38BDF8',
+            customFrames: cellCfg.customFrames || esCfg.customFrames || null,
+            dir: (pei % 2 === 0 ? 1 : -1),
+            facing: (pei % 2 === 0 ? 1 : -1),
+            attackTimer: 0.4 + (pei % 3) * 0.25,
+            windupTimer: 0,
+            hitFlashTimer: 0,
+            dead: false,
             effect: es.effect || 'lose_life'
           });
         }
@@ -1381,27 +1441,107 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Enemies (patrol constrained to solid platform edges)
+      // Enemies AI, stomp defeat, melee & ranged projectiles
       for (var ek = 0; ek < state.enemies.length; ek++) {
         var en = state.enemies[ek];
-        if (en.behavior === 'patrol') {
-          var span = Math.max(0, (en.maxX || en.baseX) - (en.minX || en.baseX));
-          if (span > 16) {
-            var mid = (en.minX + en.maxX) * 0.5;
-            en.x = mid + Math.sin(state.runTimer * 2.1 + ek) * (span * 0.5);
+        if (en.dead) continue;
+        if (en.hitFlashTimer > 0) en.hitFlashTimer = Math.max(0, en.hitFlashTimer - dt);
+        if (en.attackTimer > 0) en.attackTimer = Math.max(0, en.attackTimer - dt);
+        if (en.windupTimer > 0) en.windupTimer = Math.max(0, en.windupTimer - dt);
+
+        var enCx = en.x + en.w * 0.5;
+        var enCy = en.y + en.h * 0.5;
+        var dxHero = state.playerX - enCx;
+        var dyHero = (state.playerY - 26) - enCy;
+        var distHero = Math.sqrt(dxHero * dxHero + dyHero * dyHero);
+        var seesHero = distHero <= (en.detectRadius || 200);
+        var span = Math.max(0, (en.maxX || en.baseX) - (en.minX || en.baseX));
+        var moveSpeed = en.speed || 85;
+
+        if (en.behavior === 'fly') {
+          if (seesHero && en.attackType !== 'ranged') {
+            en.facing = dxHero >= 0 ? 1 : -1;
+            var targetX = clampNum(state.playerX - en.w * 0.5, en.minX - 24, en.maxX + 24);
+            var targetY = clampNum(state.playerY - 46, Math.max(24, en.baseY - 90), en.baseY + 24);
+            var moveStepX = Math.sign(targetX - en.x) * Math.min(Math.abs(targetX - en.x), moveSpeed * 0.95 * dt);
+            var moveStepY = Math.sign(targetY - en.y) * Math.min(Math.abs(targetY - en.y), moveSpeed * 0.65 * dt);
+            en.x += moveStepX;
+            en.y += moveStepY;
+          } else {
+            if (span > 10) {
+              en.x += (en.dir || 1) * moveSpeed * dt;
+              if (en.x <= en.minX) { en.x = en.minX; en.dir = 1; }
+              if (en.x >= en.maxX) { en.x = en.maxX; en.dir = -1; }
+              en.facing = en.dir || 1;
+            }
+            en.y = en.baseY - 34 + Math.sin(state.runTimer * 2.8 + ek) * 18;
+          }
+        } else if (en.behavior === 'chase' || (en.behavior === 'guard' && seesHero)) {
+          if (seesHero) {
+            en.facing = dxHero >= 0 ? 1 : -1;
+            if (Math.abs(dxHero) > 10) {
+              var chaseSpeed = en.behavior === 'chase' ? moveSpeed * 1.28 : moveSpeed * 1.15;
+              en.x = clampNum(en.x + en.facing * chaseSpeed * dt, en.minX, en.maxX);
+            }
+            if (distHero <= (en.attackRange || 52) && en.attackTimer <= 0) {
+              en.windupTimer = 0.28;
+              en.attackTimer = en.attackCooldown || 1.3;
+            }
+          } else if (span > 10) {
+            en.x += (en.dir || 1) * (moveSpeed * 0.65) * dt;
+            if (en.x <= en.minX) { en.x = en.minX; en.dir = 1; }
+            if (en.x >= en.maxX) { en.x = en.maxX; en.dir = -1; }
+            en.facing = en.dir || 1;
+          }
+          en.y = en.baseY;
+        } else if (en.behavior === 'ranged') {
+          if (seesHero) {
+            en.facing = dxHero >= 0 ? 1 : -1;
+            if (distHero > (en.attackRange || 240) * 0.72 && span > 10) {
+              en.x = clampNum(en.x + en.facing * (moveSpeed * 0.65) * dt, en.minX, en.maxX);
+            }
+          } else if (span > 10) {
+            en.x += (en.dir || 1) * (moveSpeed * 0.75) * dt;
+            if (en.x <= en.minX) { en.x = en.minX; en.dir = 1; }
+            if (en.x >= en.maxX) { en.x = en.maxX; en.dir = -1; }
+            en.facing = en.dir || 1;
+          }
+          en.y = en.baseY;
+        } else {
+          // Patrol
+          if (span > 10) {
+            en.x += (en.dir || 1) * moveSpeed * dt;
+            if (en.x <= en.minX) { en.x = en.minX; en.dir = 1; }
+            if (en.x >= en.maxX) { en.x = en.maxX; en.dir = -1; }
+            en.facing = en.dir || 1;
           } else {
             en.x = en.baseX;
           }
           en.y = en.baseY;
-        } else if (en.behavior === 'fly') {
-          en.x = en.baseX + Math.cos(state.runTimer * 1.8 + ek) * 34;
-          en.y = en.baseY - 40 + Math.sin(state.runTimer * 3.0 + ek) * 22;
-        } else {
-          en.x = en.baseX;
-          en.y = en.baseY - Math.abs(Math.sin(state.runTimer * 3.2 + ek)) * 18;
         }
 
-        if (state.invulnTimer <= 0 && state.mode === 'playing') {
+        // Ranged attack firing (for ranged behavior OR fly with attackType === 'ranged')
+        if ((en.behavior === 'ranged' || en.attackType === 'ranged') && seesHero && distHero <= (en.attackRange || 260) && en.attackTimer <= 0) {
+          en.facing = dxHero >= 0 ? 1 : -1;
+          en.windupTimer = 0.32;
+          en.attackTimer = en.attackCooldown || 1.85;
+          var pLen = Math.max(1, distHero);
+          var pSpeed = 290;
+          state.projectiles.push({
+            x: en.x + en.w * 0.5 + en.facing * (en.w * 0.34),
+            y: en.y + en.h * 0.44,
+            vx: (dxHero / pLen) * pSpeed,
+            vy: clampNum((dyHero / pLen) * pSpeed, -110, 110),
+            r: 7,
+            damage: en.damage || 1,
+            color: en.projectileColor || '#38BDF8',
+            life: 2.8
+          });
+        }
+
+        en.nearHero = distHero <= (en.detectRadius || 200) + 35;
+
+        if (state.mode === 'playing') {
           var eBox = getEnemyHitbox(en, en.x);
           if (
             playerBox.x < eBox.x + eBox.w &&
@@ -1409,27 +1549,114 @@ export const STANDALONE_RUNNER_JS = `
             playerBox.y < eBox.y + eBox.h &&
             playerBox.y + playerBox.h > eBox.y
           ) {
-            state.damageTaken += 1;
-            state.invulnTimer = 1.1;
-            audio.playSfx('obstacle_hit');
-            if (en.effect === 'lose_points') {
-              state.score = Math.max(0, state.score - 5);
-            } else {
-              state.lives -= 1;
-              if (state.lives <= 0) {
-                state.lives = 0;
-                state.mode = 'gameOver';
-                audio.stopMusic();
-                audio.playSfx('game_over');
+            var stompHit = state.playerVy > 35 && state.playerY <= (eBox.y + eBox.h * 0.58);
+            if (stompHit) {
+              en.hp = Math.max(0, (en.hp || 1) - 1);
+              en.hitFlashTimer = 0.28;
+              state.playerVy = -480;
+              state.isGrounded = false;
+              state.invulnTimer = Math.max(state.invulnTimer, 0.25);
+              audio.playSfx('collect');
+              if (en.hp <= 0) {
+                en.dead = true;
+                state.score += 25;
+                state.popups.push({
+                  x: en.x + en.w * 0.5,
+                  y: en.y,
+                  text: '+25',
+                  color: '#FACC15',
+                  life: 0.9
+                });
               } else {
-                state.playerVy = -320;
-                state.isGrounded = false;
+                state.popups.push({
+                  x: en.x + en.w * 0.5,
+                  y: en.y,
+                  text: '-1 HP',
+                  color: '#FB7185',
+                  life: 0.65
+                });
               }
+              notifyState();
+              continue;
             }
-            notifyState();
-            break;
+
+            if (state.invulnTimer <= 0) {
+              var dmgAmount = Math.max(1, en.damage || 1);
+              state.damageTaken += dmgAmount;
+              state.invulnTimer = 1.1;
+              en.windupTimer = 0.25;
+              audio.playSfx('obstacle_hit');
+              if (en.effect === 'lose_points') {
+                state.score = Math.max(0, state.score - 5);
+              } else {
+                state.lives -= dmgAmount;
+                if (state.lives <= 0) {
+                  state.lives = 0;
+                  state.mode = 'gameOver';
+                  audio.stopMusic();
+                  audio.playSfx('game_over');
+                } else {
+                  state.playerVy = -320;
+                  state.isGrounded = false;
+                }
+              }
+              notifyState();
+              break;
+            }
           }
         }
+      }
+
+      // Enemy projectiles
+      for (var prjIdx = state.projectiles.length - 1; prjIdx >= 0; prjIdx--) {
+        var prj = state.projectiles[prjIdx];
+        prj.x += prj.vx * dt;
+        prj.y += prj.vy * dt;
+        prj.life -= dt;
+        if (prj.life <= 0 || prj.x < -40 || prj.x > state.levelLength + 40 || prj.y < -40 || prj.y > H + 40) {
+          state.projectiles.splice(prjIdx, 1);
+          continue;
+        }
+        var pCol = Math.floor(prj.x / ts);
+        var pRow = Math.floor(prj.y / ts);
+        if (state.solidMap[pCol + ',' + pRow]) {
+          state.projectiles.splice(prjIdx, 1);
+          continue;
+        }
+        if (
+          state.invulnTimer <= 0 &&
+          state.mode === 'playing' &&
+          prj.x + prj.r > playerBox.x &&
+          prj.x - prj.r < playerBox.x + playerBox.w &&
+          prj.y + prj.r > playerBox.y &&
+          prj.y - prj.r < playerBox.y + playerBox.h
+        ) {
+          state.projectiles.splice(prjIdx, 1);
+          var pDmg = Math.max(1, prj.damage || 1);
+          state.damageTaken += pDmg;
+          state.invulnTimer = 1.1;
+          audio.playSfx('obstacle_hit');
+          state.lives -= pDmg;
+          if (state.lives <= 0) {
+            state.lives = 0;
+            state.mode = 'gameOver';
+            audio.stopMusic();
+            audio.playSfx('game_over');
+          } else {
+            state.playerVy = -280;
+            state.isGrounded = false;
+          }
+          notifyState();
+          break;
+        }
+      }
+
+      // Floating combat/score popups
+      for (var popIdx = state.popups.length - 1; popIdx >= 0; popIdx--) {
+        var pop = state.popups[popIdx];
+        pop.y -= 38 * dt;
+        pop.life -= dt;
+        if (pop.life <= 0) state.popups.splice(popIdx, 1);
       }
 
       // Finish portal overlap check
@@ -1847,130 +2074,158 @@ export const STANDALONE_RUNNER_JS = `
       ctx.drawImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
     }
 
+    var RUNTIME_PLATFORM_SETS = {
+      'grass-dirt': { body: '#6E452B', dark: '#53321D', light: '#8B5B3B', cap: '#45AA3C', hi: '#7BE45C', shade: '#2F822A', edge: '#3D2414', bottom: '#361F10', accent: '#65C954', capRatio: 0.27, r: 6 },
+      'stone': { body: '#516073', dark: '#394657', light: '#6B7D94', cap: '#7B8EA6', hi: '#B4C6DC', shade: '#475569', edge: '#27313F', bottom: '#232B38', accent: '#94A3B8', capRatio: 0.2, r: 5 },
+      'wood-bridge': { body: '#9C5C2A', dark: '#733F17', light: '#BD773E', cap: '#C98345', hi: '#F0B67D', shade: '#81491D', edge: '#542C0E', bottom: '#47240A', accent: '#472811', capRatio: 0.24, r: 5 },
+      'asphalt': { body: '#2A303C', dark: '#1C2029', light: '#3B4354', cap: '#465063', hi: '#94A3B8', shade: '#262C37', edge: '#11151C', bottom: '#0F131A', accent: '#FACC15', capRatio: 0.2, r: 4 },
+      'cloud': { body: '#CFE7F7', dark: '#A3CCE8', light: '#EBF6FE', cap: '#FFFFFF', hi: '#FFFFFF', shade: '#B6DBF3', edge: '#7DB2D9', bottom: '#7FAFD2', accent: '#E0F2FE', capRatio: 0.28, r: 8 },
+      'sand': { body: '#D49A54', dark: '#B37837', light: '#E7B472', cap: '#F1C778', hi: '#FFE4A3', shade: '#C68841', edge: '#8D5821', bottom: '#7E4D1B', accent: '#F7D894', capRatio: 0.24, r: 6 },
+      'underwater-coral': { body: '#1D5E70', dark: '#124250', light: '#287A8F', cap: '#20B5A7', hi: '#67E8F9', shade: '#15887E', edge: '#0E333F', bottom: '#0B2B36', accent: '#FB7185', capRatio: 0.26, r: 7 },
+      'ice': { body: '#289CE0', dark: '#1875B2', light: '#56C9FA', cap: '#CBEFFB', hi: '#FFFFFF', shade: '#7CD7F9', edge: '#0E5B8F', bottom: '#0C4D7A', accent: '#E0F7FF', capRatio: 0.23, r: 6 },
+      'neon': { body: '#1B1A3B', dark: '#121028', light: '#2A275A', cap: '#0EA5E9', hi: '#67E8F9', shade: '#4338CA', edge: '#7C3AED', bottom: '#0D0B1F', accent: '#22D3EE', capRatio: 0.2, r: 5 }
+    };
+
+    var LEGACY_SET_ALIASES = {
+      'grass': 'grass-dirt',
+      'forest-grass-top': 'grass-dirt',
+      'dirt': 'grass-dirt',
+      'forest-dirt-fill': 'grass-dirt',
+      'stone': 'stone',
+      'plat-steps': 'stone',
+      'wood': 'wood-bridge',
+      'plat-long': 'wood-bridge',
+      'plat-medium': 'grass-dirt',
+      'plat-small': 'stone',
+      'plat-floating': 'grass-dirt',
+      'ice': 'ice',
+      'sand': 'sand',
+      'asphalt': 'asphalt',
+      'cloud': 'cloud',
+      'coral': 'underwater-coral',
+      'neon': 'neon'
+    };
+
     function drawModularSolidTile(x, y, w, h, ref, neighbors) {
       if (!ref || ref.indexOf('preset:tile:') !== 0) return false;
       var raw = ref.slice('preset:tile:'.length);
-      var key = raw === 'forest-grass-top' ? 'grass' : raw === 'forest-dirt-fill' ? 'dirt' : raw;
-      var valid = key === 'grass' || key === 'dirt' || key === 'stone' || key === 'ice' || key === 'wood' ||
-        key === 'plat-small' || key === 'plat-medium' || key === 'plat-long' || key === 'plat-steps' || key === 'plat-floating';
-      if (!valid) return false;
+      var setId = raw.indexOf('set:') === 0 ? raw.slice(4) : (LEGACY_SET_ALIASES[raw] || null);
+      if (!setId || !RUNTIME_PLATFORM_SETS[setId]) return false;
 
+      var pal = RUNTIME_PLATFORM_SETS[setId];
       var rw = w + 0.6;
       var rh = h + 0.6;
-      var hasTop = Boolean(neighbors.top);
+      var hasTop = Boolean(neighbors.top) || raw === 'dirt' || raw === 'forest-dirt-fill';
       var hasBottom = Boolean(neighbors.bottom);
       var hasLeft = Boolean(neighbors.left);
       var hasRight = Boolean(neighbors.right);
+      var r = Math.min(pal.r, Math.max(2, Math.round(Math.min(w, h) * 0.14)));
+      var rTL = (!hasTop && !hasLeft) ? r : 0;
+      var rTR = (!hasTop && !hasRight) ? r : 0;
+      var rBR = (!hasBottom && !hasRight) ? r : 0;
+      var rBL = (!hasBottom && !hasLeft) ? r : 0;
 
       ctx.save();
-      if (key === 'grass' || key === 'dirt') {
-        ctx.fillStyle = '#6D452B';
-        ctx.fillRect(x, y, rw, rh);
-        ctx.fillStyle = '#57351F';
-        ctx.fillRect(x + w * 0.14, y + h * 0.48, Math.max(2, w * 0.18), Math.max(2, h * 0.1));
-        ctx.fillRect(x + w * 0.62, y + h * 0.68, Math.max(2, w * 0.2), Math.max(2, h * 0.11));
-        ctx.fillStyle = '#865839';
-        ctx.fillRect(x + w * 0.36, y + h * 0.56, Math.max(2, w * 0.14), Math.max(2, h * 0.08));
-        ctx.fillRect(x + w * 0.72, y + h * 0.38, Math.max(2, w * 0.12), Math.max(2, h * 0.08));
-        if (key === 'grass' && !hasTop) {
-          var grassH = Math.max(6, Math.round(h * 0.25));
-          ctx.fillStyle = '#47A83B';
-          ctx.fillRect(x, y, rw, grassH);
-          ctx.fillStyle = '#73DA53';
-          ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.08)));
-          ctx.fillStyle = '#3B8E31';
-          ctx.fillRect(x + w * 0.08, y + grassH - 1, Math.max(2, w * 0.22), Math.max(2, h * 0.08));
-          ctx.fillRect(x + w * 0.54, y + grassH - 1, Math.max(2, w * 0.28), Math.max(2, h * 0.1));
-          ctx.fillRect(x + w * 0.86, y + grassH - 1, Math.max(2, w * 0.14), Math.max(2, h * 0.06));
-        } else if (key === 'dirt' && !hasTop) {
-          ctx.fillStyle = '#8B5D3E';
-          ctx.fillRect(x, y, rw, Math.max(3, Math.round(h * 0.14)));
-        }
-        if (!hasLeft) { ctx.fillStyle = 'rgba(32,18,10,0.26)'; ctx.fillRect(x, y, 2, rh); }
-        if (!hasRight) { ctx.fillStyle = 'rgba(32,18,10,0.26)'; ctx.fillRect(x + w - 2, y, 2, rh); }
-        if (!hasBottom) { ctx.fillStyle = 'rgba(32,18,10,0.35)'; ctx.fillRect(x, y + h - 3, rw, 3); }
-      } else if (key === 'stone' || key === 'plat-steps') {
-        ctx.fillStyle = '#505E70';
-        ctx.fillRect(x, y, rw, rh);
-        ctx.fillStyle = '#68788C';
-        ctx.fillRect(x + 1, y + 2, w * 0.46, h * 0.42);
-        ctx.fillRect(x + w * 0.52, y + 2, w * 0.46, h * 0.42);
-        ctx.fillRect(x + 1, y + h * 0.5, w * 0.64, h * 0.44);
-        ctx.fillRect(x + w * 0.69, y + h * 0.5, w * 0.29, h * 0.44);
-        if (!hasTop) {
-          ctx.fillStyle = '#94A3B8';
-          ctx.fillRect(x, y, rw, Math.max(3, Math.round(h * 0.12)));
-          if (key === 'plat-steps') {
-            ctx.fillStyle = '#CBD5E1';
-            ctx.fillRect(x, y, w * 0.5, Math.max(3, Math.round(h * 0.16)));
-          }
-        }
-        if (!hasBottom) { ctx.fillStyle = '#334155'; ctx.fillRect(x, y + h - 3, rw, 3); }
-      } else if (key === 'ice') {
-        ctx.fillStyle = '#29A8E8';
-        ctx.fillRect(x, y, rw, rh);
-        ctx.fillStyle = '#56CBF9';
-        ctx.fillRect(x + (hasLeft ? 0 : 2), y + (hasTop ? 0 : 2), w - (hasLeft ? 0 : 2) - (hasRight ? 0 : 2), h * 0.62);
-        ctx.fillStyle = 'rgba(255,255,255,0.34)';
+      if (ctx.quadraticCurveTo) {
         ctx.beginPath();
-        ctx.moveTo(x + w * 0.16, y + h * 0.22);
-        ctx.lineTo(x + w * 0.44, y + h * 0.22);
-        ctx.lineTo(x + w * 0.26, y + h * 0.78);
-        ctx.lineTo(x + w * 0.08, y + h * 0.78);
+        ctx.moveTo(x + rTL, y);
+        ctx.lineTo(x + rw - rTR, y);
+        if (rTR > 0) ctx.quadraticCurveTo(x + rw, y, x + rw, y + rTR); else ctx.lineTo(x + rw, y);
+        ctx.lineTo(x + rw, y + rh - rBR);
+        if (rBR > 0) ctx.quadraticCurveTo(x + rw, y + rh, x + rw - rBR, y + rh); else ctx.lineTo(x + rw, y + rh);
+        ctx.lineTo(x + rBL, y + rh);
+        if (rBL > 0) ctx.quadraticCurveTo(x, y + rh, x, y + rh - rBL); else ctx.lineTo(x, y + rh);
+        ctx.lineTo(x, y + rTL);
+        if (rTL > 0) ctx.quadraticCurveTo(x, y, x + rTL, y); else ctx.lineTo(x, y);
         ctx.closePath();
-        ctx.fill();
-        if (!hasTop) { ctx.fillStyle = '#E0F7FF'; ctx.fillRect(x, y, rw, Math.max(4, Math.round(h * 0.18))); }
-        if (!hasBottom) { ctx.fillStyle = '#0369A1'; ctx.fillRect(x, y + h - 3, rw, 3); }
-      } else if (key === 'wood' || key === 'plat-long') {
-        var beamH = key === 'plat-long' ? Math.round(h * 0.72) : rh;
-        ctx.fillStyle = '#9C5B28';
-        ctx.fillRect(x, y, rw, beamH);
-        ctx.fillStyle = '#BA7338';
-        ctx.fillRect(x, y + 2, rw, Math.round(beamH * 0.36));
-        ctx.fillStyle = '#7C441A';
-        ctx.fillRect(x, y + Math.round(beamH * 0.42), rw, 2);
-        ctx.fillRect(x, y + beamH - 3, rw, 3);
-        ctx.fillStyle = '#E0A165';
-        ctx.fillRect(x, y, rw, Math.max(3, Math.round(h * 0.1)));
-        ctx.fillStyle = '#4A2810';
-        ctx.fillRect(x + w * 0.14, y + Math.round(beamH * 0.2), 3, 3);
-        ctx.fillRect(x + w * 0.8, y + Math.round(beamH * 0.2), 3, 3);
-      } else if (key === 'plat-small') {
-        ctx.fillStyle = '#B8541A';
-        ctx.fillRect(x, y, rw, rh);
-        ctx.fillStyle = '#D96B27';
-        ctx.fillRect(x + 2, y + 2, w * 0.44, h * 0.4);
-        ctx.fillRect(x + w * 0.5, y + 2, w * 0.46, h * 0.4);
-        ctx.fillRect(x + 2, y + h * 0.48, w * 0.26, h * 0.44);
-        ctx.fillRect(x + w * 0.34, y + h * 0.48, w * 0.36, h * 0.44);
-        ctx.fillRect(x + w * 0.76, y + h * 0.48, w * 0.2, h * 0.44);
-        ctx.fillStyle = '#F2994A';
-        ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.09)));
-        ctx.fillStyle = '#7A320C';
-        ctx.fillRect(x, y + h - 3, rw, 3);
-      } else if (key === 'plat-medium') {
-        var platH = Math.round(h * 0.74);
-        ctx.fillStyle = '#57534E';
-        ctx.fillRect(x, y, rw, platH);
-        ctx.fillStyle = '#4CA644';
-        ctx.fillRect(x, y, rw, Math.max(5, Math.round(h * 0.22)));
-        ctx.fillStyle = '#73DA53';
-        ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.08)));
-        ctx.fillStyle = '#292524';
-        ctx.fillRect(x, y + platH - 3, rw, 3);
-      } else if (key === 'plat-floating') {
-        var floatH = Math.round(h * 0.78);
-        ctx.fillStyle = '#524B44';
-        ctx.fillRect(x, y, rw, floatH);
-        ctx.fillStyle = '#6D452B';
-        ctx.fillRect(x, y + Math.round(h * 0.16), rw, Math.round(h * 0.36));
-        ctx.fillStyle = '#47A83B';
-        ctx.fillRect(x, y, rw, Math.max(6, Math.round(h * 0.24)));
-        ctx.fillStyle = '#73DA53';
-        ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.08)));
-        ctx.fillStyle = '#332E2A';
-        ctx.fillRect(x, y + floatH - 3, rw, 3);
+        if (ctx.clip) ctx.clip();
       }
+
+      ctx.fillStyle = pal.body;
+      ctx.fillRect(x, y, rw, rh);
+
+      if (setId === 'grass-dirt' || setId === 'sand') {
+        ctx.fillStyle = pal.dark;
+        ctx.fillRect(x + w * 0.14, y + h * 0.5, Math.max(2, w * 0.18), Math.max(2, h * 0.09));
+        ctx.fillRect(x + w * 0.62, y + h * 0.7, Math.max(2, w * 0.2), Math.max(2, h * 0.1));
+        ctx.fillStyle = pal.light;
+        ctx.fillRect(x + w * 0.36, y + h * 0.56, Math.max(2, w * 0.14), Math.max(2, h * 0.07));
+      } else if (setId === 'stone') {
+        ctx.fillStyle = pal.light;
+        ctx.fillRect(x + 2, y + h * 0.32, w * 0.42, h * 0.24);
+        ctx.fillRect(x + w * 0.12, y + h * 0.64, w * 0.5, h * 0.24);
+        ctx.fillStyle = pal.dark;
+        ctx.fillRect(x + w * 0.5, y + h * 0.32, w * 0.44, h * 0.24);
+      } else if (setId === 'wood-bridge') {
+        ctx.fillStyle = pal.dark;
+        ctx.fillRect(x, y + h * 0.35, rw, Math.max(2, h * 0.06));
+        ctx.fillRect(x, y + h * 0.68, rw, Math.max(2, h * 0.06));
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(x + w * 0.14, y + h * 0.2, 3, 3);
+        ctx.fillRect(x + w * 0.8, y + h * 0.2, 3, 3);
+      } else if (setId === 'asphalt') {
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(x + w * 0.16, y + h * 0.48, w * 0.28, Math.max(2, h * 0.07));
+        ctx.fillRect(x + w * 0.6, y + h * 0.48, w * 0.24, Math.max(2, h * 0.07));
+      } else if (setId === 'cloud') {
+        ctx.fillStyle = pal.light;
+        ctx.beginPath();
+        ctx.arc(x + w * 0.28, y + h * 0.56, w * 0.18, 0, Math.PI * 2);
+        ctx.arc(x + w * 0.72, y + h * 0.58, w * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (setId === 'underwater-coral') {
+        ctx.fillStyle = pal.accent;
+        ctx.beginPath();
+        ctx.arc(x + w * 0.26, y + h * 0.56, Math.max(2, w * 0.08), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = pal.light;
+        ctx.fillRect(x + w * 0.42, y + h * 0.44, w * 0.24, Math.max(3, h * 0.1));
+      } else if (setId === 'ice') {
+        ctx.fillStyle = 'rgba(255,255,255,0.32)';
+        ctx.fillRect(x + w * 0.16, y + h * 0.26, w * 0.22, h * 0.52);
+      } else if (setId === 'neon') {
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(x + w * 0.12, y + h * 0.46, w * 0.76, Math.max(2, h * 0.06));
+        ctx.fillStyle = pal.edge;
+        ctx.fillRect(x + w * 0.2, y + h * 0.7, w * 0.6, Math.max(2, h * 0.05));
+      }
+
+      if (!hasTop) {
+        var capH = Math.max(6, Math.round(h * pal.capRatio));
+        ctx.fillStyle = pal.cap;
+        ctx.fillRect(x, y, rw, capH);
+        ctx.fillStyle = pal.hi;
+        ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.08)));
+        ctx.fillStyle = pal.shade;
+        ctx.fillRect(x, y + capH - 2, rw, 2);
+        if (setId === 'grass-dirt' || setId === 'underwater-coral') {
+          ctx.fillStyle = pal.cap;
+          ctx.fillRect(x + w * 0.1, y + capH - 1, Math.max(2, w * 0.2), Math.max(2, h * 0.08));
+          ctx.fillRect(x + w * 0.56, y + capH - 1, Math.max(2, w * 0.26), Math.max(2, h * 0.09));
+        }
+      }
+      if (!hasLeft) { ctx.fillStyle = pal.edge; ctx.fillRect(x, y, Math.max(2, w * 0.06), rh); }
+      if (!hasRight) { ctx.fillStyle = pal.edge; ctx.fillRect(x + w - Math.max(2, w * 0.06), y, Math.max(2, w * 0.06), rh); }
+      if (!hasBottom) { ctx.fillStyle = pal.bottom; ctx.fillRect(x, y + h - Math.max(3, h * 0.08), rw, Math.max(3, h * 0.08)); }
+
+      var jointS = Math.max(4, Math.round(Math.min(w, h) * 0.14));
+      if (hasTop && hasLeft && neighbors.topLeft === false) {
+        ctx.fillStyle = pal.cap;
+        ctx.fillRect(x, y, jointS, jointS);
+      }
+      if (hasTop && hasRight && neighbors.topRight === false) {
+        ctx.fillStyle = pal.cap;
+        ctx.fillRect(x + w - jointS, y, jointS, jointS);
+      }
+      if (hasBottom && hasLeft && neighbors.bottomLeft === false) {
+        ctx.fillStyle = pal.bottom;
+        ctx.fillRect(x, y + h - jointS * 0.65, jointS * 0.65, jointS * 0.65);
+      }
+      if (hasBottom && hasRight && neighbors.bottomRight === false) {
+        ctx.fillStyle = pal.bottom;
+        ctx.fillRect(x + w - jointS * 0.65, y + h - jointS * 0.65, jointS * 0.65, jointS * 0.65);
+      }
+
       ctx.restore();
       return true;
     }
@@ -2512,7 +2767,11 @@ export const STANDALONE_RUNNER_JS = `
             top: Boolean(state.solidMap[stile.col + ',' + (stile.row - 1)]),
             bottom: Boolean(state.solidMap[stile.col + ',' + (stile.row + 1)]),
             left: Boolean(state.solidMap[(stile.col - 1) + ',' + stile.row]),
-            right: Boolean(state.solidMap[(stile.col + 1) + ',' + stile.row])
+            right: Boolean(state.solidMap[(stile.col + 1) + ',' + stile.row]),
+            topLeft: Boolean(state.solidMap[(stile.col - 1) + ',' + (stile.row - 1)]),
+            topRight: Boolean(state.solidMap[(stile.col + 1) + ',' + (stile.row - 1)]),
+            bottomLeft: Boolean(state.solidMap[(stile.col - 1) + ',' + (stile.row + 1)]),
+            bottomRight: Boolean(state.solidMap[(stile.col + 1) + ',' + (stile.row + 1)])
           };
           if (drawModularSolidTile(tx, stile.y, stile.w, stile.h, stile.ref, tileNeighbors)) {
             continue;
@@ -2701,12 +2960,50 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Enemies (proportional contain anchored bottom)
+      // Enemies (SVG + custom animation frames + directional flip + telegraph + HP bar + name)
       for (var k = 0; k < state.enemies.length; k++) {
         var en = state.enemies[k];
+        if (en.dead) continue;
         var ex = worldToScreenX(en.x);
-        if (ex < -90 || ex > W + 90) continue;
-        var eImg = getImg(en.ref);
+        if (ex < -110 || ex > W + 110) continue;
+
+        var activeEnRef = en.ref;
+        if (en.customFrames) {
+          var frameList = null;
+          if (en.hitFlashTimer > 0 && en.customFrames.hit && en.customFrames.hit.length) {
+            frameList = en.customFrames.hit;
+          } else if (en.windupTimer > 0 && en.customFrames.attack && en.customFrames.attack.length) {
+            frameList = en.customFrames.attack;
+          } else if (en.customFrames.run && en.customFrames.run.length && (en.behavior === 'patrol' || en.behavior === 'fly' || en.behavior === 'chase')) {
+            frameList = en.customFrames.run;
+          } else if (en.customFrames.idle && en.customFrames.idle.length) {
+            frameList = en.customFrames.idle;
+          }
+          if (frameList && frameList.length) {
+            activeEnRef = frameList[Math.floor(state.runTimer * 8) % frameList.length] || en.ref;
+          }
+        }
+
+        if (en.windupTimer > 0) {
+          ctx.save();
+          ctx.fillStyle = en.attackType === 'ranged' ? 'rgba(56, 189, 248, 0.35)' : 'rgba(244, 63, 94, 0.32)';
+          ctx.beginPath();
+          ctx.arc(ex + en.w * 0.5, en.y + en.h * 0.5, en.w * 0.65, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        var eImg = getImg(activeEnRef) || getImg(en.ref);
+        ctx.save();
+        if (en.hitFlashTimer > 0) {
+          ctx.globalAlpha = Math.floor(en.hitFlashTimer * 24) % 2 === 0 ? 0.55 : 0.92;
+        }
+        if (en.facing === -1) {
+          var eCx = ex + en.w * 0.5;
+          ctx.translate(eCx, 0);
+          ctx.scale(-1, 1);
+          ctx.translate(-eCx, 0);
+        }
         if (eImg && eImg.complete && eImg.naturalWidth > 0) {
           drawObjectContain(eImg, ex, en.y, en.w, en.h, true);
         } else {
@@ -2715,12 +3012,76 @@ export const STANDALONE_RUNNER_JS = `
           ctx.arc(ex + en.w / 2, en.y + en.h / 2, en.w / 2, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.restore();
+
+        // Compact HP bar above enemy when damaged or multi-HP or hero nearby
+        var showHpBar = (en.maxHp > 1 || en.hp < en.maxHp || en.nearHero) && (en.hp > 0);
+        if (showHpBar) {
+          var barW = Math.max(34, Math.min(54, en.w));
+          var barX = ex + (en.w - barW) * 0.5;
+          var barY = en.y - 10;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+          ctx.fillRect(barX - 1, barY - 1, barW + 2, 7);
+          ctx.fillStyle = en.hp <= 1 ? '#F43F5E' : '#22C55E';
+          ctx.fillRect(barX, barY, barW * clampNum((en.hp || 1) / Math.max(1, en.maxHp || 1), 0, 1), 5);
+        }
+
+        // Subtle enemy name label when hero approaches
+        if (en.nearHero && en.name) {
+          ctx.save();
+          ctx.font = '700 11px Onest, sans-serif';
+          ctx.textAlign = 'center';
+          var nmW = Math.min(130, Math.max(48, ctx.measureText(en.name).width + 12));
+          ctx.fillStyle = 'rgba(11, 18, 24, 0.74)';
+          ctx.fillRect(ex + en.w * 0.5 - nmW * 0.5, en.y - 26, nmW, 14);
+          ctx.fillStyle = '#F8FAFC';
+          ctx.fillText(en.name, ex + en.w * 0.5, en.y - 15);
+          ctx.restore();
+        }
+
         if (showHitboxes) {
           var dbgEnBox = getEnemyHitbox(en, ex);
           ctx.strokeStyle = 'rgba(150, 121, 221, 0.95)';
           ctx.lineWidth = 2;
           ctx.strokeRect(dbgEnBox.x, dbgEnBox.y, dbgEnBox.w, dbgEnBox.h);
         }
+      }
+
+      // Enemy Projectiles
+      for (var pj = 0; pj < state.projectiles.length; pj++) {
+        var prjDraw = state.projectiles[pj];
+        var pxDraw = worldToScreenX(prjDraw.x);
+        if (pxDraw < -40 || pxDraw > W + 40) continue;
+        ctx.save();
+        ctx.fillStyle = prjDraw.color || '#38BDF8';
+        ctx.beginPath();
+        ctx.arc(pxDraw, prjDraw.y, prjDraw.r + 3, 0, Math.PI * 2);
+        ctx.globalAlpha = 0.35;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(pxDraw, prjDraw.y, prjDraw.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(pxDraw - 1.5, prjDraw.y - 1.5, prjDraw.r * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Floating combat popups
+      for (var pp = 0; pp < state.popups.length; pp++) {
+        var popDraw = state.popups[pp];
+        var popScreenX = worldToScreenX(popDraw.x);
+        ctx.save();
+        ctx.globalAlpha = clampNum(popDraw.life / 0.9, 0, 1);
+        ctx.font = '800 14px Onest, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#0F172A';
+        ctx.fillText(popDraw.text, popScreenX + 1, popDraw.y + 1);
+        ctx.fillStyle = popDraw.color || '#FACC15';
+        ctx.fillText(popDraw.text, popScreenX, popDraw.y);
+        ctx.restore();
       }
 
       // Character animation state machine (Idle, Run, Jump, Fall, Land) + unified scaling + horizontal flip

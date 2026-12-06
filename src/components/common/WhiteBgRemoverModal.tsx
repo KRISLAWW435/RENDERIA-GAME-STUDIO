@@ -86,7 +86,7 @@ export function WhiteBgRemoverModal({
   const mightDamageSubject = remainingPct < 6;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#102127]/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[90] bg-[#102127]/70 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="w-full max-w-3xl rounded-3xl bg-white border border-[#DFE9E7] shadow-2xl overflow-hidden">
         <div className="px-5 py-4 bg-[#F8FBFA] border-b border-[#DFE9E7] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">

@@ -1,4 +1,10 @@
-import type { PoseKey, ThemeId, TileCategory } from '../types/project';
+import type { EnemyBehavior, PoseKey, ThemeId, TileCategory } from '../types/project';
+import { getBuiltinEnemySvgDataUrl } from '../utils/enemyCatalog';
+import {
+  getDefaultPlatformSetForTheme,
+  getPlatformSetPreviewDataUrl,
+  resolvePlatformSetIdFromRef,
+} from '../utils/platformSets';
 import { GENERATED_IMAGES, getExtractedSpriteUrl } from '../utils/spriteAssets';
 
 export interface ThemeMeta {
@@ -34,8 +40,8 @@ export interface ObjectPresetMeta {
   ref: string;
   themeId: ThemeId;
   kind: 'obstacle' | 'collectible' | 'enemy';
-  subtype?: 'hazard' | 'bomb' | 'trap' | 'points' | 'bonus' | 'life' | 'patrol' | 'fly' | 'guard';
-  behavior?: 'patrol' | 'fly' | 'guard';
+  subtype?: 'hazard' | 'bomb' | 'trap' | 'points' | 'bonus' | 'life' | 'patrol' | 'fly' | 'guard' | 'chase' | 'ranged';
+  behavior?: EnemyBehavior;
   effect?: 'points' | 'bonus' | 'life' | 'lose_life' | 'lose_points';
   title: string;
 }
@@ -363,15 +369,15 @@ export const OBJECT_PRESETS: ObjectPresetMeta[] = [
   { ref: 'preset:col:cyber-chip', themeId: 'cyber', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Неоновый чип' },
   { ref: 'preset:col:ice-gem', themeId: 'ice', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Ледяной самоцвет' },
   { ref: 'preset:col:clouds-feather', themeId: 'clouds', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Крылатая звезда' },
-  // Enemies (9 raster variants)
+  // Enemies (9 unified SVG variants)
   { ref: 'preset:enemy:slime', themeId: 'forest', kind: 'enemy', subtype: 'patrol', behavior: 'patrol', title: 'Лесной слизень' },
-  { ref: 'preset:enemy:drone', themeId: 'space', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Патрульный дрон' },
-  { ref: 'preset:enemy:crab', themeId: 'underwater', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Коралловый краб' },
+  { ref: 'preset:enemy:drone', themeId: 'space', kind: 'enemy', subtype: 'ranged', behavior: 'ranged', title: 'Патрульный дрон' },
+  { ref: 'preset:enemy:crab', themeId: 'underwater', kind: 'enemy', subtype: 'chase', behavior: 'chase', title: 'Коралловый краб' },
   { ref: 'preset:enemy:ghost', themeId: 'ice', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Ледяной дух' },
-  { ref: 'preset:enemy:spark', themeId: 'cyber', kind: 'enemy', subtype: 'patrol', behavior: 'patrol', title: 'Кибер-искра' },
-  { ref: 'preset:enemy:beetle', themeId: 'desert', kind: 'enemy', subtype: 'patrol', behavior: 'patrol', title: 'Рогатый жук' },
-  { ref: 'preset:enemy:bot', themeId: 'cyber', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Робот-страж' },
-  { ref: 'preset:enemy:bat', themeId: 'clouds', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Пещерная летучая мышь' },
+  { ref: 'preset:enemy:spark', themeId: 'cyber', kind: 'enemy', subtype: 'chase', behavior: 'chase', title: 'Кибер-искра' },
+  { ref: 'preset:enemy:beetle', themeId: 'desert', kind: 'enemy', subtype: 'chase', behavior: 'chase', title: 'Рогатый жук' },
+  { ref: 'preset:enemy:bot', themeId: 'cyber', kind: 'enemy', subtype: 'ranged', behavior: 'ranged', title: 'Робот-страж' },
+  { ref: 'preset:enemy:bat', themeId: 'clouds', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Летучая мышь' },
   { ref: 'preset:enemy:golem', themeId: 'forest', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Каменный голем' },
 ];
 
@@ -454,22 +460,12 @@ export function getDefaultSurfaceTileRefForTheme(themeId: ThemeId): {
   topRef: string;
   fillRef: string;
 } {
-  switch (themeId) {
-    case 'ice':
-      return { topRef: 'preset:tile:ice', fillRef: 'preset:tile:stone' };
-    case 'space':
-    case 'cyber':
-      return { topRef: 'preset:tile:stone', fillRef: 'preset:tile:stone' };
-    case 'desert':
-      return { topRef: 'preset:tile:stone', fillRef: 'preset:tile:dirt' };
-    case 'clouds':
-      return { topRef: 'preset:tile:wood', fillRef: 'preset:tile:plat-floating' };
-    case 'underwater':
-      return { topRef: 'preset:tile:grass', fillRef: 'preset:tile:stone' };
-    case 'forest':
-    default:
-      return { topRef: 'preset:tile:grass', fillRef: 'preset:tile:dirt' };
+  const setId = getDefaultPlatformSetForTheme(themeId);
+  const setRef = `preset:tile:set:${setId}`;
+  if (themeId === 'space') {
+    return { topRef: setRef, fillRef: 'preset:tile:stone' };
   }
+  return { topRef: setRef, fillRef: setRef };
 }
 
 const presetDataUrlCache = new Map<string, string>();
@@ -1494,6 +1490,8 @@ export const ALL_OBJECT_REFS = OBJECT_PRESETS.map((o) => o.ref);
 const rasterPreloadStarted = new Set<string>();
 
 function resolveSpriteKeyForRef(ref: string): string | null {
+  if (ref.startsWith('preset:enemy:')) return null;
+  if (ref.startsWith('preset:tile:set:')) return null;
   if (BG_SPRITE_LOOKUP[ref]) return BG_SPRITE_LOOKUP[ref];
   if (OBJECT_SPRITE_LOOKUP[ref]) return OBJECT_SPRITE_LOOKUP[ref];
   if (GROUND_SPRITE_LOOKUP[ref]) return GROUND_SPRITE_LOOKUP[ref];
@@ -1589,12 +1587,16 @@ export function resolvePresetAssetDataUrl(ref: string): string {
     dataUrl = renderGroundPreset(ref);
   } else if (ref.startsWith('preset:portal:')) {
     dataUrl = renderPortalPreset(ref);
+  } else if (ref.startsWith('preset:tile:set:')) {
+    const setId = resolvePlatformSetIdFromRef(ref);
+    dataUrl = setId ? getPlatformSetPreviewDataUrl(setId) : renderTilePreset(ref);
   } else if (ref.startsWith('preset:tile:')) {
     dataUrl = renderTilePreset(ref);
+  } else if (ref.startsWith('preset:enemy:')) {
+    dataUrl = getBuiltinEnemySvgDataUrl(ref) || renderObjectPreset(ref);
   } else if (
     ref.startsWith('preset:obs:') ||
-    ref.startsWith('preset:col:') ||
-    ref.startsWith('preset:enemy:')
+    ref.startsWith('preset:col:')
   ) {
     dataUrl = renderObjectPreset(ref);
   }

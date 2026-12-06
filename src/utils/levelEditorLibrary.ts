@@ -7,10 +7,21 @@ import {
 } from '../assets/starterLibrary';
 import type {
   AssetRecord,
+  EnemyProfileConfig,
   ThemeId,
   TileCategory,
   TilemapCell,
 } from '../types/project';
+import {
+  BUILTIN_ENEMY_CATALOG,
+  ENEMY_ATTACK_TYPE_LABELS,
+  ENEMY_BEHAVIOR_LABELS,
+} from './enemyCatalog';
+import {
+  PLATFORM_SETS,
+  getPlatformSetsForWorld,
+  resolvePlatformSetIdFromRef,
+} from './platformSets';
 
 export type LevelEditorLibraryTab =
   | 'blocks'
@@ -28,8 +39,8 @@ export interface LevelEditorTabMeta {
 export const LEVEL_EDITOR_TABS: LevelEditorTabMeta[] = [
   {
     id: 'blocks',
-    label: 'Блоки',
-    emptyHint: 'Для этого мира нет блоков. Включи «Все миры», чтобы увидеть все блоки.',
+    label: 'Наборы платформ',
+    emptyHint: 'Для этого мира нет подходящих наборов платформ. Включи «Все миры», чтобы увидеть остальные.',
   },
   {
     id: 'bonuses',
@@ -50,7 +61,7 @@ export const LEVEL_EDITOR_TABS: LevelEditorTabMeta[] = [
     id: 'my-materials',
     label: 'Мои материалы',
     emptyHint:
-      'Здесь появятся только твои собственные PNG для уровня (блоки, бонусы, преграды, враги). Загрузи картинку кнопкой выше!',
+      'Здесь появятся твои собственные объекты и враги, созданные с помощью ИИ или загруженные как PNG.',
   },
 ];
 
@@ -60,6 +71,9 @@ export interface LevelEditorCatalogItem {
   kind: NonNullable<TilemapCell['kind']>;
   title: string;
   roleLabel: string;
+  description?: string;
+  isPlatformSet?: boolean;
+  enemyStats?: EnemyProfileConfig;
   themeIds?: ThemeId[];
   brushSpanCols?: number;
 }
@@ -153,24 +167,19 @@ export function isUserLevelMaterialAsset(asset: AssetRecord): boolean {
 }
 
 const TILE_DISPLAY_TITLES: Record<string, string> = {
-  'preset:tile:grass': 'Трава и земля',
-  'preset:tile:forest-grass-top': 'Трава и земля',
+  'preset:tile:grass': 'Земля и трава',
+  'preset:tile:forest-grass-top': 'Земля и трава',
   'preset:tile:dirt': 'Земля',
   'preset:tile:forest-dirt-fill': 'Земля',
-  'preset:tile:stone': 'Каменный блок',
-  'preset:tile:ice': 'Ледяной блок',
-  'preset:tile:wood': 'Деревянный мост',
-  'preset:tile:plat-small': 'Кирпичный блок',
-  'preset:tile:plat-medium': 'Средняя платформа',
-  'preset:tile:plat-long': 'Длинный мостик',
+  'preset:tile:stone': 'Каменные платформы',
+  'preset:tile:ice': 'Ледяные платформы',
+  'preset:tile:wood': 'Деревянные мостики',
+  'preset:tile:plat-small': 'Каменные платформы',
+  'preset:tile:plat-medium': 'Земля и трава',
+  'preset:tile:plat-long': 'Деревянные мостики',
   'preset:tile:plat-steps': 'Каменные ступени',
   'preset:tile:plat-floating': 'Парящая платформа',
 };
-
-const UNIVERSAL_BLOCK_REFS = new Set([
-  'preset:tile:stone',
-  'preset:tile:wood',
-]);
 
 const UNIVERSAL_BONUS_REFS = new Set([
   'preset:col:desert-coin',
@@ -187,6 +196,13 @@ export function resolvePaletteItemTitle(
     const id = ref.slice(5);
     return assets.find((a) => a.assetId === id)?.label || 'Свой элемент';
   }
+  if (ref.startsWith('preset:tile:set:')) {
+    const setId = resolvePlatformSetIdFromRef(ref);
+    const setMeta = setId ? PLATFORM_SETS.find((s) => s.id === setId) : undefined;
+    if (setMeta) return setMeta.title;
+  }
+  const enemy = BUILTIN_ENEMY_CATALOG.find((e) => e.ref === ref);
+  if (enemy) return enemy.title;
   if (TILE_DISPLAY_TITLES[ref]) return TILE_DISPLAY_TITLES[ref];
   const tile = TILE_PRESETS.find((t) => t.ref === ref);
   if (tile) return tile.title;
@@ -221,26 +237,37 @@ export function buildLevelEditorCatalog(params: {
   const matchesWorld = (itemTheme?: ThemeId, isUniversal = false) =>
     showAllWorlds || isUniversal || !itemTheme || itemTheme === themeId;
 
+  // 1. Cohesive SVG Autotile Platform Sets (world-matched by default)
+  const effectiveThemeForSets: ThemeId = isCastleWorld ? 'forest' : themeId;
+  const platformSets = getPlatformSetsForWorld(effectiveThemeForSets, showAllWorlds);
+  for (const pSet of platformSets) {
+    if (seenBlocks.has(pSet.ref)) continue;
+    seenBlocks.add(pSet.ref);
+    blocks.push({
+      ref: pSet.ref,
+      category: 'surface',
+      kind: 'solid',
+      title: pSet.title,
+      roleLabel: 'Авто-платформа',
+      description: pSet.description,
+      isPlatformSet: true,
+      themeIds: pSet.themes,
+    });
+  }
+
+  // Non-blocking decorative elements stay available cleanly after platform sets
   for (const tile of TILE_PRESETS) {
-    if (tile.category === 'surface' || tile.category === 'platform' || tile.category === 'decor') {
-      const universalBlock = UNIVERSAL_BLOCK_REFS.has(tile.ref);
-      const effectiveTheme = isCastleWorld && tile.ref === 'preset:tile:grass' ? 'forest' : tile.themeId;
-      if (!matchesWorld(effectiveTheme, universalBlock)) continue;
+    if (tile.category === 'decor') {
+      if (!matchesWorld(tile.themeId, !tile.themeId)) continue;
       if (seenBlocks.has(tile.ref)) continue;
       seenBlocks.add(tile.ref);
       blocks.push({
         ref: tile.ref,
-        category: tile.category,
-        kind: tile.kind,
-        title: TILE_DISPLAY_TITLES[tile.ref] || tile.title,
-        roleLabel:
-          tile.category === 'decor'
-            ? 'Декор (фон)'
-            : tile.category === 'platform'
-              ? 'Платформа'
-              : 'Поверхность',
+        category: 'decor',
+        kind: 'decor',
+        title: tile.title,
+        roleLabel: 'Декор уровня',
         themeIds: tile.themeId ? [tile.themeId] : undefined,
-        brushSpanCols: tile.brushSpanCols,
       });
     } else if (
       tile.kind === 'collectible' ||
@@ -284,25 +311,6 @@ export function buildLevelEditorCatalog(params: {
         roleLabel: 'Опасная преграда',
         themeIds: itemTheme ? [itemTheme] : undefined,
       });
-    } else if (tile.kind === 'enemy') {
-      const objMeta = OBJECT_PRESETS.find((o) => o.ref === tile.ref);
-      const itemTheme = tile.themeId ?? objMeta?.themeId;
-      if (!matchesWorld(itemTheme)) continue;
-      if (seenEnemies.has(tile.ref)) continue;
-      seenEnemies.add(tile.ref);
-      enemies.push({
-        ref: tile.ref,
-        category: 'object',
-        kind: 'enemy',
-        title: tile.title,
-        roleLabel:
-          tile.behavior === 'fly'
-            ? 'Летающий враг'
-            : tile.behavior === 'guard'
-              ? 'Страж'
-              : 'Патрульный враг',
-        themeIds: itemTheme ? [itemTheme] : undefined,
-      });
     }
   }
 
@@ -336,23 +344,27 @@ export function buildLevelEditorCatalog(params: {
         roleLabel: obj.effect === 'lose_points' ? 'Минус очки' : 'Опасная преграда',
         themeIds: [obj.themeId],
       });
-    } else if (obj.kind === 'enemy') {
-      if (seenEnemies.has(obj.ref)) continue;
-      seenEnemies.add(obj.ref);
-      enemies.push({
-        ref: obj.ref,
-        category: 'object',
-        kind: 'enemy',
-        title: obj.title,
-        roleLabel:
-          obj.behavior === 'fly'
-            ? 'Летающий враг'
-            : obj.behavior === 'guard'
-              ? 'Страж'
-              : 'Патрульный враг',
-        themeIds: [obj.themeId],
-      });
     }
+  }
+
+  // Unified built-in SVG enemies (deduplicated strictly by ref)
+  for (const enemyDef of BUILTIN_ENEMY_CATALOG) {
+    const matchesEnemyWorld = showAllWorlds || enemyDef.themes.includes(effectiveThemeForSets);
+    if (!matchesEnemyWorld) continue;
+    if (seenEnemies.has(enemyDef.ref)) continue;
+    seenEnemies.add(enemyDef.ref);
+    const atkLabel = ENEMY_ATTACK_TYPE_LABELS[enemyDef.profile.attackType];
+    const behLabel = ENEMY_BEHAVIOR_LABELS[enemyDef.profile.behavior];
+    enemies.push({
+      ref: enemyDef.ref,
+      category: 'object',
+      kind: 'enemy',
+      title: enemyDef.title,
+      roleLabel: `${atkLabel} · ${behLabel}`,
+      description: enemyDef.description,
+      enemyStats: { ...enemyDef.profile },
+      themeIds: enemyDef.themes,
+    });
   }
 
   const seenMaterials = new Set<string>();
@@ -362,15 +374,19 @@ export function buildLevelEditorCatalog(params: {
     const ref = `blob:${asset.assetId}`;
     if (seenMaterials.has(ref)) continue;
     seenMaterials.add(ref);
+    const role = asset.materialRole;
     const kind: NonNullable<TilemapCell['kind']> =
-      asset.purpose === 'collectible'
+      role === 'collectible' || asset.purpose === 'collectible'
         ? 'collectible'
-        : asset.purpose === 'enemy'
+        : role === 'enemy' || asset.purpose === 'enemy'
           ? 'enemy'
-          : asset.purpose === 'obstacle' || asset.purpose === 'hazard'
+          : role === 'hazard' || asset.purpose === 'obstacle' || asset.purpose === 'hazard'
             ? 'hazard'
-            : 'solid';
-    const category: TileCategory = kind === 'solid' ? 'platform' : 'object';
+            : role === 'decor'
+              ? 'decor'
+              : 'solid';
+    const category: TileCategory =
+      kind === 'solid' ? 'platform' : kind === 'decor' ? 'decor' : 'object';
     const roleLabel =
       kind === 'collectible'
         ? 'Мой бонус'
@@ -378,13 +394,35 @@ export function buildLevelEditorCatalog(params: {
           ? 'Мой враг'
           : kind === 'hazard'
             ? 'Моя опасность'
-            : 'Мой блок';
+            : kind === 'decor'
+              ? 'Моя декорация'
+              : 'Мой блок';
+    const customEnemyProfile: EnemyProfileConfig | undefined =
+      kind === 'enemy'
+        ? {
+            name: asset.enemyProfile?.name || asset.label || 'Мой враг',
+            description: asset.enemyProfile?.description || 'Собственный ИИ-враг',
+            hp: asset.enemyProfile?.hp ?? 1,
+            maxHp: asset.enemyProfile?.hp ?? 1,
+            speed: asset.enemyProfile?.speed ?? 90,
+            damage: asset.enemyProfile?.damage ?? 1,
+            detectRadius: asset.enemyProfile?.detectRadius ?? 220,
+            attackRange: asset.enemyProfile?.attackRange ?? (asset.enemyProfile?.behavior === 'ranged' ? 240 : 52),
+            attackType: asset.enemyProfile?.attackType ?? (asset.enemyProfile?.behavior === 'ranged' ? 'ranged' : 'melee'),
+            behavior: asset.enemyProfile?.behavior ?? 'patrol',
+            patrolSpan: asset.enemyProfile?.patrolSpan ?? 140,
+            attackCooldown: asset.enemyProfile?.attackCooldown ?? 1.5,
+            customFrames: asset.enemyProfile?.customFrames,
+          }
+        : undefined;
     myMaterials.push({
       ref,
       category,
       kind,
       title: asset.label || asset.fileName.replace(/\.[^.]+$/, '') || 'Мой элемент',
       roleLabel,
+      description: asset.enemyProfile?.description,
+      enemyStats: customEnemyProfile,
     });
   }
 

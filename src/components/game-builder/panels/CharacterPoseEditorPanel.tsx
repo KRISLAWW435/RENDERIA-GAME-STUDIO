@@ -26,6 +26,10 @@ import type { PoseKey, Project } from '../../../types/project';
 import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage } from '../../common/SpriteImage';
+import {
+  CharacterScaleControl,
+  clampCharacterScale,
+} from '../../common/CharacterScaleControl';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { VideoRunAnimationPanel } from '../../mission-runner/steps/VideoRunAnimationPanel';
 
@@ -477,31 +481,21 @@ export function CharacterPoseEditorPanel({
       </div>
 
       {/* 3. Hero Scale Slider */}
-      <label className="block text-xs p-3 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7]">
-        <div className="flex justify-between font-bold text-[#263D45] tabular-nums mb-1">
-          <span>Масштаб героя на трассе</span>
-          <span>{Math.round(cfg.character.scale * 100)}%</span>
-        </div>
-        <input
-          type="range"
-          min={70}
-          max={140}
-          value={Math.round(cfg.character.scale * 100)}
-          onChange={(e) =>
-            onUpdateProject((prev) => ({
-              ...prev,
-              runnerGame: {
-                ...prev.runnerGame,
-                character: {
-                  ...prev.runnerGame.character,
-                  scale: Number(e.target.value) / 100,
-                },
+      <CharacterScaleControl
+        scale={cfg.character.scale ?? 1}
+        onChangeScale={(nextScale) =>
+          onUpdateProject((prev) => ({
+            ...prev,
+            runnerGame: {
+              ...prev.runnerGame,
+              character: {
+                ...prev.runnerGame.character,
+                scale: clampCharacterScale(nextScale),
               },
-            }))
-          }
-          className="w-full accent-[#20B5A7]"
-        />
-      </label>
+            },
+          }))
+        }
+      />
 
       {alphaWarning && (
         <div className="p-3 rounded-2xl bg-[#FFF8E6] border border-[#F3C54A] text-[11px] text-[#6E5109] space-y-2">

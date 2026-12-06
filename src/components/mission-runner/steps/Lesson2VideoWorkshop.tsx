@@ -131,6 +131,10 @@ import {
   type JumpPosePngInspection,
 } from '../../../utils/photoroomFramePipeline';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
+import {
+  CharacterScaleControl,
+  clampCharacterScale,
+} from '../../common/CharacterScaleControl';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { FrameMaskEditorModal, type FrameMaskSavePayload } from './FrameMaskEditorModal';
 import { JumpPoseStage } from './JumpPoseStage';
@@ -491,8 +495,6 @@ interface Lesson2VideoWorkshopProps {
   setMotionSessions?: Dispatch<SetStateAction<Lesson2MotionSessionsMap>>;
   activeMotion?: MotionKey;
   onActiveMotionChange?: (motion: MotionKey) => void;
-  animationMethod: MotionCreationMethod;
-  onSwitchAnimationMethod: (method: MotionCreationMethod, motion?: MotionKey) => void;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   onStepSignal: (patch: Record<string, unknown>, targetStepId?: string) => void;
   onGoToStep: (stepId: string) => void;
@@ -680,6 +682,23 @@ export function Lesson2VideoWorkshop({
           character: {
             ...prev.runnerGame.character,
             lesson2Stage: nextStage,
+          },
+        },
+      }));
+    },
+    [onUpdateProject],
+  );
+
+  const handleChangeCharacterScale = useCallback(
+    (nextScale: number) => {
+      const clamped = clampCharacterScale(nextScale);
+      onUpdateProject((prev) => ({
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            scale: clamped,
           },
         },
       }));
@@ -2454,10 +2473,10 @@ export function Lesson2VideoWorkshop({
     [onUpdateProject, project.projectId],
   );
 
-  // Video Frame Extraction inside Stage 3 (`run-trim`) or Stage 7 (`jump-trim`)
+  // Video Frame Extraction inside Stage 3 (`run-trim`)
   // Extracts original frames cleanly without auto-segmentation and opens PhotoRoom Step 4.
   const handleExtractFromTrimWindow = async (densityOverride?: ExtractionDensity) => {
-    const targetMotion = stageMotion as 'run' | 'jump';
+    const targetMotion = 'run' as const;
     const file = session.sourceVideoFile;
     if (!file) {
       setErrorMsg('Сначала загрузи видеофайл MP4 или WebM.');
@@ -2594,8 +2613,7 @@ export function Lesson2VideoWorkshop({
 
       setProgressPercent(92);
       setProgressLabel('Сохраняем исходные кадры для обработки в PhotoRoom…');
-      const nextPhotoroomStage: Lesson2CharacterStage =
-        targetMotion === 'run' ? 'run-photoroom' : 'jump-photoroom';
+      const nextPhotoroomStage: Lesson2CharacterStage = 'run-photoroom';
 
       const persistedSlots = await persistPhotoRoomDraftToProject(targetMotion, initialSlots, {
         nextStage: nextPhotoroomStage,
@@ -4206,6 +4224,8 @@ export function Lesson2VideoWorkshop({
           onChangeFps={(fps) => setSession((prev) => ({ ...prev, previewFps: fps }))}
           onBackToTrim={() => setLesson2CharacterStage(trimStage, 'm2-s3-video-trim')}
           onConfirmAndContinue={() => handleConfirmPhotoRoomAndAdvance(targetMotion, nextStage)}
+          characterScale={charScale}
+          onChangeCharacterScale={handleChangeCharacterScale}
         />
 
         {/* Collapsed Optional Game-Scale & Per-Frame Alignment Tools (Non-Mandatory) */}
@@ -4252,7 +4272,7 @@ export function Lesson2VideoWorkshop({
             <div className="p-4 pt-0 space-y-4 border-t border-[#EDF3F2]">
               <div className="pt-3 flex flex-wrap items-center gap-4">
                 <div
-                  className={`relative w-[220px] h-[140px] rounded-2xl border border-[#DFE9E7] overflow-hidden shrink-0 ${bgPreviewClass(cardsBgMode)}`}
+                  className={`relative w-[220px] h-[172px] rounded-2xl border border-[#DFE9E7] overflow-hidden shrink-0 ${bgPreviewClass(cardsBgMode)}`}
                 >
                   {activeStageFrames.length > 0 && (
                     <img
@@ -4362,6 +4382,12 @@ export function Lesson2VideoWorkshop({
                       className="w-full accent-[#20B5A7]"
                     />
                   </div>
+
+                  <CharacterScaleControl
+                    scale={charScale}
+                    onChangeScale={handleChangeCharacterScale}
+                    className="bg-white"
+                  />
                 </div>
               </div>
 
@@ -5129,6 +5155,11 @@ export function Lesson2VideoWorkshop({
             defaultShowSafeZones={false}
           />
 
+          <CharacterScaleControl
+            scale={cfg.character.scale ?? 1}
+            onChangeScale={handleChangeCharacterScale}
+          />
+
           <MarkContextQuestionCard
             targetQuestionId="run"
             answers={markAnswers}
@@ -5484,6 +5515,11 @@ export function Lesson2VideoWorkshop({
             allowDebugToggles={false}
             defaultShowSafeZones={false}
             onPlayTested={() => onStepSignal({ posesConfirmed: true }, 'm2-s5-motion-check')}
+          />
+
+          <CharacterScaleControl
+            scale={cfg.character.scale ?? 1}
+            onChangeScale={handleChangeCharacterScale}
           />
 
           {/* 4-Motion Summary Table (ONLY shown on Stage 9!) */}

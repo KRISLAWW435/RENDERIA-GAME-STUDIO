@@ -53,6 +53,38 @@ export const PHOTOROOM_GUIDE_STEPS: readonly string[] = [
 export const JPG_REJECT_ERROR =
   'Формат JPG не подходит: в нём нет прозрачного фона. Скачай из PhotoRoom PNG с прозрачностью.';
 
+export const JUMP_VIDEO_REJECT_ERROR =
+  'Для прыжка видео не нужно — загрузи одну PNG-картинку позы на прозрачном фоне.';
+
+export function isVideoFileNameOrType(fileName: string, mimeType?: string): boolean {
+  const lower = (fileName || '').trim().toLowerCase();
+  const mime = (mimeType || '').trim().toLowerCase();
+  if (mime.startsWith('video/')) return true;
+  return /\.(mp4|mov|webm|m4v|avi|mkv)$/i.test(lower);
+}
+
+export function hasVideoMagicBytes(bytes: Uint8Array): boolean {
+  if (
+    bytes.length >= 12 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    return true;
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function formatFrameExportFileName(motion: 'run' | 'jump', slotIndex: number): string {
   const num = String(Math.max(1, slotIndex + 1)).padStart(2, '0');
   return `${motion}_${num}.png`;
@@ -267,9 +299,96 @@ export async function inspectUploadedFramePng(
 export interface JumpPosePngInspection extends TransparentPngInspection {
   isClipped: boolean;
   borderClean: boolean;
+  hasInteriorHoles: boolean;
+  hasContourHalo: boolean;
   width: number;
   height: number;
   recommendation?: string;
+}
+
+function detectJumpInteriorHolesAndHalo(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): { hasInteriorHoles: boolean; hasContourHalo: boolean } {
+  const total = width * height;
+  if (total <= 0) {
+    return { hasInteriorHoles: false, hasContourHalo: false };
+  }
+
+  // 1. Exterior transparent flood-fill from image borders to find enclosed interior holes
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+  const tryPush = (idx: number) => {
+    if (visited[idx]) return;
+    if (rgba[idx * 4 + 3] <= 24) {
+      visited[idx] = 1;
+      queue[tail++] = idx;
+    }
+  };
+
+  for (let x = 0; x < width; x++) {
+    tryPush(x);
+    tryPush((height - 1) * width + x);
+  }
+  for (let y = 1; y < height - 1; y++) {
+    tryPush(y * width);
+    tryPush(y * width + (width - 1));
+  }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % width;
+    const y = (idx - x) / width;
+    if (x > 0) tryPush(idx - 1);
+    if (x < width - 1) tryPush(idx + 1);
+    if (y > 0) tryPush(idx - width);
+    if (y < height - 1) tryPush(idx + width);
+  }
+
+  let enclosedTransparentCount = 0;
+  let contourCount = 0;
+  let contourLightHaloCount = 0;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      const off = idx * 4;
+      const a = rgba[off + 3];
+      if (a <= 24) {
+        if (!visited[idx]) enclosedTransparentCount++;
+        continue;
+      }
+
+      const touchesTransparent =
+        (x > 0 && rgba[(idx - 1) * 4 + 3] <= 24) ||
+        (x < width - 1 && rgba[(idx + 1) * 4 + 3] <= 24) ||
+        (y > 0 && rgba[(idx - width) * 4 + 3] <= 24) ||
+        (y < height - 1 && rgba[(idx + width) * 4 + 3] <= 24);
+
+      if (touchesTransparent) {
+        contourCount++;
+        const r = rgba[off];
+        const g = rgba[off + 1];
+        const b = rgba[off + 2];
+        const lum = (r + g + b) / 3;
+        const sat = Math.max(r, g, b) - Math.min(r, g, b);
+        if (a < 210 && lum >= 215 && sat <= 45) {
+          contourLightHaloCount++;
+        }
+      }
+    }
+  }
+
+  const hasInteriorHoles = enclosedTransparentCount >= 12;
+  const hasContourHalo =
+    contourCount > 0 &&
+    contourLightHaloCount >= 12 &&
+    contourLightHaloCount / contourCount >= 0.12;
+
+  return { hasInteriorHoles, hasContourHalo };
 }
 
 export function inspectJumpPosePngBuffer(
@@ -296,6 +415,8 @@ export function inspectJumpPosePngBuffer(
       ...base,
       isClipped: false,
       borderClean: false,
+      hasInteriorHoles: false,
+      hasContourHalo: false,
       width,
       height,
       recommendation,
@@ -323,6 +444,11 @@ export function inspectJumpPosePngBuffer(
   );
   const isClipped = maxEdgeTouchRatio > 0.35 || base.borderTransparentRatio < 0.72;
   const borderClean = base.borderTransparentRatio >= 0.88 && !isClipped;
+  const { hasInteriorHoles, hasContourHalo } = detectJumpInteriorHolesAndHalo(
+    rgba,
+    width,
+    height,
+  );
 
   if (isClipped && base.borderTransparentRatio < 0.65) {
     return {
@@ -330,6 +456,8 @@ export function inspectJumpPosePngBuffer(
       valid: false,
       isClipped: true,
       borderClean: false,
+      hasInteriorHoles,
+      hasContourHalo,
       width,
       height,
       errorMessage:
@@ -339,16 +467,37 @@ export function inspectJumpPosePngBuffer(
     };
   }
 
-  const warningMessage = isClipped
-    ? 'Кажется, герой касается края кадра — лучше оставить небольшие отступы вокруг позы, чтобы ноги и руки не обрезались.'
-    : !borderClean
-      ? 'На границах кадра могут оставаться мелкие следы фона — проверь позу на тёмном и светлом фоне.'
-      : base.warningMessage;
+  const warnings: string[] = [];
+  if (isClipped) {
+    warnings.push(
+      'Кажется, герой касается края кадра — лучше оставить небольшие отступы вокруг позы, чтобы ноги и руки не обрезались.',
+    );
+  } else if (!borderClean) {
+    warnings.push(
+      'На границах кадра могут оставаться мелкие следы фона — проверь позу на тёмном и светлом фоне.',
+    );
+  }
+  if (hasInteriorHoles) {
+    warnings.push(
+      'Внутри силуэта героя заметны прозрачные отверстия — проверь картинку на тёмном и светлом фоне.',
+    );
+  }
+  if (hasContourHalo) {
+    warnings.push(
+      'По контуру героя заметен светлый ореол — проверь края на тёмном фоне и при необходимости дочисти в PhotoRoom.',
+    );
+  }
+  if (warnings.length === 0 && base.warningMessage) {
+    warnings.push(base.warningMessage);
+  }
+  const warningMessage = warnings.length > 0 ? warnings[0] : undefined;
 
   return {
     ...base,
     isClipped,
     borderClean,
+    hasInteriorHoles,
+    hasContourHalo,
     width,
     height,
     warningMessage,
@@ -365,6 +514,27 @@ export async function inspectSingleJumpPosePng(
   frame?: RgbaFrame;
   inspection: JumpPosePngInspection;
 }> {
+  if (isVideoFileNameOrType(file.name, file.type)) {
+    return {
+      inspection: {
+        valid: false,
+        hasTransparency: false,
+        isEmpty: false,
+        isClipped: false,
+        borderClean: false,
+        hasInteriorHoles: false,
+        hasContourHalo: false,
+        width: 0,
+        height: 0,
+        transparentRatio: 0,
+        borderTransparentRatio: 0,
+        opaqueRatio: 1,
+        errorMessage: JUMP_VIDEO_REJECT_ERROR,
+        recommendation: 'Сделай одну статичную картинку позы прыжка в формате PNG с прозрачным фоном.',
+      },
+    };
+  }
+
   if (isJpgFileNameOrType(file.name, file.type)) {
     return {
       inspection: {
@@ -373,6 +543,8 @@ export async function inspectSingleJumpPosePng(
         isEmpty: false,
         isClipped: false,
         borderClean: false,
+        hasInteriorHoles: false,
+        hasContourHalo: false,
         width: 0,
         height: 0,
         transparentRatio: 0,
@@ -388,6 +560,26 @@ export async function inspectSingleJumpPosePng(
   try {
     const headerBuf = await file.slice(0, 16).arrayBuffer();
     const header = new Uint8Array(headerBuf);
+    if (hasVideoMagicBytes(header)) {
+      return {
+        inspection: {
+          valid: false,
+          hasTransparency: false,
+          isEmpty: false,
+          isClipped: false,
+          borderClean: false,
+          hasInteriorHoles: false,
+          hasContourHalo: false,
+          width: 0,
+          height: 0,
+          transparentRatio: 0,
+          borderTransparentRatio: 0,
+          opaqueRatio: 1,
+          errorMessage: JUMP_VIDEO_REJECT_ERROR,
+          recommendation: 'Для позы прыжка загрузи PNG-картинку, а не видеофайл.',
+        },
+      };
+    }
     if (hasJpegMagicBytes(header)) {
       return {
         inspection: {
@@ -396,6 +588,8 @@ export async function inspectSingleJumpPosePng(
           isEmpty: false,
           isClipped: false,
           borderClean: false,
+          hasInteriorHoles: false,
+          hasContourHalo: false,
           width: 0,
           height: 0,
           transparentRatio: 0,
@@ -415,6 +609,8 @@ export async function inspectSingleJumpPosePng(
           isEmpty: false,
           isClipped: false,
           borderClean: false,
+          hasInteriorHoles: false,
+          hasContourHalo: false,
           width: 0,
           height: 0,
           transparentRatio: 0,
@@ -426,7 +622,7 @@ export async function inspectSingleJumpPosePng(
       };
     }
   } catch {
-    // Fallback to image decode below
+    // Fallback to image decode check below
   }
 
   try {
@@ -450,6 +646,8 @@ export async function inspectSingleJumpPosePng(
         isEmpty: true,
         isClipped: false,
         borderClean: false,
+        hasInteriorHoles: false,
+        hasContourHalo: false,
         width: 0,
         height: 0,
         transparentRatio: 0,

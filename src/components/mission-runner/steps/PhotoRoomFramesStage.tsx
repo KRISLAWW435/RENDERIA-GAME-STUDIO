@@ -46,6 +46,7 @@ import { soundFx } from '../../../utils/soundFx';
 import { rgbaFrameToPngFile, type RgbaFrame } from '../../../utils/videoSpriteProcessor';
 import type { EditableFrameSlot } from '../../../utils/videoTrimSession';
 import { triggerBlobDownload } from '../../../storage/zipExport';
+import { CharacterScaleControl } from '../../common/CharacterScaleControl';
 
 export interface PhotoRoomSlotPreview {
   slotIndex: number;
@@ -104,6 +105,8 @@ interface PhotoRoomFramesStageProps {
   onChangeFps: (fps: number) => void;
   onBackToTrim: () => void;
   onConfirmAndContinue: () => Promise<void> | void;
+  characterScale?: number;
+  onChangeCharacterScale?: (nextScale: number) => void;
 }
 
 function previewBgClass(mode: 'checker' | 'dark' | 'light'): string {
@@ -133,6 +136,8 @@ export function PhotoRoomFramesStage({
   onChangeFps,
   onBackToTrim,
   onConfirmAndContinue,
+  characterScale = 1,
+  onChangeCharacterScale,
 }: PhotoRoomFramesStageProps) {
   const [slotPreviews, setSlotPreviews] = useState<PhotoRoomSlotPreview[]>([]);
   const [slotErrors, setSlotErrors] = useState<Record<number, string>>({});
@@ -921,9 +926,9 @@ export function PhotoRoomFramesStage({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-start gap-4">
             <div
-              className={`relative w-full sm:w-[280px] h-[156px] rounded-2xl border border-[#DFE9E7] flex items-center justify-center overflow-hidden shrink-0 ${previewBgClass(bgMode)}`}
+              className={`relative w-full sm:w-[280px] h-[172px] rounded-2xl border border-[#DFE9E7] overflow-hidden shrink-0 ${previewBgClass(bgMode)}`}
             >
               <img
                 src={
@@ -931,7 +936,10 @@ export function PhotoRoomFramesStage({
                   ''
                 }
                 alt="Анимация героя из PhotoRoom PNG"
-                className="max-h-28 w-auto object-contain select-none"
+                style={{
+                  height: `${Math.round(84 * Math.max(0.7, Math.min(1.4, characterScale || 1)))}px`,
+                }}
+                className="absolute bottom-5 left-1/2 -translate-x-1/2 w-auto max-w-[90%] object-contain select-none"
               />
               {showGroundLine && (
                 <div className="absolute inset-x-0 bottom-5 border-t-2 border-dashed border-[#20B5A7]/80 pointer-events-none" />
@@ -941,7 +949,7 @@ export function PhotoRoomFramesStage({
               </div>
             </div>
 
-            <div className="flex-1 min-w-[220px] space-y-3">
+            <div className="flex-1 min-w-[240px] space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -981,6 +989,13 @@ export function PhotoRoomFramesStage({
                   className="w-full accent-[#20B5A7]"
                 />
               </div>
+
+              {onChangeCharacterScale && (
+                <CharacterScaleControl
+                  scale={characterScale}
+                  onChangeScale={onChangeCharacterScale}
+                />
+              )}
             </div>
           </div>
         </div>

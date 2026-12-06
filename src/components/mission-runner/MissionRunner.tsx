@@ -907,7 +907,6 @@ export function MissionRunner({
       };
     });
   };
-  const noopSwitchLesson2Method = () => {};
   const stepHelpItems =
     currentStep.helpSteps && currentStep.helpSteps.length > 0
       ? currentStep.helpSteps
@@ -1836,8 +1835,6 @@ export function MissionRunner({
               setMotionSessions={setLesson2MotionSessions}
               activeMotion={activeLesson2Motion}
               onActiveMotionChange={setActiveLesson2Motion}
-              animationMethod="video"
-              onSwitchAnimationMethod={noopSwitchLesson2Method}
               onUpdateProject={onUpdateProject}
               onStepSignal={(patch, targetStepId) => markStepData(patch, targetStepId)}
               onGoToStep={(targetId) => {
@@ -1907,8 +1904,6 @@ export function MissionRunner({
               setMotionSessions={setLesson2MotionSessions}
               activeMotion={activeLesson2Motion}
               onActiveMotionChange={setActiveLesson2Motion}
-              animationMethod="video"
-              onSwitchAnimationMethod={noopSwitchLesson2Method}
               onUpdateProject={onUpdateProject}
               onStepSignal={(patch, targetStepId) => markStepData(patch, targetStepId)}
               onGoToStep={(targetId) => {

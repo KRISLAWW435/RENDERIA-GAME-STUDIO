@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { LESSON2_VISUAL_LEARNING_QUIZ } from '../src/data/lesson2LearningQuiz.ts';
 import { MISSION_02_V3 } from '../src/data/missionsV3.ts';
 import {
   buildDefaultPlatformerTilemap,
@@ -25,15 +24,7 @@ function readSrc(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
 }
 
-test('Lesson 2 Part I: Visual learning quiz has 3 varied-position questions and gates m2-s1-intro', () => {
-  assert.equal(LESSON2_VISUAL_LEARNING_QUIZ.length, 3);
-  const correctIndices = LESSON2_VISUAL_LEARNING_QUIZ.map((q) =>
-    q.options.findIndex((o) => o.isCorrect),
-  );
-  assert.ok(correctIndices.every((idx) => idx >= 0));
-  // Ensure correct answer is NOT always the first option (#1)
-  assert.ok(new Set(correctIndices).size >= 2 || correctIndices[0] !== 0);
-
+test('Lesson 2 Part I: m2-s1-intro gates on learningCompleted and hero readiness', () => {
   const proj = createNewProject('Тимур', 'Лесов');
   proj.runnerGame.character.poses.idle = 'preset:char:explorer-boy';
   const introStep = MISSION_02_V3.steps.find((s) => s.id === 'm2-s1-intro')!;
@@ -60,19 +51,21 @@ test('Lesson 2 Part I: Visual learning quiz has 3 varied-position questions and 
   assert.equal(afterEval.canAdvance, true);
 });
 
-test('Lesson 2 Part I: Raster educational illustrations and animated run frames exist in spriteAssets', async () => {
-  assert.ok(GENERATED_IMAGES.lesson2ConceptHero);
-  assert.ok(GENERATED_IMAGES.lesson2GameSprite);
-  assert.ok(GENERATED_IMAGES.lesson2RunStrip);
-  assert.ok(GENERATED_IMAGES.lesson2LevelTiles);
+test('Lesson 2 Part I: Raster educational illustrations and tilemap/pose sprite sheets exist in spriteAssets', async () => {
+  assert.ok(GENERATED_IMAGES.poseExampleIdle);
+  assert.ok(GENERATED_IMAGES.poseExampleRunA);
+  assert.ok(GENERATED_IMAGES.poseExampleRunB);
+  assert.ok(GENERATED_IMAGES.poseExampleJump);
+  assert.ok(GENERATED_IMAGES.poseExampleFall);
+  assert.ok(GENERATED_IMAGES.tilemapTerrainPlatforms);
+  assert.ok(GENERATED_IMAGES.tilemapDecorProps);
 
-  assert.equal(await getExtractedSpriteUrl('lesson2-concept-hero'), GENERATED_IMAGES.lesson2ConceptHero);
-  assert.equal(await getExtractedSpriteUrl('lesson2-level-tiles'), GENERATED_IMAGES.lesson2LevelTiles);
+  assert.equal(await getExtractedSpriteUrl('mark-portrait'), GENERATED_IMAGES.markPortrait);
+  assert.equal(await getExtractedSpriteUrl('backup-cave'), GENERATED_IMAGES.caveBackground);
 
   const spriteSrc = readSrc('src/utils/spriteAssets.ts');
-  assert.ok(spriteSrc.includes("'lesson2-game-sprite'"));
-  for (let i = 0; i < 8; i++) {
-    assert.ok(spriteSrc.includes(`'lesson2-run-frame-${i}'`), `Missing frame ${i}`);
+  for (const key of ['tile-grass', 'plat-floating', 'decor-plant', 'obj-spring-pad', 'obj-checkpoint-flag']) {
+    assert.ok(spriteSrc.includes(`'${key}'`), `Missing sprite spec ${key}`);
   }
 });
 
@@ -160,7 +153,7 @@ test('Level Editor Library: 5 tabs, strict ref deduplication, and world filterin
     assert.equal(new Set(refs).size, refs.length, `Duplicate refs in allWorlds tab ${tabId}`);
   }
 
-  assert.ok(forestOnly.blocks.some((b) => b.ref === 'preset:tile:grass'));
+  assert.ok(forestOnly.blocks.some((b) => b.ref === 'preset:tile:set:grass-dirt'));
   assert.ok(forestOnly.bonuses.some((b) => b.ref === 'preset:col:forest-berry'));
   assert.ok(forestOnly.hazards.some((h) => h.ref === 'preset:obs:forest-thorns'));
   assert.ok(forestOnly.enemies.some((e) => e.themeIds?.includes('forest')));
@@ -187,8 +180,8 @@ test('Lesson 2 Starter Map: buildStarterManualPlatformerTilemap creates clean ma
 
 test('Lesson 2 UI & Runtime Guards: No Auto-Runner toggle in Lesson 2, 12 editor tools present, and ground/tile flush bounds', () => {
   const workspaceSrc = readSrc('src/components/game-builder/panels/LevelWorkspacePanel.tsx');
-  const lesson2SectionStart = workspaceSrc.indexOf("mode === 'lesson2-basic'");
-  const lesson3SectionStart = workspaceSrc.indexOf("mode === 'lesson3-full'");
+  const lesson2SectionStart = workspaceSrc.indexOf("{mode === 'lesson2-basic'");
+  const lesson3SectionStart = workspaceSrc.indexOf("{(mode === 'lesson3-full'");
   assert.ok(lesson2SectionStart > 0 && lesson3SectionStart > lesson2SectionStart);
   const lesson2Slice = workspaceSrc.slice(lesson2SectionStart, lesson3SectionStart);
 

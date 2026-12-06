@@ -27,6 +27,7 @@ import type {
   Project,
   TimerMode,
 } from '../../../types/project';
+import { clampHeroGameplayConfig } from '../../../utils/heroConfig';
 import { soundFx } from '../../../utils/soundFx';
 
 export const GOAL_TEMPLATES: Array<{
@@ -68,6 +69,14 @@ export const GOAL_TEMPLATES: Array<{
     description: 'Беги быстро и доберись до финиша, пока не кончилось время!',
     briefGoalText: 'Успеть добежать до финиша за время',
     badge: 'На время',
+  },
+  {
+    id: 'defeat_boss',
+    primaryType: 'defeat_boss',
+    title: 'Победить босса',
+    description: 'Уровень засчитывается, когда ты победишь финального босса уровня!',
+    briefGoalText: 'Победить босса уровня',
+    badge: 'Босс',
   },
   {
     id: 'custom',
@@ -149,6 +158,7 @@ interface GameRulesStepProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   compact?: boolean;
+  hideBossGoal?: boolean;
   onConfirmInteraction?: () => void;
   rulesConfirmed?: boolean;
 }
@@ -157,6 +167,7 @@ export function GameRulesStep({
   project,
   onUpdateProject,
   compact = false,
+  hideBossGoal = false,
   onConfirmInteraction,
   rulesConfirmed = false,
 }: GameRulesStepProps) {
@@ -371,7 +382,7 @@ export function GameRulesStep({
             compact ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
           }`}
         >
-          {GOAL_TEMPLATES.map((tpl) => {
+          {GOAL_TEMPLATES.filter((tpl) => !(hideBossGoal && tpl.id === 'defeat_boss')).map((tpl) => {
             const selected = currentPrimaryGoal.type === tpl.primaryType;
             return (
               <button
@@ -589,6 +600,60 @@ export function GameRulesStep({
             </div>
           </div>
         )}
+      </div>
+
+      {/* 2.5 Hero Lives & Lose Conditions */}
+      <div className="p-4 rounded-2xl border border-[#DFE9E7] bg-white space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-extrabold text-[#263D45]">
+            Жизни героя и условие поражения:
+          </span>
+          <div className="flex items-center gap-1.5">
+            {[1, 2, 3, 4, 5].map((hpVal) => {
+              const curLives = project.runnerGame.character.gameplay?.maxHp ?? project.runnerGame.lives ?? 3;
+              return (
+                <button
+                  key={hpVal}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onUpdateProject((prev) => ({
+                      ...prev,
+                      runnerGame: {
+                        ...prev.runnerGame,
+                        lives: hpVal,
+                        character: {
+                          ...prev.runnerGame.character,
+                          gameplay: clampHeroGameplayConfig(
+                            {
+                              ...(prev.runnerGame.character.gameplay || {}),
+                              maxHp: hpVal,
+                            },
+                            hpVal,
+                          ),
+                        },
+                      },
+                    }));
+                    onConfirmInteraction?.();
+                  }}
+                  className={`min-h-[34px] px-3 rounded-lg border text-xs font-bold cursor-pointer ${
+                    curLives === hpVal
+                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                  }`}
+                >
+                  {hpVal} ♥
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <p className="text-[11px] text-[#667D82]">
+          Поражение наступает, когда у героя заканчиваются все жизни (от шипов, врагов или падения в пропасть)
+          {rules.timerMode !== 'off' && rules.timeUpOutcome === 'retry'
+            ? ' или заканчивается таймер уровня.'
+            : '.'}
+        </p>
       </div>
 
       {/* 3. Dynamic Bonus Goals List + Clear Bonus */}

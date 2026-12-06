@@ -1,8 +1,14 @@
+import { PLATFORM_SETS, resolvePlatformSetIdFromRef } from './platformSets';
+
 export interface TileNeighbors {
   top: boolean;
   bottom: boolean;
   left: boolean;
   right: boolean;
+  topLeft?: boolean;
+  topRight?: boolean;
+  bottomLeft?: boolean;
+  bottomRight?: boolean;
 }
 
 const MODULAR_TILE_KEYS = new Set([
@@ -13,6 +19,11 @@ const MODULAR_TILE_KEYS = new Set([
   'stone',
   'ice',
   'wood',
+  'sand',
+  'asphalt',
+  'cloud',
+  'coral',
+  'neon',
   'plat-small',
   'plat-medium',
   'plat-long',
@@ -22,6 +33,8 @@ const MODULAR_TILE_KEYS = new Set([
 
 export function normalizeModularTileKey(ref: string): string | null {
   if (!ref || !ref.startsWith('preset:tile:')) return null;
+  const setId = resolvePlatformSetIdFromRef(ref);
+  if (setId) return `set:${setId}`;
   const raw = ref.slice('preset:tile:'.length);
   if (!MODULAR_TILE_KEYS.has(raw)) return null;
   if (raw === 'forest-grass-top') return 'grass';
@@ -48,6 +61,124 @@ export function drawModularTileCell(
 ): boolean {
   const key = normalizeModularTileKey(ref);
   if (!key) return false;
+
+  if (key.startsWith('set:')) {
+    const setId = key.slice(4);
+    const meta = PLATFORM_SETS.find((s) => s.id === setId);
+    if (!meta) return false;
+    const pal = meta.palette;
+    const raw = ref.slice('preset:tile:'.length);
+    const rw = w + 0.6;
+    const rh = h + 0.6;
+    const hasTop = Boolean(neighbors.top) || raw === 'dirt' || raw === 'forest-dirt-fill';
+    const hasBottom = Boolean(neighbors.bottom);
+    const hasLeft = Boolean(neighbors.left);
+    const hasRight = Boolean(neighbors.right);
+    const r = Math.min(pal.r, Math.max(2, Math.round(Math.min(w, h) * 0.14)));
+    const rTL = !hasTop && !hasLeft ? r : 0;
+    const rTR = !hasTop && !hasRight ? r : 0;
+    const rBR = !hasBottom && !hasRight ? r : 0;
+    const rBL = !hasBottom && !hasLeft ? r : 0;
+
+    ctx.save();
+    if (typeof ctx.quadraticCurveTo === 'function') {
+      ctx.beginPath();
+      ctx.moveTo(x + rTL, y);
+      ctx.lineTo(x + rw - rTR, y);
+      if (rTR > 0) ctx.quadraticCurveTo(x + rw, y, x + rw, y + rTR);
+      else ctx.lineTo(x + rw, y);
+      ctx.lineTo(x + rw, y + rh - rBR);
+      if (rBR > 0) ctx.quadraticCurveTo(x + rw, y + rh, x + rw - rBR, y + rh);
+      else ctx.lineTo(x + rw, y + rh);
+      ctx.lineTo(x + rBL, y + rh);
+      if (rBL > 0) ctx.quadraticCurveTo(x, y + rh, x, y + rh - rBL);
+      else ctx.lineTo(x, y + rh);
+      ctx.lineTo(x, y + rTL);
+      if (rTL > 0) ctx.quadraticCurveTo(x, y, x + rTL, y);
+      else ctx.lineTo(x, y);
+      ctx.closePath();
+      if (typeof ctx.clip === 'function') ctx.clip();
+    }
+
+    ctx.fillStyle = pal.body;
+    ctx.fillRect(x, y, rw, rh);
+
+    if (setId === 'grass-dirt' || setId === 'sand') {
+      ctx.fillStyle = pal.dark;
+      ctx.fillRect(x + w * 0.14, y + h * 0.5, Math.max(2, w * 0.18), Math.max(2, h * 0.09));
+      ctx.fillRect(x + w * 0.62, y + h * 0.7, Math.max(2, w * 0.2), Math.max(2, h * 0.1));
+      ctx.fillStyle = pal.light;
+      ctx.fillRect(x + w * 0.36, y + h * 0.56, Math.max(2, w * 0.14), Math.max(2, h * 0.07));
+    } else if (setId === 'stone') {
+      ctx.fillStyle = pal.light;
+      ctx.fillRect(x + 2, y + h * 0.32, w * 0.42, h * 0.24);
+      ctx.fillRect(x + w * 0.12, y + h * 0.64, w * 0.5, h * 0.24);
+      ctx.fillStyle = pal.dark;
+      ctx.fillRect(x + w * 0.5, y + h * 0.32, w * 0.44, h * 0.24);
+    } else if (setId === 'wood-bridge') {
+      ctx.fillStyle = pal.dark;
+      ctx.fillRect(x, y + h * 0.35, rw, Math.max(2, h * 0.06));
+      ctx.fillRect(x, y + h * 0.68, rw, Math.max(2, h * 0.06));
+      ctx.fillStyle = pal.accent;
+      ctx.fillRect(x + w * 0.14, y + h * 0.2, 3, 3);
+      ctx.fillRect(x + w * 0.8, y + h * 0.2, 3, 3);
+    } else if (setId === 'asphalt') {
+      ctx.fillStyle = pal.accent;
+      ctx.fillRect(x + w * 0.16, y + h * 0.48, w * 0.28, Math.max(2, h * 0.07));
+      ctx.fillRect(x + w * 0.6, y + h * 0.48, w * 0.24, Math.max(2, h * 0.07));
+    } else if (setId === 'cloud') {
+      ctx.fillStyle = pal.light;
+      ctx.beginPath();
+      ctx.arc(x + w * 0.28, y + h * 0.56, w * 0.18, 0, Math.PI * 2);
+      ctx.arc(x + w * 0.72, y + h * 0.58, w * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (setId === 'underwater-coral') {
+      ctx.fillStyle = pal.accent;
+      ctx.beginPath();
+      ctx.arc(x + w * 0.26, y + h * 0.56, Math.max(2, w * 0.08), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = pal.light;
+      ctx.fillRect(x + w * 0.42, y + h * 0.44, w * 0.24, Math.max(3, h * 0.1));
+    } else if (setId === 'ice') {
+      ctx.fillStyle = 'rgba(255,255,255,0.32)';
+      ctx.fillRect(x + w * 0.16, y + h * 0.26, w * 0.22, h * 0.52);
+    } else if (setId === 'neon') {
+      ctx.fillStyle = pal.accent;
+      ctx.fillRect(x + w * 0.12, y + h * 0.46, w * 0.76, Math.max(2, h * 0.06));
+      ctx.fillStyle = pal.edge;
+      ctx.fillRect(x + w * 0.2, y + h * 0.7, w * 0.6, Math.max(2, h * 0.05));
+    }
+
+    if (!hasTop) {
+      const capH = Math.max(6, Math.round(h * pal.capRatio));
+      ctx.fillStyle = pal.cap;
+      ctx.fillRect(x, y, rw, capH);
+      ctx.fillStyle = pal.hi;
+      ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.08)));
+      ctx.fillStyle = pal.shade;
+      ctx.fillRect(x, y + capH - 2, rw, 2);
+      if (setId === 'grass-dirt' || setId === 'underwater-coral') {
+        ctx.fillStyle = pal.cap;
+        ctx.fillRect(x + w * 0.1, y + capH - 1, Math.max(2, w * 0.2), Math.max(2, h * 0.08));
+        ctx.fillRect(x + w * 0.56, y + capH - 1, Math.max(2, w * 0.26), Math.max(2, h * 0.09));
+      }
+    }
+    if (!hasLeft) {
+      ctx.fillStyle = pal.edge;
+      ctx.fillRect(x, y, Math.max(2, w * 0.06), rh);
+    }
+    if (!hasRight) {
+      ctx.fillStyle = pal.edge;
+      ctx.fillRect(x + w - Math.max(2, w * 0.06), y, Math.max(2, w * 0.06), rh);
+    }
+    if (!hasBottom) {
+      ctx.fillStyle = pal.bottom;
+      ctx.fillRect(x, y + h - Math.max(3, h * 0.08), rw, Math.max(3, h * 0.08));
+    }
+
+    ctx.restore();
+    return true;
+  }
 
   const rw = w + 0.6;
   const rh = h + 0.6;
@@ -113,7 +244,6 @@ export function drawModularTileCell(
     ctx.fillRect(x + w * 0.69, y + h * 0.5, w * 0.29, h * 0.44);
 
     if (!hasTop) {
-      ctx.fillStyle = key === 'plat-steps' ? '#94A3B8' : '#7DD3FC';
       ctx.fillStyle = '#94A3B8';
       ctx.fillRect(x, y, rw, Math.max(3, Math.round(h * 0.12)));
       if (key === 'plat-steps') {
@@ -126,14 +256,12 @@ export function drawModularTileCell(
       ctx.fillRect(x, y + h - 3, rw, 3);
     }
   } else if (key === 'ice') {
-    // Glossy crisp glacier ice block matching Pixel screenshot
     ctx.fillStyle = '#29A8E8';
     ctx.fillRect(x, y, rw, rh);
 
     ctx.fillStyle = '#56CBF9';
     ctx.fillRect(x + (hasLeft ? 0 : 2), y + (hasTop ? 0 : 2), w - (hasLeft ? 0 : 2) - (hasRight ? 0 : 2), h * 0.62);
 
-    // Diagonal crystal sheen
     ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
     ctx.beginPath();
     ctx.moveTo(x + w * 0.16, y + h * 0.22);
@@ -172,18 +300,15 @@ export function drawModularTileCell(
     ctx.fillStyle = '#9C5B28';
     ctx.fillRect(x, y, rw, beamH);
 
-    // Horizontal wood planks
     ctx.fillStyle = '#BA7338';
     ctx.fillRect(x, y + 2, rw, Math.round(beamH * 0.36));
     ctx.fillStyle = '#7C441A';
     ctx.fillRect(x, y + Math.round(beamH * 0.42), rw, 2);
     ctx.fillRect(x, y + beamH - 3, rw, 3);
 
-    // Top walk highlight
     ctx.fillStyle = '#E0A165';
     ctx.fillRect(x, y, rw, Math.max(3, Math.round(h * 0.1)));
 
-    // Nails / wood rivets
     ctx.fillStyle = '#4A2810';
     ctx.fillRect(x + w * 0.14, y + Math.round(beamH * 0.2), 3, 3);
     ctx.fillRect(x + w * 0.8, y + Math.round(beamH * 0.2), 3, 3);
@@ -197,7 +322,6 @@ export function drawModularTileCell(
       ctx.fillRect(x + w - 2, y, 2, beamH);
     }
   } else if (key === 'plat-small') {
-    // Crisp warm brick block matching Pixel screenshot bricks
     ctx.fillStyle = '#B8541A';
     ctx.fillRect(x, y, rw, rh);
     ctx.fillStyle = '#D96B27';
@@ -223,7 +347,6 @@ export function drawModularTileCell(
     if (!hasLeft) ctx.fillRect(x, y, 2, platH);
     if (!hasRight) ctx.fillRect(x + w - 2, y, 2, platH);
   } else if (key === 'plat-floating') {
-    // Floating grass-topped ledge
     const platH = Math.round(h * 0.78);
     ctx.fillStyle = '#524B44';
     ctx.fillRect(x, y, rw, platH);

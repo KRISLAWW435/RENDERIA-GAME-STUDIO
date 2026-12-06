@@ -38,6 +38,8 @@ interface PlayPreviewStageProps {
   autoStartLevel?: boolean;
   neutralTestMode?: boolean;
   disableJump?: boolean;
+  fullscreenOnly?: boolean;
+  onCloseFullscreen?: () => void;
   onModeChange?: (isPlaying: boolean) => void;
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
@@ -66,6 +68,8 @@ export function PlayPreviewStage({
   autoStartLevel = false,
   neutralTestMode = false,
   disableJump = false,
+  fullscreenOnly = false,
+  onCloseFullscreen,
   onModeChange,
   onPlayTested,
   onLevelCompleted,
@@ -80,7 +84,7 @@ export function PlayPreviewStage({
   const levelCompletedFiredRef = useRef(false);
 
   const [stageScale, setStageScale] = useState(1);
-  const [isFullscreenPlay, setIsFullscreenPlay] = useState(false);
+  const [isFullscreenPlay, setIsFullscreenPlay] = useState(fullscreenOnly);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [isPlaying, setIsPlaying] = useState(autoStartLevel);
@@ -141,7 +145,11 @@ export function PlayPreviewStage({
     if (!isFullscreenPlay) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setIsFullscreenPlay(false);
+        if (fullscreenOnly && onCloseFullscreen) {
+          onCloseFullscreen();
+        } else {
+          setIsFullscreenPlay(false);
+        }
         if (document.fullscreenElement && document.exitFullscreen) {
           void document.exitFullscreen().catch(() => {});
         }
@@ -151,7 +159,11 @@ export function PlayPreviewStage({
       // Only handle native exit if native fullscreen was actually active
       if (!document.fullscreenElement && containerRef.current?.dataset.nativeFs === '1') {
         containerRef.current.dataset.nativeFs = '0';
-        setIsFullscreenPlay(false);
+        if (fullscreenOnly && onCloseFullscreen) {
+          onCloseFullscreen();
+        } else {
+          setIsFullscreenPlay(false);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -160,7 +172,7 @@ export function PlayPreviewStage({
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('fullscreenchange', onFsChange);
     };
-  }, [isFullscreenPlay]);
+  }, [isFullscreenPlay, fullscreenOnly, onCloseFullscreen]);
 
   // Detect portrait phone orientation -> suggest horizontal landscape play
   useEffect(() => {
@@ -443,10 +455,14 @@ export function PlayPreviewStage({
   };
 
   const exitFullscreenTest = () => {
-    setIsFullscreenPlay(false);
     if (containerRef.current) containerRef.current.dataset.nativeFs = '0';
     if (document.fullscreenElement && document.exitFullscreen) {
       void document.exitFullscreen().catch(() => {});
+    }
+    if (fullscreenOnly && onCloseFullscreen) {
+      onCloseFullscreen();
+    } else {
+      setIsFullscreenPlay(false);
     }
   };
 
@@ -840,7 +856,13 @@ export function PlayPreviewStage({
             ) : (
               <>
                 Управление: <strong>A / D</strong> или <strong>← / →</strong> — движение ·{' '}
-                <strong>Пробел / ↑</strong> — прыжок · <strong>P</strong> — пауза
+                <strong>Пробел / ↑</strong> — прыжок
+                {snap.hasHeroAttack && (
+                  <>
+                    {' '}· <strong>J / X / F</strong> — атака
+                  </>
+                )}{' '}
+                · <strong>P</strong> — пауза
               </>
             )
           ) : (
@@ -894,6 +916,19 @@ export function PlayPreviewStage({
               className="min-h-[48px] px-7 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] disabled:opacity-45 text-white font-display font-extrabold text-sm touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
             >
               {isPlatformerMode ? 'ПРЫЖОК' : 'ПРЫЖОК (Touch / Click)'}
+            </button>
+          )}
+          {snap.hasHeroAttack && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                engineRef.current?.attack?.();
+              }}
+              disabled={!isPlaying}
+              className="min-h-[48px] px-5 py-2.5 rounded-2xl bg-[#F28C69] hover:bg-[#E0744F] disabled:opacity-45 text-white font-display font-extrabold text-sm touch-none select-none cursor-pointer shadow-sm whitespace-nowrap shrink-0"
+            >
+              АТАКА
             </button>
           )}
           <button

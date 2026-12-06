@@ -1954,11 +1954,13 @@ export function MissionRunner({
           <AssetLibraryStep project={project} onUpdateProject={onUpdateProject} />
         )}
 
-        {/* 9. EMBEDDED BUILDER STEPS (Lesson 2 Simplified Stages 6-7 / Lesson 3 Full Levels) */}
+        {/* 9. EMBEDDED BUILDER STEPS (Lesson 2 Guarded Mode / Lesson 3 Full Studio) */}
         {currentStep.interactionType === 'builder-action' && (() => {
           const builderSection = currentStep.content.builderSection as BuilderSection | undefined;
           const isLesson3Levels = builderSection === 'levels' || currentStep.id === 'm3-s3-levels';
           const previewLevelIdx = isLesson3Levels ? activeLevelIdx : 0;
+          const previewLevel = project.runnerGame.levels[previewLevelIdx];
+          const isAutoRunnerLegacy = previewLevel?.gameplayMode === 'auto-runner';
 
           return (
             <div className="space-y-5">
@@ -1973,6 +1975,7 @@ export function MissionRunner({
                 }
                 activeLevelIdx={previewLevelIdx}
                 onActiveLevelChange={setActiveLevelIdx}
+                onOpenSpriteCutter={() => setCutterOpen(true)}
                 onLevelEdited={() =>
                   markStepData(
                     isLesson3Levels
@@ -2001,43 +2004,42 @@ export function MissionRunner({
                 }}
               />
 
-              <div className="pt-4 border-t border-[#EDF3F2] space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-extrabold text-[#263D45]">
-                    Живой Play Preview · {project.runnerGame.levels[previewLevelIdx]?.name || 'Уровень 1'}
+              {isAutoRunnerLegacy && (
+                <div className="pt-4 border-t border-[#EDF3F2] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-extrabold text-[#263D45]">
+                      Play Preview · {previewLevel?.name || 'Уровень 1'}
+                    </div>
+                    <span className="text-[11px] text-[#667D82]">
+                      Пробел / клик по окну — прыжок через препятствие
+                    </span>
                   </div>
-                  <span className="text-[11px] text-[#667D82]">
-                    {!isLesson3Levels ||
-                    project.runnerGame.levels[previewLevelIdx]?.gameplayMode === 'platformer'
-                      ? 'A/D или ←/→ — движение · Пробел/↑ — прыжок · P — пауза'
-                      : 'Пробел / клик по окну — прыжок через препятствие'}
-                  </span>
-                </div>
-                <PlayPreviewStage
-                  project={project}
-                  activeLevelIndex={previewLevelIdx}
-                  previewTarget="level"
-                  allowDebugToggles={isLesson3Levels || expMode === 'pro'}
-                  defaultShowSafeZones={false}
-                  onPlayTested={() =>
-                    markStepData(
-                      isLesson3Levels
-                        ? { levelsConfigured: true }
-                        : currentStep.id === 'm2-s6-level-build'
-                          ? { level1Tested: true, level1Built: true }
-                          : { level1Tested: true },
-                    )
-                  }
-                  onLevelCompleted={() => {
-                    if (!isLesson3Levels) {
+                  <PlayPreviewStage
+                    project={project}
+                    activeLevelIndex={previewLevelIdx}
+                    previewTarget="level"
+                    allowDebugToggles={isLesson3Levels || expMode === 'pro'}
+                    defaultShowSafeZones={false}
+                    onPlayTested={() =>
                       markStepData(
-                        { level1Victory: true, level1Tested: true, difficultyConfigured: true },
-                        'm2-s8-finish-play',
-                      );
+                        isLesson3Levels
+                          ? { levelsConfigured: true }
+                          : currentStep.id === 'm2-s6-level-build'
+                            ? { level1Tested: true, level1Built: true }
+                            : { level1Tested: true },
+                      )
                     }
-                  }}
-                />
-              </div>
+                    onLevelCompleted={() => {
+                      if (!isLesson3Levels) {
+                        markStepData(
+                          { level1Victory: true, level1Tested: true, difficultyConfigured: true },
+                          'm2-s8-finish-play',
+                        );
+                      }
+                    }}
+                  />
+                </div>
+              )}
             </div>
           );
         })()}

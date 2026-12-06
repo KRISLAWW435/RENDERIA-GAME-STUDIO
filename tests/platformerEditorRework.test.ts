@@ -120,10 +120,10 @@ test('Level Editor Library: theme matching, custom world name, and junk/internal
   });
 
   // Structural blocks + forest earth present, cross-world ice blocks excluded
-  assert.ok(forestOnly.blocks.some((b) => b.ref === 'preset:tile:grass'));
-  assert.ok(forestOnly.blocks.some((b) => b.ref === 'preset:tile:stone'));
-  assert.ok(forestOnly.blocks.some((b) => b.ref === 'preset:tile:wood'));
-  assert.equal(forestOnly.blocks.some((b) => b.ref === 'preset:tile:ice'), false);
+  assert.ok(forestOnly.blocks.some((b) => b.ref === 'preset:tile:set:grass-dirt'));
+  assert.ok(forestOnly.blocks.some((b) => b.ref === 'preset:tile:set:stone'));
+  assert.ok(forestOnly.blocks.some((b) => b.ref === 'preset:tile:set:wood-bridge'));
+  assert.equal(forestOnly.blocks.some((b) => b.ref === 'preset:tile:set:ice'), false);
 
   // Deduplication check
   const blockRefs = forestOnly.blocks.map((b) => b.ref);
@@ -149,7 +149,7 @@ test('Level Editor Library: theme matching, custom world name, and junk/internal
     showAllWorlds: true,
     assets: sampleAssets,
   });
-  assert.ok(allWorlds.blocks.some((b) => b.ref === 'preset:tile:ice'));
+  assert.ok(allWorlds.blocks.some((b) => b.ref === 'preset:tile:set:ice'));
   assert.ok(allWorlds.hazards.some((h) => h.ref === 'preset:obs:space-laser'));
   assert.ok(allWorlds.enemies.some((e) => e.ref === 'preset:enemy:drone'));
 });
@@ -160,9 +160,9 @@ test('Modular 2D Tile Renderer: identifies modular tiles and draws neighbor-conn
   assert.equal(isModularTileRef('preset:tile:plat-medium'), true);
   assert.equal(isModularTileRef('blob:custom-123'), false);
 
-  assert.equal(normalizeModularTileKey('preset:tile:forest-grass-top'), 'grass');
-  assert.equal(normalizeModularTileKey('preset:tile:forest-dirt-fill'), 'dirt');
-  assert.equal(normalizeModularTileKey('preset:tile:plat-steps'), 'plat-steps');
+  assert.equal(normalizeModularTileKey('preset:tile:forest-grass-top'), 'set:grass-dirt');
+  assert.equal(normalizeModularTileKey('preset:tile:forest-dirt-fill'), 'set:grass-dirt');
+  assert.equal(normalizeModularTileKey('preset:tile:plat-steps'), 'set:stone');
 
   const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
   const mockCtx = {
@@ -335,6 +335,7 @@ test('Runtime Engine: updateConfig syncs level changes immediately and crops spr
 
     try {
       const tm2 = structuredClone(tm1);
+      tm2.cols = 48;
       tm2.portal = { col: 36, row: 9 };
       const cfg2 = structuredClone(cfg);
       cfg2.levels[0].tilemap = tm2;
@@ -395,13 +396,13 @@ test('UI Source Contracts: Pixel-style fullscreen editor, tools, and zero Lesson
   }
 
   assert.equal(
-    panelSrc.includes("lesson2Stage === 'level-build' || lesson2Stage === 'items-hazards'"),
+    panelSrc.includes('mode="lesson2-basic"') && panelSrc.includes('UnifiedStudioView'),
     true,
-    'Lesson 2 Steps 6-7 open Level Editor in fullscreen by default',
+    'Lesson 2 Steps 6-7 open unified studio directly inside guarded mode',
   );
 
   const l2Start = panelSrc.indexOf("{mode === 'lesson2-basic'");
-  const l3Start = panelSrc.indexOf("{mode === 'lesson3-full'");
+  const l3Start = panelSrc.indexOf("{(mode === 'lesson3-full'");
   assert.ok(l2Start >= 0 && l3Start > l2Start);
   const l2Slice = panelSrc.slice(l2Start, l3Start);
   assert.equal(l2Slice.includes('renderDifficultySection'), false);

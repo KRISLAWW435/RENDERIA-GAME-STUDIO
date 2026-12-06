@@ -37,6 +37,7 @@ import {
   resolveHeroAppearance,
   summarizeHeroAppearance,
 } from '../utils/heroPromptBuilder';
+import { clampHeroGameplayConfig } from '../utils/heroConfig';
 
 export function buildPrimaryGoalFromLegacy(
   goalTemplateId?: GameGoalTemplateId,
@@ -60,10 +61,15 @@ export function buildPrimaryGoalFromLegacy(
         timerSeconds: Math.max(15, timerSeconds || 45),
         label: `Добежать до финиша за ${Math.max(15, timerSeconds || 45)} сек.`,
       };
+    case 'defeat_boss':
+      return {
+        type: 'defeat_boss',
+        label: 'Победить босса уровня',
+      };
     case 'custom':
       return {
         type: 'custom',
-        label: customNote?.trim() || 'Особое задание уровня',
+        label: customNote?.trim() || 'Особая цель уровня',
         customNote: customNote || '',
       };
     case 'stars_bonus':
@@ -184,6 +190,7 @@ export function primaryGoalToLegacyTemplate(type: PrimaryGoalType): GameGoalTemp
   if (type === 'portal') return 'portal';
   if (type === 'collect_n') return 'collect_n';
   if (type === 'timed') return 'timed';
+  if (type === 'defeat_boss') return 'defeat_boss';
   if (type === 'custom') return 'custom';
   return 'collect_and_portal';
 }
@@ -508,7 +515,7 @@ export function buildStarterManualPlatformerTilemap(
   preset: PlatformerDifficultyPreset = 'easy',
 ): TilemapLevelData {
   const { topRef, fillRef } = getDefaultSurfaceTileRefForTheme(themeId);
-  const cols = 48;
+  const cols = 30;
   const rows = 12;
   const tileSize = 45;
   const cells: TilemapCell[] = [];
@@ -534,6 +541,183 @@ export function buildStarterManualPlatformerTilemap(
     animFps: 10,
     difficultyPreset: preset,
   };
+}
+
+export function getDefaultBossRefForTheme(themeId: ThemeId): string {
+  if (themeId === 'cyber' || themeId === 'space') return 'preset:enemy:boss-cyberlord';
+  if (themeId === 'desert' || themeId === 'ice') return 'preset:enemy:boss-titan';
+  return 'preset:enemy:boss-forest';
+}
+
+export function buildBossArenaPlatformerTilemap(
+  themeId: ThemeId = 'forest',
+  options?: {
+    bossRef?: string;
+    collectibleRef?: string;
+    hazardRef?: string;
+  },
+): TilemapLevelData {
+  const { topRef, fillRef } = getDefaultSurfaceTileRefForTheme(themeId);
+  const cols = 42;
+  const rows = 12;
+  const tileSize = 45;
+  const cells: TilemapCell[] = [];
+
+  const put = (
+    col: number,
+    row: number,
+    ref: string,
+    category: TilemapCell['category'],
+    kind: TilemapCell['kind'],
+  ) => {
+    cells.push({ col, row, ref, category, kind });
+  };
+
+  // Approach corridor (cols 0..17) with light obstacle & checkpoint before the arena
+  for (let c = 0; c < cols; c++) {
+    if (c === 9 || c === 10) continue;
+    put(c, 10, topRef, 'surface', 'solid');
+    put(c, 11, fillRef, 'surface', 'solid');
+  }
+
+  // Approach stepping platform + spring + checkpoint
+  for (let c = 7; c <= 12; c++) {
+    put(c, 7, 'preset:tile:plat-medium', 'platform', 'solid');
+  }
+  put(16, 9, 'preset:tile:obj-checkpoint', 'object', 'checkpoint');
+  put(5, 9, 'preset:tile:obj-spring', 'object', 'spring');
+
+  // Boss arena side balconies (cols 20..23 and 34..37) for dodging & vertical counters
+  for (let c = 20; c <= 23; c++) put(c, 7, 'preset:tile:plat-floating', 'platform', 'solid');
+  for (let c = 34; c <= 37; c++) put(c, 7, 'preset:tile:plat-floating', 'platform', 'solid');
+  for (let c = 27; c <= 30; c++) put(c, 5, 'preset:tile:plat-steps', 'platform', 'solid');
+
+  // Arena collectibles & heal heart
+  const colRef = options?.collectibleRef || 'preset:col:forest-crystal';
+  put(8, 6, colRef, 'object', 'collectible');
+  put(11, 6, colRef, 'object', 'collectible');
+  put(21, 6, 'preset:col:bonus-heart', 'object', 'collectible');
+  put(28, 4, colRef, 'object', 'collectible');
+  put(35, 6, colRef, 'object', 'collectible');
+
+  // Light approach hazard
+  const hazRef = options?.hazardRef || 'preset:obs:forest-thorns';
+  put(13, 9, hazRef, 'object', 'hazard');
+
+  // Boss placed on wide arena floor
+  const bossRef = options?.bossRef || getDefaultBossRefForTheme(themeId);
+  put(31, 9, bossRef, 'object', 'enemy');
+
+  return {
+    cols,
+    rows,
+    tileSize,
+    cells,
+    spawn: { col: 2, row: 9 },
+    portal: { col: 39, row: 9 },
+    moveSpeedPxSec: 280,
+    jumpVelocityPxSec: 730,
+    animFps: 10,
+    difficultyPreset: 'medium',
+  };
+}
+
+export function ensureLesson3CampaignLevels(runnerGame: RunnerGameConfig): RunnerLevelConfig[] {
+  const existing = runnerGame.levels || [];
+  if (existing.length >= 3) return existing;
+
+  const themeId = runnerGame.themeId || 'forest';
+  const defaults = buildDefaultLevelsForTheme(themeId);
+  const bgs = BACKGROUND_PRESETS.filter((b) => b.themeId === themeId);
+  const cols = OBJECT_PRESETS.filter((o) => o.themeId === themeId && o.kind === 'collectible');
+  const obs = OBJECT_PRESETS.filter((o) => o.themeId === themeId && o.kind === 'obstacle');
+  const themedEnemies = OBJECT_PRESETS.filter((o) => o.themeId === themeId && o.kind === 'enemy');
+  const allEnemies = OBJECT_PRESETS.filter((o) => o.kind === 'enemy');
+  const normalEnemy = themedEnemies[0] || allEnemies[0];
+  const bossRef = getDefaultBossRefForTheme(themeId);
+
+  const lvl1: RunnerLevelConfig = existing[0]
+    ? {
+        ...existing[0],
+        gameplayMode: existing[0].gameplayMode || 'platformer',
+        tilemap: existing[0].tilemap || buildDefaultPlatformerTilemap(themeId, 'easy'),
+      }
+    : {
+        ...defaults[0],
+        gameplayMode: 'platformer',
+        tilemap: buildDefaultPlatformerTilemap(themeId, 'easy'),
+      };
+
+  const result: RunnerLevelConfig[] = [lvl1];
+
+  if (existing[1]) {
+    result.push({
+      ...existing[1],
+      gameplayMode: existing[1].gameplayMode || 'platformer',
+      tilemap:
+        existing[1].tilemap ||
+        buildDefaultPlatformerTilemap(themeId, 'medium', {
+          collectibleRef: cols[0]?.ref,
+          hazardRef: obs[0]?.ref,
+          enemyRef: normalEnemy?.ref,
+        }),
+    });
+  } else {
+    const bg2 = bgs[1] ?? BACKGROUND_PRESETS[1] ?? BACKGROUND_PRESETS[0];
+    const tm2 = buildDefaultPlatformerTilemap(themeId, 'medium', {
+      collectibleRef: cols[0]?.ref,
+      hazardRef: obs[0]?.ref,
+      enemyRef: normalEnemy?.ref,
+    });
+    result.push({
+      ...defaults[1],
+      id: `lvl-2-${themeId}-${Date.now()}`,
+      name: bg2?.title ? `Уровень 2 · ${bg2.title}` : 'Уровень 2 · Испытание',
+      backgroundRef: bg2?.ref || defaults[1].backgroundRef,
+      gameplayMode: 'platformer',
+      tilemap: tm2,
+      collectibleRefs: Array.from(
+        new Set(tm2.cells.filter((c) => c.kind === 'collectible').map((c) => c.ref)),
+      ),
+      obstacleRefs: Array.from(
+        new Set(tm2.cells.filter((c) => c.kind === 'hazard').map((c) => c.ref)),
+      ),
+      enemyRefs: normalEnemy ? [normalEnemy.ref] : [],
+      primaryGoal: {
+        type: 'collect_and_portal',
+        label: 'Собрать кристаллы и дойти до портала',
+        targetCount: 5,
+      },
+    });
+  }
+
+  const bg3 = bgs[2] ?? BACKGROUND_PRESETS[2] ?? BACKGROUND_PRESETS[0];
+  const tm3 = buildBossArenaPlatformerTilemap(themeId, {
+    bossRef,
+    collectibleRef: cols[1]?.ref || cols[0]?.ref,
+    hazardRef: obs[1]?.ref || obs[0]?.ref,
+  });
+  result.push({
+    ...defaults[2],
+    id: `lvl-3-boss-${themeId}-${Date.now()}`,
+    name: bg3?.title ? `Уровень 3 · Арена (${bg3.title})` : 'Уровень 3 · Арена босса',
+    backgroundRef: bg3?.ref || defaults[2].backgroundRef,
+    gameplayMode: 'platformer',
+    tilemap: tm3,
+    collectibleRefs: Array.from(
+      new Set(tm3.cells.filter((c) => c.kind === 'collectible').map((c) => c.ref)),
+    ),
+    obstacleRefs: Array.from(
+      new Set(tm3.cells.filter((c) => c.kind === 'hazard').map((c) => c.ref)),
+    ),
+    enemyRefs: [bossRef],
+    primaryGoal: {
+      type: 'defeat_boss',
+      label: 'Победить босса уровня',
+    },
+  });
+
+  return result;
 }
 
 export function buildNeutralCharacterTestLevel(
@@ -1182,6 +1366,7 @@ export function normalizeCharacterPoseWorkflow(
     poseWorkflow: nextWorkflow,
     singlePoseMode: Boolean(character?.singlePoseMode),
     lastPromptSignature: character?.lastPromptSignature,
+    ...(character?.gameplay ? { gameplay: clampHeroGameplayConfig(character.gameplay) } : {}),
   };
 }
 
@@ -1424,6 +1609,12 @@ export function normalizeLoadedProject(project: Project): Project {
       idle: 'ready',
     };
   }
+  normalizedChar.gameplay = clampHeroGameplayConfig(
+    normalizedChar.gameplay,
+    project.runnerGame?.lives || 3,
+    levels[0]?.tilemap?.tileSize,
+    levels[0]?.tilemap,
+  );
 
   return {
     ...project,

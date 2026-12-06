@@ -1,0 +1,213 @@
+import type {
+  HeroAttackType,
+  HeroGameplayConfig,
+  Project,
+  RunnerGameConfig,
+  TilemapLevelData,
+} from '../types/project';
+
+export const HERO_ENGINE_GRAVITY = 1850;
+export const DEFAULT_TILE_SIZE = 45;
+
+export const HERO_LIMITS = {
+  minWidthCells: 0.55,
+  maxWidthCells: 1.15,
+  minHeightCells: 1.0,
+  maxHeightCells: 1.9,
+  minSpeedPxSec: 150,
+  maxSpeedPxSec: 420,
+  minJumpHeightCells: 1.7,
+  maxJumpHeightCells: 4.5,
+  minJumpVelocityPxSec: 520,
+  maxJumpVelocityPxSec: 940,
+  minHp: 1,
+  maxHp: 7,
+  minAttackDamage: 1,
+  maxAttackDamage: 3,
+  minAttackCooldown: 0.25,
+  maxAttackCooldown: 1.6,
+} as const;
+
+export function clampNumber(v: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return min;
+  return Math.max(min, Math.min(max, v));
+}
+
+export function computeJumpVelocityForCells(
+  jumpHeightCells: number,
+  tileSize: number = DEFAULT_TILE_SIZE,
+): number {
+  const safeCells = clampNumber(
+    jumpHeightCells,
+    HERO_LIMITS.minJumpHeightCells,
+    HERO_LIMITS.maxJumpHeightCells,
+  );
+  const ts = Math.max(24, tileSize || DEFAULT_TILE_SIZE);
+  const rawVel = Math.sqrt(2 * HERO_ENGINE_GRAVITY * safeCells * ts);
+  return Math.round(
+    clampNumber(rawVel, HERO_LIMITS.minJumpVelocityPxSec, HERO_LIMITS.maxJumpVelocityPxSec),
+  );
+}
+
+export function computeJumpHeightCells(
+  jumpVelocityPxSec: number,
+  tileSize: number = DEFAULT_TILE_SIZE,
+): number {
+  const safeVel = clampNumber(
+    Math.abs(jumpVelocityPxSec),
+    HERO_LIMITS.minJumpVelocityPxSec,
+    HERO_LIMITS.maxJumpVelocityPxSec,
+  );
+  const ts = Math.max(24, tileSize || DEFAULT_TILE_SIZE);
+  const px = (safeVel * safeVel) / (2 * HERO_ENGINE_GRAVITY);
+  return Number((px / ts).toFixed(2));
+}
+
+export function computeJumpDistanceCells(
+  moveSpeedPxSec: number,
+  jumpVelocityPxSec: number,
+  tileSize: number = DEFAULT_TILE_SIZE,
+): number {
+  const safeSpeed = clampNumber(
+    moveSpeedPxSec,
+    HERO_LIMITS.minSpeedPxSec,
+    HERO_LIMITS.maxSpeedPxSec,
+  );
+  const safeVel = clampNumber(
+    Math.abs(jumpVelocityPxSec),
+    HERO_LIMITS.minJumpVelocityPxSec,
+    HERO_LIMITS.maxJumpVelocityPxSec,
+  );
+  const ts = Math.max(24, tileSize || DEFAULT_TILE_SIZE);
+  const airTime = (2 * safeVel) / HERO_ENGINE_GRAVITY;
+  return Number(((safeSpeed * airTime) / ts).toFixed(1));
+}
+
+export function computeSpeedForJumpDistance(
+  jumpDistanceCells: number,
+  jumpVelocityPxSec: number,
+  tileSize: number = DEFAULT_TILE_SIZE,
+): number {
+  const safeVel = clampNumber(
+    Math.abs(jumpVelocityPxSec),
+    HERO_LIMITS.minJumpVelocityPxSec,
+    HERO_LIMITS.maxJumpVelocityPxSec,
+  );
+  const ts = Math.max(24, tileSize || DEFAULT_TILE_SIZE);
+  const airTime = Math.max(0.25, (2 * safeVel) / HERO_ENGINE_GRAVITY);
+  const rawSpeed = (clampNumber(jumpDistanceCells, 2.2, 8.5) * ts) / airTime;
+  return Math.round(
+    clampNumber(rawSpeed, HERO_LIMITS.minSpeedPxSec, HERO_LIMITS.maxSpeedPxSec),
+  );
+}
+
+export function sanitizeHeroAttacks(raw?: HeroAttackType[]): HeroAttackType[] {
+  const set = new Set<HeroAttackType>(['stomp']);
+  if (Array.isArray(raw)) {
+    for (const a of raw) {
+      if (a === 'stomp' || a === 'melee' || a === 'ranged') {
+        set.add(a);
+      }
+    }
+  }
+  return Array.from(set);
+}
+
+export function clampHeroGameplayConfig(
+  raw?: Partial<HeroGameplayConfig> | null,
+  fallbackLives: number = 3,
+  tileSize: number = DEFAULT_TILE_SIZE,
+  fallbackTilemap?: Pick<TilemapLevelData, 'moveSpeedPxSec' | 'jumpVelocityPxSec'> | null,
+): HeroGameplayConfig {
+  const widthCells = Number(
+    clampNumber(
+      Number(raw?.widthCells) || 0.76,
+      HERO_LIMITS.minWidthCells,
+      HERO_LIMITS.maxWidthCells,
+    ).toFixed(2),
+  );
+  const heightCells = Number(
+    clampNumber(
+      Number(raw?.heightCells) || 1.56,
+      HERO_LIMITS.minHeightCells,
+      HERO_LIMITS.maxHeightCells,
+    ).toFixed(2),
+  );
+
+  const fallbackSpeed = Number(fallbackTilemap?.moveSpeedPxSec) || 265;
+  const moveSpeedPxSec = Math.round(
+    clampNumber(
+      Number(raw?.moveSpeedPxSec) || fallbackSpeed,
+      HERO_LIMITS.minSpeedPxSec,
+      HERO_LIMITS.maxSpeedPxSec,
+    ),
+  );
+
+  const fallbackVel = Number(fallbackTilemap?.jumpVelocityPxSec) || 730;
+  const derivedHeightFromVel = computeJumpHeightCells(fallbackVel, tileSize);
+  const jumpHeightCells = Number(
+    clampNumber(
+      Number(raw?.jumpHeightCells) || derivedHeightFromVel || 3.2,
+      HERO_LIMITS.minJumpHeightCells,
+      HERO_LIMITS.maxJumpHeightCells,
+    ).toFixed(1),
+  );
+
+  const jumpVelocityPxSec = raw?.jumpVelocityPxSec
+    ? Math.round(
+        clampNumber(
+          Number(raw.jumpVelocityPxSec),
+          HERO_LIMITS.minJumpVelocityPxSec,
+          HERO_LIMITS.maxJumpVelocityPxSec,
+        ),
+      )
+    : computeJumpVelocityForCells(jumpHeightCells, tileSize);
+
+  const maxHp = Math.round(
+    clampNumber(Number(raw?.maxHp) || fallbackLives || 3, HERO_LIMITS.minHp, HERO_LIMITS.maxHp),
+  );
+
+  const attacks = sanitizeHeroAttacks(raw?.attacks);
+  const attackDamage = Math.round(
+    clampNumber(
+      Number(raw?.attackDamage) || 1,
+      HERO_LIMITS.minAttackDamage,
+      HERO_LIMITS.maxAttackDamage,
+    ),
+  );
+  const attackCooldown = Number(
+    clampNumber(
+      Number(raw?.attackCooldown) || 0.45,
+      HERO_LIMITS.minAttackCooldown,
+      HERO_LIMITS.maxAttackCooldown,
+    ).toFixed(2),
+  );
+
+  return {
+    widthCells,
+    heightCells,
+    moveSpeedPxSec,
+    jumpHeightCells,
+    jumpVelocityPxSec,
+    maxHp,
+    attacks,
+    attackDamage,
+    attackCooldown,
+    projectileColor: raw?.projectileColor || '#38BDF8',
+  };
+}
+
+export function resolveEffectiveHeroConfig(
+  projectOrRunner: Project | RunnerGameConfig,
+  levelIdx: number = 0,
+): HeroGameplayConfig {
+  const runner = 'runnerGame' in projectOrRunner ? projectOrRunner.runnerGame : projectOrRunner;
+  const lvl = runner.levels[levelIdx] ?? runner.levels[0];
+  const ts = lvl?.tilemap?.tileSize || DEFAULT_TILE_SIZE;
+  return clampHeroGameplayConfig(
+    runner.character?.gameplay,
+    runner.lives,
+    ts,
+    lvl?.tilemap,
+  );
+}

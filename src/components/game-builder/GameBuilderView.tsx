@@ -155,10 +155,22 @@ export function GameBuilderView({
   onExportZip,
   onReturnToLesson,
 }: GameBuilderViewProps) {
-  const [builderMode, setBuilderMode] = useState<'guided' | 'advanced'>(() =>
-    initialSection === 'levels' || initialSection === 'sound-lab' || initialSection === 'poster'
-      ? 'advanced'
-      : 'guided',
+  const resolveBuilderMode = (sec: BuilderSection): 'studio' | 'guided' | 'advanced' => {
+    if (sec === 'sound-lab' || sec === 'poster') return 'advanced';
+    if (
+      sec === 'character' ||
+      sec === 'backgrounds' ||
+      sec === 'collectibles' ||
+      sec === 'obstacles' ||
+      sec === 'levels'
+    ) {
+      return 'studio';
+    }
+    return 'guided';
+  };
+
+  const [builderMode, setBuilderMode] = useState<'studio' | 'guided' | 'advanced'>(() =>
+    resolveBuilderMode(initialSection),
   );
   const [guidedStep, setGuidedStep] = useState<GuidedStepId>(() =>
     mapSectionToGuidedStep(initialSection),
@@ -187,13 +199,7 @@ export function GameBuilderView({
   useEffect(() => {
     setSection(initialSection);
     setGuidedStep(mapSectionToGuidedStep(initialSection));
-    if (
-      initialSection === 'levels' ||
-      initialSection === 'sound-lab' ||
-      initialSection === 'poster'
-    ) {
-      setBuilderMode('advanced');
-    }
+    setBuilderMode(resolveBuilderMode(initialSection));
     if (initialSection === 'start-screen') {
       setPreviewTarget('menu');
     } else if (
@@ -784,8 +790,23 @@ export function GameBuilderView({
             className="font-display font-extrabold text-base sm:text-lg text-[#263D45] bg-[#F8FBFA] hover:bg-white focus:bg-white border border-transparent focus:border-[#20B5A7] rounded-xl px-2.5 py-1 min-w-[160px] max-w-[230px]"
           />
 
-          {/* Guided vs Advanced Toggle */}
+          {/* Unified Mode Switcher */}
           <div className="inline-flex rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setBuilderMode('studio');
+                setFocusPlay(false);
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                builderMode === 'studio'
+                  ? 'bg-[#20B5A7] text-white shadow-xs'
+                  : 'text-[#667D82] hover:text-[#263D45]'
+              }`}
+            >
+              Студия 2D
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -798,13 +819,16 @@ export function GameBuilderView({
                   : 'text-[#667D82] hover:text-[#263D45]'
               }`}
             >
-              Пошагово
+              Стартовый экран
             </button>
             <button
               type="button"
               onClick={() => {
                 soundFx.playClick();
                 setBuilderMode('advanced');
+                if (section === 'start-screen') {
+                  setSection('sound-lab');
+                }
               }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 builderMode === 'advanced'
@@ -837,22 +861,24 @@ export function GameBuilderView({
             </select>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              soundFx.playClick();
-              setFocusPlay((v) => !v);
-            }}
-            className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
-              focusPlay
-                ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-            }`}
-          >
-            {focusPlay ? 'Открыть редактор' : 'Режим игры'}
-          </button>
+          {builderMode !== 'studio' && (
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setFocusPlay((v) => !v);
+              }}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                focusPlay
+                  ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+              }`}
+            >
+              {focusPlay ? 'Открыть редактор' : 'Режим игры'}
+            </button>
+          )}
 
-          {builderMode === 'advanced' && (
+          {(builderMode === 'advanced' || builderMode === 'studio') && (
             <>
               <button
                 type="button"
@@ -940,7 +966,23 @@ export function GameBuilderView({
         </div>
       )}
 
-      {/* Main Builder Layout */}
+      {/* Main Studio Mode (Unified 4-Tab Editor Full Width, Zero Duplicate Playtest) */}
+      {builderMode === 'studio' && (
+        <div className="bg-white rounded-3xl border border-[#DFE9E7] p-4 sm:p-5">
+          <LevelWorkspacePanel
+            project={project}
+            onUpdateProject={onUpdateProject}
+            mode="builder-studio"
+            activeLevelIdx={activeLevelIdx}
+            onActiveLevelChange={setActiveLevelIdx}
+            initialStudioTab={initialSection === 'character' ? 'hero' : 'level'}
+            onOpenSpriteCutter={() => setCutterOpen(true)}
+          />
+        </div>
+      )}
+
+      {/* Main Builder Layout (Guided Start Screen & Advanced Tools) */}
+      {builderMode !== 'studio' && (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* Left in Guided Mode: Persistent Live Moodboard Sidebar */}
         {!focusPlay && builderMode === 'guided' && (
@@ -1663,6 +1705,7 @@ export function GameBuilderView({
           </section>
         )}
       </div>
+      )}
 
       <SpriteSheetCutterModal
         isOpen={cutterOpen}

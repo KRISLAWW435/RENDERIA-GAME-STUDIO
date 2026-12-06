@@ -77,6 +77,7 @@ export type GameGoalTemplateId =
   | 'collect_n'
   | 'collect_and_portal'
   | 'timed'
+  | 'defeat_boss'
   | 'stars_bonus'
   | 'reach_zone'
   | 'custom';
@@ -85,7 +86,13 @@ export type TimerMode = 'off' | '30' | '45' | '60' | 'custom';
 export type TimeUpOutcome = 'retry' | 'finish';
 export type BonusRuleId = 'none' | 'collect_5' | 'collect_10' | 'score_50' | 'no_damage' | 'beat_timer';
 
-export type PrimaryGoalType = 'portal' | 'collect_n' | 'collect_and_portal' | 'timed' | 'custom';
+export type PrimaryGoalType =
+  | 'portal'
+  | 'collect_n'
+  | 'collect_and_portal'
+  | 'timed'
+  | 'defeat_boss'
+  | 'custom';
 
 export interface PrimaryGoalConfig {
   type: PrimaryGoalType;
@@ -116,14 +123,47 @@ export interface BonusGoalConfig {
   enabled?: boolean;
 }
 
+export type EnemyBehavior = 'patrol' | 'fly' | 'guard' | 'chase' | 'ranged';
+export type EnemyAttackType = 'contact' | 'melee' | 'ranged';
+export type EnemyTier = 'normal' | 'elite' | 'boss';
+
+export interface EnemyCustomFrames {
+  idle?: string[];
+  run?: string[];
+  attack?: string[];
+  hit?: string[];
+}
+
+export interface EnemyProfileConfig {
+  name: string;
+  description?: string;
+  tier?: EnemyTier;
+  hp: number;
+  maxHp?: number;
+  speed: number;
+  damage: number;
+  detectRadius: number;
+  attackRange: number;
+  attackType: EnemyAttackType;
+  behavior: EnemyBehavior;
+  patrolSpan: number;
+  attackCooldown: number;
+  rewardPoints?: number;
+  rewardDrop?: 'none' | 'coin' | 'heart';
+  bossPhaseThreshold?: number;
+  projectileColor?: string;
+  customFrames?: EnemyCustomFrames;
+}
+
 export interface ObjectItemSettings {
   title?: string;
   effect?: 'points' | 'bonus' | 'life' | 'lose_life' | 'lose_points';
   points?: number;
-  behavior?: 'patrol' | 'fly' | 'guard';
+  behavior?: EnemyBehavior;
   density?: DensityPreset;
   hitboxScale?: number;
   hasAlphaWarning?: boolean;
+  enemyConfig?: Partial<EnemyProfileConfig>;
 }
 
 export interface GameRulesConfig {
@@ -440,12 +480,28 @@ export type Lesson2CharacterStage =
   | 'final-check'
   | 'completed';
 
+export type HeroAttackType = 'stomp' | 'melee' | 'ranged';
+
+export interface HeroGameplayConfig {
+  widthCells: number;
+  heightCells: number;
+  moveSpeedPxSec: number;
+  jumpHeightCells: number;
+  jumpVelocityPxSec: number;
+  maxHp: number;
+  attacks: HeroAttackType[];
+  attackDamage: number;
+  attackCooldown: number;
+  projectileColor?: string;
+}
+
 export interface RunnerCharacterConfig {
   presetId: string;
   name: string;
   scale: number;
   baselineOffset: number;
   poses: Record<PoseKey, string>;
+  gameplay?: HeroGameplayConfig;
   lesson1HeroRef?: string;
   lesson2Stage?: Lesson2CharacterStage;
   idleSidePoseConfirmed?: boolean;
@@ -473,6 +529,7 @@ export interface TilemapCell {
   ref: string;
   category: TileCategory;
   kind?: 'solid' | 'decor' | 'collectible' | 'hazard' | 'enemy' | 'spring' | 'checkpoint';
+  enemyConfig?: Partial<EnemyProfileConfig>;
 }
 
 export interface TilemapLevelData {
@@ -503,7 +560,7 @@ export interface RunnerLevelConfig {
   obstacleRefs: string[];
   collectibleRefs: string[];
   enemyRefs?: string[];
-  enemyBehavior?: 'patrol' | 'fly' | 'guard';
+  enemyBehavior?: EnemyBehavior;
   collectibleEffect?: 'points' | 'bonus' | 'life';
   hazardEffect?: 'lose_life' | 'lose_points';
   collectiblePoints: 1 | 5 | 10;
@@ -586,6 +643,8 @@ export interface AssetRecord {
   isBackupKit?: boolean;
   internalWorkshopOnly?: boolean;
   userLevelMaterial?: boolean;
+  materialRole?: 'block' | 'collectible' | 'hazard' | 'decor' | 'enemy';
+  enemyProfile?: Partial<EnemyProfileConfig>;
   createdAt: string;
 }
 

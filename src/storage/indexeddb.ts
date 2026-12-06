@@ -139,6 +139,7 @@ export async function getAssetBlob(
 }
 
 export async function getAllProjectBlobs(projectId: string): Promise<StoredBlobRecord[]> {
+  if (typeof indexedDB === 'undefined') return [];
   const db = await openDb();
   return new Promise<StoredBlobRecord[]>((resolve, reject) => {
     const tx = db.transaction(STORE_BLOBS, 'readonly');

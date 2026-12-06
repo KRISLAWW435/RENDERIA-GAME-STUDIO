@@ -12,6 +12,12 @@ export interface BonusGoalSnapshotResult {
 export interface RunnerEngineSnapshot {
   mode: 'menu' | 'ready' | 'playing' | 'paused' | 'levelComplete' | 'gameOver' | 'victory';
   gameplayMode?: GamePlayMode;
+  facing?: number;
+  hasHeroAttack?: boolean;
+  hasBoss?: boolean;
+  bossName?: string;
+  bossHp?: number;
+  bossMaxHp?: number;
   levelIndex: number;
   totalLevels: number;
   levelName: string;
@@ -43,6 +49,7 @@ export interface RunnerEngineInstance {
   returnToMenu: () => void;
   nextLevel: () => void;
   jump: () => void;
+  attack?: () => void;
   setControl?: (dir: 'left' | 'right', active: boolean) => void;
   respawnAtCheckpoint?: () => void;
   togglePause: () => void;

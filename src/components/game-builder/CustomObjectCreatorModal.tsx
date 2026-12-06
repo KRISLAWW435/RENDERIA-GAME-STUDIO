@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Eraser,
@@ -19,9 +20,10 @@ import type {
   EnemyBehavior,
   EnemyCustomFrames,
   EnemyProfileConfig,
+  EnemyTier,
   Project,
 } from '../../types/project';
-import { ENEMY_BEHAVIOR_LABELS } from '../../utils/enemyCatalog';
+import { ENEMY_BEHAVIOR_LABELS, ENEMY_TIER_LABELS } from '../../utils/enemyCatalog';
 import { soundFx } from '../../utils/soundFx';
 import { WhiteBgRemoverModal } from '../common/WhiteBgRemoverModal';
 
@@ -115,18 +117,18 @@ function buildCategoryPrompt(params: {
     .join(', ');
 
   if (category === 'block') {
-    return `Игровой 2D-тайл (блок платформы) для игры-платформера: «${cleanName}» (${cleanIdea}). Вид сбоку (side-view), ровная верхняя грань для ходьбы персонажа, цельный квадратный силуэт без обрезанных краёв, чёткие детали, ${stylePart}. Изолированный одиночный объект строго по центру на чистом сплошном белом фоне #FFFFFF, без теней на фоне, без текста и рамок.`;
+    return `Игровой 2D-тайл (бесшовный квадратный блок платформы) для 2D-платформера: «${cleanName}» (${cleanIdea}). Вид сбоку (side-view), ровная верхняя грань для ходьбы персонажа, ровные бесшовные левый и правый края для стыковки блоков в длинный ряд, чёткие детали, ${stylePart}. Изолированный одиночный квадратный блок по центру на чистом сплошном белом фоне #FFFFFF, без теней на фоне, без текста и рамок.`;
   }
   if (category === 'collectible') {
-    return `Игровой 2D-предмет-бонус для платформера: «${cleanName}» (${cleanIdea}). Вид спереди/сбоку для 2D-игры, привлекательный блеск, читаемый силуэт, ${stylePart}. Один изолированный объект строго по центру на чистом белом фоне #FFFFFF, без текста, рук и лишнего окружения.`;
+    return `Игровой 2D-предмет-бонус для платформера: «${cleanName}» (${cleanIdea}). Вид спереди/сбоку для 2D-игры, привлекательный блеск, читаемый силуэт с небольшим отступом от краёв, ${stylePart}. Один изолированный объект строго по центру на чистом белом фоне #FFFFFF, без текста, рук и лишнего окружения.`;
   }
   if (category === 'hazard') {
-    return `Игровое 2D-препятствие (опасность) для платформера: «${cleanName}» (${cleanIdea}). Вид сбоку, хорошо заметный опасный силуэт с чётким контуром, ${stylePart}. Один изолированный объект на чистом белом фоне #FFFFFF, без земли под ним, без текста и водяных знаков.`;
+    return `Игровое 2D-препятствие (опасность) для платформера: «${cleanName}» (${cleanIdea}). Вид сбоку, хорошо заметный опасный силуэт с чётким контуром и отступом от краёв кадра, ${stylePart}. Один изолированный объект на чистом белом фоне #FFFFFF, без земли под ним, без текста и водяных знаков.`;
   }
   if (category === 'decor') {
     return `Декоративный 2D-элемент окружения для платформера: «${cleanName}» (${cleanIdea}). Вид сбоку, уютная деталь фона/переднего плана, ${stylePart}. Один изолированный объект на чистом белом фоне #FFFFFF, без текста и рамок.`;
   }
-  return `Персонаж-враг для 2D-платформера: «${cleanName}» (${cleanIdea}). Вид строго сбоку (смотрит вправо), выразительный силуэт в полный рост с головы до ног, чёткие контуры, дружелюбный мультяшно-игровой стиль, ${stylePart}. Один персонаж строго по центру на чистом сплошном белом фоне #FFFFFF, без пола, теней, текста и других объектов.`;
+  return `Персонаж-враг для 2D-платформера: «${cleanName}» (${cleanIdea}). Вид строго сбоку (смотрит вправо), выразительный силуэт в полный рост с головы до ног с отступом от краёв кадра, чёткие контуры, дружелюбный мультяшно-игровой стиль, ${stylePart}. Один персонаж строго по центру на чистом сплошном белом фоне #FFFFFF, без пола, теней, текста и других объектов.`;
 }
 
 function buildEnemyPoseSheetPrompt(params: {
@@ -141,7 +143,20 @@ function buildEnemyPoseSheetPrompt(params: {
   return `Спрайт-лист (сетка 2x2 из 4 равных кадров) того же самого персонажа-врага «${cleanName}» (${cleanIdea}) для 2D-платформера, сохраняя точно те же цвета, пропорции и детали внешности. Вид сбоку (смотрит вправо), мир: ${params.worldTitle}, стиль: ${styleText}. Кадр 1 (верх-лево): спокойная поза (Idle). Кадр 2 (верх-право): движение / шаг (Run). Кадр 3 (низ-лево): замах или атака (Attack). Кадр 4 (низ-право): получение удара (Hit). Все 4 позы одинакового масштаба, внутри своих квадратов, на чистом сплошном белом фоне #FFFFFF, без линий сетки, подписей и цифр.`;
 }
 
-async function readImageDims(file: File): Promise<{ width: number; height: number; hasAlpha: boolean }> {
+interface ImageQualityReport {
+  width: number;
+  height: number;
+  hasAlpha: boolean;
+  warnings: Array<{
+    code: 'white_bg' | 'edge_clipping' | 'aspect_or_res' | 'frames_imbalance';
+    message: string;
+  }>;
+}
+
+async function analyzeCustomObjectImage(
+  file: File,
+  category: CustomMaterialCategory,
+): Promise<ImageQualityReport> {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -150,26 +165,116 @@ async function readImageDims(file: File): Promise<{ width: number; height: numbe
       i.onerror = () => reject(new Error('Не удалось прочитать изображение'));
       i.src = url;
     });
+    const natW = img.naturalWidth || 128;
+    const natH = img.naturalHeight || 128;
+    const cw = Math.min(96, natW);
+    const ch = Math.min(96, natH);
     const canvas = document.createElement('canvas');
-    canvas.width = Math.min(128, img.naturalWidth || 64);
-    canvas.height = Math.min(128, img.naturalHeight || 64);
+    canvas.width = cw;
+    canvas.height = ch;
     const ctx = canvas.getContext('2d');
     let hasAlpha = false;
+    let brightOpaqueCornerPixels = 0;
+    let totalCornerSamples = 0;
+    let borderOpaqueCount = 0;
+    let borderTotal = 0;
+
     if (ctx) {
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-      for (let idx = 3; idx < data.length; idx += 16) {
+      ctx.drawImage(img, 0, 0, cw, ch);
+      const data = ctx.getImageData(0, 0, cw, ch).data;
+      for (let idx = 3; idx < data.length; idx += 4) {
         if (data[idx] < 245) {
           hasAlpha = true;
           break;
         }
       }
+      // Sample corners & border ring
+      for (let y = 0; y < ch; y++) {
+        for (let x = 0; x < cw; x++) {
+          const isBorder = x <= 1 || y <= 1 || x >= cw - 2 || y >= ch - 2;
+          if (!isBorder) continue;
+          const off = (y * cw + x) * 4;
+          const r = data[off];
+          const g = data[off + 1];
+          const b = data[off + 2];
+          const a = data[off + 3];
+          borderTotal++;
+          const isLightOpaque = a > 235 && r > 228 && g > 228 && b > 228;
+          if ((x < 8 || x >= cw - 8) && (y < 8 || y >= ch - 8)) {
+            totalCornerSamples++;
+            if (isLightOpaque) brightOpaqueCornerPixels++;
+          }
+          if (a > 120 && !isLightOpaque) {
+            borderOpaqueCount++;
+          }
+        }
+      }
     }
+
+    const warnings: ImageQualityReport['warnings'] = [];
+    if (
+      !hasAlpha &&
+      totalCornerSamples > 0 &&
+      brightOpaqueCornerPixels / totalCornerSamples >= 0.45
+    ) {
+      warnings.push({
+        code: 'white_bg',
+        message: 'Похоже, у картинки остался белый фон — нажми «Убрать белый фон» перед добавлением.',
+      });
+    }
+    if (
+      category !== 'block' &&
+      borderTotal > 0 &&
+      borderOpaqueCount / borderTotal >= 0.42
+    ) {
+      warnings.push({
+        code: 'edge_clipping',
+        message: 'Объект касается краёв кадра — в игре он может выглядеть обрезанным.',
+      });
+    }
+    const aspect = natW / Math.max(1, natH);
+    if (natW < 40 || natH < 40 || aspect > 3.2 || aspect < 0.31) {
+      warnings.push({
+        code: 'aspect_or_res',
+        message: `Необычный размер или пропорции (${natW}×${natH}px) — объект может вытянуться в клетке.`,
+      });
+    }
+
     return {
-      width: img.naturalWidth || 128,
-      height: img.naturalHeight || 128,
+      width: natW,
+      height: natH,
       hasAlpha,
+      warnings,
     };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function computeBlobForegroundRatio(blob: Blob): Promise<number> {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('frame load error'));
+      i.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = 48;
+    canvas.height = 48;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return 0;
+    ctx.drawImage(img, 0, 0, 48, 48);
+    const data = ctx.getImageData(0, 0, 48, 48).data;
+    let filled = 0;
+    const total = 48 * 48;
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      const isNearWhite = data[i] > 238 && data[i + 1] > 238 && data[i + 2] > 238;
+      if (a > 40 && !isNearWhite) filled++;
+    }
+    return filled / total;
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -203,11 +308,14 @@ export function CustomObjectCreatorModal({
   const [bgModalTarget, setBgModalTarget] = useState<'main' | number | null>(null);
 
   // Enemy settings (decoupled from sprite visuals)
+  const [enemyTier, setEnemyTier] = useState<EnemyTier>('normal');
   const [enemyBehavior, setEnemyBehavior] = useState<EnemyBehavior>('patrol');
   const [enemyHp, setEnemyHp] = useState(2);
   const [enemyDamage, setEnemyDamage] = useState(1);
   const [enemySpeed, setEnemySpeed] = useState(95);
   const [enemyPatrolSpan, setEnemyPatrolSpan] = useState(145);
+  const [qualityReport, setQualityReport] = useState<ImageQualityReport | null>(null);
+  const [framesWarning, setFramesWarning] = useState<string | null>(null);
 
   // Optional enemy pose-sheet animation wizard
   const [animWizardOpen, setAnimWizardOpen] = useState(false);
@@ -237,12 +345,24 @@ export function CustomObjectCreatorModal({
   useEffect(() => {
     if (!mainFile) {
       setMainPreviewUrl('');
+      setQualityReport(null);
       return;
     }
     const url = URL.createObjectURL(mainFile);
     setMainPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [mainFile]);
+    let active = true;
+    void analyzeCustomObjectImage(mainFile, category)
+      .then((rep) => {
+        if (active) setQualityReport(rep);
+      })
+      .catch(() => {
+        if (active) setQualityReport(null);
+      });
+    return () => {
+      active = false;
+      URL.revokeObjectURL(url);
+    };
+  }, [mainFile, category]);
 
   useEffect(() => {
     if (!sheetFile) {
@@ -297,6 +417,21 @@ export function CustomObjectCreatorModal({
         prev.forEach((c) => URL.revokeObjectURL(c.previewUrl));
         return next;
       });
+      if (next.length === 4) {
+        const ratios = await Promise.all(next.map((c) => computeBlobForegroundRatio(c.blob)));
+        if (!active) return;
+        const maxR = Math.max(...ratios);
+        const minR = Math.min(...ratios);
+        if (minR < 0.015) {
+          setFramesWarning('Один из 4 кадров почти пустой — сдвинь ползунки «Центр X / Y».');
+        } else if (maxR / Math.max(0.01, minR) > 3.2) {
+          setFramesWarning('Кадры сильно отличаются по масштабу — поправь линии нарезки 2×2.');
+        } else {
+          setFramesWarning(null);
+        }
+      } else {
+        setFramesWarning(null);
+      }
     };
     void slice();
     return () => {
@@ -336,7 +471,7 @@ export function CustomObjectCreatorModal({
     } catch {
       // ignore clipboard errors in restricted contexts
     }
-    soundFx.play('click');
+    soundFx.playClick();
     if (isPose) {
       setPosePromptCopied(true);
       window.setTimeout(() => setPosePromptCopied(false), 1800);
@@ -354,18 +489,12 @@ export function CustomObjectCreatorModal({
     setSaving(true);
     setErrorMsg('');
     try {
-      const dims = await readImageDims(mainFile);
+      const dims = qualityReport ?? (await analyzeCustomObjectImage(mainFile, category));
       const assetId = `custom-${category}-${Date.now()}`;
       const selectedMeta = CATEGORY_CARDS.find((c) => c.id === category)!;
       const label = name.trim() || mainFile.name.replace(/\.[^.]+$/, '') || selectedMeta.title;
 
-      await saveAssetBlob({
-        assetId,
-        projectId: project.projectId,
-        mimeType: mainFile.type || 'image/png',
-        blob: mainFile,
-        createdAt: new Date().toISOString(),
-      });
+      await saveAssetBlob(project.projectId, assetId, mainFile, mainFile.name);
       const objectUrl = URL.createObjectURL(mainFile);
       const ref = `blob:${assetId}`;
       const extraObjectUrls: Record<string, string> = {};
@@ -386,13 +515,7 @@ export function CustomObjectCreatorModal({
             const cell = cutCells[cellIdx];
             if (!cell) continue;
             const frameId = `${assetId}-frame-${slot.key}`;
-            await saveAssetBlob({
-              assetId: frameId,
-              projectId: project.projectId,
-              mimeType: 'image/png',
-              blob: cell.blob,
-              createdAt: new Date().toISOString(),
-            });
+            await saveAssetBlob(project.projectId, frameId, cell.blob, cell.file.name);
             const frameRef = `blob:${frameId}`;
             extraObjectUrls[frameRef] = URL.createObjectURL(cell.blob);
             customFrames[slot.key] = [frameRef];
@@ -401,16 +524,19 @@ export function CustomObjectCreatorModal({
         enemyProfile = {
           name: label,
           description: idea.trim() || 'Свой враг, созданный с помощью ИИ',
+          tier: enemyTier,
           hp: enemyHp,
           maxHp: enemyHp,
           damage: enemyDamage,
           speed: enemySpeed,
-          detectRadius: enemyBehavior === 'ranged' ? 300 : 210,
+          detectRadius: enemyTier === 'boss' ? 340 : enemyBehavior === 'ranged' ? 300 : 210,
           attackRange: enemyBehavior === 'ranged' ? 255 : 54,
           attackType,
           behavior: enemyBehavior,
-          patrolSpan: enemyPatrolSpan,
+          patrolSpan: enemyTier === 'boss' ? Math.max(200, enemyPatrolSpan) : enemyPatrolSpan,
           attackCooldown: enemyBehavior === 'ranged' ? 1.85 : 1.25,
+          rewardPoints: enemyTier === 'boss' ? 150 : enemyTier === 'elite' ? 50 : 25,
+          ...(enemyTier === 'boss' ? { bossPhaseThreshold: 0.5, rewardDrop: 'heart' as const } : {}),
           projectileColor: '#38BDF8',
           ...(customFrames ? { customFrames } : {}),
         };
@@ -432,7 +558,7 @@ export function CustomObjectCreatorModal({
         createdAt: new Date().toISOString(),
       };
 
-      soundFx.play('collect');
+      soundFx.playSuccess();
       onCreated({
         assetRecord,
         ref,
@@ -499,7 +625,7 @@ export function CustomObjectCreatorModal({
                     key={card.id}
                     type="button"
                     onClick={() => {
-                      soundFx.play('click');
+                      soundFx.playClick();
                       setCategory(card.id);
                     }}
                     className={`min-h-[64px] text-left rounded-2xl p-3 border transition-all cursor-pointer ${
@@ -637,6 +763,31 @@ export function CustomObjectCreatorModal({
                 </a>
               </div>
             </div>
+
+            {qualityReport && qualityReport.warnings.length > 0 && (
+              <div className="mt-3 p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 space-y-1.5">
+                {qualityReport.warnings.map((w) => (
+                  <div
+                    key={w.code}
+                    className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200 font-semibold"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span>{w.message}</span>
+                    </span>
+                    {w.code === 'white_bg' && mainFile && (
+                      <button
+                        type="button"
+                        onClick={() => setBgModalTarget('main')}
+                        className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                      >
+                        Очистить фон
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* 4. Enemy behavior & optional animation wizard */}
@@ -645,11 +796,34 @@ export function CustomObjectCreatorModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-extrabold uppercase tracking-wider text-[#FBBF24]">
-                    4. Настрой поведение и силу врага
+                    4. Настрой класс, поведение и силу противника
                   </p>
                   <p className="text-[11px] text-[#94A3B8]">
                     Работает сразу с одной картинкой! Меняй параметры в любой момент.
                   </p>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {(['normal', 'elite', 'boss'] as EnemyTier[]).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        setEnemyTier(t);
+                        if (t === 'boss' && enemyHp < 6) setEnemyHp(8);
+                        if (t === 'elite' && enemyHp < 2) setEnemyHp(3);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer ${
+                        enemyTier === t
+                          ? t === 'boss'
+                            ? 'bg-[#C64528] border-[#C64528] text-white'
+                            : 'bg-[#20B5A7] border-[#20B5A7] text-[#071318]'
+                          : 'bg-[#0D1620] border-[#2C4157] text-[#CBD5E1]'
+                      }`}
+                    >
+                      {ENEMY_TIER_LABELS[t]}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -676,7 +850,7 @@ export function CustomObjectCreatorModal({
                     Здоровье (HP): {enemyHp}
                   </label>
                   <div className="flex gap-1.5">
-                    {[1, 2, 3, 4].map((hpVal) => (
+                    {(enemyTier === 'boss' ? [6, 8, 10, 12] : [1, 2, 3, 4]).map((hpVal) => (
                       <button
                         key={hpVal}
                         type="button"
@@ -829,6 +1003,13 @@ export function CustomObjectCreatorModal({
                         </div>
                       )}
                     </div>
+
+                    {framesWarning && (
+                      <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs font-semibold text-amber-200 flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                        <span>{framesWarning}</span>
+                      </div>
+                    )}
 
                     {cutCells.length > 0 && (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

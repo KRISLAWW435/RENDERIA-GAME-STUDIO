@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Check,
   CheckCircle2,
   ChevronDown,
   Copy,
+  Crown,
   Eraser,
   ExternalLink,
   Layers,
@@ -34,9 +37,12 @@ import {
 import { saveAssetBlob } from '../../../storage/indexeddb';
 import {
   appendBuildEvent,
+  buildBossArenaPlatformerTilemap,
   buildDefaultLevelsForTheme,
   buildDefaultPlatformerTilemap,
   buildStarterManualPlatformerTilemap,
+  ensureLesson3CampaignLevels,
+  getDefaultBossRefForTheme,
   hasCustomizedLevels,
   unlockAchievementOnce,
 } from '../../../storage/projectFactory';
@@ -60,11 +66,12 @@ import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { GameRulesStep } from '../../mission-runner/steps/GameRulesStep';
-import { TilemapEditor } from '../TilemapEditor';
+import { UnifiedStudioView, type StudioSectionTab } from '../UnifiedStudioView';
 
 export type LevelWorkspaceMode =
   | 'lesson2-basic'
   | 'lesson3-full'
+  | 'builder-studio'
   | 'builder-backgrounds'
   | 'builder-collectibles'
   | 'builder-obstacles'
@@ -80,9 +87,11 @@ interface LevelWorkspacePanelProps {
   rasterUrls?: Record<string, string>;
   includeRulesInLesson3?: boolean;
   lesson2Stage?: 'level-build' | 'items-hazards' | 'finish-play';
+  initialStudioTab?: StudioSectionTab;
   onPlayTestRequest?: () => void;
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
+  onOpenSpriteCutter?: () => void;
 }
 
 function toggleMultiRef(list: string[], ref: string, allowEmpty = true): string[] {
@@ -103,9 +112,11 @@ export function LevelWorkspacePanel({
   rasterUrls: externalRasterUrls,
   includeRulesInLesson3 = true,
   lesson2Stage,
+  initialStudioTab = 'level',
   onPlayTestRequest,
   onPlayTested,
   onLevelCompleted,
+  onOpenSpriteCutter,
 }: LevelWorkspacePanelProps) {
   const cfg = project.runnerGame;
   const safeLevelIdx = Math.min(Math.max(0, activeLevelIdx), Math.max(0, cfg.levels.length - 1));
@@ -184,6 +195,10 @@ export function LevelWorkspacePanel({
         ...prev,
         runnerGame: {
           ...prev.runnerGame,
+          lives: prev.runnerGame.lives || 3,
+          gameRules: prev.runnerGame.gameRules
+            ? { ...prev.runnerGame.gameRules, timerMode: 'off' }
+            : prev.runnerGame.gameRules,
           levels: prev.runnerGame.levels.map((l, idx) =>
             idx === safeLevelIdx
               ? {
@@ -200,6 +215,27 @@ export function LevelWorkspacePanel({
       }));
     }
   }, [mode, currentLevel, safeLevelIdx, onUpdateProject]);
+
+  // Ensure Lesson 3 has 3 starter campaign levels when entering Lesson 3 with a single level
+  useEffect(() => {
+    if (mode !== 'lesson3-full') return;
+    if (project.runnerGame.levels.length >= 3) return;
+    onUpdateProject((prev) => {
+      if (prev.runnerGame.levels.length >= 3) return prev;
+      return {
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          levels: ensureLesson3CampaignLevels(prev.runnerGame),
+        },
+        buildEvents: appendBuildEvent(
+          prev.buildEvents,
+          'Стартовая кампания из 3 уровней',
+          'Сохранён Уровень 1 и добавлены Уровень 2 (испытание) и Уровень 3 (арена босса).',
+        ),
+      };
+    });
+  }, [mode, project.runnerGame.levels.length, onUpdateProject]);
 
   const resolveThumb = (ref: string): string | undefined => {
     if (!ref) return undefined;
@@ -485,6 +521,72 @@ export function LevelWorkspacePanel({
     );
     setDeleteConfirmId(null);
     onActiveLevelChange(0);
+  };
+
+  const handleMoveLevel = (idx: number, dir: -1 | 1) => {
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= cfg.levels.length) return;
+    soundFx.playClick();
+    updateRunner(
+      (prevCfg) => {
+        const next = [...prevCfg.levels];
+        const [moved] = next.splice(idx, 1);
+        next.splice(targetIdx, 0, moved);
+        return { ...prevCfg, levels: next };
+      },
+      'Изменён порядок уровней',
+      `Уровень перемещён на позицию ${targetIdx + 1}.`,
+    );
+    if (safeLevelIdx === idx) {
+      onActiveLevelChange(targetIdx);
+    } else if (safeLevelIdx === targetIdx) {
+      onActiveLevelChange(idx);
+    }
+  };
+
+  const handleAddBossArenaLevel = () => {
+    soundFx.playSuccess();
+    const themeId = currentLevel?.themeId || cfg.themeId || 'forest';
+    const bossRef = getDefaultBossRefForTheme(themeId);
+    const tm = buildBossArenaPlatformerTilemap(themeId, {
+      bossRef,
+      collectibleRef: currentLevel?.collectibleRefs[0],
+      hazardRef: currentLevel?.obstacleRefs[0],
+    });
+    const bgs = BACKGROUND_PRESETS.filter((b) => b.themeId === themeId);
+    const bg = bgs[bgs.length - 1] ?? BACKGROUND_PRESETS[0];
+    const nextNum = cfg.levels.length + 1;
+    const bossLevel: RunnerLevelConfig = {
+      ...(currentLevel ?? cfg.levels[0]),
+      id: `lvl-boss-${nextNum}-${Date.now()}`,
+      name: `Уровень ${nextNum} · Арена босса`,
+      themeId,
+      backgroundRef: bg.ref,
+      gameplayMode: 'platformer',
+      tilemap: tm,
+      collectibleRefs: Array.from(
+        new Set(tm.cells.filter((c) => c.kind === 'collectible').map((c) => c.ref)),
+      ),
+      obstacleRefs: Array.from(
+        new Set(tm.cells.filter((c) => c.kind === 'hazard').map((c) => c.ref)),
+      ),
+      enemyRefs: [bossRef],
+      speedPreset: 'normal',
+      primaryGoal: {
+        type: 'defeat_boss',
+        label: 'Победить босса уровня',
+      },
+    };
+    const nextIdx = cfg.levels.length;
+    updateRunner(
+      (prevCfg) => ({
+        ...prevCfg,
+        levels: [...prevCfg.levels, bossLevel],
+      }),
+      'Добавлена арена босса',
+      `Создан финальный уровень «${bossLevel.name}» с боссом и целью победы над ним.`,
+    );
+    onActiveLevelChange(nextIdx);
   };
 
   const commitUploadedAsset = async (file: File, purpose: AssetPurpose) => {
@@ -2021,8 +2123,8 @@ export function LevelWorkspacePanel({
             </div>
             <p className="text-[11px] text-[#667D82]">
               {needsMoreLevels
-                ? `У тебя пока ${cfg.levels.length} ур. Нажми «+ Добавить уровень», чтобы сам создать Уровень 2 и Уровень 3!`
-                : 'Переключай уровни ниже, чтобы задать каждому свой фон, препятствия, врагов и темп.'}
+                ? `У тебя пока ${cfg.levels.length} ур. Нажми «+ Добавить уровень», чтобы собрать Уровень 2 и Уровень 3!`
+                : 'Переключайся между уровнями и меняй их порядок — для каждого настраивается своя карта, враги и цель, а герой остаётся общим.'}
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -2046,6 +2148,14 @@ export function LevelWorkspacePanel({
             </button>
             <button
               type="button"
+              onClick={handleAddBossArenaLevel}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#F28C69] bg-[#FFF3EF] hover:bg-[#F28C69] text-[#B54325] hover:text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>+ Арена босса</span>
+            </button>
+            <button
+              type="button"
               onClick={handleDuplicateLevel}
               className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
             >
@@ -2061,7 +2171,7 @@ export function LevelWorkspacePanel({
             return (
               <div
                 key={lvl.id}
-                className={`rounded-xl border px-2.5 py-1.5 flex items-center gap-2 ${
+                className={`rounded-xl border px-2.5 py-1.5 flex items-center gap-1.5 ${
                   selected ? 'bg-[#EAF8F6] border-[#20B5A7]' : 'bg-white border-[#DFE9E7]'
                 }`}
               >
@@ -2103,15 +2213,42 @@ export function LevelWorkspacePanel({
                         soundFx.playClick();
                         onActiveLevelChange(idx);
                       }}
-                      className="text-left cursor-pointer"
+                      className="text-left cursor-pointer pr-1"
                     >
-                      <div className="text-xs font-extrabold text-[#263D45]">
-                        {idx + 1}. {lvl.name}
+                      <div className="text-xs font-extrabold text-[#263D45] flex items-center gap-1">
+                        <span>{idx + 1}. {lvl.name}</span>
+                        {lvl.primaryGoal?.type === 'defeat_boss' && (
+                          <Crown className="w-3 h-3 text-[#C64528] shrink-0" />
+                        )}
                       </div>
                       <div className="text-[10px] text-[#667D82]">
-                        {lvl.speedPreset} · +{lvl.collectiblePoints} очк.
+                        {lvl.gameplayMode === 'platformer' ? 'Платформер' : 'Авто-раннер'} · {lvl.speedPreset}
                       </div>
                     </button>
+                    {cfg.levels.length > 1 && (
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveLevel(idx, -1)}
+                          title="Переместить раньше"
+                          aria-label="Переместить уровень вверх"
+                          className="p-1 rounded bg-[#F8FBFA] border border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7] disabled:opacity-35 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === cfg.levels.length - 1}
+                          onClick={() => handleMoveLevel(idx, 1)}
+                          title="Переместить позже"
+                          aria-label="Переместить уровень вниз"
+                          className="p-1 rounded bg-[#F8FBFA] border border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7] disabled:opacity-35 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -2155,49 +2292,27 @@ export function LevelWorkspacePanel({
 
   return (
     <div className="space-y-4">
-      {/* Mode: Lesson 2 Basic (2D Platformer Level Editor + World & Portal Drawer; no Auto-Runner UI) */}
+      {/* Mode: Lesson 2 Basic (Unified Studio in Guarded Level 1 Mode) */}
       {mode === 'lesson2-basic' && (
         <div className="space-y-4">
           {currentLevel.gameplayMode !== 'auto-runner' ? (
-            <div className="space-y-3">
-              <TilemapEditor
-                project={project}
-                level={currentLevel}
-                levelIndex={safeLevelIdx}
-                onUpdateLevel={(patch, label, detail) => updateCurrentLevel(patch, label, detail)}
-                onUpdateLives={(lives) => updateRunner((c) => ({ ...c, lives }))}
-                onUploadCustomTile={handleUploadCustomTile}
-                simplifiedLesson2
-                lesson2Focus={lesson2Stage}
-                defaultFullscreen={
-                  lesson2Stage === 'level-build' || lesson2Stage === 'items-hazards'
-                }
-                onPlayTestRequest={onPlayTestRequest}
-                onPlayTested={onPlayTested}
-                onLevelCompleted={onLevelCompleted}
-                onSaveRequest={() => onLevelEdited?.()}
-              />
-
-              {renderAlphaWarningBanner()}
-
-              <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setAdvancedOpen((v) => !v)}
-                  className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#4C656C] cursor-pointer"
-                >
-                  <span>Оформление мира (фон неба, тема и вид портала)</span>
-                  <ChevronDown
-                    className={`w-4 h-4 text-[#667D82] transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
-                {advancedOpen && (
-                  <div className="p-4 border-t border-[#EDF3F2] space-y-4">
-                    {renderWorldBackgroundSection()}
-                  </div>
-                )}
-              </div>
-            </div>
+            <UnifiedStudioView
+              project={project}
+              onUpdateProject={onUpdateProject}
+              activeLevelIdx={safeLevelIdx}
+              onActiveLevelChange={onActiveLevelChange}
+              mode="lesson2-basic"
+              lesson2Stage={lesson2Stage}
+              rasterUrls={rasterUrls}
+              worldCustomizeDrawer={renderWorldBackgroundSection()}
+              alphaWarningBanner={renderAlphaWarningBanner()}
+              onUploadCustomTile={handleUploadCustomTile}
+              onLevelEdited={onLevelEdited}
+              onPlayTestRequest={onPlayTestRequest}
+              onPlayTested={onPlayTested}
+              onLevelCompleted={onLevelCompleted}
+              onOpenSpriteCutter={onOpenSpriteCutter}
+            />
           ) : (
             <div className="space-y-4">
               <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/45 flex flex-wrap items-center justify-between gap-2.5">
@@ -2221,67 +2336,59 @@ export function LevelWorkspacePanel({
         </div>
       )}
 
-      {/* Mode: Lesson 3 Full Campaign (Levels 1-3, World, Collectibles, Hazards, Enemies, Difficulty, Balance) */}
-      {mode === 'lesson3-full' && (
+      {/* Mode: Lesson 3 Full Campaign & Builder Studio (Unified 4-Tab Studio + Multi-Level Manager + Auto-Runner Fallback) */}
+      {(mode === 'lesson3-full' || mode === 'builder-studio') && (
         <div className="space-y-4">
-          {renderLevelManagerBar()}
-
-          <div className="p-3 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-extrabold text-[#263D45]">
-              Механика уровня «{currentLevel.name}»:
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleSwitchGameplayMode('platformer')}
-                className={`min-h-[34px] px-3 py-1 rounded-xl border text-[11px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 ${
-                  currentLevel.gameplayMode === 'platformer'
-                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                    : 'bg-white border-[#DFE9E7] text-[#263D45]'
-                }`}
-              >
-                2D-платформер
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchGameplayMode('auto-runner')}
-                className={`min-h-[34px] px-3 py-1 rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
-                  currentLevel.gameplayMode !== 'platformer'
-                    ? 'bg-[#263D45] border-[#263D45] text-white'
-                    : 'bg-white border-[#DFE9E7] text-[#4C656C]'
-                }`}
-              >
-                Авто-раннер
-              </button>
-            </div>
-          </div>
-
           {currentLevel.gameplayMode === 'platformer' ? (
-            <div className="space-y-4">
-              <TilemapEditor
-                project={project}
-                level={currentLevel}
-                levelIndex={safeLevelIdx}
-                onUpdateLevel={(patch, label, detail) => updateCurrentLevel(patch, label, detail)}
-                onUpdateLives={(lives) => updateRunner((c) => ({ ...c, lives }))}
-                onUploadCustomTile={handleUploadCustomTile}
-                onPlayTestRequest={onPlayTestRequest}
-                onPlayTested={onPlayTested}
-                onLevelCompleted={onLevelCompleted}
-                onSaveRequest={() => onLevelEdited?.()}
-              />
-              {renderAlphaWarningBanner()}
-              <div className="rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-4">
-                {renderWorldBackgroundSection()}
-                {includeRulesInLesson3 && (
-                  <div className="pt-3 border-t border-[#EDF3F2]">
-                    <GameRulesStep compact project={project} onUpdateProject={onUpdateProject} />
+            <UnifiedStudioView
+              project={project}
+              onUpdateProject={onUpdateProject}
+              activeLevelIdx={safeLevelIdx}
+              onActiveLevelChange={onActiveLevelChange}
+              mode={mode === 'builder-studio' ? 'builder-studio' : 'lesson3-full'}
+              initialTab={initialStudioTab}
+              rasterUrls={rasterUrls}
+              levelManagerBar={renderLevelManagerBar()}
+              worldCustomizeDrawer={
+                <div className="space-y-4">
+                  {renderWorldBackgroundSection()}
+                  <div className="pt-3 border-t border-[#EDF3F2] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#667D82]">
+                      Если нужно, можно переключить этот уровень в классический авто-раннер:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchGameplayMode('auto-runner')}
+                      className="min-h-[34px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-white text-[11px] font-bold text-[#4C656C] cursor-pointer"
+                    >
+                      Переключить на Авто-раннер
+                    </button>
                   </div>
-                )}
-              </div>
-            </div>
+                </div>
+              }
+              alphaWarningBanner={renderAlphaWarningBanner()}
+              onUploadCustomTile={handleUploadCustomTile}
+              onLevelEdited={onLevelEdited}
+              onPlayTestRequest={onPlayTestRequest}
+              onPlayTested={onPlayTested}
+              onLevelCompleted={onLevelCompleted}
+              onOpenSpriteCutter={onOpenSpriteCutter}
+            />
           ) : (
             <>
+              {renderLevelManagerBar()}
+              <div className="p-3 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#263D45]">
+                  Механика уровня «{currentLevel.name}»: Авто-раннер
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchGameplayMode('platformer')}
+                  className="min-h-[34px] px-3 py-1 rounded-xl bg-[#20B5A7] text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Открыть в 4-раздельной Студии 2D-платформера
+                </button>
+              </div>
               {/* Focused workspace sub-tabs */}
               <div className="flex flex-wrap gap-2">
                 {(

@@ -16,6 +16,8 @@ import {
   BUILTIN_ENEMY_CATALOG,
   ENEMY_ATTACK_TYPE_LABELS,
   ENEMY_BEHAVIOR_LABELS,
+  ENEMY_TIER_LABELS,
+  resolveConfiguredEnemyProfile,
 } from './enemyCatalog';
 import {
   PLATFORM_SETS,
@@ -73,6 +75,7 @@ export interface LevelEditorCatalogItem {
   roleLabel: string;
   description?: string;
   isPlatformSet?: boolean;
+  enemyTier?: 'normal' | 'elite' | 'boss';
   enemyStats?: EnemyProfileConfig;
   themeIds?: ThemeId[];
   brushSpanCols?: number;
@@ -220,8 +223,9 @@ export function buildLevelEditorCatalog(params: {
   showAllWorlds: boolean;
   assets: AssetRecord[];
   customWorldName?: string;
+  objectSettings?: Record<string, import('../types/project').ObjectItemSettings>;
 }): Record<LevelEditorLibraryTab, LevelEditorCatalogItem[]> {
-  const { themeId, showAllWorlds, assets, customWorldName } = params;
+  const { themeId, showAllWorlds, assets, customWorldName, objectSettings } = params;
   const isCastleWorld = /замок|castle|подзем/i.test(customWorldName || '');
 
   const blocks: LevelEditorCatalogItem[] = [];
@@ -347,22 +351,27 @@ export function buildLevelEditorCatalog(params: {
     }
   }
 
-  // Unified built-in SVG enemies (deduplicated strictly by ref)
+  // Unified built-in SVG enemies & bosses (deduplicated strictly by ref)
   for (const enemyDef of BUILTIN_ENEMY_CATALOG) {
-    const matchesEnemyWorld = showAllWorlds || enemyDef.themes.includes(effectiveThemeForSets);
+    const isBoss = enemyDef.tier === 'boss';
+    const matchesEnemyWorld =
+      showAllWorlds || isBoss || enemyDef.themes.includes(effectiveThemeForSets);
     if (!matchesEnemyWorld) continue;
     if (seenEnemies.has(enemyDef.ref)) continue;
     seenEnemies.add(enemyDef.ref);
-    const atkLabel = ENEMY_ATTACK_TYPE_LABELS[enemyDef.profile.attackType];
-    const behLabel = ENEMY_BEHAVIOR_LABELS[enemyDef.profile.behavior];
+    const resolved = resolveConfiguredEnemyProfile(enemyDef.ref, objectSettings);
+    const atkLabel = ENEMY_ATTACK_TYPE_LABELS[resolved.attackType];
+    const behLabel = ENEMY_BEHAVIOR_LABELS[resolved.behavior];
+    const tierLabel = ENEMY_TIER_LABELS[resolved.tier || enemyDef.tier];
     enemies.push({
       ref: enemyDef.ref,
       category: 'object',
       kind: 'enemy',
-      title: enemyDef.title,
-      roleLabel: `${atkLabel} · ${behLabel}`,
-      description: enemyDef.description,
-      enemyStats: { ...enemyDef.profile },
+      title: resolved.name || enemyDef.title,
+      roleLabel: `${tierLabel} · ${atkLabel} · ${behLabel}`,
+      description: resolved.description || enemyDef.description,
+      enemyTier: resolved.tier || enemyDef.tier,
+      enemyStats: resolved,
       themeIds: enemyDef.themes,
     });
   }
@@ -399,21 +408,27 @@ export function buildLevelEditorCatalog(params: {
               : 'Мой блок';
     const customEnemyProfile: EnemyProfileConfig | undefined =
       kind === 'enemy'
-        ? {
+        ? resolveConfiguredEnemyProfile(ref, objectSettings, {
             name: asset.enemyProfile?.name || asset.label || 'Мой враг',
             description: asset.enemyProfile?.description || 'Собственный ИИ-враг',
+            tier: asset.enemyProfile?.tier || 'normal',
             hp: asset.enemyProfile?.hp ?? 1,
             maxHp: asset.enemyProfile?.hp ?? 1,
             speed: asset.enemyProfile?.speed ?? 90,
             damage: asset.enemyProfile?.damage ?? 1,
             detectRadius: asset.enemyProfile?.detectRadius ?? 220,
-            attackRange: asset.enemyProfile?.attackRange ?? (asset.enemyProfile?.behavior === 'ranged' ? 240 : 52),
-            attackType: asset.enemyProfile?.attackType ?? (asset.enemyProfile?.behavior === 'ranged' ? 'ranged' : 'melee'),
+            attackRange:
+              asset.enemyProfile?.attackRange ??
+              (asset.enemyProfile?.behavior === 'ranged' ? 240 : 52),
+            attackType:
+              asset.enemyProfile?.attackType ??
+              (asset.enemyProfile?.behavior === 'ranged' ? 'ranged' : 'melee'),
             behavior: asset.enemyProfile?.behavior ?? 'patrol',
             patrolSpan: asset.enemyProfile?.patrolSpan ?? 140,
             attackCooldown: asset.enemyProfile?.attackCooldown ?? 1.5,
+            rewardPoints: asset.enemyProfile?.rewardPoints ?? 35,
             customFrames: asset.enemyProfile?.customFrames,
-          }
+          })
         : undefined;
     myMaterials.push({
       ref,
@@ -422,6 +437,7 @@ export function buildLevelEditorCatalog(params: {
       title: asset.label || asset.fileName.replace(/\.[^.]+$/, '') || 'Мой элемент',
       roleLabel,
       description: asset.enemyProfile?.description,
+      enemyTier: customEnemyProfile?.tier,
       enemyStats: customEnemyProfile,
     });
   }

@@ -7,6 +7,7 @@ import {
   resolveButtonMetrics,
 } from '../engine/startScreenLayout';
 import type { Project } from '../types/project';
+import { resolveEffectiveHeroConfig } from '../utils/heroConfig';
 import { getAllProjectBlobs } from './indexeddb';
 import { OFFLINE_EXPORT_FONT_CSS } from './offlineFonts';
 
@@ -72,6 +73,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   const hasPlatformerLevel =
     cfg.gameplayMode === 'platformer' ||
     cfg.levels.some((l) => l.gameplayMode === 'platformer' && Boolean(l.tilemap));
+  const hasHeroAttack = resolveEffectiveHeroConfig(cfg, 0).attacks.some(
+    (a) => a === 'melee' || a === 'ranged',
+  );
 
   const assetUrls: Record<string, string> = {};
   for (const ref of refs) {
@@ -273,13 +277,18 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       flex: 1; min-width: 140px; min-height: 50px; font-size: 16px; background: #20B5A7; color: #FFFFFF;
       border-radius: 16px; touch-action: manipulation; user-select: none;
     }
+    .attack-btn {
+      min-width: 112px; min-height: 50px; font-size: 15px; background: #F28C69; color: #FFFFFF;
+      border-radius: 16px; touch-action: manipulation; user-select: none;
+    }
+    .attack-btn:active { background: #DD724F; }
     @media (max-height: 540px) and (orientation: landscape) {
       .shell { padding: 4px 8px; gap: 6px; }
       .topbar { padding: 4px 10px; border-radius: 12px; }
       .author { display: none; }
       .stage { max-width: min(100%, calc((100dvh - 102px) * 16 / 9)); border-radius: 12px; }
       .touch-bar { gap: 8px; }
-      .jump-btn { min-height: 40px; font-size: 14px; }
+      .jump-btn, .attack-btn { min-height: 40px; font-size: 14px; }
     }
   </style>
 </head>
@@ -320,9 +329,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       </div>
       <span id="controlsHint" style="font-size:12px; color:#667D82;">${
         hasPlatformerLevel
-          ? 'Клавиатура: ←/→ или A/D — движение · Пробел/↑ — прыжок · Пауза: P'
+          ? `Клавиатура: ←/→ или A/D — движение · Пробел/↑ — прыжок${hasHeroAttack ? ' · J/X/F — атака' : ''} · Пауза: P`
           : 'Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P'
       }</span>
+      <button id="attackBtn" class="attack-btn" type="button" style="display:${hasHeroAttack ? 'inline-flex' : 'none'}; align-items:center; justify-content:center;">АТАКА</button>
       <button id="jumpBtn" class="jump-btn" type="button">ПРЫЖОК</button>
     </div>
   </div>
@@ -356,6 +366,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var pauseBtn = document.getElementById('pauseBtn');
       var fullscreenBtn = document.getElementById('fullscreenBtn');
       var jumpBtn = document.getElementById('jumpBtn');
+      var attackBtn = document.getElementById('attackBtn');
       var leftBtn = document.getElementById('leftBtn');
       var rightBtn = document.getElementById('rightBtn');
       var dpadWrap = document.getElementById('dpadWrap');
@@ -404,8 +415,11 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           if (dpadWrap && controlsHint) {
             var isPlat = snap.gameplayMode === 'platformer';
             dpadWrap.style.display = isPlat ? 'flex' : 'none';
+            if (attackBtn) {
+              attackBtn.style.display = isPlat && snap.hasHeroAttack ? 'inline-flex' : 'none';
+            }
             controlsHint.textContent = isPlat
-              ? 'Клавиатура: ←/→ или A/D — движение · Пробел/↑ — прыжок · Пауза: P'
+              ? 'Клавиатура: ←/→ или A/D — движение · Пробел/↑ — прыжок' + (snap.hasHeroAttack ? ' · J/X/F — атака' : '') + ' · Пауза: P'
               : 'Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P';
           }
           menuSlot.style.display = snap.mode === 'menu' ? 'block' : 'none';
@@ -471,6 +485,12 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         e.preventDefault();
         engine.jump();
       });
+      if (attackBtn) {
+        attackBtn.addEventListener('pointerdown', function(e) {
+          e.preventDefault();
+          if (engine.attack) engine.attack();
+        });
+      }
       function bindHoldBtn(el, dir) {
         if (!el) return;
         el.addEventListener('pointerdown', function(e) {

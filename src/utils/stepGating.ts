@@ -446,16 +446,34 @@ export function evaluateStepRequirements(
         project.runnerGame.character.presetId ||
         project.gameBrief.hero.trim().length >= 2,
     );
+    const learningDone = Boolean(
+      stepState?.interactionData?.learningCompleted ||
+        stepState?.status === 'self_checked' ||
+        stepState?.status === 'approved' ||
+        (project.runnerGame.character.lesson2Stage &&
+          project.runnerGame.character.lesson2Stage !== 'hero'),
+    );
+    const canAdvance = hasHero && learningDone;
+    const missingItems: string[] = [];
+    if (!hasHero) {
+      missingItems.push('Подготовь героя из Урока 1 или замени его перед началом оживления');
+    }
+    if (!learningDone) {
+      missingItems.push('Посмотри 4 карточки объяснения и ответь на 3 вопроса Марка');
+    }
     return {
-      canAdvance: hasHero,
-      missingItems: hasHero
-        ? []
-        : ['Подготовь героя из Урока 1 или замени его перед началом оживления'],
+      canAdvance,
+      missingItems,
       checklistItems: [
         {
           id: 'm2-hero-present',
           label: 'Герой из Урока 1 готов как основа для оживления',
           done: hasHero,
+        },
+        {
+          id: 'm2-visual-learning',
+          label: 'Изучено: концепт-арт, спрайт, кадры анимации и тайлы уровня (3 вопроса)',
+          done: learningDone,
         },
       ],
     };

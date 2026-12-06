@@ -36,6 +36,7 @@ import {
   appendBuildEvent,
   buildDefaultLevelsForTheme,
   buildDefaultPlatformerTilemap,
+  buildStarterManualPlatformerTilemap,
   hasCustomizedLevels,
   unlockAchievementOnce,
 } from '../../../storage/projectFactory';
@@ -80,6 +81,7 @@ interface LevelWorkspacePanelProps {
   rasterUrls?: Record<string, string>;
   includeRulesInLesson3?: boolean;
   lesson2Stage?: 'level-build' | 'items-hazards' | 'finish-play';
+  onPlayTestRequest?: () => void;
 }
 
 function toggleMultiRef(list: string[], ref: string, allowEmpty = true): string[] {
@@ -100,6 +102,7 @@ export function LevelWorkspacePanel({
   rasterUrls: externalRasterUrls,
   includeRulesInLesson3 = true,
   lesson2Stage,
+  onPlayTestRequest,
 }: LevelWorkspacePanelProps) {
   const cfg = project.runnerGame;
   const safeLevelIdx = Math.min(Math.max(0, activeLevelIdx), Math.max(0, cfg.levels.length - 1));
@@ -158,17 +161,13 @@ export function LevelWorkspacePanel({
     };
   }, [externalRasterUrls]);
 
-  // Automatically enable 2D Platformer starter grid on fresh Lesson 2 entry while keeping legacy 'auto-runner' projects intact
+  // Automatically initialize minimal manual 2D Platformer starter canvas on fresh Lesson 2 entry
   useEffect(() => {
     if (mode !== 'lesson2-basic' || !currentLevel) return;
     if (currentLevel.gameplayMode === undefined) {
       const tm =
         currentLevel.tilemap ||
-        buildDefaultPlatformerTilemap(currentLevel.themeId, 'easy', {
-          collectibleRef: currentLevel.collectibleRefs[0],
-          hazardRef: currentLevel.obstacleRefs[0],
-          enemyRef: currentLevel.enemyRefs?.[0],
-        });
+        buildStarterManualPlatformerTilemap(currentLevel.themeId, 'easy');
       const placedCols = Array.from(
         new Set(tm.cells.filter((c) => c.kind === 'collectible').map((c) => c.ref)),
       );
@@ -188,9 +187,9 @@ export function LevelWorkspacePanel({
                   ...l,
                   gameplayMode: 'platformer',
                   tilemap: tm,
-                  collectibleRefs: placedCols.length ? placedCols : l.collectibleRefs,
-                  obstacleRefs: placedObs.length ? placedObs : l.obstacleRefs,
-                  enemyRefs: placedEnemies.length ? placedEnemies : l.enemyRefs,
+                  collectibleRefs: placedCols,
+                  obstacleRefs: placedObs,
+                  enemyRefs: placedEnemies,
                 }
               : l,
           ),
@@ -531,6 +530,7 @@ export function LevelWorkspacePanel({
           hasAlpha: check.hasAlpha,
           alphaRatio: check.alphaRatio,
           purpose,
+          userLevelMaterial: purpose !== 'background' ? true : undefined,
           label,
           createdAt: new Date().toISOString(),
         },
@@ -593,9 +593,11 @@ export function LevelWorkspacePanel({
   const handleUploadCustomTile = async (
     file: File,
     category: TileCategory,
+    purposeOverride?: AssetPurpose,
   ): Promise<string | null> => {
     if (!file.type.startsWith('image/')) return null;
-    const purpose: AssetPurpose = category === 'object' ? 'collectible' : 'other';
+    const purpose: AssetPurpose =
+      purposeOverride || (category === 'object' ? 'collectible' : 'other');
     const assetId = `tile-${Date.now()}`;
     const check = await runTechnicalImageCheck(file, 'character');
     await saveAssetBlob(project.projectId, assetId, file, file.name);
@@ -622,6 +624,7 @@ export function LevelWorkspacePanel({
           hasAlpha: check.hasAlpha,
           alphaRatio: check.alphaRatio,
           purpose,
+          userLevelMaterial: true,
           label,
           createdAt: new Date().toISOString(),
         },
@@ -2342,10 +2345,10 @@ export function LevelWorkspacePanel({
 
   return (
     <div className="space-y-4">
-      {/* Mode: Lesson 2 Basic (Simplified 2D Platformer Tilemap Editor + Advanced Auto-Runner / World Drawer) */}
+      {/* Mode: Lesson 2 Basic (2D Platformer Level Editor + World & Portal Drawer; no Auto-Runner UI) */}
       {mode === 'lesson2-basic' && (
         <div className="space-y-4">
-          {currentLevel.gameplayMode === 'platformer' ? (
+          {currentLevel.gameplayMode !== 'auto-runner' ? (
             <div className="space-y-3">
               <TilemapEditor
                 project={project}
@@ -2356,6 +2359,7 @@ export function LevelWorkspacePanel({
                 onUploadCustomTile={handleUploadCustomTile}
                 simplifiedLesson2
                 lesson2Focus={lesson2Stage}
+                onPlayTestRequest={onPlayTestRequest}
               />
 
               {renderAlphaWarningBanner()}
@@ -2366,34 +2370,13 @@ export function LevelWorkspacePanel({
                   onClick={() => setAdvancedOpen((v) => !v)}
                   className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#4C656C] cursor-pointer"
                 >
-                  <span>Дополнительные настройки (фон неба, портал и режим авто-раннер)</span>
+                  <span>Оформление мира (фон неба, тема и вид портала)</span>
                   <ChevronDown
                     className={`w-4 h-4 text-[#667D82] transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
                   />
                 </button>
                 {advancedOpen && (
                   <div className="p-4 border-t border-[#EDF3F2] space-y-4">
-                    <div className="p-3 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2.5">
-                      <div className="text-xs font-extrabold text-[#263D45]">
-                        Механика уровня:
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleSwitchGameplayMode('platformer')}
-                          className="min-h-[36px] px-3 py-1.5 rounded-xl border bg-[#20B5A7] border-[#20B5A7] text-white text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          2D-платформер
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSwitchGameplayMode('auto-runner')}
-                          className="min-h-[36px] px-3 py-1.5 rounded-xl border bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7] text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          Авто-раннер (классика)
-                        </button>
-                      </div>
-                    </div>
                     {renderWorldBackgroundSection()}
                   </div>
                 )}
@@ -2401,58 +2384,24 @@ export function LevelWorkspacePanel({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="p-3 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2.5">
-                <div className="text-xs font-extrabold text-[#263D45]">
-                  Механика уровня:
+              <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/45 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="text-xs font-bold text-[#263D45]">
+                  Этот проект был сохранён в старом формате. Открой редактор 2D-платформера, чтобы строить уровень руками.
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchGameplayMode('platformer')}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7] text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    Переключить в 2D-платформер
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchGameplayMode('auto-runner')}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border bg-[#263D45] border-[#263D45] text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    Авто-раннер (классика)
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchGameplayMode('platformer')}
+                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Открыть редактор 2D-платформера
+                </button>
               </div>
               {renderLevel1AssetChecklistCard()}
               {renderCollectiblesSection(true)}
               <div className="pt-3 border-t border-[#EDF3F2]">{renderObstaclesSection(false)}</div>
               {renderGroundAndPortalPickers()}
               <div className="pt-3 border-t border-[#EDF3F2]">{renderDifficultySection(true)}</div>
-
               {renderAlphaWarningBanner()}
-
-              <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setAdvancedOpen((v) => !v)}
-                  className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
-                >
-                  <span>Дополнительные настройки (плотность, паттерн, бонусный враг и свои PNG)</span>
-                  <ChevronDown
-                    className={`w-4 h-4 text-[#667D82] transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
-                {advancedOpen && (
-                  <div className="p-4 space-y-4 border-t border-[#EDF3F2]">
-                    {renderDifficultySection(false)}
-                    {renderObstaclesSection(true, false)}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      {renderCustomObjectBox('collectible')}
-                      {renderCustomObjectBox('hazard')}
-                      {renderCustomObjectBox('enemy')}
-                    </div>
-                  </div>
-                )}
-              </div>
             </div>
           )}
         </div>

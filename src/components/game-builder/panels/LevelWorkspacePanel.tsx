@@ -56,7 +56,6 @@ import type {
 } from '../../../types/project';
 import { analyzeLevelBalance } from '../../../utils/balanceCheck';
 import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
-import { buildLevel1AssetPlan } from '../../../utils/levelAssetPlan';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
@@ -82,6 +81,8 @@ interface LevelWorkspacePanelProps {
   includeRulesInLesson3?: boolean;
   lesson2Stage?: 'level-build' | 'items-hazards' | 'finish-play';
   onPlayTestRequest?: () => void;
+  onPlayTested?: () => void;
+  onLevelCompleted?: () => void;
 }
 
 function toggleMultiRef(list: string[], ref: string, allowEmpty = true): string[] {
@@ -103,6 +104,8 @@ export function LevelWorkspacePanel({
   includeRulesInLesson3 = true,
   lesson2Stage,
   onPlayTestRequest,
+  onPlayTested,
+  onLevelCompleted,
 }: LevelWorkspacePanelProps) {
   const cfg = project.runnerGame;
   const safeLevelIdx = Math.min(Math.max(0, activeLevelIdx), Math.max(0, cfg.levels.length - 1));
@@ -161,10 +164,10 @@ export function LevelWorkspacePanel({
     };
   }, [externalRasterUrls]);
 
-  // Automatically initialize minimal manual 2D Platformer starter canvas on fresh Lesson 2 entry
+  // Automatically initialize minimal manual 2D Platformer starter canvas on Lesson 2 entry
   useEffect(() => {
     if (mode !== 'lesson2-basic' || !currentLevel) return;
-    if (currentLevel.gameplayMode === undefined) {
+    if (currentLevel.gameplayMode !== 'platformer' || !currentLevel.tilemap) {
       const tm =
         currentLevel.tilemap ||
         buildStarterManualPlatformerTilemap(currentLevel.themeId, 'easy');
@@ -187,9 +190,9 @@ export function LevelWorkspacePanel({
                   ...l,
                   gameplayMode: 'platformer',
                   tilemap: tm,
-                  collectibleRefs: placedCols,
-                  obstacleRefs: placedObs,
-                  enemyRefs: placedEnemies,
+                  collectibleRefs: l.collectibleRefs.length ? l.collectibleRefs : placedCols,
+                  obstacleRefs: l.obstacleRefs.length ? l.obstacleRefs : placedObs,
+                  enemyRefs: (l.enemyRefs?.length ?? 0) > 0 ? l.enemyRefs : placedEnemies,
                 }
               : l,
           ),
@@ -2150,199 +2153,6 @@ export function LevelWorkspacePanel({
     );
   };
 
-  const renderLevel1AssetChecklistCard = () => {
-    const plan = buildLevel1AssetPlan(project);
-    const doneCount = plan.mandatoryTasks.filter((t) => t.done).length;
-    const recCol = plan.recommendedCollectibles[0];
-    const recObs = plan.recommendedObstacles[0];
-    const recEnemy = plan.recommendedEnemies[0];
-    const hasRecEnemy = Boolean(recEnemy && (currentLevel.enemyRefs ?? []).includes(recEnemy.ref));
-
-    return (
-      <div className="p-4 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="font-display font-extrabold text-sm text-[#263D45]">
-              Что нужно подготовить для твоего уровня
-            </div>
-            <div className="text-[11px] text-[#667D82]">
-              Собрано по твоему Game Brief · мир «{plan.themeTitle}»
-            </div>
-          </div>
-          <span
-            className={`px-2.5 py-1 rounded-xl text-xs font-extrabold tabular-nums ${
-              plan.allMandatoryReady
-                ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40'
-                : 'bg-[#FFF9E8] text-[#8A6108] border border-[#F3C54A]'
-            }`}
-          >
-            Обязательное: {doneCount} из {plan.mandatoryTasks.length}
-          </span>
-        </div>
-
-        {/* Dynamic contextual guidance matching Марк */}
-        <div className="p-2.5 rounded-xl bg-white border border-[#20B5A7]/30 text-xs text-[#263D45] flex items-start gap-2">
-          <Sparkles className="w-4 h-4 text-[#20B5A7] shrink-0 mt-0.5" />
-          <span>{plan.nextContextualHint}</span>
-        </div>
-
-        {/* Mandatory 5 tasks */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#168E86]">
-            Обязательное для запуска уровня 1
-          </div>
-          <div className="grid grid-cols-1 gap-1.5">
-            {plan.mandatoryTasks.map((task) => {
-              const canQuickPickCol = task.id === 'collectible' && !task.done && recCol;
-              const canQuickPickObs = task.id === 'obstacle' && !task.done && recObs;
-              return (
-                <div
-                  key={task.id}
-                  className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
-                    task.done
-                      ? 'bg-[#EAF8F6] border-[#20B5A7]/45'
-                      : 'bg-white border-[#DFE9E7]'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    {task.done ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#168E86] shrink-0" />
-                    ) : (
-                      <span className="w-4 h-4 rounded-full border-2 border-[#C7D8D6] shrink-0" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-xs font-extrabold text-[#263D45] truncate">
-                        {task.title}
-                      </div>
-                      <div className="text-[11px] text-[#4F686E] truncate">
-                        По идее: <strong>{task.briefValue}</strong> · {task.helperText}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {canQuickPickCol && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playClick();
-                          updateCurrentLevel(
-                            {
-                              collectibleRefs: [recCol.ref],
-                              collectibleEffect:
-                                (recCol.effect as 'points' | 'bonus' | 'life' | undefined) ??
-                                'points',
-                            },
-                            'Выбран предмет',
-                            recCol.title,
-                            'collector',
-                          );
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-[#20B5A7] hover:bg-[#168E86] text-white text-[11px] font-bold cursor-pointer"
-                      >
-                        Взять «{recCol.title}»
-                      </button>
-                    )}
-                    {canQuickPickObs && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playClick();
-                          updateCurrentLevel(
-                            {
-                              obstacleRefs: [recObs.ref],
-                              hazardEffect: recObs.effect === 'lose_points' ? 'lose_points' : 'lose_life',
-                            },
-                            'Выбрано препятствие',
-                            recObs.title,
-                          );
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-[#F28C69] hover:bg-[#DC7350] text-white text-[11px] font-bold cursor-pointer"
-                      >
-                        Взять «{recObs.title}»
-                      </button>
-                    )}
-                    <span
-                      className={`text-[11px] font-extrabold px-2 py-0.5 rounded-lg ${
-                        task.done
-                          ? 'bg-white text-[#168E86]'
-                          : 'bg-[#FFF9E8] text-[#8A6108]'
-                      }`}
-                    >
-                      {task.done ? 'Готово' : 'Нужно выбрать'}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Bonus tasks for fast finishers */}
-        <div className="pt-2 border-t border-[#DFE9E7] space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#6E52B8]">
-              Бонус для быстрых (по желанию)
-            </span>
-            <span className="text-[10px] text-[#667D82]">
-              Не блокирует урок и не добавляет лишних ReCoins
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {plan.bonusTasks.map((bt) => (
-              <div
-                key={bt.id}
-                className={`p-2 rounded-xl border text-[11px] flex items-start justify-between gap-2 ${
-                  bt.done
-                    ? 'bg-[#F5F2FC] border-[#9679DD]/50 text-[#43346D]'
-                    : 'bg-white border-[#DFE9E7] text-[#4C656C]'
-                }`}
-              >
-                <div className="flex items-start gap-1.5 min-w-0">
-                  <CheckCircle2
-                    className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                      bt.done ? 'text-[#6E52B8]' : 'text-[#CBD9D7]'
-                    }`}
-                  />
-                  <div>
-                    <div className="font-bold text-[#263D45]">{bt.title}</div>
-                    <div className="text-[10px] text-[#667D82]">{bt.helperText}</div>
-                  </div>
-                </div>
-                {bt.id === 'simple_enemy' && recEnemy && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFx.playClick();
-                      const currentEnemies = currentLevel.enemyRefs ?? [];
-                      const nextEnemies = hasRecEnemy
-                        ? currentEnemies.filter((r) => r !== recEnemy.ref)
-                        : [...currentEnemies, recEnemy.ref];
-                      updateCurrentLevel(
-                        {
-                          enemyRefs: nextEnemies,
-                          enemyBehavior: recEnemy.behavior ?? 'patrol',
-                        },
-                        hasRecEnemy ? 'Бонусный враг убран' : 'Добавлен бонусный враг',
-                        recEnemy.title,
-                      );
-                    }}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer ${
-                      hasRecEnemy
-                        ? 'bg-[#6E52B8] text-white'
-                        : 'bg-[#F5F2FC] border border-[#9679DD]/40 text-[#6E52B8]'
-                    }`}
-                  >
-                    {hasRecEnemy ? 'Убрать врага' : `+ ${recEnemy.title}`}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   return (
     <div className="space-y-4">
       {/* Mode: Lesson 2 Basic (2D Platformer Level Editor + World & Portal Drawer; no Auto-Runner UI) */}
@@ -2359,7 +2169,13 @@ export function LevelWorkspacePanel({
                 onUploadCustomTile={handleUploadCustomTile}
                 simplifiedLesson2
                 lesson2Focus={lesson2Stage}
+                defaultFullscreen={
+                  lesson2Stage === 'level-build' || lesson2Stage === 'items-hazards'
+                }
                 onPlayTestRequest={onPlayTestRequest}
+                onPlayTested={onPlayTested}
+                onLevelCompleted={onLevelCompleted}
+                onSaveRequest={() => onLevelEdited?.()}
               />
 
               {renderAlphaWarningBanner()}
@@ -2396,11 +2212,9 @@ export function LevelWorkspacePanel({
                   Открыть редактор 2D-платформера
                 </button>
               </div>
-              {renderLevel1AssetChecklistCard()}
               {renderCollectiblesSection(true)}
               <div className="pt-3 border-t border-[#EDF3F2]">{renderObstaclesSection(false)}</div>
               {renderGroundAndPortalPickers()}
-              <div className="pt-3 border-t border-[#EDF3F2]">{renderDifficultySection(true)}</div>
               {renderAlphaWarningBanner()}
             </div>
           )}
@@ -2451,6 +2265,10 @@ export function LevelWorkspacePanel({
                 onUpdateLevel={(patch, label, detail) => updateCurrentLevel(patch, label, detail)}
                 onUpdateLives={(lives) => updateRunner((c) => ({ ...c, lives }))}
                 onUploadCustomTile={handleUploadCustomTile}
+                onPlayTestRequest={onPlayTestRequest}
+                onPlayTested={onPlayTested}
+                onLevelCompleted={onLevelCompleted}
+                onSaveRequest={() => onLevelEdited?.()}
               />
               {renderAlphaWarningBanner()}
               <div className="rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-4">

@@ -192,12 +192,17 @@ export function analyzePlatformerPassability(
   }
 
   // Validate portal tile & floor underneath
-  const portalValidBase = inBounds(pr.col, pr.row) && !solidSet.has(keyOf(pr.col, pr.row));
+  const portalValidBase =
+    inBounds(pr.col, pr.row) &&
+    !solidSet.has(keyOf(pr.col, pr.row)) &&
+    !hazardSet.has(keyOf(pr.col, pr.row));
   let portalHasFloor = false;
   if (!inBounds(pr.col, pr.row)) {
     issues.push('Финишный портал выходит за границы карты.');
   } else if (solidSet.has(keyOf(pr.col, pr.row))) {
     issues.push('Финишный портал замурован в твёрдом блоке — освободи для него место.');
+  } else if (hazardSet.has(keyOf(pr.col, pr.row))) {
+    issues.push('На клетке финишного портала стоят шипы — убери опасность с финиша.');
   } else {
     for (let r = pr.row; r < Math.min(rows - 1, pr.row + 3); r++) {
       if (solidSet.has(keyOf(pr.col, r + 1))) {

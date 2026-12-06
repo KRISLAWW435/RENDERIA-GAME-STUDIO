@@ -503,6 +503,39 @@ export function buildDefaultPlatformerTilemap(
   };
 }
 
+export function buildStarterManualPlatformerTilemap(
+  themeId: ThemeId = 'forest',
+  preset: PlatformerDifficultyPreset = 'easy',
+): TilemapLevelData {
+  const { topRef, fillRef } = getDefaultSurfaceTileRefForTheme(themeId);
+  const cols = 48;
+  const rows = 12;
+  const tileSize = 45;
+  const cells: TilemapCell[] = [];
+
+  for (let c = 0; c <= 4; c++) {
+    cells.push({ col: c, row: 10, ref: topRef, category: 'surface', kind: 'solid' });
+    cells.push({ col: c, row: 11, ref: fillRef, category: 'surface', kind: 'solid' });
+  }
+  for (let c = 14; c <= 18; c++) {
+    cells.push({ col: c, row: 10, ref: topRef, category: 'surface', kind: 'solid' });
+    cells.push({ col: c, row: 11, ref: fillRef, category: 'surface', kind: 'solid' });
+  }
+
+  return {
+    cols,
+    rows,
+    tileSize,
+    cells,
+    spawn: { col: 2, row: 9 },
+    portal: { col: 16, row: 9 },
+    moveSpeedPxSec: preset === 'hard' ? 320 : preset === 'medium' ? 290 : 265,
+    jumpVelocityPxSec: preset === 'hard' ? 680 : 720,
+    animFps: 10,
+    difficultyPreset: preset,
+  };
+}
+
 export function buildNeutralCharacterTestLevel(
   themeId: ThemeId = 'forest',
   options?: {

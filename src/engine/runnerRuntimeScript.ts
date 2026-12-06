@@ -1761,7 +1761,7 @@ export const STANDALONE_RUNNER_JS = `
         var minX = sw, minY = sh, maxX = -1, maxY = -1;
         for (var y = 0; y < sh; y++) {
           for (var x = 0; x < sw; x++) {
-            if (data[(y * sw + x) * 4 + 3] > 24) {
+            if (data[(y * sw + x) * 4 + 3] > 80) {
               if (x < minX) minX = x;
               if (y < minY) minY = y;
               if (x > maxX) maxX = x;
@@ -1834,14 +1834,145 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function drawObjectContain(img, x, y, boxW, boxH, anchorBottom) {
-      var natW = Math.max(1, img.naturalWidth || boxW);
-      var natH = Math.max(1, img.naturalHeight || boxH);
+      var sb = getSpriteContentBounds(img);
+      var sx = sb ? sb.x : 0;
+      var sy = sb ? sb.y : 0;
+      var natW = Math.max(1, (sb && sb.w) || img.naturalWidth || boxW);
+      var natH = Math.max(1, (sb && sb.h) || img.naturalHeight || boxH);
       var scale = Math.min(boxW / natW, boxH / natH);
       var dw = natW * scale;
       var dh = natH * scale;
       var dx = x + (boxW - dw) / 2;
       var dy = anchorBottom ? (y + boxH - dh) : (y + (boxH - dh) / 2);
-      ctx.drawImage(img, dx, dy, dw, dh);
+      ctx.drawImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
+    }
+
+    function drawModularSolidTile(x, y, w, h, ref, neighbors) {
+      if (!ref || ref.indexOf('preset:tile:') !== 0) return false;
+      var raw = ref.slice('preset:tile:'.length);
+      var key = raw === 'forest-grass-top' ? 'grass' : raw === 'forest-dirt-fill' ? 'dirt' : raw;
+      var valid = key === 'grass' || key === 'dirt' || key === 'stone' || key === 'ice' || key === 'wood' ||
+        key === 'plat-small' || key === 'plat-medium' || key === 'plat-long' || key === 'plat-steps' || key === 'plat-floating';
+      if (!valid) return false;
+
+      var rw = w + 0.6;
+      var rh = h + 0.6;
+      var hasTop = Boolean(neighbors.top);
+      var hasBottom = Boolean(neighbors.bottom);
+      var hasLeft = Boolean(neighbors.left);
+      var hasRight = Boolean(neighbors.right);
+
+      ctx.save();
+      if (key === 'grass' || key === 'dirt') {
+        ctx.fillStyle = '#6D452B';
+        ctx.fillRect(x, y, rw, rh);
+        ctx.fillStyle = '#57351F';
+        ctx.fillRect(x + w * 0.14, y + h * 0.48, Math.max(2, w * 0.18), Math.max(2, h * 0.1));
+        ctx.fillRect(x + w * 0.62, y + h * 0.68, Math.max(2, w * 0.2), Math.max(2, h * 0.11));
+        ctx.fillStyle = '#865839';
+        ctx.fillRect(x + w * 0.36, y + h * 0.56, Math.max(2, w * 0.14), Math.max(2, h * 0.08));
+        ctx.fillRect(x + w * 0.72, y + h * 0.38, Math.max(2, w * 0.12), Math.max(2, h * 0.08));
+        if (key === 'grass' && !hasTop) {
+          var grassH = Math.max(6, Math.round(h * 0.25));
+          ctx.fillStyle = '#47A83B';
+          ctx.fillRect(x, y, rw, grassH);
+          ctx.fillStyle = '#73DA53';
+          ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.08)));
+          ctx.fillStyle = '#3B8E31';
+          ctx.fillRect(x + w * 0.08, y + grassH - 1, Math.max(2, w * 0.22), Math.max(2, h * 0.08));
+          ctx.fillRect(x + w * 0.54, y + grassH - 1, Math.max(2, w * 0.28), Math.max(2, h * 0.1));
+          ctx.fillRect(x + w * 0.86, y + grassH - 1, Math.max(2, w * 0.14), Math.max(2, h * 0.06));
+        } else if (key === 'dirt' && !hasTop) {
+          ctx.fillStyle = '#8B5D3E';
+          ctx.fillRect(x, y, rw, Math.max(3, Math.round(h * 0.14)));
+        }
+        if (!hasLeft) { ctx.fillStyle = 'rgba(32,18,10,0.26)'; ctx.fillRect(x, y, 2, rh); }
+        if (!hasRight) { ctx.fillStyle = 'rgba(32,18,10,0.26)'; ctx.fillRect(x + w - 2, y, 2, rh); }
+        if (!hasBottom) { ctx.fillStyle = 'rgba(32,18,10,0.35)'; ctx.fillRect(x, y + h - 3, rw, 3); }
+      } else if (key === 'stone' || key === 'plat-steps') {
+        ctx.fillStyle = '#505E70';
+        ctx.fillRect(x, y, rw, rh);
+        ctx.fillStyle = '#68788C';
+        ctx.fillRect(x + 1, y + 2, w * 0.46, h * 0.42);
+        ctx.fillRect(x + w * 0.52, y + 2, w * 0.46, h * 0.42);
+        ctx.fillRect(x + 1, y + h * 0.5, w * 0.64, h * 0.44);
+        ctx.fillRect(x + w * 0.69, y + h * 0.5, w * 0.29, h * 0.44);
+        if (!hasTop) {
+          ctx.fillStyle = '#94A3B8';
+          ctx.fillRect(x, y, rw, Math.max(3, Math.round(h * 0.12)));
+          if (key === 'plat-steps') {
+            ctx.fillStyle = '#CBD5E1';
+            ctx.fillRect(x, y, w * 0.5, Math.max(3, Math.round(h * 0.16)));
+          }
+        }
+        if (!hasBottom) { ctx.fillStyle = '#334155'; ctx.fillRect(x, y + h - 3, rw, 3); }
+      } else if (key === 'ice') {
+        ctx.fillStyle = '#29A8E8';
+        ctx.fillRect(x, y, rw, rh);
+        ctx.fillStyle = '#56CBF9';
+        ctx.fillRect(x + (hasLeft ? 0 : 2), y + (hasTop ? 0 : 2), w - (hasLeft ? 0 : 2) - (hasRight ? 0 : 2), h * 0.62);
+        ctx.fillStyle = 'rgba(255,255,255,0.34)';
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.16, y + h * 0.22);
+        ctx.lineTo(x + w * 0.44, y + h * 0.22);
+        ctx.lineTo(x + w * 0.26, y + h * 0.78);
+        ctx.lineTo(x + w * 0.08, y + h * 0.78);
+        ctx.closePath();
+        ctx.fill();
+        if (!hasTop) { ctx.fillStyle = '#E0F7FF'; ctx.fillRect(x, y, rw, Math.max(4, Math.round(h * 0.18))); }
+        if (!hasBottom) { ctx.fillStyle = '#0369A1'; ctx.fillRect(x, y + h - 3, rw, 3); }
+      } else if (key === 'wood' || key === 'plat-long') {
+        var beamH = key === 'plat-long' ? Math.round(h * 0.72) : rh;
+        ctx.fillStyle = '#9C5B28';
+        ctx.fillRect(x, y, rw, beamH);
+        ctx.fillStyle = '#BA7338';
+        ctx.fillRect(x, y + 2, rw, Math.round(beamH * 0.36));
+        ctx.fillStyle = '#7C441A';
+        ctx.fillRect(x, y + Math.round(beamH * 0.42), rw, 2);
+        ctx.fillRect(x, y + beamH - 3, rw, 3);
+        ctx.fillStyle = '#E0A165';
+        ctx.fillRect(x, y, rw, Math.max(3, Math.round(h * 0.1)));
+        ctx.fillStyle = '#4A2810';
+        ctx.fillRect(x + w * 0.14, y + Math.round(beamH * 0.2), 3, 3);
+        ctx.fillRect(x + w * 0.8, y + Math.round(beamH * 0.2), 3, 3);
+      } else if (key === 'plat-small') {
+        ctx.fillStyle = '#B8541A';
+        ctx.fillRect(x, y, rw, rh);
+        ctx.fillStyle = '#D96B27';
+        ctx.fillRect(x + 2, y + 2, w * 0.44, h * 0.4);
+        ctx.fillRect(x + w * 0.5, y + 2, w * 0.46, h * 0.4);
+        ctx.fillRect(x + 2, y + h * 0.48, w * 0.26, h * 0.44);
+        ctx.fillRect(x + w * 0.34, y + h * 0.48, w * 0.36, h * 0.44);
+        ctx.fillRect(x + w * 0.76, y + h * 0.48, w * 0.2, h * 0.44);
+        ctx.fillStyle = '#F2994A';
+        ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.09)));
+        ctx.fillStyle = '#7A320C';
+        ctx.fillRect(x, y + h - 3, rw, 3);
+      } else if (key === 'plat-medium') {
+        var platH = Math.round(h * 0.74);
+        ctx.fillStyle = '#57534E';
+        ctx.fillRect(x, y, rw, platH);
+        ctx.fillStyle = '#4CA644';
+        ctx.fillRect(x, y, rw, Math.max(5, Math.round(h * 0.22)));
+        ctx.fillStyle = '#73DA53';
+        ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.08)));
+        ctx.fillStyle = '#292524';
+        ctx.fillRect(x, y + platH - 3, rw, 3);
+      } else if (key === 'plat-floating') {
+        var floatH = Math.round(h * 0.78);
+        ctx.fillStyle = '#524B44';
+        ctx.fillRect(x, y, rw, floatH);
+        ctx.fillStyle = '#6D452B';
+        ctx.fillRect(x, y + Math.round(h * 0.16), rw, Math.round(h * 0.36));
+        ctx.fillStyle = '#47A83B';
+        ctx.fillRect(x, y, rw, Math.max(6, Math.round(h * 0.24)));
+        ctx.fillStyle = '#73DA53';
+        ctx.fillRect(x, y, rw, Math.max(2, Math.round(h * 0.08)));
+        ctx.fillStyle = '#332E2A';
+        ctx.fillRect(x, y + floatH - 3, rw, 3);
+      }
+      ctx.restore();
+      return true;
     }
 
     function computeMirroredBgTiles(bgOffset, natW, natH) {
@@ -2377,9 +2508,23 @@ export const STANDALONE_RUNNER_JS = `
             }
             continue;
           }
+          var tileNeighbors = {
+            top: Boolean(state.solidMap[stile.col + ',' + (stile.row - 1)]),
+            bottom: Boolean(state.solidMap[stile.col + ',' + (stile.row + 1)]),
+            left: Boolean(state.solidMap[(stile.col - 1) + ',' + stile.row]),
+            right: Boolean(state.solidMap[(stile.col + 1) + ',' + stile.row])
+          };
+          if (drawModularSolidTile(tx, stile.y, stile.w, stile.h, stile.ref, tileNeighbors)) {
+            continue;
+          }
           var sImg = getImg(stile.ref);
           if (sImg && sImg.complete && sImg.naturalWidth > 0) {
-            ctx.drawImage(sImg, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+            var sb = getSpriteContentBounds(sImg);
+            if (sb && sb.w > 0 && sb.h > 0) {
+              ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+            } else {
+              ctx.drawImage(sImg, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+            }
           } else {
             ctx.fillStyle = stile.category === 'platform'
               ? (lvl.groundAccentColor || '#66B05E')
@@ -2909,7 +3054,7 @@ export const STANDALONE_RUNNER_JS = `
         if (state.levelIndex >= projectConfig.levels.length) {
           state.levelIndex = Math.max(0, projectConfig.levels.length - 1);
         }
-        if (state.mode === 'menu' || prevLevelCount !== projectConfig.levels.length) {
+        if (state.mode !== 'playing' || prevLevelCount !== projectConfig.levels.length) {
           buildLevelEntities(currentLevel());
         }
         notifyState();

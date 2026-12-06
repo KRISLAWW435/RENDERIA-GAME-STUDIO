@@ -584,6 +584,8 @@ export interface AssetRecord {
   purpose: AssetPurpose;
   label: string;
   isBackupKit?: boolean;
+  internalWorkshopOnly?: boolean;
+  userLevelMaterial?: boolean;
   createdAt: string;
 }
 

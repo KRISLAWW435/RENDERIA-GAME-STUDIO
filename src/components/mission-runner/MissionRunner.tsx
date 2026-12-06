@@ -1982,6 +1982,23 @@ export function MissionRunner({
                         : { level1Edited: true },
                   )
                 }
+                onPlayTested={() =>
+                  markStepData(
+                    isLesson3Levels
+                      ? { levelsConfigured: true }
+                      : currentStep.id === 'm2-s6-level-build'
+                        ? { level1Tested: true, level1Built: true }
+                        : { level1Tested: true },
+                  )
+                }
+                onLevelCompleted={() => {
+                  if (!isLesson3Levels) {
+                    markStepData(
+                      { level1Victory: true, level1Tested: true, difficultyConfigured: true },
+                      'm2-s8-finish-play',
+                    );
+                  }
+                }}
               />
 
               <div className="pt-4 border-t border-[#EDF3F2] space-y-2.5">
@@ -1990,7 +2007,8 @@ export function MissionRunner({
                     Живой Play Preview · {project.runnerGame.levels[previewLevelIdx]?.name || 'Уровень 1'}
                   </div>
                   <span className="text-[11px] text-[#667D82]">
-                    {project.runnerGame.levels[previewLevelIdx]?.gameplayMode === 'platformer'
+                    {!isLesson3Levels ||
+                    project.runnerGame.levels[previewLevelIdx]?.gameplayMode === 'platformer'
                       ? 'A/D или ←/→ — движение · Пробел/↑ — прыжок · P — пауза'
                       : 'Пробел / клик по окну — прыжок через препятствие'}
                   </span>
@@ -2010,6 +2028,14 @@ export function MissionRunner({
                           : { level1Tested: true },
                     )
                   }
+                  onLevelCompleted={() => {
+                    if (!isLesson3Levels) {
+                      markStepData(
+                        { level1Victory: true, level1Tested: true, difficultyConfigured: true },
+                        'm2-s8-finish-play',
+                      );
+                    }
+                  }}
                 />
               </div>
             </div>

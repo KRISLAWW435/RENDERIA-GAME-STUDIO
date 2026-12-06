@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   Compass,
@@ -9,8 +10,8 @@ import {
   Grid3x3,
   Hand,
   HelpCircle,
+  Layers,
   Maximize2,
-  Minimize2,
   MousePointer2,
   Paintbrush,
   Play,
@@ -18,10 +19,12 @@ import {
   RotateCcw,
   Save,
   Scan,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Undo2,
   Upload,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -31,6 +34,7 @@ import {
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../assets/starterLibrary';
+import { getAllProjectBlobs } from '../../storage/indexeddb';
 import {
   buildDefaultPlatformerTilemap,
   buildStarterManualPlatformerTilemap,
@@ -59,7 +63,13 @@ import {
   analyzePlatformerPassability,
 } from '../../utils/platformerPassability';
 import { soundFx } from '../../utils/soundFx';
+import {
+  drawModularTileCell,
+  getModularTileThumbDataUrl,
+  isModularTileRef,
+} from '../../utils/tileRenderer';
 import { AssetBlobImage } from '../common/SpriteImage';
+import { PlayPreviewStage } from './PlayPreviewStage';
 
 interface TilemapEditorProps {
   project: Project;
@@ -80,6 +90,8 @@ interface TilemapEditorProps {
   lesson2Focus?: 'level-build' | 'items-hazards' | 'finish-play';
   defaultFullscreen?: boolean;
   onPlayTestRequest?: () => void;
+  onPlayTested?: () => void;
+  onLevelCompleted?: () => void;
   onSaveRequest?: () => void;
 }
 
@@ -90,16 +102,16 @@ type SelectedPlacedTarget =
   | { type: 'spawn' }
   | { type: 'portal' };
 
-const ZOOM_STEPS = [18, 24, 30, 36, 44, 52] as const;
+const ZOOM_STEPS = [20, 26, 32, 38, 44, 52, 60] as const;
 
 const WORLD_CANVAS_BACKGROUNDS: Record<ThemeId, string> = {
-  forest: 'linear-gradient(180deg, #DDF2EC 0%, #EDF8F3 74%, #D2E6DA 100%)',
-  space: 'linear-gradient(180deg, #1E2440 0%, #2A3358 76%, #1B2038 100%)',
-  desert: 'linear-gradient(180deg, #F9ECCD 0%, #FCF4DE 76%, #E8D5AF 100%)',
-  underwater: 'linear-gradient(180deg, #C9ECEE 0%, #DEF4F5 76%, #B4DFE2 100%)',
-  cyber: 'linear-gradient(180deg, #211D3B 0%, #2D2650 76%, #1D1833 100%)',
-  ice: 'linear-gradient(180deg, #DCEEF9 0%, #EFF8FD 76%, #CEE2F2 100%)',
-  clouds: 'linear-gradient(180deg, #E2F1FD 0%, #F4FAFF 76%, #D9E8F6 100%)',
+  forest: 'linear-gradient(180deg, #98DFD6 0%, #CFF0E7 62%, #B5DEC9 100%)',
+  space: 'linear-gradient(180deg, #171F3A 0%, #242E54 70%, #151B32 100%)',
+  desert: 'linear-gradient(180deg, #F7DFB2 0%, #FBEED2 70%, #DFBE8A 100%)',
+  underwater: 'linear-gradient(180deg, #62C3D4 0%, #9EE2EC 70%, #4BA3B5 100%)',
+  cyber: 'linear-gradient(180deg, #1B1734 0%, #2B2252 70%, #17122B 100%)',
+  ice: 'linear-gradient(180deg, #B6DDF4 0%, #E1F3FC 70%, #A9CEE7 100%)',
+  clouds: 'linear-gradient(180deg, #9AD1FA 0%, #DAF0FF 70%, #BBDDF6 100%)',
 };
 
 function resolveTileKind(
@@ -116,6 +128,58 @@ function resolveTileKind(
   return 'decor';
 }
 
+function getOpaqueBoundsForImg(
+  img: HTMLImageElement,
+  cache: WeakMap<HTMLImageElement, { sx: number; sy: number; sw: number; sh: number }>,
+): { sx: number; sy: number; sw: number; sh: number } {
+  const cached = cache.get(img);
+  if (cached) return cached;
+  const w = Math.max(1, img.naturalWidth || 1);
+  const h = Math.max(1, img.naturalHeight || 1);
+  const fallback = { sx: 0, sy: 0, sw: w, sh: h };
+  try {
+    const scale = Math.min(1, 140 / Math.max(w, h));
+    const sw = Math.max(1, Math.round(w * scale));
+    const sh = Math.max(1, Math.round(h * scale));
+    const c = document.createElement('canvas');
+    c.width = sw;
+    c.height = sh;
+    const g = c.getContext('2d');
+    if (!g) return fallback;
+    g.drawImage(img, 0, 0, sw, sh);
+    const data = g.getImageData(0, 0, sw, sh).data;
+    let minX = sw;
+    let minY = sh;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        if (data[(y * sw + x) * 4 + 3] > 60) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) {
+      cache.set(img, fallback);
+      return fallback;
+    }
+    const res = {
+      sx: Math.floor(minX / scale),
+      sy: Math.floor(minY / scale),
+      sw: Math.max(1, Math.ceil((maxX - minX + 1) / scale)),
+      sh: Math.max(1, Math.ceil((maxY - minY + 1) / scale)),
+    };
+    cache.set(img, res);
+    return res;
+  } catch {
+    cache.set(img, fallback);
+    return fallback;
+  }
+}
+
 export function TilemapEditor({
   project,
   level,
@@ -127,6 +191,8 @@ export function TilemapEditor({
   lesson2Focus,
   defaultFullscreen = false,
   onPlayTestRequest,
+  onPlayTested,
+  onLevelCompleted,
   onSaveRequest,
 }: TilemapEditorProps) {
   const activeThemeId: ThemeId = useMemo(
@@ -144,6 +210,17 @@ export function TilemapEditor({
   );
 
   const [isFullscreen, setIsFullscreen] = useState(defaultFullscreen);
+  const prevLesson2FocusRef = useRef(lesson2Focus);
+  useEffect(() => {
+    if (prevLesson2FocusRef.current !== lesson2Focus) {
+      prevLesson2FocusRef.current = lesson2Focus;
+      if (defaultFullscreen) {
+        setIsFullscreen(true);
+      }
+    }
+  }, [lesson2Focus, defaultFullscreen]);
+  const [isPlayTesting, setIsPlayTesting] = useState(false);
+  const [playTestNonce, setPlayTestNonce] = useState(0);
   const [activeTool, setActiveTool] = useState<EditorTool>('brush');
   const [activeTab, setActiveTab] = useState<LevelEditorLibraryTab>(() =>
     simplifiedLesson2 && lesson2Focus === 'items-hazards' ? 'bonuses' : 'blocks',
@@ -156,8 +233,9 @@ export function TilemapEditor({
         themeId: activeThemeId,
         showAllWorlds,
         assets: project.assets,
+        customWorldName: project.gameBrief.isCustomWorld ? project.gameBrief.world : undefined,
       }),
-    [activeThemeId, showAllWorlds, project.assets],
+    [activeThemeId, showAllWorlds, project.assets, project.gameBrief.isCustomWorld, project.gameBrief.world],
   );
 
   const [selectedBrush, setSelectedBrush] = useState<{
@@ -176,22 +254,26 @@ export function TilemapEditor({
       ref: first?.ref || 'preset:tile:grass',
       category: first?.category || 'surface',
       kind: first?.kind || 'solid',
-      title: first?.title || 'Лесная земля с травой',
+      title: first?.title || 'Трава и земля',
       brushSpanCols: first?.brushSpanCols,
     };
   });
 
-  const [cellPx, setCellPx] = useState<number>(36);
+  const [cellPx, setCellPx] = useState<number>(() => (defaultFullscreen ? 44 : 36));
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [undoStack, setUndoStack] = useState<TilemapLevelData[]>([]);
   const [redoStack, setRedoStack] = useState<TilemapLevelData[]>([]);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmTemplate, setConfirmTemplate] = useState(false);
   const [presetThumbs, setPresetThumbs] = useState<Record<string, string>>({});
+  const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+  const [imgDrawTick, setImgDrawTick] = useState(0);
   const [uploadingTile, setUploadingTile] = useState(false);
   const [uploadRole, setUploadRole] = useState<'block' | 'collectible' | 'hazard' | 'enemy'>('block');
-  const [advancedToolsOpen, setAdvancedToolsOpen] = useState(false);
-  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(true);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [passabilityModalOpen, setPassabilityModalOpen] = useState(false);
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
 
   const [selectedPlaced, setSelectedPlaced] = useState<SelectedPlacedTarget | null>(null);
@@ -200,14 +282,15 @@ export function TilemapEditor({
   const [spacePanHeld, setSpacePanHeld] = useState(false);
   const [viewportScroll, setViewportScroll] = useState({
     scrollLeft: 0,
-    scrollWidth: tilemap.cols * 36,
-    clientWidth: 720,
+    scrollWidth: tilemap.cols * (defaultFullscreen ? 44 : 36),
+    clientWidth: 960,
   });
 
   const isDraggingRef = useRef(false);
   const dragModeRef = useRef<'paint' | 'erase' | 'move' | 'pan' | null>(null);
   const dragMoveOriginRef = useRef<SelectedPlacedTarget | null>(null);
   const strokeSnapshotPushedRef = useRef(false);
+  const lastPaintedKeyRef = useRef<string | null>(null);
   const panStartRef = useRef<{
     clientX: number;
     clientY: number;
@@ -217,10 +300,14 @@ export function TilemapEditor({
 
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const canvasScrollRef = useRef<HTMLDivElement>(null);
+  const mapCanvasRef = useRef<HTMLCanvasElement>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement>(null);
   const minimapDraggingRef = useRef(false);
 
-  // Sync active tab when moving between Lesson 2 Stage 6 (blocks) and Stage 7 (bonuses/hazards)
+  const htmlImgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const imgBoundsCacheRef = useRef<WeakMap<HTMLImageElement, { sx: number; sy: number; sw: number; sh: number }>>(new WeakMap());
+
+  // Keep Lesson 2 active tab matched when stepping between Step 6 (blocks) and Step 7 (bonuses/hazards)
   // NEVER touches or resets tilemap.cells!
   useEffect(() => {
     if (!simplifiedLesson2) return;
@@ -251,11 +338,34 @@ export function TilemapEditor({
         setActiveTool('brush');
       }
     }
-    // Intentionally keyed ONLY on lesson2Focus/simplifiedLesson2 so user edits don't reset tab
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [simplifiedLesson2, lesson2Focus]);
 
-  // Load high-res thumbnails for all catalog items, placed cells, hero, and portal
+  // Load IndexedDB blobs for custom sprites & world background
+  useEffect(() => {
+    let active = true;
+    const created: string[] = [];
+    getAllProjectBlobs(project.projectId)
+      .then((records) => {
+        if (!active) return;
+        const map: Record<string, string> = {};
+        for (const r of records) {
+          const url = URL.createObjectURL(r.blob);
+          created.push(url);
+          map[`blob:${r.assetId}`] = url;
+        }
+        setBlobUrls(map);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      created.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [project.projectId, project.assets.length]);
+
+  const bgRef = level.backgroundRef || project.runnerGame.startScreen.backgroundRef || 'preset:bg:forest-1';
+
+  // Load high-res thumbnails for all catalog items, placed cells, hero, portal, and background
   useEffect(() => {
     let active = true;
     const allCatalogRefs = Object.values(catalog)
@@ -263,6 +373,7 @@ export function TilemapEditor({
       .map((item) => item.ref);
     const refs = Array.from(
       new Set([
+        bgRef,
         ...TILE_PRESETS.map((t) => t.ref),
         ...allCatalogRefs,
         ...tilemap.cells.map((c) => c.ref),
@@ -289,7 +400,28 @@ export function TilemapEditor({
     return () => {
       active = false;
     };
-  }, [catalog, tilemap.cells, project.runnerGame.character.poses.idle, level.portalRef]);
+  }, [catalog, tilemap.cells, project.runnerGame.character.poses.idle, level.portalRef, bgRef]);
+
+  const resolveSrcForRef = useCallback(
+    (ref: string): string => {
+      if (!ref) return '';
+      if (ref.startsWith('blob:')) return blobUrls[ref] || '';
+      if (isModularTileRef(ref)) return getModularTileThumbDataUrl(ref) || presetThumbs[ref] || '';
+      return presetThumbs[ref] || (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : ref);
+    },
+    [blobUrls, presetThumbs],
+  );
+
+  const getCachedCanvasImg = useCallback((src: string): HTMLImageElement | null => {
+    if (!src || typeof Image === 'undefined') return null;
+    const existing = htmlImgCacheRef.current.get(src);
+    if (existing) return existing;
+    const img = new Image();
+    img.onload = () => setImgDrawTick((t) => t + 1);
+    img.src = src;
+    htmlImgCacheRef.current.set(src, img);
+    return img;
+  }, []);
 
   const cellMap = useMemo(() => {
     const map = new Map<string, TilemapCell>();
@@ -297,6 +429,16 @@ export function TilemapEditor({
       map.set(`${c.col},${c.row}`, c);
     }
     return map;
+  }, [tilemap.cells]);
+
+  const solidKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of tilemap.cells) {
+      if (resolveTileKind(c) === 'solid') {
+        set.add(`${c.col},${c.row}`);
+      }
+    }
+    return set;
   }, [tilemap.cells]);
 
   const passability = useMemo(
@@ -377,10 +519,10 @@ export function TilemapEditor({
     setCellPx((curr) => {
       if (dir < 0) {
         const lower = [...ZOOM_STEPS].reverse().find((s) => s < curr);
-        return lower ?? Math.max(14, curr - 4);
+        return lower ?? Math.max(16, curr - 4);
       }
       const higher = ZOOM_STEPS.find((s) => s > curr);
-      return higher ?? Math.min(56, curr + 4);
+      return higher ?? Math.min(64, curr + 4);
     });
   }, []);
 
@@ -395,7 +537,7 @@ export function TilemapEditor({
     const availH = Math.max(180, el.clientHeight - 20);
     const fitW = Math.floor(availW / tilemap.cols);
     const fitH = Math.floor(availH / tilemap.rows);
-    const nextPx = Math.max(14, Math.min(48, Math.min(fitW, fitH)));
+    const nextPx = Math.max(16, Math.min(54, Math.min(fitW, fitH)));
     setCellPx(nextPx);
     requestAnimationFrame(() => {
       if (canvasScrollRef.current) {
@@ -412,14 +554,13 @@ export function TilemapEditor({
     window.setTimeout(() => setSavedFeedback(null), 2200);
   }, [onSaveRequest]);
 
-  // Execute move from dragMoveOriginRef to target (col, row)
   const commitMoveTarget = useCallback(
     (origin: SelectedPlacedTarget, destCol: number, destRow: number) => {
       if (destCol < 0 || destCol >= tilemap.cols || destRow < 0 || destRow >= tilemap.rows) {
         return;
       }
       if (origin.type === 'spawn') {
-        if (origin && tilemap.spawn.col === destCol && tilemap.spawn.row === destRow) return;
+        if (tilemap.spawn.col === destCol && tilemap.spawn.row === destRow) return;
         soundFx.playClick();
         const cleaned = tilemap.cells.filter((c) => !(c.col === destCol && c.row === destRow));
         commitTilemapChange(
@@ -444,7 +585,6 @@ export function TilemapEditor({
         setSelectedPlaced({ type: 'portal' });
         return;
       }
-      // Cell move
       if (origin.col === destCol && origin.row === destRow) return;
       if (
         (destCol === tilemap.spawn.col && destRow === tilemap.spawn.row) ||
@@ -476,7 +616,7 @@ export function TilemapEditor({
     [tilemap, cellMap, commitTilemapChange],
   );
 
-  // Global pointer & pan/drag-move listeners
+  // Global pointer up / pan / drag-move
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
       if (dragModeRef.current === 'pan' && panStartRef.current && canvasScrollRef.current) {
@@ -503,6 +643,7 @@ export function TilemapEditor({
       dragMoveOriginRef.current = null;
       panStartRef.current = null;
       strokeSnapshotPushedRef.current = false;
+      lastPaintedKeyRef.current = null;
       minimapDraggingRef.current = false;
       setDragMoveTarget(null);
     };
@@ -516,7 +657,7 @@ export function TilemapEditor({
     };
   }, [dragMoveTarget, commitMoveTarget]);
 
-  // Keyboard shortcuts (V, B, H, E, S, F, G, 0, +/-, Ctrl+Z/Y/S, Del, Space, Esc)
+  // Keyboard shortcuts
   useEffect(() => {
     const isTyping = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
@@ -525,6 +666,7 @@ export function TilemapEditor({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isPlayTesting) return;
       if (isTyping(e.target)) return;
 
       const lower = e.key.toLowerCase();
@@ -554,11 +696,11 @@ export function TilemapEditor({
       }
 
       if (e.key === 'Escape') {
-        if (selectedPlaced) {
-          setSelectedPlaced(null);
-        } else if (isFullscreen) {
-          setIsFullscreen(false);
-        }
+        if (settingsModalOpen) setSettingsModalOpen(false);
+        else if (passabilityModalOpen) setPassabilityModalOpen(false);
+        else if (helpModalOpen) setHelpModalOpen(false);
+        else if (selectedPlaced) setSelectedPlaced(null);
+        else if (isFullscreen) setIsFullscreen(false);
         return;
       }
 
@@ -597,9 +739,13 @@ export function TilemapEditor({
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [
+    isPlayTesting,
     isFullscreen,
     hoverCell,
     selectedPlaced,
+    settingsModalOpen,
+    passabilityModalOpen,
+    helpModalOpen,
     tilemap,
     commitTilemapChange,
     handleUndo,
@@ -609,7 +755,7 @@ export function TilemapEditor({
     handleZoomDelta,
   ]);
 
-  // Sync scroll metrics for Minimap viewport frame
+  // Sync viewport scroll metrics for Minimap frame
   const syncScrollMetrics = useCallback(() => {
     const el = canvasScrollRef.current;
     if (!el) return;
@@ -629,6 +775,398 @@ export function TilemapEditor({
     return () => ro.disconnect();
   }, [syncScrollMetrics, isFullscreen, cellPx]);
 
+  const applyCellAction = useCallback(
+    (
+      col: number,
+      row: number,
+      modeOverride?: 'paint' | 'erase',
+      isInitialDown = false,
+    ) => {
+      if (col < 0 || col >= tilemap.cols || row < 0 || row >= tilemap.rows) return;
+      const effectiveTool: EditorTool = modeOverride
+        ? modeOverride === 'paint'
+          ? 'brush'
+          : 'erase'
+        : activeTool;
+
+      if (effectiveTool === 'spawn') {
+        if (tilemap.spawn.col === col && tilemap.spawn.row === row) return;
+        soundFx.playClick();
+        const cleaned = tilemap.cells.filter((c) => !(c.col === col && c.row === row));
+        commitTilemapChange(
+          { ...tilemap, cells: cleaned, spawn: { col, row } },
+          true,
+          'Перенесён старт героя',
+          `Уровень ${levelIndex + 1}: старт (${col + 1}, ${row + 1}).`,
+        );
+        return;
+      }
+
+      if (effectiveTool === 'portal') {
+        if (tilemap.portal.col === col && tilemap.portal.row === row) return;
+        soundFx.playClick();
+        const cleaned = tilemap.cells.filter((c) => !(c.col === col && c.row === row));
+        commitTilemapChange(
+          { ...tilemap, cells: cleaned, portal: { col: col, row: row } },
+          true,
+          'Перенесён портал финиша',
+          `Уровень ${levelIndex + 1}: финиш (${col + 1}, ${row + 1}).`,
+        );
+        return;
+      }
+
+      const pushHistoryOnce = !strokeSnapshotPushedRef.current;
+      strokeSnapshotPushedRef.current = true;
+
+      if (effectiveTool === 'erase') {
+        if (!cellMap.has(`${col},${row}`)) return;
+        const nextCells = tilemap.cells.filter((c) => !(c.col === col && c.row === row));
+        commitTilemapChange({ ...tilemap, cells: nextCells }, pushHistoryOnce);
+        if (selectedPlaced?.type === 'cell' && selectedPlaced.col === col && selectedPlaced.row === row) {
+          setSelectedPlaced(null);
+        }
+        return;
+      }
+
+      // Brush
+      const span = isInitialDown && selectedBrush.brushSpanCols ? selectedBrush.brushSpanCols : 1;
+      const targetCols: number[] = [];
+      for (let s = 0; s < span; s++) {
+        if (col + s < tilemap.cols) targetCols.push(col + s);
+      }
+
+      let changed = false;
+      const nextCells = tilemap.cells.filter((c) => {
+        if (c.row === row && targetCols.includes(c.col)) {
+          return false;
+        }
+        return true;
+      });
+
+      for (const tc of targetCols) {
+        if (
+          (tc === tilemap.spawn.col && row === tilemap.spawn.row) ||
+          (tc === tilemap.portal.col && row === tilemap.portal.row)
+        ) {
+          continue;
+        }
+        const prev = cellMap.get(`${tc},${row}`);
+        if (!prev || prev.ref !== selectedBrush.ref || resolveTileKind(prev) !== selectedBrush.kind) {
+          changed = true;
+        }
+        nextCells.push({
+          col: tc,
+          row,
+          ref: selectedBrush.ref,
+          category: selectedBrush.category,
+          kind: selectedBrush.kind,
+        });
+      }
+
+      if (!changed && nextCells.length === tilemap.cells.length) return;
+      commitTilemapChange({ ...tilemap, cells: nextCells }, pushHistoryOnce);
+    },
+    [tilemap, activeTool, levelIndex, cellMap, selectedPlaced, selectedBrush, commitTilemapChange],
+  );
+
+  // Render interactive map Canvas (mirrored seamless background + seamless tiles + flush objects/hero/portal + grid + selection)
+  const bgImageSrc = resolveSrcForRef(bgRef);
+  const heroIdleRef = project.runnerGame.character.poses.idle;
+  const portalRef = level.portalRef || PORTAL_PRESETS[0].ref;
+  const effectiveCursorMode: EditorTool = spacePanHeld ? 'hand' : activeTool;
+
+  useEffect(() => {
+    const canvas = mapCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const totalW = tilemap.cols * cellPx;
+    const totalH = tilemap.rows * cellPx;
+    ctx.clearRect(0, 0, totalW, totalH);
+
+    // 0. World background tiled with alternating horizontal mirror (zero vertical seam)
+    const bgImg = bgImageSrc ? getCachedCanvasImg(bgImageSrc) : null;
+    if (bgImg && bgImg.complete && bgImg.naturalWidth > 0 && bgImg.naturalHeight > 0) {
+      const tileW = Math.max(160, Math.round((bgImg.naturalWidth / bgImg.naturalHeight) * totalH));
+      const count = Math.ceil(totalW / tileW) + 1;
+      for (let i = 0; i < count; i++) {
+        const dx = i * tileW;
+        ctx.save();
+        if (i % 2 === 1) {
+          ctx.translate(dx + tileW, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(bgImg, 0, 0, tileW + 1, totalH);
+        } else {
+          ctx.drawImage(bgImg, dx, 0, tileW + 1, totalH);
+        }
+        ctx.restore();
+      }
+      ctx.fillStyle = 'rgba(11, 18, 24, 0.12)';
+      ctx.fillRect(0, 0, totalW, totalH);
+    }
+
+    // 1. Optional Grid overlay
+    if (showGrid) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      for (let c = 1; c < tilemap.cols; c++) {
+        const gx = c * cellPx + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, totalH);
+        ctx.stroke();
+      }
+      for (let r = 1; r < tilemap.rows; r++) {
+        const gy = r * cellPx + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(totalW, gy);
+        ctx.stroke();
+      }
+      // Subtle floor horizon band at row 10
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(0, 10 * cellPx + 0.5);
+      ctx.lineTo(totalW, 10 * cellPx + 0.5);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const drawSpriteFlush = (
+      ref: string,
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      anchorBottom: boolean,
+      cropOpaque = true,
+    ) => {
+      const src = resolveSrcForRef(ref);
+      const img = getCachedCanvasImg(src);
+      if (!img || !img.complete || img.naturalWidth <= 0) return false;
+      const bounds = cropOpaque
+        ? getOpaqueBoundsForImg(img, imgBoundsCacheRef.current)
+        : { sx: 0, sy: 0, sw: img.naturalWidth, sh: img.naturalHeight };
+      const scale = Math.min(w / Math.max(1, bounds.sw), h / Math.max(1, bounds.sh));
+      const dw = bounds.sw * scale;
+      const dh = bounds.sh * scale;
+      const dx = x + (w - dw) / 2;
+      const dy = anchorBottom ? y + h - dh : y + (h - dh) / 2;
+      ctx.drawImage(img, bounds.sx, bounds.sy, bounds.sw, bounds.sh, dx, dy, dw, dh);
+      return true;
+    };
+
+    // 2. Decor pass
+    for (const c of tilemap.cells) {
+      if (resolveTileKind(c) !== 'decor') continue;
+      drawSpriteFlush(c.ref, c.col * cellPx + 2, c.row * cellPx + 2, cellPx - 4, cellPx - 2, true);
+    }
+
+    // 3. Solid terrain & platforms (neighbor-aware seamless flat-top 2D tiles)
+    for (const c of tilemap.cells) {
+      if (resolveTileKind(c) !== 'solid') continue;
+      const x = c.col * cellPx;
+      const y = c.row * cellPx;
+      const drewModular = drawModularTileCell(ctx, x, y, cellPx, cellPx, c.ref, {
+        top: solidKeySet.has(`${c.col},${c.row - 1}`),
+        bottom: solidKeySet.has(`${c.col},${c.row + 1}`),
+        left: solidKeySet.has(`${c.col - 1},${c.row}`),
+        right: solidKeySet.has(`${c.col + 1},${c.row}`),
+      });
+      if (!drewModular) {
+        const src = resolveSrcForRef(c.ref);
+        const img = getCachedCanvasImg(src);
+        if (img && img.complete && img.naturalWidth > 0) {
+          const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
+          ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, x, y, cellPx + 0.6, cellPx + 0.6);
+        } else {
+          ctx.fillStyle = '#3E6B48';
+          ctx.fillRect(x, y, cellPx + 0.6, cellPx + 0.6);
+        }
+      }
+    }
+
+    // 4. Collectibles, Hazards, Enemies, Springs, Checkpoints
+    for (const c of tilemap.cells) {
+      const kind = resolveTileKind(c);
+      if (kind === 'solid' || kind === 'decor') continue;
+      const x = c.col * cellPx;
+      const y = c.row * cellPx;
+      if (kind === 'collectible') {
+        const pad = Math.round(cellPx * 0.14);
+        drawSpriteFlush(c.ref, x + pad, y + pad, cellPx - pad * 2, cellPx - pad * 2, false);
+      } else {
+        drawSpriteFlush(c.ref, x + 2, y + 2, cellPx - 4, cellPx - 2, true);
+      }
+    }
+
+    // 5. Spawn Hero (boots flush at (spawn.row + 1) * cellPx)
+    {
+      const sx = tilemap.spawn.col * cellPx;
+      const sy = tilemap.spawn.row * cellPx;
+      const heroBoxW = cellPx * 1.35;
+      const heroBoxH = cellPx * 1.65;
+      const drewHero = drawSpriteFlush(
+        heroIdleRef,
+        sx + (cellPx - heroBoxW) / 2,
+        sy + cellPx - heroBoxH,
+        heroBoxW,
+        heroBoxH,
+        true,
+      );
+      if (!drewHero) {
+        ctx.fillStyle = '#20B5A7';
+        ctx.fillRect(sx + cellPx * 0.25, sy + 2, cellPx * 0.5, cellPx - 2);
+      }
+      ctx.save();
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.92)';
+      ctx.fillRect(sx + 2, sy + 2, Math.max(30, cellPx - 4), 12);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 8px Onest, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('СТАРТ', sx + Math.max(30, cellPx - 4) / 2 + 2, sy + 11);
+      ctx.restore();
+    }
+
+    // 6. Finish Portal (base flush at (portal.row + 1) * cellPx)
+    {
+      const px = tilemap.portal.col * cellPx;
+      const py = tilemap.portal.row * cellPx;
+      const pBoxW = cellPx * 1.45;
+      const pBoxH = cellPx * 1.8;
+      ctx.save();
+      const grad = ctx.createRadialGradient(
+        px + cellPx / 2,
+        py + cellPx * 0.35,
+        4,
+        px + cellPx / 2,
+        py + cellPx * 0.35,
+        cellPx * 0.9,
+      );
+      grad.addColorStop(0, 'rgba(245, 158, 11, 0.45)');
+      grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(px + cellPx / 2, py + cellPx * 0.35, cellPx * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      const drewPortal = drawSpriteFlush(
+        portalRef,
+        px + (cellPx - pBoxW) / 2,
+        py + cellPx - pBoxH,
+        pBoxW,
+        pBoxH,
+        true,
+      );
+      if (!drewPortal) {
+        ctx.fillStyle = '#F59E0B';
+        ctx.beginPath();
+        ctx.ellipse(px + cellPx / 2, py + cellPx * 0.4, cellPx * 0.35, cellPx * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.save();
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.94)';
+      ctx.fillRect(px + 2, py + 2, Math.max(32, cellPx - 4), 12);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '800 8px Onest, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('ФИНИШ', px + Math.max(32, cellPx - 4) / 2 + 2, py + 11);
+      ctx.restore();
+    }
+
+    // 7. Hover / Selected / Drag-move overlays
+    if (hoverCell && effectiveCursorMode === 'brush') {
+      const span = selectedBrush.brushSpanCols || 1;
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      for (let s = 0; s < span; s++) {
+        const hc = hoverCell.col + s;
+        if (hc >= tilemap.cols) break;
+        const hx = hc * cellPx;
+        const hy = hoverCell.row * cellPx;
+        if (selectedBrush.kind === 'solid' && isModularTileRef(selectedBrush.ref)) {
+          drawModularTileCell(ctx, hx, hy, cellPx, cellPx, selectedBrush.ref, {
+            top: false,
+            bottom: false,
+            left: s > 0,
+            right: s < span - 1,
+          });
+        } else {
+          drawSpriteFlush(selectedBrush.ref, hx + 2, hy + 2, cellPx - 4, cellPx - 2, selectedBrush.kind !== 'collectible');
+        }
+      }
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(
+        hoverCell.col * cellPx + 1,
+        hoverCell.row * cellPx + 1,
+        Math.min(span, tilemap.cols - hoverCell.col) * cellPx - 2,
+        cellPx - 2,
+      );
+      ctx.restore();
+    } else if (hoverCell) {
+      ctx.save();
+      ctx.strokeStyle = effectiveCursorMode === 'erase' ? '#EF4444' : '#38BDF8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(hoverCell.col * cellPx + 1, hoverCell.row * cellPx + 1, cellPx - 2, cellPx - 2);
+      ctx.restore();
+    }
+
+    if (selectedPlaced) {
+      const sc =
+        selectedPlaced.type === 'spawn'
+          ? tilemap.spawn.col
+          : selectedPlaced.type === 'portal'
+            ? tilemap.portal.col
+            : selectedPlaced.col;
+      const sr =
+        selectedPlaced.type === 'spawn'
+          ? tilemap.spawn.row
+          : selectedPlaced.type === 'portal'
+            ? tilemap.portal.row
+            : selectedPlaced.row;
+      ctx.save();
+      ctx.strokeStyle = '#00E5FF';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(sc * cellPx + 1.5, sr * cellPx + 1.5, cellPx - 3, cellPx - 3);
+      ctx.restore();
+    }
+
+    if (dragMoveTarget) {
+      ctx.save();
+      ctx.strokeStyle = '#F59E0B';
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(
+        dragMoveTarget.col * cellPx + 1.5,
+        dragMoveTarget.row * cellPx + 1.5,
+        cellPx - 3,
+        cellPx - 3,
+      );
+      ctx.restore();
+    }
+  }, [
+    tilemap,
+    cellPx,
+    showGrid,
+    solidKeySet,
+    heroIdleRef,
+    portalRef,
+    hoverCell,
+    effectiveCursorMode,
+    selectedBrush,
+    selectedPlaced,
+    dragMoveTarget,
+    resolveSrcForRef,
+    getCachedCanvasImg,
+    imgDrawTick,
+    bgImageSrc,
+  ]);
+
   // Render live Minimap canvas
   useEffect(() => {
     const canvas = minimapCanvasRef.current;
@@ -642,45 +1180,50 @@ export function TilemapEditor({
     const ch = h / tilemap.rows;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#172830';
+    ctx.fillStyle = '#0B131B';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle baseline row 10 guide
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    // Subtle ground horizon band
+    ctx.fillStyle = 'rgba(255,255,255,0.05)';
     ctx.fillRect(0, 10 * ch, w, 2 * ch);
 
     for (const c of tilemap.cells) {
       const kind = resolveTileKind(c);
       ctx.fillStyle =
         kind === 'solid'
-          ? '#20B5A7'
+          ? c.ref.includes('ice')
+            ? '#38BDF8'
+            : c.ref.includes('wood') || c.ref.includes('plat-long')
+              ? '#D97706'
+              : '#4ADE80'
           : kind === 'collectible' || kind === 'spring' || kind === 'checkpoint'
-            ? '#F3C54A'
+            ? '#FBBF24'
             : kind === 'hazard'
-              ? '#F25C54'
+              ? '#EF4444'
               : kind === 'enemy'
-                ? '#A482EE'
-                : '#649D96';
+                ? '#C084FC'
+                : '#64748B';
       ctx.fillRect(c.col * cw, c.row * ch, Math.max(2, cw), Math.max(2, ch));
     }
 
     // Spawn marker
-    ctx.fillStyle = '#00E5FF';
-    ctx.fillRect(tilemap.spawn.col * cw, tilemap.spawn.row * ch, Math.max(3, cw), Math.max(3, ch));
+    ctx.fillStyle = '#22D3EE';
+    ctx.fillRect(tilemap.spawn.col * cw, tilemap.spawn.row * ch, Math.max(3, cw * 1.2), Math.max(3, ch * 1.2));
 
     // Portal marker
-    ctx.fillStyle = '#FFB703';
-    ctx.fillRect(tilemap.portal.col * cw, tilemap.portal.row * ch, Math.max(3, cw), Math.max(3, ch));
+    ctx.fillStyle = '#F59E0B';
+    ctx.fillRect(tilemap.portal.col * cw, tilemap.portal.row * ch, Math.max(3, cw * 1.2), Math.max(3, ch * 1.2));
 
-    // Visible viewport indicator rectangle
+    // Viewport indicator rectangle (white/amber Pixel style)
     const totalW = Math.max(1, viewportScroll.scrollWidth);
     const viewX = (viewportScroll.scrollLeft / totalW) * w;
     const viewW = Math.max(18, Math.min(w, (viewportScroll.clientWidth / totalW) * w));
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(Math.min(w - viewW, Math.max(0.5, viewX)), 1, viewW - 1, h - 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(Math.min(w - viewW, Math.max(0.5, viewX)), 1, viewW - 1, h - 2);
+    const clampedX = Math.min(w - viewW, Math.max(0.5, viewX));
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
+    ctx.fillRect(clampedX, 1, viewW - 1, h - 2);
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(clampedX, 1, viewW - 1, h - 2);
   }, [tilemap, viewportScroll]);
 
   const panFromMinimapPointer = (clientX: number) => {
@@ -694,95 +1237,105 @@ export function TilemapEditor({
     scroller.scrollLeft = Math.max(0, targetCenter - scroller.clientWidth / 2);
   };
 
-  const applyCellAction = (
-    col: number,
-    row: number,
-    modeOverride?: 'paint' | 'erase',
-    isInitialDown = false,
-  ) => {
-    if (col < 0 || col >= tilemap.cols || row < 0 || row >= tilemap.rows) return;
-    const effectiveTool: EditorTool = modeOverride
-      ? modeOverride === 'paint'
-        ? 'brush'
-        : 'erase'
-      : activeTool;
+  const getCellFromCanvasPointer = (clientX: number, clientY: number) => {
+    const canvas = mapCanvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const col = Math.floor((clientX - rect.left) / cellPx);
+    const row = Math.floor((clientY - rect.top) / cellPx);
+    if (col < 0 || col >= tilemap.cols || row < 0 || row >= tilemap.rows) return null;
+    return { col, row };
+  };
 
-    if (effectiveTool === 'spawn') {
-      if (tilemap.spawn.col === col && tilemap.spawn.row === row) return;
-      soundFx.playClick();
-      const cleaned = tilemap.cells.filter((c) => !(c.col === col && c.row === row));
-      commitTilemapChange(
-        { ...tilemap, cells: cleaned, spawn: { col, row } },
-        true,
-        'Перенесён старт героя',
-        `Уровень ${levelIndex + 1}: старт (${col + 1}, ${row + 1}).`,
-      );
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button === 1 || effectiveCursorMode === 'hand') {
+      e.preventDefault();
+      if (!canvasScrollRef.current) return;
+      isDraggingRef.current = true;
+      dragModeRef.current = 'pan';
+      panStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        scrollLeft: canvasScrollRef.current.scrollLeft,
+        scrollTop: canvasScrollRef.current.scrollTop,
+      };
       return;
     }
 
-    if (effectiveTool === 'portal') {
-      if (tilemap.portal.col === col && tilemap.portal.row === row) return;
-      soundFx.playClick();
-      const cleaned = tilemap.cells.filter((c) => !(c.col === col && c.row === row));
-      commitTilemapChange(
-        { ...tilemap, cells: cleaned, portal: { col: col, row: row } },
-        true,
-        'Перенесён портал финиша',
-        `Уровень ${levelIndex + 1}: финиш (${col + 1}, ${row + 1}).`,
-      );
+    const pos = getCellFromCanvasPointer(e.clientX, e.clientY);
+    if (!pos) return;
+    e.preventDefault();
+
+    const { col, row } = pos;
+    const rightBtn = e.button === 2;
+    if (rightBtn) {
+      isDraggingRef.current = true;
+      dragModeRef.current = 'erase';
+      strokeSnapshotPushedRef.current = false;
+      lastPaintedKeyRef.current = `${col},${row}`;
+      applyCellAction(col, row, 'erase', true);
       return;
     }
 
-    const pushHistoryOnce = !strokeSnapshotPushedRef.current;
-    strokeSnapshotPushedRef.current = true;
+    const isSpawn = tilemap.spawn.col === col && tilemap.spawn.row === row;
+    const isPortal = tilemap.portal.col === col && tilemap.portal.row === row;
+    const cell = cellMap.get(`${col},${row}`);
 
-    if (effectiveTool === 'erase') {
-      if (!cellMap.has(`${col},${row}`)) return;
-      const nextCells = tilemap.cells.filter((c) => !(c.col === col && c.row === row));
-      commitTilemapChange({ ...tilemap, cells: nextCells }, pushHistoryOnce);
-      if (selectedPlaced?.type === 'cell' && selectedPlaced.col === col && selectedPlaced.row === row) {
+    if (effectiveCursorMode === 'select') {
+      if (isSpawn) {
+        const origin: SelectedPlacedTarget = { type: 'spawn' };
+        setSelectedPlaced(origin);
+        dragMoveOriginRef.current = origin;
+        dragModeRef.current = 'move';
+        isDraggingRef.current = true;
+        setDragMoveTarget({ col, row });
+      } else if (isPortal) {
+        const origin: SelectedPlacedTarget = { type: 'portal' };
+        setSelectedPlaced(origin);
+        dragMoveOriginRef.current = origin;
+        dragModeRef.current = 'move';
+        isDraggingRef.current = true;
+        setDragMoveTarget({ col, row });
+      } else if (cell) {
+        const origin: SelectedPlacedTarget = { type: 'cell', col, row };
+        setSelectedPlaced(origin);
+        dragMoveOriginRef.current = origin;
+        dragModeRef.current = 'move';
+        isDraggingRef.current = true;
+        setDragMoveTarget({ col, row });
+      } else {
         setSelectedPlaced(null);
       }
       return;
     }
 
-    // Brush tool
-    const span = isInitialDown && selectedBrush.brushSpanCols ? selectedBrush.brushSpanCols : 1;
-    const targetCols: number[] = [];
-    for (let s = 0; s < span; s++) {
-      if (col + s < tilemap.cols) targetCols.push(col + s);
+    if (effectiveCursorMode === 'spawn' || effectiveCursorMode === 'portal') {
+      applyCellAction(col, row, undefined, true);
+      return;
     }
 
-    let changed = false;
-    const nextCells = tilemap.cells.filter((c) => {
-      if (c.row === row && targetCols.includes(c.col)) {
-        return false;
-      }
-      return true;
-    });
+    const mode = effectiveCursorMode === 'erase' ? 'erase' : 'paint';
+    isDraggingRef.current = true;
+    dragModeRef.current = mode;
+    strokeSnapshotPushedRef.current = false;
+    lastPaintedKeyRef.current = `${col},${row}`;
+    applyCellAction(col, row, mode, true);
+  };
 
-    for (const tc of targetCols) {
-      if (
-        (tc === tilemap.spawn.col && row === tilemap.spawn.row) ||
-        (tc === tilemap.portal.col && row === tilemap.portal.row)
-      ) {
-        continue;
-      }
-      const prev = cellMap.get(`${tc},${row}`);
-      if (!prev || prev.ref !== selectedBrush.ref || resolveTileKind(prev) !== selectedBrush.kind) {
-        changed = true;
-      }
-      nextCells.push({
-        col: tc,
-        row,
-        ref: selectedBrush.ref,
-        category: selectedBrush.category,
-        kind: selectedBrush.kind,
-      });
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pos = getCellFromCanvasPointer(e.clientX, e.clientY);
+    setHoverCell(pos);
+    if (!pos || !isDraggingRef.current) return;
+    if (dragModeRef.current === 'move') {
+      setDragMoveTarget(pos);
+      return;
     }
-
-    if (!changed && nextCells.length === tilemap.cells.length) return;
-    commitTilemapChange({ ...tilemap, cells: nextCells }, pushHistoryOnce);
+    if (dragModeRef.current === 'paint' || dragModeRef.current === 'erase') {
+      const k = `${pos.col},${pos.row}`;
+      if (lastPaintedKeyRef.current === k) return;
+      lastPaintedKeyRef.current = k;
+      applyCellAction(pos.col, pos.row, dragModeRef.current, false);
+    }
   };
 
   const applyDifficultyPreset = (presetId: PlatformerDifficultyPreset) => {
@@ -874,10 +1427,7 @@ export function TilemapEditor({
     }
   };
 
-  const resolveThumb = (ref: string) =>
-    presetThumbs[ref] || (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : '');
-
-  const renderTileVisual = (ref: string, alt: string, className: string) => {
+  const renderPaletteVisual = (ref: string, alt: string, className: string) => {
     if (ref.startsWith('blob:')) {
       return (
         <AssetBlobImage
@@ -888,7 +1438,12 @@ export function TilemapEditor({
         />
       );
     }
-    return <img src={resolveThumb(ref)} alt={alt} className={className} />;
+    const modularThumb = isModularTileRef(ref) ? getModularTileThumbDataUrl(ref) : '';
+    const src =
+      modularThumb ||
+      presetThumbs[ref] ||
+      (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : '');
+    return <img src={src} alt={alt} className={className} />;
   };
 
   const handleSelectCatalogItem = (item: LevelEditorCatalogItem) => {
@@ -903,514 +1458,652 @@ export function TilemapEditor({
     setActiveTool('brush');
   };
 
-  const heroIdleRef = project.runnerGame.character.poses.idle;
-  const portalRef = level.portalRef || PORTAL_PRESETS[0].ref;
+  const launchPlayTest = () => {
+    soundFx.playClick();
+    setPlayTestNonce((n) => n + 1);
+    setIsPlayTesting(true);
+    onPlayTested?.();
+    onPlayTestRequest?.();
+  };
+
   const currentFps = tilemap.animFps ?? project.runnerGame.character.runVideoMeta?.fps ?? 10;
-  const zoomPercent = Math.round((cellPx / 36) * 100);
-  const currentWorldName = getWorldTitle(activeThemeId);
+  const zoomPercent = Math.round((cellPx / 44) * 100);
+  const currentWorldName = getWorldTitle(
+    activeThemeId,
+    project.gameBrief.isCustomWorld ? project.gameBrief.world : undefined,
+  );
   const currentTabMeta = LEVEL_EDITOR_TABS.find((t) => t.id === activeTab) ?? LEVEL_EDITOR_TABS[0];
   const currentTabItems = catalog[activeTab] ?? [];
-  const effectiveCursorMode: EditorTool = spacePanHeld ? 'hand' : activeTool;
 
   const toolbarButtons: Array<{
     id: EditorTool;
     label: string;
+    keyChar: string;
     shortHint: string;
     icon: typeof Paintbrush;
   }> = [
-    { id: 'select', label: 'Выбор', shortHint: 'Выбор и перетаскивание (V)', icon: MousePointer2 },
-    { id: 'brush', label: 'Кисть', shortHint: 'Рисовать блоками и объектами (B)', icon: Paintbrush },
-    { id: 'hand', label: 'Рука', shortHint: 'Двигать карту (H или Пробел)', icon: Hand },
-    { id: 'erase', label: 'Ластик', shortHint: 'Стирать элементы (E или ПКМ)', icon: Eraser },
-    { id: 'spawn', label: 'Старт', shortHint: 'Поставить старт героя (S)', icon: Compass },
-    { id: 'portal', label: 'Портал', shortHint: 'Поставить финишный портал (F)', icon: Flag },
+    { id: 'select', label: 'Выбор', keyChar: 'V', shortHint: 'Выбор и перетаскивание объектов (V)', icon: MousePointer2 },
+    { id: 'brush', label: 'Кисть', keyChar: 'B', shortHint: 'Рисовать блоками и объектами (B)', icon: Paintbrush },
+    { id: 'hand', label: 'Рука', keyChar: 'H', shortHint: 'Двигать карту (H или Пробел)', icon: Hand },
+    { id: 'erase', label: 'Ластик', keyChar: 'E', shortHint: 'Стирать элементы (E или ПКМ)', icon: Eraser },
+    { id: 'spawn', label: 'Старт', keyChar: 'S', shortHint: 'Поставить старт героя (S)', icon: Compass },
+    { id: 'portal', label: 'Портал', keyChar: 'F', shortHint: 'Поставить финишный портал (F)', icon: Flag },
   ];
 
-  const editorWorkspace = (
-    <div
-      className={
-        isFullscreen
-          ? 'fixed inset-0 z-50 w-screen h-[100dvh] bg-[#16242A] flex flex-col overflow-hidden'
-          : 'rounded-2xl border border-[#CEDEDD] bg-[#F4F8F7] overflow-hidden shadow-xs flex flex-col'
-      }
-      data-testid="level-editor-root"
-      data-fullscreen={isFullscreen ? 'true' : 'false'}
-    >
-      {/* Top Studio Toolbar (All 12 Required Tools + Fullscreen/Test) */}
-      <header
-        className={`px-2.5 py-2 border-b flex flex-wrap items-center justify-between gap-1.5 shrink-0 ${
-          isFullscreen
-            ? 'bg-[#1D2F36] border-[#2C4650] text-white'
-            : 'bg-white border-[#DFE9E7] text-[#263D45]'
-        }`}
-      >
-        {/* Left: Primary Editing Tools (Select, Brush, Hand, Eraser, Spawn, Portal) */}
-        <div className="flex flex-wrap items-center gap-1">
-          {toolbarButtons.map((tool) => {
-            const Icon = tool.icon;
-            const active = effectiveCursorMode === tool.id;
+  const renderSettingsContent = (dark: boolean) => (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className={`text-xs font-extrabold ${dark ? 'text-slate-100' : 'text-[#263D45]'}`}>
+          Баланс движения и прыжка:
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['easy', 'medium', 'hard'] as const).map((pid) => {
+            const p = PLATFORMER_PRESETS[pid];
+            const active = (tilemap.difficultyPreset || 'easy') === pid;
             return (
               <button
-                key={tool.id}
+                key={pid}
                 type="button"
-                title={tool.shortHint}
-                aria-label={tool.label}
-                aria-pressed={active}
-                onClick={() => {
-                  soundFx.playClick();
-                  setActiveTool(tool.id);
-                }}
-                className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                onClick={() => applyDifficultyPreset(pid)}
+                className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
                   active
-                    ? tool.id === 'erase'
-                      ? 'bg-[#D9553B] border-[#D9553B] text-white'
-                      : 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                    : isFullscreen
-                      ? 'bg-[#253C45] border-[#33505B] text-[#E3F1EF] hover:border-[#20B5A7]'
+                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                    : dark
+                      ? 'bg-[#182634] border-slate-700 text-slate-200 hover:border-[#20B5A7]'
                       : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">{tool.label}</span>
+                {p.label}
               </button>
             );
           })}
         </div>
+      </div>
 
-        {/* Center/Right: Undo, Redo, Zoom, Grid, Fit, Save, Fullscreen / Test */}
-        <div className="flex flex-wrap items-center gap-1">
-          {/* Undo & Redo */}
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={undoStack.length === 0}
-            title="Отменить (Ctrl+Z)"
-            aria-label="Отменить"
-            className={`min-h-[36px] min-w-[36px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-35 shrink-0 ${
-              isFullscreen
-                ? 'bg-[#253C45] border-[#33505B] text-[#E3F1EF] hover:border-[#20B5A7]'
-                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-            }`}
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={redoStack.length === 0}
-            title="Повторить (Ctrl+Y)"
-            aria-label="Повторить"
-            className={`min-h-[36px] min-w-[36px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-35 shrink-0 ${
-              isFullscreen
-                ? 'bg-[#253C45] border-[#33505B] text-[#E3F1EF] hover:border-[#20B5A7]'
-                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-            }`}
-          >
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Zoom - / % / + */}
-          <div
-            className={`inline-flex items-center rounded-xl border overflow-hidden shrink-0 ${
-              isFullscreen ? 'border-[#33505B] bg-[#253C45]' : 'border-[#DFE9E7] bg-[#F8FBFA]'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => handleZoomDelta(-1)}
-              title="Отдалить (-)"
-              aria-label="Отдалить"
-              className="min-h-[34px] px-2 inline-flex items-center justify-center hover:bg-[#20B5A7]/20 cursor-pointer"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <span className="px-1.5 text-[11px] font-bold tabular-nums select-none">
-              {zoomPercent}%
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <label className="space-y-1 block">
+          <div className={`flex justify-between font-semibold ${dark ? 'text-slate-200' : 'text-[#263D45]'}`}>
+            <span>Скорость бега</span>
+            <span className="tabular-nums text-[#20B5A7]">
+              {Math.round(tilemap.moveSpeedPxSec || 265)} px/с
             </span>
+          </div>
+          <input
+            type="range"
+            min={200}
+            max={380}
+            step={5}
+            value={tilemap.moveSpeedPxSec || 265}
+            onChange={(e) =>
+              commitTilemapChange(
+                { ...tilemap, moveSpeedPxSec: Number(e.target.value) },
+                false,
+              )
+            }
+            className="w-full accent-[#20B5A7]"
+          />
+        </label>
+
+        <label className="space-y-1 block">
+          <div className={`flex justify-between font-semibold ${dark ? 'text-slate-200' : 'text-[#263D45]'}`}>
+            <span>Сила прыжка</span>
+            <span className="tabular-nums text-[#20B5A7]">
+              {Math.round(tilemap.jumpVelocityPxSec || 720)} px/с
+            </span>
+          </div>
+          <input
+            type="range"
+            min={600}
+            max={860}
+            step={10}
+            value={tilemap.jumpVelocityPxSec || 720}
+            onChange={(e) =>
+              commitTilemapChange(
+                { ...tilemap, jumpVelocityPxSec: Number(e.target.value) },
+                false,
+              )
+            }
+            className="w-full accent-[#20B5A7]"
+          />
+        </label>
+
+        <label className="space-y-1 block">
+          <div className={`flex justify-between font-semibold ${dark ? 'text-slate-200' : 'text-[#263D45]'}`}>
+            <span>Скорость анимации</span>
+            <span className="tabular-nums text-[#20B5A7]">{currentFps} к/с</span>
+          </div>
+          <input
+            type="range"
+            min={6}
+            max={16}
+            step={1}
+            value={currentFps}
+            onChange={(e) =>
+              commitTilemapChange(
+                { ...tilemap, animFps: Number(e.target.value) },
+                false,
+              )
+            }
+            className="w-full accent-[#20B5A7]"
+          />
+        </label>
+
+        {onUpdateLives && (
+          <div className="space-y-1">
+            <div className={`flex justify-between font-semibold ${dark ? 'text-slate-200' : 'text-[#263D45]'}`}>
+              <span>Жизни героя</span>
+              <span className="tabular-nums text-[#20B5A7]">{project.runnerGame.lives}</span>
+            </div>
+            <div className="grid grid-cols-5 gap-1">
+              {[1, 2, 3, 4, 5].map((lv) => (
+                <button
+                  key={lv}
+                  type="button"
+                  onClick={() => onUpdateLives(lv)}
+                  className={`min-h-[34px] rounded-xl border text-xs font-bold cursor-pointer tabular-nums ${
+                    project.runnerGame.lives === lv
+                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                      : dark
+                        ? 'bg-[#182634] border-slate-700 text-slate-200'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                  }`}
+                >
+                  {lv}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className={`pt-3 border-t flex flex-wrap items-center gap-2 ${dark ? 'border-slate-700/80' : 'border-[#EDF3F2]'}`}>
+        {confirmTemplate ? (
+          <div className="inline-flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => handleZoomDelta(1)}
-              title="Приблизить (+)"
-              aria-label="Приблизить"
-              className="min-h-[34px] px-2 inline-flex items-center justify-center hover:bg-[#20B5A7]/20 cursor-pointer"
+              onClick={handleLoadSampleTemplate}
+              className="min-h-[36px] px-3 py-1 rounded-xl bg-[#20B5A7] text-white text-xs font-bold cursor-pointer"
             >
-              <ZoomIn className="w-3.5 h-3.5" />
+              Заменить карту на готовый пример?
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmTemplate(false)}
+              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-bold cursor-pointer ${
+                dark ? 'border-slate-600 bg-slate-800 text-slate-200' : 'border-[#DFE9E7] bg-white text-[#4C656C]'
+              }`}
+            >
+              Отмена
             </button>
           </div>
-
-          {/* Grid Toggle */}
+        ) : (
           <button
             type="button"
-            onClick={() => setShowGrid((g) => !g)}
-            aria-pressed={showGrid}
-            title="Показать или скрыть сетку (G)"
-            aria-label="Сетка"
-            className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
-              showGrid
-                ? 'bg-[#20B5A7]/15 border-[#20B5A7] text-[#20B5A7]'
-                : isFullscreen
-                  ? 'bg-[#253C45] border-[#33505B] text-[#C8DCDA]'
-                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C]'
+            onClick={() => setConfirmTemplate(true)}
+            className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              dark
+                ? 'border-slate-700 bg-[#182634] hover:border-[#20B5A7] text-[#5DE2D1]'
+                : 'border-[#DFE9E7] bg-white hover:bg-[#EAF8F6] text-[#168E86]'
             }`}
           >
-            <Grid3x3 className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Сетка</span>
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Загрузить готовый пример уровня</span>
           </button>
+        )}
 
-          {/* Fit to Screen */}
-          <button
-            type="button"
-            onClick={handleFitToScreen}
-            title="Вместить весь уровень на экран (0)"
-            aria-label="Вместить"
-            className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
-              isFullscreen
-                ? 'bg-[#253C45] border-[#33505B] text-[#E3F1EF] hover:border-[#20B5A7]'
-                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-            }`}
-          >
-            <Scan className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Вместить</span>
-          </button>
-
-          {/* Save */}
-          <button
-            type="button"
-            onClick={handleSaveNow}
-            title="Сохранить уровень (Ctrl+S)"
-            aria-label="Сохранить"
-            className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
-              savedFeedback
-                ? 'bg-[#168E86] border-[#168E86] text-white'
-                : isFullscreen
-                  ? 'bg-[#253C45] border-[#33505B] text-[#E3F1EF] hover:border-[#20B5A7]'
-                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-            }`}
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">{savedFeedback || 'Сохранить'}</span>
-          </button>
-
-          {/* Mobile quick palette toggle */}
-          <button
-            type="button"
-            onClick={() => setMobilePaletteOpen((v) => !v)}
-            className={`md:hidden min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
-              mobilePaletteOpen
-                ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                : 'bg-[#253C45] border-[#33505B] text-[#E3F1EF]'
-            }`}
-          >
-            <span>Палитра</span>
-          </button>
-
-          {/* Fullscreen Play Test + Fullscreen Toggle */}
-          {isFullscreen && onPlayTestRequest && (
+        {confirmClear ? (
+          <div className="inline-flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                setIsFullscreen(false);
-                onPlayTestRequest();
-              }}
-              className="min-h-[36px] px-3 rounded-xl bg-[#F3C54A] hover:bg-[#F7D166] text-[#263D45] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={handleClearLevel}
+              className="min-h-[36px] px-3 py-1 rounded-xl bg-[#EF4444] text-white text-xs font-bold cursor-pointer"
             >
-              <Play className="w-3.5 h-3.5" />
-              <span>К проверке в игре</span>
+              Точно очистить карту
             </button>
-          )}
-
+            <button
+              type="button"
+              onClick={() => setConfirmClear(false)}
+              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-bold cursor-pointer ${
+                dark ? 'border-slate-600 bg-slate-800 text-slate-200' : 'border-[#DFE9E7] bg-white text-[#4C656C]'
+              }`}
+            >
+              Отмена
+            </button>
+          </div>
+        ) : (
           <button
             type="button"
-            onClick={() => {
-              soundFx.playClick();
-              setIsFullscreen((v) => !v);
-            }}
-            title={isFullscreen ? 'Свернуть из полного экрана (Esc)' : 'Открыть редактор на весь экран'}
-            className={`min-h-[36px] px-3 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-              isFullscreen
-                ? 'bg-[#2E4852] hover:bg-[#3A5B67] text-white border border-[#446775]'
-                : 'bg-[#263D45] hover:bg-[#1B2D33] text-white'
+            onClick={() => setConfirmClear(true)}
+            className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              dark
+                ? 'border-slate-700 bg-[#182634] hover:border-red-400 text-red-300'
+                : 'border-[#DFE9E7] bg-white hover:border-[#F28C69] text-[#B54325]'
             }`}
           >
-            {isFullscreen ? (
-              <>
-                <Minimize2 className="w-3.5 h-3.5" />
-                <span>Выйти</span>
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-3.5 h-3.5" />
-                <span>На весь экран</span>
-              </>
-            )}
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Сбросить до стартовых площадок</span>
           </button>
-        </div>
-      </header>
+        )}
+      </div>
+    </div>
+  );
 
-      {/* Main Split Workspace: Left Canvas + Minimap (~72%) | Right Library Panel (~28%) */}
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
-        {/* Left: Canvas Area + Minimap */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#1B2C32]">
-          {/* Active Tool / Status Strip */}
-          <div className="px-3 py-1.5 bg-[#20343B] border-b border-[#2D4750] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#CBE0DD] shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-extrabold text-white truncate">
-                {effectiveCursorMode === 'select'
-                  ? 'Выбор: нажми или перетащи объект по сетке'
-                  : effectiveCursorMode === 'hand'
-                    ? 'Рука: потяни карту в сторону'
-                    : effectiveCursorMode === 'erase'
-                      ? 'Ластик: нажми или проведи, чтобы стереть'
-                      : effectiveCursorMode === 'spawn'
-                        ? 'Старт: выбери клетку появления героя'
-                        : effectiveCursorMode === 'portal'
-                          ? 'Портал: выбери клетку финиша'
-                          : `Кисть: ${selectedBrush.title}`}
+  const activeHintBarText =
+    effectiveCursorMode === 'select'
+      ? 'Выбор (V) | Перетащи блок, старт или портал · Del — удалить'
+      : effectiveCursorMode === 'hand'
+        ? 'Рука (H) | Тяни карту в нужную сторону · Колёсико — прокрутка'
+        : effectiveCursorMode === 'erase'
+          ? 'Ластик (E) | ЛКМ или ПКМ — стереть объект'
+          : effectiveCursorMode === 'spawn'
+            ? 'Старт (S) | Нажми на клетку над платформой для старта героя'
+            : effectiveCursorMode === 'portal'
+              ? 'Портал (F) | Нажми на клетку для финишного портала'
+              : `Кисть (B) | ЛКМ — ставить · ПКМ — удалить · Пробел+тянуть — обзор · G — сетка`;
+
+  return (
+    <div className="space-y-3">
+      {/* Inline Launcher Banner when exited from fullscreen */}
+      {!isFullscreen && (
+        <div className="p-4 rounded-2xl bg-[#101923] border border-slate-700/80 text-white flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-display font-extrabold text-sm sm:text-base text-white">
+                {level.name || `Уровень ${levelIndex + 1}`} · Студия 2D-уровня
               </span>
-              {selectedPlaced && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (selectedPlaced.type === 'cell') {
-                      const nextCells = tilemap.cells.filter(
-                        (c) => !(c.col === selectedPlaced.col && c.row === selectedPlaced.row),
-                      );
-                      commitTilemapChange({ ...tilemap, cells: nextCells }, true, 'Удалён объект');
-                      setSelectedPlaced(null);
-                    }
-                  }}
-                  disabled={selectedPlaced.type !== 'cell'}
-                  className="px-2 py-0.5 rounded bg-[#D9553B] disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer shrink-0"
-                >
-                  {selectedPlaced.type === 'cell'
-                    ? `Удалить (${selectedPlaced.col + 1},${selectedPlaced.row + 1})`
-                    : selectedPlaced.type === 'spawn'
-                      ? 'Выбран Старт'
-                      : 'Выбран Портал'}
-                </button>
-              )}
+              <span className="text-xs font-bold text-[#F59E0B]">{currentWorldName}</span>
             </div>
-            <div className="text-[11px] text-[#9FC4BF] tabular-nums shrink-0">
-              {tilemap.cols}×{tilemap.rows} · Проходимость:{' '}
+            <p className="text-xs text-slate-300">
+              Блоков: {tilemap.cells.filter((c) => resolveTileKind(c) === 'solid').length} ·
+              Бонусов: {passability.stats.collectibleCount} ·
+              Опасностей: {passability.stats.hazardCount + passability.stats.enemyCount} ·{' '}
               <strong
                 className={
                   passability.status === 'passable'
-                    ? 'text-[#5DE2D1]'
+                    ? 'text-emerald-400'
                     : passability.status === 'risky'
-                      ? 'text-[#F3C54A]'
-                      : 'text-[#FF8A75]'
+                      ? 'text-amber-300'
+                      : 'text-rose-400'
                 }
               >
                 {passability.label}
               </strong>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={launchPlayTest}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              <span>Запустить тест игры</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setIsFullscreen(true);
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Maximize2 className="w-4 h-4" />
+              <span>Открыть полноэкранный редактор</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Editor Root (Fullscreen in Lesson 2 or inline in Lesson 3 / full mode) */}
+      {(isFullscreen || !simplifiedLesson2) && (
+      <div
+        className={
+          isFullscreen
+            ? 'fixed inset-0 z-50 w-screen h-[100dvh] bg-[#0B1218] text-slate-100 flex flex-col overflow-hidden'
+            : 'rounded-2xl border border-slate-700/80 bg-[#0B1218] text-slate-100 overflow-hidden shadow-sm flex flex-col'
+        }
+        data-testid="level-editor-root"
+        data-fullscreen={isFullscreen ? 'true' : 'false'}
+      >
+        {/* Top Studio Toolbar */}
+        <header className="px-2.5 sm:px-3.5 py-2 bg-[#0F1822] border-b border-slate-700/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          {/* Left: Back to Lesson + Level & World Identity + Passability */}
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {isFullscreen ? (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setIsFullscreen(false);
+                }}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Вернуться в урок</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setIsFullscreen(true);
+                }}
+                title="Открыть редактор на весь экран"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>На весь экран</span>
+              </button>
+            )}
+
+            <div className="hidden sm:flex items-center gap-2 min-w-0">
+              <span className="font-display font-extrabold text-xs sm:text-sm text-white truncate max-w-[160px]">
+                {level.name || `Уровень ${levelIndex + 1}`}
+              </span>
+              <span className="text-[11px] font-semibold text-amber-400 truncate max-w-[140px]">
+                · {currentWorldName}
+              </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setPassabilityModalOpen((v) => !v)}
+              className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                passability.status === 'passable'
+                  ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                  : passability.status === 'risky'
+                    ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
+                    : 'bg-rose-500/15 border-rose-500/50 text-rose-300'
+              }`}
+              title="Нажми, чтобы увидеть подробную проверку маршрута"
+            >
+              {passability.status === 'passable' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{passability.label}</span>
+            </button>
           </div>
 
-          {/* Scrollable Tilemap Viewport */}
-          <div
-            ref={canvasScrollRef}
-            onScroll={syncScrollMetrics}
-            onContextMenu={(e) => e.preventDefault()}
-            onPointerDown={(e) => {
-              if (e.button === 1 || effectiveCursorMode === 'hand') {
-                e.preventDefault();
-                if (!canvasScrollRef.current) return;
-                isDraggingRef.current = true;
-                dragModeRef.current = 'pan';
-                panStartRef.current = {
-                  clientX: e.clientX,
-                  clientY: e.clientY,
-                  scrollLeft: canvasScrollRef.current.scrollLeft,
-                  scrollTop: canvasScrollRef.current.scrollTop,
-                };
-              }
-            }}
-            className={`flex-1 min-h-[240px] ${
-              isFullscreen ? 'min-h-0' : 'max-h-[480px]'
-            } overflow-auto select-none p-2.5 flex items-start justify-start bg-[#17262B] ${
-              effectiveCursorMode === 'hand' ? 'cursor-grab active:cursor-grabbing' : ''
-            }`}
-          >
-            <div
-              className="relative grid shrink-0 rounded-lg overflow-hidden shadow-inner border border-[#34545E]"
-              style={{
-                width: `${tilemap.cols * cellPx}px`,
-                height: `${tilemap.rows * cellPx}px`,
-                gridTemplateColumns: `repeat(${tilemap.cols}, ${cellPx}px)`,
-                gridTemplateRows: `repeat(${tilemap.rows}, ${cellPx}px)`,
-                backgroundImage:
-                  WORLD_CANVAS_BACKGROUNDS[activeThemeId] || WORLD_CANVAS_BACKGROUNDS.forest,
-              }}
+          {/* Center: 6 Editing Tools + History + Zoom + Grid + Fit */}
+          <div className="flex flex-wrap items-center gap-1">
+            {toolbarButtons.map((tool) => {
+              const Icon = tool.icon;
+              const active = effectiveCursorMode === tool.id;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  title={tool.shortHint}
+                  aria-label={tool.label}
+                  aria-pressed={active}
+                  onClick={() => {
+                    soundFx.playClick();
+                    setActiveTool(tool.id);
+                  }}
+                  className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? tool.id === 'erase'
+                        ? 'bg-rose-500 border-rose-400 text-white'
+                        : 'bg-[#F59E0B] border-[#F59E0B] text-slate-950'
+                      : 'bg-[#18232F] border-slate-700 text-slate-200 hover:border-amber-400/70'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden xl:inline">{tool.label}</span>
+                </button>
+              );
+            })}
+
+            <div className="h-5 w-px bg-slate-700 mx-0.5 hidden sm:block" />
+
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              title="Отменить (Ctrl+Z)"
+              aria-label="Отменить"
+              className="min-h-[36px] min-w-[36px] px-2 rounded-xl border border-slate-700 bg-[#18232F] text-slate-200 hover:border-teal-400 cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
             >
-              {Array.from({ length: tilemap.rows }).map((_, row) =>
-                Array.from({ length: tilemap.cols }).map((__, col) => {
-                  const cell = cellMap.get(`${col},${row}`);
-                  const isSpawn = tilemap.spawn.col === col && tilemap.spawn.row === row;
-                  const isPortal = tilemap.portal.col === col && tilemap.portal.row === row;
-                  const kind = cell ? resolveTileKind(cell) : null;
-                  const isSelected =
-                    (selectedPlaced?.type === 'cell' &&
-                      selectedPlaced.col === col &&
-                      selectedPlaced.row === row) ||
-                    (selectedPlaced?.type === 'spawn' && isSpawn) ||
-                    (selectedPlaced?.type === 'portal' && isPortal);
-                  const isMoveDest =
-                    dragMoveTarget?.col === col && dragMoveTarget?.row === row;
-                  const isHover = hoverCell?.col === col && hoverCell?.row === row;
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              title="Повторить (Ctrl+Y)"
+              aria-label="Повторить"
+              className="min-h-[36px] min-w-[36px] px-2 rounded-xl border border-slate-700 bg-[#18232F] text-slate-200 hover:border-teal-400 cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
 
-                  return (
-                    <div
-                      key={`${col}-${row}`}
-                      data-col={col}
-                      data-row={row}
-                      onPointerDown={(e) => {
-                        if (e.button === 1 || effectiveCursorMode === 'hand') {
-                          return; // handled by scroll wrapper
-                        }
-                        e.preventDefault();
-                        const rightBtn = e.button === 2;
-                        if (rightBtn) {
-                          isDraggingRef.current = true;
-                          dragModeRef.current = 'erase';
-                          strokeSnapshotPushedRef.current = false;
-                          applyCellAction(col, row, 'erase', true);
-                          return;
-                        }
+            <div className="inline-flex items-center rounded-xl border border-slate-700 bg-[#18232F] overflow-hidden shrink-0">
+              <button
+                type="button"
+                onClick={() => handleZoomDelta(-1)}
+                title="Отдалить (-)"
+                aria-label="Отдалить"
+                className="min-h-[34px] px-2 inline-flex items-center justify-center hover:bg-slate-700 cursor-pointer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-1.5 text-[11px] font-bold tabular-nums select-none text-slate-200">
+                {zoomPercent}%
+              </span>
+              <button
+                type="button"
+                onClick={() => handleZoomDelta(1)}
+                title="Приблизить (+)"
+                aria-label="Приблизить"
+                className="min-h-[34px] px-2 inline-flex items-center justify-center hover:bg-slate-700 cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
-                        if (effectiveCursorMode === 'select') {
-                          if (isSpawn) {
-                            const origin: SelectedPlacedTarget = { type: 'spawn' };
-                            setSelectedPlaced(origin);
-                            dragMoveOriginRef.current = origin;
-                            dragModeRef.current = 'move';
-                            isDraggingRef.current = true;
-                            setDragMoveTarget({ col, row });
-                          } else if (isPortal) {
-                            const origin: SelectedPlacedTarget = { type: 'portal' };
-                            setSelectedPlaced(origin);
-                            dragMoveOriginRef.current = origin;
-                            dragModeRef.current = 'move';
-                            isDraggingRef.current = true;
-                            setDragMoveTarget({ col, row });
-                          } else if (cell) {
-                            const origin: SelectedPlacedTarget = { type: 'cell', col, row };
-                            setSelectedPlaced(origin);
-                            dragMoveOriginRef.current = origin;
-                            dragModeRef.current = 'move';
-                            isDraggingRef.current = true;
-                            setDragMoveTarget({ col, row });
-                          } else {
-                            setSelectedPlaced(null);
-                          }
-                          return;
-                        }
+            <button
+              type="button"
+              onClick={() => setShowGrid((g) => !g)}
+              aria-pressed={showGrid}
+              title="Показать или скрыть сетку (G)"
+              aria-label="Сетка"
+              className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                showGrid
+                  ? 'bg-[#20B5A7]/20 border-[#20B5A7] text-[#5DE2D1]'
+                  : 'bg-[#18232F] border-slate-700 text-slate-300'
+              }`}
+            >
+              <Grid3x3 className="w-3.5 h-3.5" />
+              <span className="hidden 2xl:inline">Сетка</span>
+            </button>
 
-                        if (effectiveCursorMode === 'spawn' || effectiveCursorMode === 'portal') {
-                          applyCellAction(col, row, undefined, true);
-                          return;
-                        }
+            <button
+              type="button"
+              onClick={handleFitToScreen}
+              title="Вместить весь уровень на экран (0)"
+              aria-label="Вместить"
+              className="min-h-[36px] px-2.5 rounded-xl border border-slate-700 bg-[#18232F] text-slate-200 hover:border-[#20B5A7] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Scan className="w-3.5 h-3.5" />
+              <span className="hidden 2xl:inline">Вместить</span>
+            </button>
 
-                        const mode = effectiveCursorMode === 'erase' ? 'erase' : 'paint';
-                        isDraggingRef.current = true;
-                        dragModeRef.current = mode;
-                        strokeSnapshotPushedRef.current = false;
-                        applyCellAction(col, row, mode, true);
-                      }}
-                      onPointerEnter={() => {
-                        setHoverCell({ col, row });
-                        if (!isDraggingRef.current) return;
-                        if (dragModeRef.current === 'move') {
-                          setDragMoveTarget({ col, row });
-                          return;
-                        }
-                        if (dragModeRef.current === 'paint' || dragModeRef.current === 'erase') {
-                          applyCellAction(col, row, dragModeRef.current, false);
-                        }
-                      }}
-                      onPointerLeave={() => {
-                        setHoverCell((curr) =>
-                          curr && curr.col === col && curr.row === row ? null : curr,
+            <button
+              type="button"
+              onClick={() => setSettingsModalOpen(true)}
+              title="Настройки скорости, прыжка и сброс карты"
+              aria-label="Настройки уровня"
+              className="min-h-[36px] px-2.5 rounded-xl border border-slate-700 bg-[#18232F] text-slate-200 hover:border-[#20B5A7] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Настройки</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setHelpModalOpen(true)}
+              title="Подсказка по управлению"
+              aria-label="Помощь"
+              className="min-h-[36px] min-w-[36px] px-2 rounded-xl border border-slate-700 bg-[#18232F] text-slate-300 hover:border-amber-400 inline-flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Right: Mobile Drawer Toggle + Save + Play Test */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobilePaletteOpen((v) => !v)}
+              className={`lg:hidden min-h-[38px] px-3 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                mobilePaletteOpen
+                  ? 'bg-[#F59E0B] border-[#F59E0B] text-slate-950'
+                  : 'bg-[#18232F] border-slate-700 text-slate-100'
+              }`}
+            >
+              <Layers className="w-4 h-4" />
+              <span>Материалы</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSaveNow}
+              title="Сохранить уровень (Ctrl+S)"
+              aria-label="Сохранить"
+              className={`min-h-[38px] px-3 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                savedFeedback
+                  ? 'bg-emerald-600 border-emerald-500 text-white'
+                  : 'bg-[#10B981] hover:bg-[#059669] border-emerald-500 text-white'
+              }`}
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{savedFeedback || 'Сохранить'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={launchPlayTest}
+              className="min-h-[38px] px-3.5 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Запустить тест игры</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Main Pixel Split: Left Canvas + Bottom Minimap (~73%) | Right Object Library (~27%) */}
+        <div className="flex-1 min-h-0 flex relative overflow-hidden">
+          {/* Left + Center Column: Main Interactive Level Field + Minimap */}
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#0C141C] relative">
+            {/* Interactive Canvas Viewport */}
+            <div
+              ref={canvasScrollRef}
+              onScroll={syncScrollMetrics}
+              onWheel={(e) => {
+                if (e.ctrlKey || e.metaKey) {
+                  e.preventDefault();
+                  handleZoomDelta(e.deltaY < 0 ? 1 : -1);
+                }
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+              className={`flex-1 min-h-[280px] ${
+                isFullscreen ? 'min-h-0' : 'max-h-[540px]'
+              } overflow-auto select-none p-3 sm:p-4 flex items-center justify-start bg-[#0A1118] ${
+                effectiveCursorMode === 'hand'
+                  ? 'cursor-grab active:cursor-grabbing'
+                  : effectiveCursorMode === 'select'
+                    ? 'cursor-pointer'
+                    : 'cursor-crosshair'
+              }`}
+            >
+              <div
+                className="relative shrink-0 rounded-xl overflow-hidden shadow-2xl border border-slate-600/80"
+                style={{
+                  width: `${tilemap.cols * cellPx}px`,
+                  height: `${tilemap.rows * cellPx}px`,
+                  backgroundImage: WORLD_CANVAS_BACKGROUNDS[activeThemeId] || WORLD_CANVAS_BACKGROUNDS.forest,
+                }}
+              >
+                <canvas
+                  ref={mapCanvasRef}
+                  width={tilemap.cols * cellPx}
+                  height={tilemap.rows * cellPx}
+                  data-testid="tilemap-canvas"
+                  data-cols={tilemap.cols}
+                  data-rows={tilemap.rows}
+                  data-cell-px={cellPx}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onPointerLeave={() => setHoverCell(null)}
+                  className="relative z-10 block touch-none"
+                  style={{
+                    width: `${tilemap.cols * cellPx}px`,
+                    height: `${tilemap.rows * cellPx}px`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Selected Object Action Chip + Floating Bottom-Left Controls Hint Pill (Matching Pixel Screenshot) */}
+            <div className="pointer-events-none absolute left-3 sm:left-4 bottom-[66px] z-20 flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)]">
+              <div className="pointer-events-auto px-3 py-1.5 rounded-xl bg-[#0F1822]/90 border border-slate-700/80 backdrop-blur-sm text-[11px] font-semibold text-slate-200 flex items-center gap-2 shadow-lg">
+                <span className="text-emerald-400 font-extrabold whitespace-nowrap">
+                  {effectiveCursorMode === 'brush'
+                    ? `Кисть: ${selectedBrush.title}`
+                    : effectiveCursorMode === 'select'
+                      ? 'Выбор (V)'
+                      : effectiveCursorMode === 'hand'
+                        ? 'Рука (H)'
+                        : effectiveCursorMode === 'erase'
+                          ? 'Ластик (E)'
+                          : effectiveCursorMode === 'spawn'
+                            ? 'Старт (S)'
+                            : 'Портал (F)'}
+                </span>
+                <span className="hidden md:inline text-slate-400">|</span>
+                <span className="hidden md:inline text-slate-300 truncate">{activeHintBarText}</span>
+              </div>
+
+              {selectedPlaced && (
+                <div className="pointer-events-auto px-2.5 py-1 rounded-xl bg-[#0F1822]/95 border border-cyan-400/60 text-xs font-bold text-cyan-200 flex items-center gap-2 shadow-lg">
+                  <span>
+                    {selectedPlaced.type === 'spawn'
+                      ? 'Выбран Старт'
+                      : selectedPlaced.type === 'portal'
+                        ? 'Выбран Портал'
+                        : `Клетка (${selectedPlaced.col + 1}, ${selectedPlaced.row + 1})`}
+                  </span>
+                  {selectedPlaced.type === 'cell' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextCells = tilemap.cells.filter(
+                          (c) => !(c.col === selectedPlaced.col && c.row === selectedPlaced.row),
                         );
+                        commitTilemapChange({ ...tilemap, cells: nextCells }, true, 'Удалён объект');
+                        setSelectedPlaced(null);
                       }}
-                      className={`relative transition-colors ${
-                        showGrid ? 'border-r border-b border-[#263D45]/12' : ''
-                      } ${row >= 10 ? 'bg-[#263D45]/[0.05]' : ''} ${
-                        effectiveCursorMode === 'select'
-                          ? 'cursor-pointer'
-                          : effectiveCursorMode === 'hand'
-                            ? 'cursor-grab'
-                            : 'cursor-crosshair'
-                      }`}
-                      style={{ width: `${cellPx}px`, height: `${cellPx}px` }}
+                      className="px-2 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-extrabold cursor-pointer"
                     >
-                      {cell && (
-                        <div
-                          className={`w-full h-full flex items-center justify-center ${
-                            kind === 'solid' ? '' : 'p-0.5'
-                          }`}
-                        >
-                          {renderTileVisual(
-                            cell.ref,
-                            resolvePaletteItemTitle(cell.ref, project.assets),
-                            kind === 'solid'
-                              ? 'w-full h-full object-cover pointer-events-none'
-                              : 'w-full h-full object-contain pointer-events-none',
-                          )}
-                        </div>
-                      )}
-
-                      {isSpawn && (
-                        <div className="absolute inset-0 bg-[#20B5A7]/24 border-2 border-[#168E86] flex items-center justify-center pointer-events-none">
-                          {renderTileVisual(
-                            heroIdleRef,
-                            'Старт героя',
-                            'w-[84%] h-[84%] object-contain',
-                          )}
-                          <span className="absolute -top-0.5 left-0 right-0 text-center text-[7px] font-extrabold bg-[#168E86] text-white leading-tight">
-                            СТАРТ
-                          </span>
-                        </div>
-                      )}
-
-                      {isPortal && (
-                        <div className="absolute inset-0 bg-[#F3C54A]/25 border-2 border-[#D98B14] flex items-center justify-center pointer-events-none">
-                          {renderTileVisual(
-                            portalRef,
-                            'Портал финиша',
-                            'w-[84%] h-[84%] object-contain',
-                          )}
-                          <span className="absolute -top-0.5 left-0 right-0 text-center text-[7px] font-extrabold bg-[#D98B14] text-white leading-tight">
-                            ФИНИШ
-                          </span>
-                        </div>
-                      )}
-
-                      {isSelected && (
-                        <div className="absolute inset-0 border-2 border-[#00E5FF] bg-[#00E5FF]/15 pointer-events-none z-10" />
-                      )}
-                      {isMoveDest && (
-                        <div className="absolute inset-0 border-2 border-dashed border-[#FFB703] bg-[#FFB703]/20 pointer-events-none z-10" />
-                      )}
-                      {isHover && !isSelected && !isMoveDest && effectiveCursorMode === 'brush' && (
-                        <div className="absolute inset-0 ring-2 ring-inset ring-[#20B5A7]/70 pointer-events-none" />
-                      )}
-                    </div>
-                  );
-                }),
+                      Удалить
+                    </button>
+                  )}
+                </div>
               )}
             </div>
-          </div>
 
-          {/* Interactive Bottom Minimap Bar */}
-          <div className="px-3 py-2 bg-[#1D2F36] border-t border-[#2C4650] flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#8FB5B0] shrink-0">
-                Мини-карта
+            {/* Bottom Full-Width Minimap Bar (Pixel Style) */}
+            <div className="px-2.5 sm:px-3 py-2 bg-[#0F1822] border-t border-slate-700/80 flex items-center gap-2 sm:gap-3 shrink-0 h-[56px]">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400 whitespace-nowrap shrink-0">
+                <span className="hidden sm:inline">КАРТА УРОВНЯ:</span>
+                <span className="sm:hidden">КАРТА:</span>
               </span>
               <canvas
                 ref={minimapCanvasRef}
-                width={tilemap.cols * 6}
-                height={tilemap.rows * 4}
+                width={tilemap.cols * 8}
+                height={tilemap.rows * 5}
                 onPointerDown={(e) => {
                   minimapDraggingRef.current = true;
                   panFromMinimapPointer(e.clientX);
@@ -1420,421 +2113,397 @@ export function TilemapEditor({
                     panFromMinimapPointer(e.clientX);
                   }
                 }}
-                className="h-[42px] w-full max-w-[320px] rounded border border-[#355460] cursor-pointer touch-none"
+                className="flex-1 min-w-[120px] h-[38px] rounded-md border border-slate-700 cursor-pointer touch-none"
                 title="Нажми или потяни, чтобы быстро перейти к другой части уровня"
               />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#B8D2CF] tabular-nums">
-              <span>Блоков: {tilemap.cells.filter((c) => resolveTileKind(c) === 'solid').length}</span>
-              <span>Бонусов: {passability.stats.collectibleCount}</span>
-              <span>Опасностей: {passability.stats.hazardCount + passability.stats.enemyCount}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Categorized 5-Tab Library Panel (~28% desktop, collapsible drawer on portrait mobile) */}
-        <aside
-          className={`${
-            mobilePaletteOpen ? 'flex' : 'hidden md:flex'
-          } flex-col w-full md:w-[270px] lg:w-[320px] xl:w-[360px] shrink-0 bg-white border-t md:border-t-0 md:border-l border-[#DFE9E7] ${
-            isFullscreen ? 'max-h-[44dvh] md:max-h-none' : 'max-h-[460px] md:max-h-[545px]'
-          }`}
-        >
-          {/* World Filter Header */}
-          <div className="p-3 border-b border-[#EDF3F2] space-y-2 shrink-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
-                  Библиотека уровня
-                </div>
-                <div className="text-xs font-extrabold text-[#263D45] truncate">
-                  Мир: «{currentWorldName}»
-                </div>
+              <div className="hidden sm:flex items-center gap-3 text-[11px] font-mono-code text-slate-300 tabular-nums shrink-0">
+                <span className="text-white font-bold">
+                  X: {hoverCell ? hoverCell.col : '-'} Y: {hoverCell ? hoverCell.row : '-'}
+                </span>
+                <span className="text-slate-500">|</span>
+                <span>Блоков: {tilemap.cells.filter((c) => resolveTileKind(c) === 'solid').length}</span>
+                <span>Бонусов: {passability.stats.collectibleCount}</span>
+                <span>Опасн.: {passability.stats.hazardCount + passability.stats.enemyCount}</span>
               </div>
-              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#4C656C] cursor-pointer select-none shrink-0">
-                <input
-                  type="checkbox"
-                  checked={showAllWorlds}
-                  onChange={(e) => setShowAllWorlds(e.target.checked)}
-                  className="accent-[#20B5A7] w-3.5 h-3.5 cursor-pointer"
-                />
-                <span>Все миры</span>
-              </label>
-            </div>
-
-            {/* 5 Library Tabs: Блоки / Бонусы / Опасности / Враги / Мои материалы */}
-            <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы библиотеки уровня">
-              {LEVEL_EDITOR_TABS.map((tab) => {
-                const active = activeTab === tab.id;
-                const count = catalog[tab.id]?.length ?? 0;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      soundFx.playClick();
-                      setActiveTab(tab.id);
-                    }}
-                    className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-[#263D45] border-[#263D45] text-white'
-                        : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                    }`}
-                  >
-                    {tab.label}
-                    {tab.id === 'my-materials' && count > 0 ? ` (${count})` : ''}
-                  </button>
-                );
-              })}
             </div>
           </div>
 
-          {/* My Materials Custom PNG Upload Bar */}
-          {activeTab === 'my-materials' && onUploadCustomTile && (
-            <div className="p-3 bg-[#F4FBF9] border-b border-[#DCECE9] space-y-2 shrink-0">
-              <div className="text-[11px] font-extrabold text-[#263D45]">
-                Роль загружаемого PNG в игре:
-              </div>
-              <div className="grid grid-cols-4 gap-1">
-                {(
-                  [
-                    { id: 'block', label: 'Блок' },
-                    { id: 'collectible', label: 'Бонус' },
-                    { id: 'hazard', label: 'Опасн.' },
-                    { id: 'enemy', label: 'Враг' },
-                  ] as const
-                ).map((role) => (
-                  <button
-                    key={role.id}
-                    type="button"
-                    onClick={() => setUploadRole(role.id)}
-                    className={`min-h-[30px] px-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                      uploadRole === role.id
-                        ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                        : 'bg-white border-[#DFE9E7] text-[#4C656C]'
-                    }`}
-                  >
-                    {role.label}
-                  </button>
-                ))}
-              </div>
-              <input
-                ref={uploadInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleCustomUpload(f);
-                  e.currentTarget.value = '';
-                }}
-              />
-              <button
-                type="button"
-                disabled={uploadingTile}
-                onClick={() => uploadInputRef.current?.click()}
-                className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>{uploadingTile ? 'Загружаем...' : 'Загрузить свой PNG'}</span>
-              </button>
-            </div>
-          )}
-
-          {/* Palette Grid (Deduplicated, Clean Single Titles) */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
-            {currentTabItems.length === 0 ? (
-              <div className="p-4 rounded-xl bg-[#F8FBFA] border border-dashed border-[#CFE0DD] text-xs text-[#4C656C] text-center leading-relaxed">
-                {currentTabMeta.emptyHint}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 md:grid-cols-1 lg:grid-cols-2 gap-1.5">
-                {currentTabItems.map((item) => {
-                  const selected =
-                    activeTool === 'brush' && selectedBrush.ref === item.ref;
-                  return (
-                    <button
-                      key={item.ref}
-                      type="button"
-                      onClick={() => handleSelectCatalogItem(item)}
-                      className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer transition-colors ${
-                        selected
-                          ? 'bg-[#EAF8F6] border-[#20B5A7] ring-1 ring-[#20B5A7]/40'
-                          : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      {renderTileVisual(
-                        item.ref,
-                        item.title,
-                        'w-8 h-8 object-contain shrink-0 rounded',
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[11px] font-extrabold text-[#263D45] leading-tight line-clamp-2">
-                          {item.title}
-                        </div>
-                        <div className="text-[10px] text-[#667D82] truncate">
-                          {item.roleLabel}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </aside>
-      </div>
-    </div>
-  );
-
-  return (
-    <div className="space-y-3">
-      {editorWorkspace}
-
-      {/* Passability Diagnostic Strip */}
-      <div
-        className={`p-3.5 rounded-2xl border space-y-2 ${
-          passability.status === 'passable'
-            ? 'bg-[#F4FBF9] border-[#A7E3DA]'
-            : passability.status === 'risky'
-              ? 'bg-[#FFFBF0] border-[#F3C54A]'
-              : 'bg-[#FFF4F2] border-[#F28C69]'
-        }`}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex items-center gap-2">
-            {passability.status === 'passable' ? (
-              <CheckCircle2 className="w-5 h-5 text-[#168E86] shrink-0" />
-            ) : passability.status === 'risky' ? (
-              <HelpCircle className="w-5 h-5 text-[#C58610] shrink-0" />
-            ) : (
-              <AlertTriangle className="w-5 h-5 text-[#C64528] shrink-0" />
-            )}
-            <div>
-              <div className="text-xs sm:text-sm font-display font-extrabold text-[#263D45]">
-                Проверка маршрута: {passability.label}
-              </div>
-              <div className="text-xs text-[#4C656C]">{passability.summary}</div>
-            </div>
-          </div>
-          <div className="text-[11px] font-bold text-[#263D45] tabular-nums shrink-0">
-            Прыжок: ~{passability.jumpHeightTiles} кл. вверх · ~{passability.jumpReachTiles} кл. вперёд
-          </div>
-        </div>
-
-        {passability.issues.length > 0 && (
-          <ul className="space-y-1 text-xs text-[#8E351B] font-semibold">
-            {passability.issues.map((issue, idx) => (
-              <li key={idx}>• {issue}</li>
-            ))}
-          </ul>
-        )}
-
-        <div className="flex items-start gap-1.5 text-[11px] font-bold text-[#116E67] pt-0.5">
-          <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#20B5A7]" />
-          <span>{passability.markTip}</span>
-        </div>
-      </div>
-
-      {/* Single Collapsible Advanced Controls (Physics, Presets, Clear, Optional Example Route) */}
-      <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setAdvancedToolsOpen((v) => !v)}
-          className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#4C656C] cursor-pointer"
-        >
-          <span>Дополнительные настройки уровня (сложность, скорость, прыжок, очистка)</span>
-          <ChevronDown
-            className={`w-4 h-4 transition-transform ${advancedToolsOpen ? 'rotate-180' : ''}`}
-          />
-        </button>
-
-        {advancedToolsOpen && (
-          <div className="p-4 border-t border-[#EDF3F2] space-y-4">
-            {/* Difficulty Presets */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-extrabold text-[#263D45]">Баланс движения и прыжка:</div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(['easy', 'medium', 'hard'] as const).map((pid) => {
-                  const p = PLATFORMER_PRESETS[pid];
-                  const active = (tilemap.difficultyPreset || 'easy') === pid;
-                  return (
-                    <button
-                      key={pid}
-                      type="button"
-                      onClick={() => applyDifficultyPreset(pid)}
-                      className={`min-h-[32px] px-3 py-1 rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Physics & Speed Sliders */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <label className="space-y-1 block">
-                <div className="flex justify-between font-semibold text-[#263D45]">
-                  <span>Скорость бега</span>
-                  <span className="tabular-nums text-[#168E86]">
-                    {Math.round(tilemap.moveSpeedPxSec || 265)} px/с
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={200}
-                  max={380}
-                  step={5}
-                  value={tilemap.moveSpeedPxSec || 265}
-                  onChange={(e) =>
-                    commitTilemapChange(
-                      { ...tilemap, moveSpeedPxSec: Number(e.target.value) },
-                      false,
-                    )
-                  }
-                  className="w-full accent-[#20B5A7]"
-                />
-              </label>
-
-              <label className="space-y-1 block">
-                <div className="flex justify-between font-semibold text-[#263D45]">
-                  <span>Сила прыжка</span>
-                  <span className="tabular-nums text-[#168E86]">
-                    {Math.round(tilemap.jumpVelocityPxSec || 720)} px/с
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={600}
-                  max={860}
-                  step={10}
-                  value={tilemap.jumpVelocityPxSec || 720}
-                  onChange={(e) =>
-                    commitTilemapChange(
-                      { ...tilemap, jumpVelocityPxSec: Number(e.target.value) },
-                      false,
-                    )
-                  }
-                  className="w-full accent-[#20B5A7]"
-                />
-              </label>
-
-              <label className="space-y-1 block">
-                <div className="flex justify-between font-semibold text-[#263D45]">
-                  <span>Скорость анимации бега</span>
-                  <span className="tabular-nums text-[#168E86]">{currentFps} к/с</span>
-                </div>
-                <input
-                  type="range"
-                  min={6}
-                  max={16}
-                  step={1}
-                  value={currentFps}
-                  onChange={(e) =>
-                    commitTilemapChange(
-                      { ...tilemap, animFps: Number(e.target.value) },
-                      false,
-                    )
-                  }
-                  className="w-full accent-[#20B5A7]"
-                />
-              </label>
-
-              {onUpdateLives && (
-                <div className="space-y-1">
-                  <div className="flex justify-between font-semibold text-[#263D45]">
-                    <span>Жизни героя</span>
-                    <span className="tabular-nums text-[#168E86]">{project.runnerGame.lives}</span>
+          {/* Right Sidebar: 5-Tab Library + Bottom Dock (Desktop permanent 27%, Mobile overlay drawer) */}
+          <aside
+            className={`${
+              mobilePaletteOpen ? 'flex fixed inset-y-0 right-0 top-[54px] z-30 shadow-2xl' : 'hidden lg:flex'
+            } flex-col w-full sm:w-[340px] xl:w-[368px] shrink-0 bg-[#111A24] border-l border-slate-700/80`}
+          >
+            {/* World Header + All Worlds Filter */}
+            <div className="p-3 border-b border-slate-700/80 space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">
+                    Материалы уровня
                   </div>
-                  <div className="grid grid-cols-5 gap-1">
-                    {[1, 2, 3, 4, 5].map((lv) => (
+                  <div className="text-xs font-bold text-slate-200 truncate">
+                    Мир: «{currentWorldName}»
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showAllWorlds}
+                      onChange={(e) => setShowAllWorlds(e.target.checked)}
+                      className="accent-[#F59E0B] w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>Все миры</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setMobilePaletteOpen(false)}
+                    className="lg:hidden p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                    aria-label="Закрыть панель материалов"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* 5 Tabs: Блоки / Бонусы / Опасности / Враги / Мои материалы */}
+              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Разделы библиотеки уровня">
+                {LEVEL_EDITOR_TABS.map((tab) => {
+                  const active = activeTab === tab.id;
+                  const count = catalog[tab.id]?.length ?? 0;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        soundFx.playClick();
+                        setActiveTab(tab.id);
+                      }}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-[#F59E0B] border-[#F59E0B] text-slate-950'
+                          : 'bg-[#18232F] border-slate-700 text-slate-200 hover:border-amber-400/60'
+                      }`}
+                    >
+                      {tab.label}
+                      {tab.id === 'my-materials' && count > 0 ? ` (${count})` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* My Materials Upload Bar */}
+            {activeTab === 'my-materials' && onUploadCustomTile && (
+              <div className="p-3 bg-[#152230] border-b border-slate-700/80 space-y-2 shrink-0">
+                <div className="text-[11px] font-extrabold text-slate-200">
+                  Роль загружаемого PNG:
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      { id: 'block', label: 'Блок' },
+                      { id: 'collectible', label: 'Бонус' },
+                      { id: 'hazard', label: 'Опасн.' },
+                      { id: 'enemy', label: 'Враг' },
+                    ] as const
+                  ).map((role) => (
+                    <button
+                      key={role.id}
+                      type="button"
+                      onClick={() => setUploadRole(role.id)}
+                      className={`min-h-[32px] px-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                        uploadRole === role.id
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                          : 'bg-[#18232F] border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {role.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleCustomUpload(f);
+                    e.currentTarget.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={uploadingTile}
+                  onClick={() => uploadInputRef.current?.click()}
+                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingTile ? 'Загружаем...' : 'Загрузить свой PNG'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* 2-Column Object Card Grid */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
+              {currentTabItems.length === 0 ? (
+                <div className="p-4 rounded-xl bg-[#16212D] border border-dashed border-slate-700 text-xs text-slate-300 text-center leading-relaxed">
+                  {currentTabMeta.emptyHint}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {currentTabItems.map((item) => {
+                    const selected = activeTool === 'brush' && selectedBrush.ref === item.ref;
+                    return (
                       <button
-                        key={lv}
+                        key={item.ref}
                         type="button"
-                        onClick={() => onUpdateLives(lv)}
-                        className={`min-h-[32px] rounded-xl border text-xs font-bold cursor-pointer tabular-nums ${
-                          project.runnerGame.lives === lv
-                            ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                            : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                        onClick={() => handleSelectCatalogItem(item)}
+                        className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer transition-all ${
+                          selected
+                            ? 'bg-amber-500/15 border-[#F59E0B] ring-1 ring-[#F59E0B]/60'
+                            : 'bg-[#16212D] border-slate-700/80 hover:border-slate-500'
                         }`}
                       >
-                        {lv}
+                        {renderPaletteVisual(
+                          item.ref,
+                          item.title,
+                          'w-9 h-9 object-contain shrink-0 rounded-md bg-slate-900/60 p-0.5',
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11px] font-extrabold text-slate-100 leading-tight line-clamp-2">
+                            {item.title}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                            {item.roleLabel}
+                          </div>
+                        </div>
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
 
-            {/* Reset & Clear Actions */}
-            <div className="pt-2 border-t border-[#EDF3F2] flex flex-wrap items-center gap-2">
-              {confirmTemplate ? (
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleLoadSampleTemplate}
-                    className="min-h-[34px] px-3 py-1 rounded-xl bg-[#20B5A7] text-white text-xs font-bold cursor-pointer"
-                  >
-                    Заменить карту на готовый пример?
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmTemplate(false)}
-                    className="min-h-[34px] px-2.5 py-1 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#4C656C] cursor-pointer"
-                  >
-                    Отмена
-                  </button>
-                </div>
-              ) : (
+            {/* Bottom Sidebar Dock Matching Pixel Screenshot */}
+            <div className="p-2.5 bg-[#0F1822] border-t border-slate-700/80 space-y-2 shrink-0">
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setConfirmTemplate(true)}
-                  className="min-h-[34px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-white hover:bg-[#EAF8F6] text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  onClick={handleSaveNow}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Загрузить готовый пример уровня</span>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savedFeedback || 'СОХРАНИТЬ'}</span>
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={launchPlayTest}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>ТЕСТ ИГРЫ</span>
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+      )}
 
-              {confirmClear ? (
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleClearLevel}
-                    className="min-h-[34px] px-3 py-1 rounded-xl bg-[#F25C54] text-white text-xs font-bold cursor-pointer"
-                  >
-                    Точно очистить карту
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClear(false)}
-                    className="min-h-[34px] px-2.5 py-1 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#4C656C] cursor-pointer"
-                  >
-                    Отмена
-                  </button>
+      {/* Inline Collapsible Diagnostics + Settings when outside Fullscreen */}
+      {!isFullscreen && (
+        <>
+          <div
+            className={`p-3.5 rounded-2xl border space-y-2 ${
+              passability.status === 'passable'
+                ? 'bg-[#F4FBF9] border-[#A7E3DA]'
+                : passability.status === 'risky'
+                  ? 'bg-[#FFFBF0] border-[#F3C54A]'
+                  : 'bg-[#FFF4F2] border-[#F28C69]'
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {passability.status === 'passable' ? (
+                  <CheckCircle2 className="w-5 h-5 text-[#168E86] shrink-0" />
+                ) : passability.status === 'risky' ? (
+                  <HelpCircle className="w-5 h-5 text-[#C58610] shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 text-[#C64528] shrink-0" />
+                )}
+                <div>
+                  <div className="text-xs sm:text-sm font-display font-extrabold text-[#263D45]">
+                    Проверка маршрута: {passability.label}
+                  </div>
+                  <div className="text-xs text-[#4C656C]">{passability.summary}</div>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(true)}
-                  className="min-h-[34px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#F28C69] text-xs font-bold text-[#B54325] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Очистить до стартовых площадок</span>
-                </button>
-              )}
+              </div>
+              <div className="text-[11px] font-bold text-[#263D45] tabular-nums shrink-0">
+                Прыжок: ~{passability.jumpHeightTiles} кл. вверх · ~{passability.jumpReachTiles} кл. вперёд
+              </div>
+            </div>
+
+            {passability.issues.length > 0 && (
+              <ul className="space-y-1 text-xs text-[#8E351B] font-semibold">
+                {passability.issues.map((issue, idx) => (
+                  <li key={idx}>• {issue}</li>
+                ))}
+              </ul>
+            )}
+
+            <div className="flex items-start gap-1.5 text-[11px] font-bold text-[#116E67] pt-0.5">
+              <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#20B5A7]" />
+              <span>{passability.markTip}</span>
             </div>
           </div>
-        )}
-      </div>
+
+          <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setSettingsModalOpen((v) => !v)}
+              className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#4C656C] cursor-pointer"
+            >
+              <span>Дополнительные настройки уровня (сложность, скорость, прыжок, очистка)</span>
+              <ChevronDown
+                className={`w-4 h-4 transition-transform ${settingsModalOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {settingsModalOpen && (
+              <div className="p-4 border-t border-[#EDF3F2]">{renderSettingsContent(false)}</div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Fullscreen Popover Modals (Settings / Passability / Help) */}
+      {isFullscreen && settingsModalOpen && (
+        <div className="fixed inset-0 z-[55] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-[#111A24] border border-slate-700 text-slate-100 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-extrabold text-base text-white">
+                Настройки уровня и сброс
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSettingsModalOpen(false)}
+                className="p-1.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                aria-label="Закрыть настройки"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {renderSettingsContent(true)}
+          </div>
+        </div>
+      )}
+
+      {passabilityModalOpen && (
+        <div className="fixed inset-0 z-[55] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#111A24] border border-slate-700 text-slate-100 p-5 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-extrabold text-base text-white">
+                Проверка проходимости: {passability.label}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPassabilityModalOpen(false)}
+                className="p-1.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">{passability.summary}</p>
+            {passability.issues.length > 0 && (
+              <ul className="space-y-1 text-xs text-rose-300 font-semibold bg-rose-950/40 p-3 rounded-xl border border-rose-500/30">
+                {passability.issues.map((issue, i) => (
+                  <li key={i}>• {issue}</li>
+                ))}
+              </ul>
+            )}
+            <p className="text-xs text-emerald-300 font-bold">{passability.markTip}</p>
+          </div>
+        </div>
+      )}
+
+      {helpModalOpen && (
+        <div className="fixed inset-0 z-[55] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#111A24] border border-slate-700 text-slate-100 p-5 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-extrabold text-base text-white">
+                Управление редактором
+              </h3>
+              <button
+                type="button"
+                onClick={() => setHelpModalOpen(false)}
+                className="p-1.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ul className="space-y-1.5 text-xs text-slate-300">
+              <li>• <strong className="text-white">Кисть (B)</strong> — нажми или проведи по сетке, чтобы поставить блоки и объекты.</li>
+              <li>• <strong className="text-white">Выбор (V)</strong> — нажми и перетащи любой блок, старт или портал; <kbd className="px-1 bg-slate-800 rounded">Del</kbd> удаляет.</li>
+              <li>• <strong className="text-white">Ластик (E) или Правая кнопка</strong> — быстрое удаление.</li>
+              <li>• <strong className="text-white">Рука (H) или Пробел+тянуть</strong> — перемещение по карте.</li>
+              <li>• <strong className="text-white">Мини-карта внизу</strong> — быстрый прыжок к любой части уровня.</li>
+              <li>• <strong className="text-white">G</strong> — сетка, <strong className="text-white">+ / - / 0</strong> — масштаб и вместить, <strong className="text-white">Ctrl+Z / Ctrl+Y</strong> — отмена и повтор.</li>
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {/* Integrated Live Play Test Overlay (Synced 1:1 to Current Level Edits) */}
+      {isPlayTesting && (
+        <div
+          className="fixed inset-0 z-[60] bg-[#0B1218] text-white flex flex-col overflow-auto p-3 sm:p-5 gap-3"
+          data-testid="level-editor-playtest"
+        >
+          <div className="w-full max-w-[1040px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setIsPlayTesting(false);
+                }}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Вернуться к редактированию</span>
+              </button>
+              <span className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+                Тест уровня: {level.name || `Уровень ${levelIndex + 1}`}
+              </span>
+            </div>
+            <span className="text-xs text-slate-300 font-semibold">
+              ←/→ или A/D — идти · Пробел или ↑ — прыжок · P — пауза
+            </span>
+          </div>
+
+          <div className="w-full max-w-[1040px] mx-auto flex-1 flex items-center justify-center">
+            <div className="w-full rounded-2xl bg-white p-2 sm:p-3 text-[#263D45] shadow-2xl">
+              <PlayPreviewStage
+                key={`editor-playtest-${levelIndex}-${playTestNonce}`}
+                project={project}
+                activeLevelIndex={levelIndex}
+                previewTarget="level"
+                autoStartLevel
+                allowDebugToggles={project.experienceMode === 'pro'}
+                defaultShowSafeZones={false}
+                onPlayTested={() => {
+                  onPlayTested?.();
+                  onPlayTestRequest?.();
+                }}
+                onLevelCompleted={onLevelCompleted}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

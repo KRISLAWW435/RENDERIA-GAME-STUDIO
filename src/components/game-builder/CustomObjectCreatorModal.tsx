@@ -117,18 +117,18 @@ function buildCategoryPrompt(params: {
     .join(', ');
 
   if (category === 'block') {
-    return `Игровой 2D-тайл (бесшовный квадратный блок платформы) для 2D-платформера: «${cleanName}» (${cleanIdea}). Вид сбоку (side-view), ровная верхняя грань для ходьбы персонажа, ровные бесшовные левый и правый края для стыковки блоков в длинный ряд, чёткие детали, ${stylePart}. Изолированный одиночный квадратный блок по центру на чистом сплошном белом фоне #FFFFFF, без теней на фоне, без текста и рамок.`;
+    return `Игровой 2D-тайл платформы (квадратный формат 1:1) для 2D-платформера: «${cleanName}» (${cleanIdea}). Назначение: блок тропинки, по которому ходит герой. Ракурс: строго прямой вид сбоку (side-view, без перспективы), ровная верхняя грань, бесшовные левый и правый края для стыковки блоков в длинный ряд, ${stylePart}. Один квадратный тайл строго на чистом сплошном белом фоне #FFFFFF, без теней на фоне, без текста и рамок.`;
   }
   if (category === 'collectible') {
-    return `Игровой 2D-предмет-бонус для платформера: «${cleanName}» (${cleanIdea}). Вид спереди/сбоку для 2D-игры, привлекательный блеск, читаемый силуэт с небольшим отступом от краёв, ${stylePart}. Один изолированный объект строго по центру на чистом белом фоне #FFFFFF, без текста, рук и лишнего окружения.`;
+    return `Игровой 2D-бонус (квадратный формат 1:1) для платформера: «${cleanName}» (${cleanIdea}). Назначение: собираемая награда для игрока. Ракурс: чистый вид спереди/слегка сбоку для 2D-игры, яркий читаемый силуэт с отступом 12% от краёв, ${stylePart}. Один изолированный объект строго по центру на чистом сплошном белом или прозрачном фоне, без теней, текста, рук и лишнего окружения.`;
   }
   if (category === 'hazard') {
-    return `Игровое 2D-препятствие (опасность) для платформера: «${cleanName}» (${cleanIdea}). Вид сбоку, хорошо заметный опасный силуэт с чётким контуром и отступом от краёв кадра, ${stylePart}. Один изолированный объект на чистом белом фоне #FFFFFF, без земли под ним, без текста и водяных знаков.`;
+    return `Игровое 2D-препятствие (квадратный формат 1:1) для платформера: «${cleanName}» (${cleanIdea}). Назначение: опасная преграда, которую нужно перепрыгивать. Ракурс: строго вид сбоку (side-view), хорошо заметный силуэт с чётким контуром и отступом от краёв кадра, ${stylePart}. Один изолированный объект строго на чистом белом или прозрачном фоне, без земли под ним, без текста и водяных знаков.`;
   }
   if (category === 'decor') {
-    return `Декоративный 2D-элемент окружения для платформера: «${cleanName}» (${cleanIdea}). Вид сбоку, уютная деталь фона/переднего плана, ${stylePart}. Один изолированный объект на чистом белом фоне #FFFFFF, без текста и рамок.`;
+    return `Декоративный 2D-элемент окружения (квадратный формат 1:1) для платформера: «${cleanName}» (${cleanIdea}). Назначение: украшение уровня (не мешает движению). Ракурс: вид сбоку, выразительная деталь мира, ${stylePart}. Один изолированный объект на чистом белом или прозрачном фоне, без текста и рамок.`;
   }
-  return `Персонаж-враг для 2D-платформера: «${cleanName}» (${cleanIdea}). Вид строго сбоку (смотрит вправо), выразительный силуэт в полный рост с головы до ног с отступом от краёв кадра, чёткие контуры, дружелюбный мультяшно-игровой стиль, ${stylePart}. Один персонаж строго по центру на чистом сплошном белом фоне #FFFFFF, без пола, теней, текста и других объектов.`;
+  return `Персонаж-враг (квадратный формат 1:1) для 2D-платформера: «${cleanName}» (${cleanIdea}). Назначение: противник на уровне. Ракурс: вид строго сбоку (смотрит вправо), полный рост с головы до ног с отступом 10% от краёв кадра, чёткие контуры, ${stylePart}. Один персонаж строго по центру на чистом сплошном белом или прозрачном фоне, без пола, теней, текста и других объектов.`;
 }
 
 function buildEnemyPoseSheetPrompt(params: {
@@ -705,11 +705,30 @@ export function CustomObjectCreatorModal({
             </div>
           </div>
 
-          {/* 3. Upload PNG + White BG cleanup */}
-          <div className="bg-[#15202C] border border-[#25374A] rounded-2xl p-4">
-            <p className="text-xs font-extrabold uppercase tracking-wider text-[#94A3B8] mb-3">
-              3. Загрузи картинку объекта (PNG)
+          {/* 3. Upload PNG + Transparency Guide + Dual BG Cleanup */}
+          <div className="bg-[#15202C] border border-[#25374A] rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#94A3B8]">
+                3. Загрузи PNG-объект (лучше на прозрачном фоне)
+              </p>
+              {qualityReport && (
+                <span
+                  className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold ${
+                    qualityReport.hasAlpha
+                      ? 'bg-[#123A36] text-[#5EEAD4]'
+                      : 'bg-amber-500/20 text-amber-200'
+                  }`}
+                >
+                  {qualityReport.hasAlpha ? 'Прозрачный PNG готов ✓' : 'Есть непрозрачный фон'}
+                </span>
+              )}
+            </div>
+
+            <p className="text-[11px] text-[#CBD5E1] leading-relaxed">
+              Прозрачный фон нужен, чтобы вокруг объекта не оставался белый квадрат на небе и платформах игры.
+              Простой однотонный фон убери встроенным инструментом, а сложный — через PhotoRoom.
             </p>
+
             <div className="flex flex-wrap items-center gap-4">
               <div className="w-24 h-24 rounded-2xl bg-[#0D1620] border border-[#2C4157] flex items-center justify-center overflow-hidden shrink-0">
                 {mainPreviewUrl ? (
@@ -722,7 +741,7 @@ export function CustomObjectCreatorModal({
                   <span className="text-[11px] text-[#64748B] text-center px-2">Нет картинки</span>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2.5 flex-1">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
                 <input
                   ref={mainFileRef}
                   type="file"
@@ -742,30 +761,33 @@ export function CustomObjectCreatorModal({
                   <Upload className="w-4 h-4" />
                   <span>{mainFile ? 'Заменить PNG' : 'Загрузить PNG'}</span>
                 </button>
-                {mainFile && (
-                  <button
-                    type="button"
-                    onClick={() => setBgModalTarget('main')}
-                    className="min-h-[42px] px-4 rounded-xl bg-[#1C2B3A] border border-[#344B63] hover:border-[#20B5A7] text-[#E2E8F0] font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <Eraser className="w-4 h-4 text-[#A78BFA]" />
-                    <span>Убрать белый фон</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={!mainFile}
+                  onClick={() => setBgModalTarget('main')}
+                  className={`min-h-[42px] px-4 rounded-xl border font-bold text-xs inline-flex items-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    qualityReport && !qualityReport.hasAlpha
+                      ? 'bg-[#9679DD] border-[#B49DF2] text-white'
+                      : 'bg-[#1C2B3A] border-[#344B63] hover:border-[#20B5A7] text-[#E2E8F0]'
+                  }`}
+                >
+                  <Eraser className="w-4 h-4" />
+                  <span>Убрать белый фон</span>
+                </button>
                 <a
                   href="https://www.photoroom.com/tools/background-remover"
                   target="_blank"
                   rel="noreferrer"
-                  className="min-h-[42px] px-3 rounded-xl bg-[#0D1620] border border-[#25374A] text-[#94A3B8] hover:text-white font-bold text-xs inline-flex items-center gap-1.5"
+                  className="min-h-[42px] px-3.5 rounded-xl bg-[#0D1620] border border-[#344B63] hover:border-[#A78BFA] text-[#E2E8F0] hover:text-white font-bold text-xs inline-flex items-center gap-1.5"
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>PhotoRoom</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-[#A78BFA]" />
+                  <span>PhotoRoom (сложный фон)</span>
                 </a>
               </div>
             </div>
 
             {qualityReport && qualityReport.warnings.length > 0 && (
-              <div className="mt-3 p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 space-y-1.5">
+              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 space-y-2">
                 {qualityReport.warnings.map((w) => (
                   <div
                     key={w.code}
@@ -776,13 +798,24 @@ export function CustomObjectCreatorModal({
                       <span>{w.message}</span>
                     </span>
                     {w.code === 'white_bg' && mainFile && (
-                      <button
-                        type="button"
-                        onClick={() => setBgModalTarget('main')}
-                        className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-extrabold text-[11px] cursor-pointer"
-                      >
-                        Очистить фон
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setBgModalTarget('main')}
+                          className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                        >
+                          Убрать белый фон
+                        </button>
+                        <a
+                          href="https://www.photoroom.com/tools/background-remover"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2.5 py-1 rounded-lg bg-[#1C2B3A] border border-amber-300/40 text-amber-100 font-bold text-[11px] inline-flex items-center gap-1"
+                        >
+                          <span>PhotoRoom</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
                     )}
                   </div>
                 ))}

@@ -82,6 +82,8 @@ import {
   type VideoBgColorOption,
 } from '../../../utils/heroPromptBuilder';
 import { analyzeCharacterRasterPixels } from '../../../utils/imageTechnicalCheck';
+import { STAGE_REWARDS } from '../../../data/rewardsConfig';
+import { awardLesson2CoinsWithCap } from '../../../utils/lesson2MarkQuests';
 import { soundFx } from '../../../utils/soundFx';
 import { evaluateFourMotionsReadiness } from '../../../utils/stepGating';
 import {
@@ -2609,7 +2611,10 @@ export function Lesson2VideoWorkshop({
         transparentCheckPassed: false,
       }));
       const offsets = initialSlots.map(() => ({ dx: 0, dy: 0 }));
-      const extraWarnings = selection.tooSimilar && selection.warning ? [selection.warning] : [];
+      const extraWarnings = [
+        ...(extracted.lowResolutionWarning ? [extracted.lowResolutionWarning] : []),
+        ...(selection.tooSimilar && selection.warning ? [selection.warning] : []),
+      ];
 
       setProgressPercent(92);
       setProgressLabel('Сохраняем исходные кадры для обработки в PhotoRoom…');
@@ -5643,9 +5648,18 @@ export function Lesson2VideoWorkshop({
                     updatedAt: now,
                   });
 
+                  const heroReward = awardLesson2CoinsWithCap(
+                    prev.coins,
+                    STAGE_REWARDS.m2HeroMotions.amount,
+                    STAGE_REWARDS.m2HeroMotions.reason,
+                    STAGE_REWARDS.m2HeroMotions.id,
+                    'm2-s5-motion-check',
+                  );
+
                   return {
                     ...prev,
                     activeStepId: 'm2-s6-level-build',
+                    coins: heroReward.wallet,
                     runnerGame: {
                       ...prev.runnerGame,
                       character: {
@@ -5687,7 +5701,7 @@ export function Lesson2VideoWorkshop({
               }}
               className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-sm sm:text-base"
             >
-              <span>Перейти к созданию своего уровня</span>
+              <span>Перейти к созданию своего уровня (+5 ReCoins)</span>
               <ArrowRight className="w-5 h-5" />
             </button>
           </div>

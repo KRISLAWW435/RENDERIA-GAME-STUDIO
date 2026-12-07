@@ -56,12 +56,14 @@ import type {
   PatternPreset,
   Project,
   RunnerLevelConfig,
+  SaveStatus,
   SpeedPreset,
   ThemeId,
   TileCategory,
 } from '../../../types/project';
 import { analyzeLevelBalance } from '../../../utils/balanceCheck';
 import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
+import { createDefaultLesson1Goal } from '../../../utils/lesson2MarkQuests';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
@@ -79,6 +81,8 @@ export type LevelWorkspaceMode =
 
 interface LevelWorkspacePanelProps {
   project: Project;
+  saveStatus?: SaveStatus;
+  onSaveProjectNow?: () => Promise<void> | void;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   mode: LevelWorkspaceMode;
   activeLevelIdx: number;
@@ -104,6 +108,8 @@ function toggleMultiRef(list: string[], ref: string, allowEmpty = true): string[
 
 export function LevelWorkspacePanel({
   project,
+  saveStatus,
+  onSaveProjectNow,
   onUpdateProject,
   mode,
   activeLevelIdx,
@@ -175,10 +181,14 @@ export function LevelWorkspacePanel({
     };
   }, [externalRasterUrls]);
 
-  // Automatically initialize minimal manual 2D Platformer starter canvas on Lesson 2 entry
+  // Automatically initialize minimal manual 2D Platformer starter canvas & Level 1 goal on Lesson 2 entry
   useEffect(() => {
     if (mode !== 'lesson2-basic' || !currentLevel) return;
-    if (currentLevel.gameplayMode !== 'platformer' || !currentLevel.tilemap) {
+    if (
+      currentLevel.gameplayMode !== 'platformer' ||
+      !currentLevel.tilemap ||
+      !currentLevel.primaryGoal
+    ) {
       const tm =
         currentLevel.tilemap ||
         buildStarterManualPlatformerTilemap(currentLevel.themeId, 'easy');
@@ -205,6 +215,7 @@ export function LevelWorkspacePanel({
                   ...l,
                   gameplayMode: 'platformer',
                   tilemap: tm,
+                  primaryGoal: l.primaryGoal || createDefaultLesson1Goal(),
                   collectibleRefs: l.collectibleRefs.length ? l.collectibleRefs : placedCols,
                   obstacleRefs: l.obstacleRefs.length ? l.obstacleRefs : placedObs,
                   enemyRefs: (l.enemyRefs?.length ?? 0) > 0 ? l.enemyRefs : placedEnemies,
@@ -2298,6 +2309,8 @@ export function LevelWorkspacePanel({
           {currentLevel.gameplayMode !== 'auto-runner' ? (
             <UnifiedStudioView
               project={project}
+              saveStatus={saveStatus}
+              onSaveProjectNow={onSaveProjectNow}
               onUpdateProject={onUpdateProject}
               activeLevelIdx={safeLevelIdx}
               onActiveLevelChange={onActiveLevelChange}
@@ -2342,6 +2355,8 @@ export function LevelWorkspacePanel({
           {currentLevel.gameplayMode === 'platformer' ? (
             <UnifiedStudioView
               project={project}
+              saveStatus={saveStatus}
+              onSaveProjectNow={onSaveProjectNow}
               onUpdateProject={onUpdateProject}
               activeLevelIdx={safeLevelIdx}
               onActiveLevelChange={onActiveLevelChange}

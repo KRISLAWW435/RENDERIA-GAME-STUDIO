@@ -471,7 +471,6 @@ export function buildDefaultPlatformerTilemap(
   put(1, 9, 'preset:tile:decor-sign', 'decor', 'decor');
   put(4, 9, 'preset:tile:decor-plant', 'decor', 'decor');
   put(14, 9, 'preset:tile:decor-rock', 'decor', 'decor');
-  put(26, 9, 'preset:tile:decor-glow', 'decor', 'decor');
   put(42, 9, 'preset:tile:decor-crystals', 'decor', 'decor');
 
   // Collectibles (coins + bonus crystal/star)
@@ -597,7 +596,7 @@ export function buildStarterManualPlatformerTilemap(
   put(38, 6, coinRef, 'object', 'collectible');
 
   for (let c = 43; c <= 45; c++) {
-    put(c, 6, 'preset:tile:cloud-short', 'platform', 'solid');
+    put(c, 6, 'preset:tile:set:cloud', 'platform', 'solid');
   }
   put(44, 5, bonusRef, 'object', 'collectible');
 
@@ -607,17 +606,15 @@ export function buildStarterManualPlatformerTilemap(
     put(c, 10, fillRef, 'surface', 'solid');
     put(c, 11, fillRef, 'surface', 'solid');
   }
-  put(49, 7, 'preset:tile:decor-lantern', 'decor', 'decor');
   put(51, 7, 'preset:tile:obj-checkpoint', 'object', 'checkpoint');
-  put(54, 7, 'preset:tile:decor-glow', 'decor', 'decor');
 
   // Zone 4: Two-level choice section — Upper cloud & canopy bridge OR Lower stepping path
   // Upper route: puff cloud (58..59, row 6) -> long cloud (62..65, row 5) -> high wood bridge (68..73, row 5)
   for (let c = 58; c <= 59; c++) {
-    put(c, 6, 'preset:tile:cloud-puff', 'platform', 'solid');
+    put(c, 6, 'preset:tile:set:cloud', 'platform', 'solid');
   }
   for (let c = 62; c <= 65; c++) {
-    put(c, 5, 'preset:tile:cloud-long', 'platform', 'solid');
+    put(c, 5, 'preset:tile:set:cloud', 'platform', 'solid');
   }
   put(63, 4, coinRef, 'object', 'collectible');
   put(64, 4, coinRef, 'object', 'collectible');
@@ -648,7 +645,7 @@ export function buildStarterManualPlatformerTilemap(
 
   // Zone 5: Final sky cloud (81..84, row 7) -> stone threshold (87..89, row 8) -> celebratory finish plaza (91..98, row 8..11)
   for (let c = 81; c <= 84; c++) {
-    put(c, 7, 'preset:tile:cloud-short', 'platform', 'solid');
+    put(c, 7, 'preset:tile:set:cloud', 'platform', 'solid');
   }
   put(82, 6, coinRef, 'object', 'collectible');
   put(83, 6, coinRef, 'object', 'collectible');
@@ -664,7 +661,6 @@ export function buildStarterManualPlatformerTilemap(
     put(c, 11, fillRef, 'surface', 'solid');
   }
   put(92, 7, 'preset:tile:decor-crystals', 'decor', 'decor');
-  put(97, 7, 'preset:tile:decor-lantern', 'decor', 'decor');
 
   return {
     cols,
@@ -1534,10 +1530,30 @@ const STEP_STATUS_PRIORITY: Record<string, number> = {
   approved: 6,
 };
 
+function normalizeLegacyLesson2Quests(
+  raw?: Project['missions'][string]['lesson2Quests'],
+): Project['missions'][string]['lesson2Quests'] {
+  if (!raw) return undefined;
+  const completed = Array.isArray(raw.completedIds) ? [...raw.completedIds] : [];
+  if (completed.includes('q6_playtest') && !completed.includes('q6_goal')) {
+    const idx = completed.indexOf('q6_playtest');
+    completed.splice(idx, 0, 'q6_goal');
+  }
+  return {
+    ...raw,
+    completedIds: completed,
+    goalConfigured: Boolean(
+      raw.goalConfigured || completed.includes('q6_goal') || completed.includes('q6_playtest'),
+    ),
+    editorOnboardingCompleted: Boolean(raw.editorOnboardingCompleted),
+  };
+}
+
 function migrateLegacyMission2Steps(
   rawMission?: Project['missions'][string],
 ): Project['missions'][string] | undefined {
   if (!rawMission) return undefined;
+  const normalizedQuests = normalizeLegacyLesson2Quests(rawMission.lesson2Quests);
   const oldSteps = rawMission.steps || {};
   const hasLegacyKeys = Object.keys(oldSteps).some(
     (k) =>
@@ -1548,7 +1564,11 @@ function migrateLegacyMission2Steps(
       k === 'm2-s5-sound' ||
       k === 'm2-s6-mentor',
   );
-  if (!hasLegacyKeys) return rawMission;
+  if (!hasLegacyKeys) {
+    return normalizedQuests !== rawMission.lesson2Quests
+      ? { ...rawMission, lesson2Quests: normalizedQuests }
+      : rawMission;
+  }
 
   const nextSteps: Project['missions'][string]['steps'] = {};
   for (const [oldId, state] of Object.entries(oldSteps)) {
@@ -1583,6 +1603,7 @@ function migrateLegacyMission2Steps(
   return {
     ...rawMission,
     steps: nextSteps,
+    ...(normalizedQuests ? { lesson2Quests: normalizedQuests } : {}),
   };
 }
 

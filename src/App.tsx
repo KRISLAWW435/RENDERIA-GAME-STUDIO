@@ -92,6 +92,11 @@ export default function App() {
 
   const saveTimerRef = useRef<number | null>(null);
   const needsPersistRef = useRef(false);
+  const latestProjectRef = useRef<Project | null>(null);
+
+  useEffect(() => {
+    latestProjectRef.current = project;
+  }, [project]);
 
   useEffect(() => {
     return () => {
@@ -198,14 +203,33 @@ export default function App() {
       needsPersistRef.current = true;
       setProject((prev) => {
         if (!prev) return prev;
-        return {
+        const next = {
           ...updater(prev),
           updatedAt: new Date().toISOString(),
         };
+        latestProjectRef.current = next;
+        return next;
       });
     },
     [],
   );
+
+  const handleSaveProjectNow = useCallback(async () => {
+    const target = latestProjectRef.current;
+    if (!target) return;
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    needsPersistRef.current = false;
+    setSaveStatus('saving');
+    try {
+      await saveProjectRecord(target);
+      setSaveStatus('saved');
+    } catch {
+      setSaveStatus('error');
+    }
+  }, []);
 
   const handleCreateProject = async (firstName: string, lastName: string) => {
     const fresh = createNewProject(firstName, lastName);
@@ -866,6 +890,7 @@ export default function App() {
             <MissionRunner
               project={project}
               saveStatus={saveStatus}
+              onSaveProjectNow={handleSaveProjectNow}
               onUpdateProject={handleUpdateProject}
               onExportZip={() => void handleExportZip()}
               onBackToDashboard={() => requestNavigateSection('studio')}
@@ -876,6 +901,7 @@ export default function App() {
             <GameBuilderView
               project={project}
               saveStatus={saveStatus}
+              onSaveProjectNow={handleSaveProjectNow}
               initialSection={builderSection}
               onUpdateProject={handleUpdateProject}
               onExportZip={() => void handleExportZip()}

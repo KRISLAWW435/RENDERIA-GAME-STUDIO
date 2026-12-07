@@ -56,6 +56,7 @@ import { LevelWorkspacePanel } from './panels/LevelWorkspacePanel';
 interface GameBuilderViewProps {
   project: Project;
   saveStatus: SaveStatus;
+  onSaveProjectNow?: () => Promise<void> | void;
   initialSection?: BuilderSection;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   onExportZip: () => void;
@@ -150,6 +151,7 @@ const SECTION_ITEMS: Array<{
 export function GameBuilderView({
   project,
   saveStatus,
+  onSaveProjectNow,
   initialSection = 'start-screen',
   onUpdateProject,
   onExportZip,
@@ -971,6 +973,8 @@ export function GameBuilderView({
         <div className="bg-white rounded-3xl border border-[#DFE9E7] p-4 sm:p-5">
           <LevelWorkspacePanel
             project={project}
+            saveStatus={saveStatus}
+            onSaveProjectNow={onSaveProjectNow}
             onUpdateProject={onUpdateProject}
             mode="builder-studio"
             activeLevelIdx={activeLevelIdx}

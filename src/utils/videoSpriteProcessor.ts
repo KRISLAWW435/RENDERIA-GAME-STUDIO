@@ -941,6 +941,32 @@ function resampleSubregionPremultiplied(
   const startY = Math.max(0, Math.floor(dstY));
   const endY = Math.min(dstH - 1, Math.ceil(dstY + targetDrawH) - 1);
 
+  if (
+    Math.abs(targetDrawW - bounds.width) < 0.01 &&
+    Math.abs(targetDrawH - bounds.height) < 0.01
+  ) {
+    const intDstX = Math.round(dstX);
+    const intDstY = Math.round(dstY);
+    for (let sy = 0; sy < bounds.height; sy++) {
+      const py = intDstY + sy;
+      const srcY = bounds.minY + sy;
+      if (py < 0 || py >= dstH || srcY < 0 || srcY >= srcH) continue;
+      for (let sx = 0; sx < bounds.width; sx++) {
+        const px = intDstX + sx;
+        const srcX = bounds.minX + sx;
+        if (px < 0 || px >= dstW || srcX < 0 || srcX >= srcW) continue;
+        const si = (srcY * srcW + srcX) * 4;
+        if (srcRgba[si + 3] <= 1) continue;
+        const di = (py * dstW + px) * 4;
+        dstRgba[di] = srcRgba[si];
+        dstRgba[di + 1] = srcRgba[si + 1];
+        dstRgba[di + 2] = srcRgba[si + 2];
+        dstRgba[di + 3] = srcRgba[si + 3];
+      }
+    }
+    return;
+  }
+
   for (let py = startY; py <= endY; py++) {
     const v = ((py + 0.5 - dstY) / targetDrawH) * bounds.height + bounds.minY - 0.5;
     const y0 = Math.max(0, Math.min(srcH - 1, Math.floor(v)));
@@ -1494,8 +1520,11 @@ export function analyzeAndNormalizeFrames(
         : motionType === 'run'
           ? Math.min(10, rawLift * 0.45)
           : 0;
-      const dstX = outW / 2 - drawW / 2 + offset.dx;
-      const dstY = groundY - drawH - liftPx + offset.dy;
+      const isUnitScale = Math.abs(scale - 1) < 1e-4;
+      const rawDstX = outW / 2 - drawW / 2 + offset.dx;
+      const rawDstY = groundY - drawH - liftPx + offset.dy;
+      const dstX = isUnitScale ? Math.round(rawDstX) : rawDstX;
+      const dstY = isUnitScale ? Math.round(rawDstY) : rawDstY;
 
       resampleSubregionPremultiplied(
         wf.rgba,
@@ -1652,7 +1681,7 @@ export async function rgbaFrameToPngFile(
  */
 export async function imageFileToRgbaFrame(
   file: File,
-  maxDim: number = VIDEO_RUN_CONFIG.normalizedMaxDim,
+  maxDim: number = Math.max(1024, VIDEO_RUN_CONFIG.normalizedMaxDim),
 ): Promise<RgbaFrame> {
   const srcUrl = URL.createObjectURL(file);
   const canvas = document.createElement('canvas');
@@ -1673,6 +1702,10 @@ export async function imageFileToRgbaFrame(
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       throw new Error('Не удалось прочитать пиксели изображения.');
+    }
+    ctx.imageSmoothingEnabled = scale < 1;
+    if (scale < 1) {
+      ctx.imageSmoothingQuality = 'high';
     }
     ctx.clearRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);

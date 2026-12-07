@@ -29,6 +29,7 @@ import {
 
 export type LevelEditorLibraryTab =
   | 'blocks'
+  | 'decor'
   | 'bonuses'
   | 'hazards'
   | 'enemies'
@@ -45,6 +46,11 @@ export const LEVEL_EDITOR_TABS: LevelEditorTabMeta[] = [
     id: 'blocks',
     label: 'Наборы платформ',
     emptyHint: 'Для этого мира нет подходящих наборов платформ. Включи «Все миры», чтобы увидеть остальные.',
+  },
+  {
+    id: 'decor',
+    label: 'Декор',
+    emptyHint: 'Для этого мира пока нет декораций. Включи «Все миры» или загрузи свой декор в «Мои материалы».',
   },
   {
     id: 'bonuses',
@@ -65,7 +71,7 @@ export const LEVEL_EDITOR_TABS: LevelEditorTabMeta[] = [
     id: 'my-materials',
     label: 'Мои материалы',
     emptyHint:
-      'Здесь появятся твои собственные объекты и враги, созданные с помощью ИИ или загруженные как PNG.',
+      'Здесь появятся твои собственные объекты, декор и враги, созданные с помощью ИИ или загруженные как PNG.',
   },
 ];
 
@@ -187,11 +193,16 @@ const TILE_DISPLAY_TITLES: Record<string, string> = {
   'preset:tile:plat-long': 'Деревянные мостики',
   'preset:tile:plat-steps': 'Каменные ступени',
   'preset:tile:plat-floating': 'Парящая платформа',
-  'preset:tile:cloud-short': 'Короткое облако',
-  'preset:tile:cloud-long': 'Длинное облако',
-  'preset:tile:cloud-puff': 'Парящее облачко',
+  'preset:tile:cloud-short': 'Неподвижное облако',
+  'preset:tile:cloud-long': 'Неподвижное облако',
+  'preset:tile:cloud-puff': 'Неподвижное облако',
   'preset:tile:cloud-moving': 'Движущееся облако',
 };
+
+const EXCLUDED_STANDARD_DECOR_REFS = new Set([
+  'preset:tile:decor-glow',
+  'preset:tile:decor-lantern',
+]);
 
 const SIMPLE_HAZARD_REFS = new Set([
   'preset:obs:forest-thorns',
@@ -284,11 +295,13 @@ export function buildLevelEditorCatalog(params: {
   const isCastleWorld = /замок|castle|подзем/i.test(customWorldName || '');
 
   const blocks: LevelEditorCatalogItem[] = [];
+  const decor: LevelEditorCatalogItem[] = [];
   const bonuses: LevelEditorCatalogItem[] = [];
   const hazards: LevelEditorCatalogItem[] = [];
   const enemies: LevelEditorCatalogItem[] = [];
 
   const seenBlocks = new Set<string>();
+  const seenDecor = new Set<string>();
   const seenBonuses = new Set<string>();
   const seenHazards = new Set<string>();
   const seenEnemies = new Set<string>();
@@ -307,14 +320,14 @@ export function buildLevelEditorCatalog(params: {
       category: 'surface',
       kind: 'solid',
       title: pSet.title,
-      roleLabel: 'Авто-платформа',
+      roleLabel: pSet.id === 'cloud' ? 'Статичная платформа' : 'Авто-платформа',
       description: pSet.description,
       isPlatformSet: true,
       themeIds: pSet.themes,
     });
   }
 
-  // Always offer static, sized, puff & moving cloud islands for expressive sky routes
+  // Exactly 2 cloud platform variants: Static cloud + Moving cloud (auto-tiling forms size)
   if (!seenBlocks.has('preset:tile:set:cloud')) {
     const cloudSet = PLATFORM_SETS.find((s) => s.id === 'cloud');
     if (cloudSet) {
@@ -323,54 +336,13 @@ export function buildLevelEditorCatalog(params: {
         ref: cloudSet.ref,
         category: 'surface',
         kind: 'solid',
-        title: cloudSet.title,
-        roleLabel: 'Авто-облако (1 кл.)',
+        title: 'Неподвижное облако',
+        roleLabel: 'Статичная платформа',
         description: cloudSet.description,
         isPlatformSet: true,
         themeIds: cloudSet.themes,
       });
     }
-  }
-  if (!seenBlocks.has('preset:tile:cloud-short')) {
-    seenBlocks.add('preset:tile:cloud-short');
-    blocks.push({
-      ref: 'preset:tile:cloud-short',
-      category: 'platform',
-      kind: 'solid',
-      title: 'Короткое облако',
-      roleLabel: 'Ширина 2 кл.',
-      description: 'Компактное пушистое облачко для ступенек в воздухе',
-      isPlatformSet: true,
-      brushSpanCols: 2,
-      themeIds: ['clouds', 'forest', 'ice'],
-    });
-  }
-  if (!seenBlocks.has('preset:tile:cloud-long')) {
-    seenBlocks.add('preset:tile:cloud-long');
-    blocks.push({
-      ref: 'preset:tile:cloud-long',
-      category: 'platform',
-      kind: 'solid',
-      title: 'Длинное облако',
-      roleLabel: 'Ширина 4 кл.',
-      description: 'Широкий облачный мост для небесного маршрута',
-      isPlatformSet: true,
-      brushSpanCols: 4,
-      themeIds: ['clouds', 'forest', 'ice'],
-    });
-  }
-  if (!seenBlocks.has('preset:tile:cloud-puff')) {
-    seenBlocks.add('preset:tile:cloud-puff');
-    blocks.push({
-      ref: 'preset:tile:cloud-puff',
-      category: 'platform',
-      kind: 'solid',
-      title: 'Парящее облачко',
-      roleLabel: 'Островок 1 кл.',
-      description: 'Объёмный пушистый комочек для точных прыжков',
-      isPlatformSet: true,
-      themeIds: ['clouds', 'forest', 'ice'],
-    });
   }
   if (!seenBlocks.has('preset:tile:cloud-moving')) {
     seenBlocks.add('preset:tile:cloud-moving');
@@ -379,8 +351,8 @@ export function buildLevelEditorCatalog(params: {
       category: 'platform',
       kind: 'solid',
       title: 'Движущееся облако',
-      roleLabel: 'Лифт до 3 кл.',
-      description: 'Плавно двигается вверх и вниз (или по горизонтали)',
+      roleLabel: 'Двигается до 3 кл.',
+      description: 'Соседние клетки соединяются в одно цельное облако и двигаются вместе',
       isPlatformSet: true,
       defaultPlatformConfig: {
         type: 'moving',
@@ -392,13 +364,14 @@ export function buildLevelEditorCatalog(params: {
     });
   }
 
-  // Non-blocking decorative elements stay available cleanly after platform sets
+  // Non-blocking decorative elements belong exclusively in dedicated "Декор" tab
   for (const tile of TILE_PRESETS) {
     if (tile.category === 'decor') {
+      if (EXCLUDED_STANDARD_DECOR_REFS.has(tile.ref)) continue;
       if (!matchesWorld(tile.themeId, !tile.themeId)) continue;
-      if (seenBlocks.has(tile.ref)) continue;
-      seenBlocks.add(tile.ref);
-      blocks.push({
+      if (seenDecor.has(tile.ref)) continue;
+      seenDecor.add(tile.ref);
+      decor.push({
         ref: tile.ref,
         category: 'decor',
         kind: 'decor',
@@ -598,6 +571,7 @@ export function buildLevelEditorCatalog(params: {
 
   return {
     blocks,
+    decor,
     bonuses,
     hazards,
     enemies,

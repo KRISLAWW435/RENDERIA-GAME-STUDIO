@@ -55,7 +55,7 @@ test('TZ Stage 2: Clean light RENDERIA editor, single Save/Test toolbar, Hand ba
   assert.equal(inspectorSrc.includes('bg-slate-900/95'), false);
 });
 
-test('TZ Stage 3: Distinct platform set silhouettes, multi-variant clouds, and runtime parity', () => {
+test('TZ Stage 3: Distinct platform set silhouettes, 2-variant cloud library + legacy aliases, and runtime parity', () => {
   const catalog = buildLevelEditorCatalog({
     themeId: 'forest',
     showAllWorlds: true,
@@ -63,15 +63,14 @@ test('TZ Stage 3: Distinct platform set silhouettes, multi-variant clouds, and r
     simplifiedLesson2: true,
   });
 
-  const shortCloud = catalog.blocks.find((b) => b.ref === 'preset:tile:cloud-short');
-  const longCloud = catalog.blocks.find((b) => b.ref === 'preset:tile:cloud-long');
-  const puffCloud = catalog.blocks.find((b) => b.ref === 'preset:tile:cloud-puff');
+  const staticCloud = catalog.blocks.find((b) => b.ref === 'preset:tile:set:cloud');
   const movingCloud = catalog.blocks.find((b) => b.ref === 'preset:tile:cloud-moving');
+  const cloudItems = catalog.blocks.filter((b) => b.ref.includes('cloud'));
 
-  assert.ok(shortCloud && shortCloud.brushSpanCols === 2);
-  assert.ok(longCloud && longCloud.brushSpanCols === 4);
-  assert.ok(puffCloud);
-  assert.ok(movingCloud && movingCloud.defaultPlatformConfig?.type === 'moving');
+  assert.equal(cloudItems.length, 2, 'Catalog must contain exactly 2 cloud variants (static & moving)');
+  assert.ok(staticCloud && staticCloud.title === 'Неподвижное облако');
+  assert.ok(movingCloud && movingCloud.title === 'Движущееся облако');
+  assert.ok(movingCloud.defaultPlatformConfig?.type === 'moving');
 
   // Distinct SVG previews per material & cloud shape
   const previews = [
@@ -81,21 +80,20 @@ test('TZ Stage 3: Distinct platform set silhouettes, multi-variant clouds, and r
     getPlatformSetPreviewDataUrl('ice'),
     getPlatformSetPreviewDataUrl('neon'),
     getPlatformSetPreviewDataUrl('cloud'),
-    getPlatformSetPreviewDataUrl('cloud-short'),
-    getPlatformSetPreviewDataUrl('cloud-long'),
-    getPlatformSetPreviewDataUrl('cloud-puff'),
     getPlatformSetPreviewDataUrl('cloud-moving'),
   ];
   assert.equal(new Set(previews).size, previews.length, 'Every platform set & cloud variant has a unique SVG preview');
 
-  const cloudThumb = getModularTileThumbDataUrl('preset:tile:cloud-long');
+  const cloudThumb = getModularTileThumbDataUrl('preset:tile:set:cloud');
   assert.ok(cloudThumb.startsWith('data:image/svg+xml'));
 
-  // Headless mock rendering for all variants
+  // Headless mock rendering for all variants (including legacy aliases for backward compatibility)
   const mockCtx = {
     fillStyle: '',
     strokeStyle: '',
     lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
     font: '',
     textAlign: 'left',
     textBaseline: 'alphabetic',

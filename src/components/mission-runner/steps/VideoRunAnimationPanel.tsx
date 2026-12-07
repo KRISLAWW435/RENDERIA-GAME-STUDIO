@@ -442,7 +442,10 @@ export function VideoRunAnimationPanel({
       commitDiag({ currentStage: 'bg_removal' });
 
       const initialOffsets = selection.selectedFrames.map(() => ({ dx: 0, dy: 0 }));
-      const extraWarnings = selection.tooSimilar && selection.warning ? [selection.warning] : [];
+      const extraWarnings = [
+        ...(extracted.lowResolutionWarning ? [extracted.lowResolutionWarning] : []),
+        ...(selection.tooSimilar && selection.warning ? [selection.warning] : []),
+      ];
 
       setRawSelectedFrames(selection.selectedFrames);
       setTolerance(VIDEO_RUN_CONFIG.defaultBgTolerance);

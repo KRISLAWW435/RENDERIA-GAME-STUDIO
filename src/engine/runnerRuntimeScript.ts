@@ -353,7 +353,9 @@ export const STANDALONE_RUNNER_JS = `
       timeRemaining: null,
       timeElapsed: 0,
       timeUp: false,
-      levelCompleteReason: ''
+      levelCompleteReason: '',
+      hasMoved: false,
+      hasJumped: false
     };
 
     function spawnParticles(px, py, color, count, speed, grav) {
@@ -565,6 +567,8 @@ export const STANDALONE_RUNNER_JS = `
       state.timeElapsed = 0;
       state.timeUp = false;
       state.levelCompleteReason = '';
+      state.hasMoved = false;
+      state.hasJumped = false;
       state.solidTiles = [];
       state.movingPlatforms = [];
       state.ridingPlatformId = null;
@@ -743,48 +747,7 @@ export const STANDALONE_RUNNER_JS = `
 
           if (cKind === 'solid') {
             var isMovingTile = Boolean((cell.platformConfig && cell.platformConfig.type === 'moving') || cell.ref === 'preset:tile:cloud-moving');
-            if (isMovingTile) {
-              var pCfg = cell.platformConfig || {};
-              var pDirMode = (pCfg.direction === 'horizontal' || pCfg.direction === 'left' || pCfg.direction === 'right')
-                ? 'horizontal'
-                : 'vertical';
-              var distPx = clampNum(Number(pCfg.distanceCells) || 3, 1, 10) * ts;
-              var pSpeed = clampNum(Number(pCfg.speedPxSec) || 75, 20, 260);
-              var mBaseX = c * ts;
-              var mBaseY = r * ts;
-              var mMinX = pDirMode === 'horizontal'
-                ? (pCfg.direction === 'left' ? Math.max(0, mBaseX - distPx) : mBaseX)
-                : mBaseX;
-              var mMaxX = pDirMode === 'horizontal'
-                ? (pCfg.direction === 'left' ? mBaseX : Math.min(state.levelLength - ts, mBaseX + distPx))
-                : mBaseX;
-              var mMinY = pDirMode === 'vertical' ? Math.max(ts * 0.5, mBaseY - distPx) : mBaseY;
-              var mMaxY = pDirMode === 'vertical' ? Math.min(H - ts, mMinY + distPx) : mBaseY;
-              var mInitDir = (pDirMode === 'horizontal' && pCfg.direction === 'left') || pDirMode === 'vertical' ? -1 : 1;
-              state.movingPlatforms.push({
-                id: 'mp-' + c + ',' + r,
-                col: c,
-                row: r,
-                x: mBaseX,
-                y: mBaseY,
-                prevX: mBaseX,
-                prevY: mBaseY,
-                dx: 0,
-                dy: 0,
-                w: ts,
-                h: ts,
-                baseX: mBaseX,
-                baseY: mBaseY,
-                minX: mMinX,
-                maxX: mMaxX,
-                minY: mMinY,
-                maxY: mMaxY,
-                direction: pDirMode,
-                speed: pSpeed,
-                dir: mInitDir,
-                ref: cell.ref
-              });
-            } else {
+            if (!isMovingTile) {
               var sTile = {
                 col: c,
                 row: r,
@@ -845,6 +808,135 @@ export const STANDALONE_RUNNER_JS = `
           } else if (cKind === 'enemy') {
             pendingEnemies.push({ col: c, row: r, ref: cell.ref, enemyConfig: cell.enemyConfig || null });
           }
+        }
+
+        // Group connected moving platform cells (e.g. multi-cell moving clouds) into unified moving groups
+        var visitedMoving = {};
+        var mpAllMap = {};
+        var mpAllKeys = [];
+        for (var ciAll = 0; ciAll < tm.cells.length; ciAll++) {
+          var mc = tm.cells[ciAll];
+          if (!mc || !mc.ref) continue;
+          var mcKind = mc.kind || ((mc.category === 'surface' || mc.category === 'platform') ? 'solid' : '');
+          if (mcKind !== 'solid') continue;
+          var mcMoving = Boolean((mc.platformConfig && mc.platformConfig.type === 'moving') || mc.ref === 'preset:tile:cloud-moving');
+          if (!mcMoving) continue;
+          var mcCol = Math.floor(mc.col);
+          var mcRow = Math.floor(mc.row);
+          if (mcCol < 0 || mcCol >= cols || mcRow < 0 || mcRow >= rows) continue;
+          var mCfg = mc.platformConfig || {};
+          var mDirMode = (mCfg.direction === 'horizontal' || mCfg.direction === 'left' || mCfg.direction === 'right')
+            ? 'horizontal'
+            : 'vertical';
+          var mRawDir = mCfg.direction || (mDirMode === 'vertical' ? 'vertical' : 'right');
+          var mMaxDist = mDirMode === 'vertical' ? 3 : 10;
+          var mDist = clampNum(Number(mCfg.distanceCells) || 3, 1, mMaxDist);
+          var mSpd = clampNum(Number(mCfg.speedPxSec) || 75, 20, 260);
+          var mk = mcCol + ',' + mcRow;
+          mpAllMap[mk] = {
+            col: mcCol,
+            row: mcRow,
+            ref: mc.ref,
+            dirMode: mDirMode,
+            rawDir: mRawDir,
+            distCells: mDist,
+            speed: mSpd,
+            isCloud: isCloudRef(mc.ref)
+          };
+          mpAllKeys.push(mk);
+        }
+
+        for (var mki = 0; mki < mpAllKeys.length; mki++) {
+          var startKey = mpAllKeys[mki];
+          if (visitedMoving[startKey]) continue;
+          var seed = mpAllMap[startKey];
+          var queue = [seed];
+          visitedMoving[startKey] = true;
+          var comp = [];
+          while (queue.length > 0) {
+            var curM = queue.shift();
+            comp.push(curM);
+            var dirs4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+            for (var d4 = 0; d4 < dirs4.length; d4++) {
+              var nKey = (curM.col + dirs4[d4][0]) + ',' + (curM.row + dirs4[d4][1]);
+              if (visitedMoving[nKey]) continue;
+              var candN = mpAllMap[nKey];
+              if (!candN) continue;
+              if (candN.isCloud !== seed.isCloud) continue;
+              if (candN.dirMode !== seed.dirMode) continue;
+              if (candN.rawDir !== seed.rawDir) continue;
+              visitedMoving[nKey] = true;
+              queue.push(candN);
+            }
+          }
+          var minC = comp[0].col, maxC = comp[0].col;
+          var minR = comp[0].row, maxR = comp[0].row;
+          var compKeySet = {};
+          for (var cpi = 0; cpi < comp.length; cpi++) {
+            var cc = comp[cpi];
+            if (cc.col < minC) minC = cc.col;
+            if (cc.col > maxC) maxC = cc.col;
+            if (cc.row < minR) minR = cc.row;
+            if (cc.row > maxR) maxR = cc.row;
+            compKeySet[cc.col + ',' + cc.row] = true;
+          }
+          var grpCells = [];
+          for (var gci = 0; gci < comp.length; gci++) {
+            var gc = comp[gci];
+            grpCells.push({
+              col: gc.col,
+              row: gc.row,
+              ox: (gc.col - minC) * ts,
+              oy: (gc.row - minR) * ts,
+              w: ts,
+              h: ts,
+              ref: gc.ref,
+              neighbors: {
+                top: Boolean(compKeySet[gc.col + ',' + (gc.row - 1)]),
+                bottom: Boolean(compKeySet[gc.col + ',' + (gc.row + 1)]),
+                left: Boolean(compKeySet[(gc.col - 1) + ',' + gc.row]),
+                right: Boolean(compKeySet[(gc.col + 1) + ',' + gc.row])
+              }
+            });
+          }
+          var grpW = (maxC - minC + 1) * ts;
+          var grpH = (maxR - minR + 1) * ts;
+          var grpBaseX = minC * ts;
+          var grpBaseY = minR * ts;
+          var grpDistPx = seed.distCells * ts;
+          var grpMinX = seed.dirMode === 'horizontal'
+            ? (seed.rawDir === 'left' ? Math.max(0, grpBaseX - grpDistPx) : grpBaseX)
+            : grpBaseX;
+          var grpMaxX = seed.dirMode === 'horizontal'
+            ? (seed.rawDir === 'left' ? grpBaseX : Math.min(state.levelLength - grpW, grpBaseX + grpDistPx))
+            : grpBaseX;
+          var grpMinY = seed.dirMode === 'vertical' ? Math.max(ts * 0.5, grpBaseY - grpDistPx) : grpBaseY;
+          var grpMaxY = seed.dirMode === 'vertical' ? Math.min(H - grpH, grpMinY + grpDistPx) : grpBaseY;
+          var grpInitDir = (seed.dirMode === 'horizontal' && seed.rawDir === 'left') || seed.dirMode === 'vertical' ? -1 : 1;
+          state.movingPlatforms.push({
+            id: 'mpg-' + minC + ',' + minR,
+            col: minC,
+            row: minR,
+            x: grpBaseX,
+            y: grpBaseY,
+            prevX: grpBaseX,
+            prevY: grpBaseY,
+            dx: 0,
+            dy: 0,
+            w: grpW,
+            h: grpH,
+            baseX: grpBaseX,
+            baseY: grpBaseY,
+            minX: grpMinX,
+            maxX: grpMaxX,
+            minY: grpMinY,
+            maxY: grpMaxY,
+            direction: seed.dirMode,
+            speed: seed.speed,
+            dir: grpInitDir,
+            ref: seed.ref,
+            cells: grpCells
+          });
         }
 
         // Constrain rolling boulder trajectories by solid walls along their row
@@ -1131,7 +1223,9 @@ export const STANDALONE_RUNNER_JS = `
         timeRemaining: state.timeRemaining,
         timeElapsed: Math.round(state.timeElapsed),
         timeUp: state.timeUp,
-        levelCompleteReason: state.levelCompleteReason
+        levelCompleteReason: state.levelCompleteReason,
+        heroMoved: Boolean(state.hasMoved),
+        heroJumped: Boolean(state.hasJumped)
       });
     }
 
@@ -1144,7 +1238,7 @@ export const STANDALONE_RUNNER_JS = `
       var platMaxW = Math.round(clampNum(ts * gp.widthCells * 1.48 * charScale, Math.round(ts * 0.7), 240));
       var pMaxW = isPlat ? platMaxW : 118 * charScale;
       var pTargetH = isPlat ? platTargetH : 115 * charScale;
-      var hitWPlat = Math.round(clampNum(ts * gp.widthCells * charScale, Math.round(ts * 0.52), Math.round(ts * 1.45)));
+      var hitWPlat = Math.round(clampNum(ts * gp.widthCells * charScale, 16, Math.round(ts * 1.12)));
       var hitHPlat = Math.round(clampNum(ts * gp.heightCells * charScale, Math.round(ts * 0.9), Math.round(ts * 2.4)));
       var poses = (projectConfig.character && projectConfig.character.poses) || {};
       var runFrames = (projectConfig.character && projectConfig.character.runFrames) || null;
@@ -1162,7 +1256,7 @@ export const STANDALONE_RUNNER_JS = `
           var footVisW = ((b.footW && b.footW > 0) ? b.footW : b.w) * drawScale;
           var tightPlatHitW = Math.min(
             hitWPlat,
-            Math.max(Math.round(ts * 0.42), Math.round(Math.max(visW * 0.88, footVisW * 0.96)))
+            Math.max(Math.round(ts * 0.38), Math.round(Math.min(visW * 0.74, footVisW * 0.92)))
           );
           var tightPlatHitH = Math.min(
             hitHPlat,
@@ -1251,7 +1345,10 @@ export const STANDALONE_RUNNER_JS = `
       state.landTimer = 0;
       state.airAnimTimer = 0;
       state.animState = 'jump';
+      var jumpWasFirst = !state.hasJumped;
+      state.hasJumped = true;
       audio.playSfx('jump');
+      if (jumpWasFirst) notifyState();
     }
 
     function triggerAttack() {
@@ -1575,7 +1672,13 @@ export const STANDALONE_RUNNER_JS = `
       var moveDir = 0;
       if (state.heldLeft || state.touchLeft) moveDir -= 1;
       if (state.heldRight || state.touchRight) moveDir += 1;
-      if (moveDir !== 0) state.facing = moveDir;
+      if (moveDir !== 0) {
+        state.facing = moveDir;
+        if (!state.hasMoved) {
+          state.hasMoved = true;
+          notifyState();
+        }
+      }
 
       var accel = state.isGrounded ? 2400 : 1700;
       var decel = state.isGrounded ? 2600 : 850;
@@ -1663,9 +1766,9 @@ export const STANDALONE_RUNNER_JS = `
       state.isGrounded = false;
       state.ridingPlatformId = null;
 
-      var footInset = Math.min(2, Math.max(0.5, halfW * 0.08));
-      var footLeft = state.playerX - halfW + footInset;
-      var footRight = state.playerX + halfW - footInset;
+      var supportHalf = Math.min(halfW * 0.58, Math.max(5, Math.round(ts * 0.24)));
+      var footLeft = state.playerX - supportHalf;
+      var footRight = state.playerX + supportHalf;
       var yMinCol = Math.floor(footLeft / ts);
       var yMaxCol = Math.floor((footRight - 0.01) / ts);
       var yMinRow = Math.floor((state.playerY - hitH) / ts);
@@ -1692,15 +1795,23 @@ export const STANDALONE_RUNNER_JS = `
         }
         for (var mpl = 0; mpl < state.movingPlatforms.length; mpl++) {
           var mpCand = state.movingPlatforms[mpl];
-          if (
-            footRight > mpCand.x &&
-            footLeft < mpCand.x + mpCand.w &&
-            prevBottom <= mpCand.prevY + Math.max(6, Math.abs(mpCand.dy) + 3) &&
-            state.playerY >= mpCand.y - 1
-          ) {
-            if (bestLandY === null || mpCand.y < bestLandY) {
-              bestLandY = mpCand.y;
-              bestRideId = mpCand.id;
+          var mpCells = (mpCand.cells && mpCand.cells.length) ? mpCand.cells : [{ ox: 0, oy: 0, w: mpCand.w, h: mpCand.h }];
+          for (var mci = 0; mci < mpCells.length; mci++) {
+            var mCell = mpCells[mci];
+            var mcX = mpCand.x + (mCell.ox || 0);
+            var mcY = mpCand.y + (mCell.oy || 0);
+            var mcPrevY = mpCand.prevY + (mCell.oy || 0);
+            var mcW = mCell.w || ts;
+            if (
+              footRight > mcX &&
+              footLeft < mcX + mcW &&
+              prevBottom <= mcPrevY + Math.max(6, Math.abs(mpCand.dy) + 3) &&
+              state.playerY >= mcY - 1
+            ) {
+              if (bestLandY === null || mcY < bestLandY) {
+                bestLandY = mcY;
+                bestRideId = mpCand.id;
+              }
             }
           }
         }
@@ -2462,6 +2573,10 @@ export const STANDALONE_RUNNER_JS = `
       state.scrollX += speed * dt;
       state.bgOffset += speed * 0.25 * dt;
       state.moveAnimTimer += dt;
+      if (!state.hasMoved && state.scrollX > 40) {
+        state.hasMoved = true;
+        notifyState();
+      }
 
       var prevGroundedRunner = Boolean(state.isGrounded);
       if (!state.isGrounded) {
@@ -2730,7 +2845,7 @@ export const STANDALONE_RUNNER_JS = `
           if (spriteBoundsCache) spriteBoundsCache.set(img, fallback);
           return fallback;
         }
-        var footStartY = Math.max(minY, maxY - Math.floor((maxY - minY + 1) * 0.25));
+        var footStartY = Math.max(minY, maxY - Math.floor((maxY - minY + 1) * 0.18));
         var footMinX = maxX;
         var footMaxX = minX;
         var foundFoot = false;
@@ -2808,6 +2923,17 @@ export const STANDALONE_RUNNER_JS = `
       return unified;
     }
 
+    function applySpriteSmoothing(img) {
+      if (!img) return;
+      var nw = img.naturalWidth || 0;
+      var nh = img.naturalHeight || 0;
+      var isPixelArt = nw > 0 && nh > 0 && nw <= 96 && nh <= 96;
+      ctx.imageSmoothingEnabled = !isPixelArt;
+      if (!isPixelArt && 'imageSmoothingQuality' in ctx) {
+        ctx.imageSmoothingQuality = 'high';
+      }
+    }
+
     function drawObjectContain(img, x, y, boxW, boxH, anchorBottom) {
       var sb = getSpriteContentBounds(img);
       var sx = sb ? sb.x : 0;
@@ -2819,7 +2945,10 @@ export const STANDALONE_RUNNER_JS = `
       var dh = natH * scale;
       var dx = x + (boxW - dw) / 2;
       var dy = anchorBottom ? (y + boxH - dh) : (y + (boxH - dh) / 2);
+      ctx.save();
+      applySpriteSmoothing(img);
       ctx.drawImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
+      ctx.restore();
     }
 
     var RUNTIME_PLATFORM_SETS = {
@@ -2859,99 +2988,264 @@ export const STANDALONE_RUNNER_JS = `
       'neon': 'neon'
     };
 
+    function isCloudRef(ref) {
+      if (!ref || ref.indexOf('preset:tile:') !== 0) return false;
+      var raw = ref.slice('preset:tile:'.length);
+      return (
+        raw === 'set:cloud' ||
+        raw === 'cloud' ||
+        raw === 'cloud-short' ||
+        raw === 'cloud-long' ||
+        raw === 'cloud-puff' ||
+        raw === 'cloud-moving'
+      );
+    }
+
+    function traceRuntimeCloudTop(x0, x1, topY, w, colIdx, hasLeft, hasRight, hasTop) {
+      if (hasTop) {
+        ctx.lineTo(x1, topY);
+        return;
+      }
+      var span = Math.max(4, x1 - x0);
+      var midX = (x0 + x1) * 0.5;
+      var puffAmp = Math.max(2.5, Math.min(6, w * 0.11));
+      if (!hasLeft && !hasRight && ctx.bezierCurveTo) {
+        ctx.bezierCurveTo(
+          x0 + span * 0.22,
+          topY - puffAmp * 1.15,
+          midX - span * 0.08,
+          topY - puffAmp * 1.25,
+          midX,
+          topY - puffAmp * 0.45
+        );
+        ctx.bezierCurveTo(
+          midX + span * 0.1,
+          topY - puffAmp * 1.05,
+          x1 - span * 0.2,
+          topY - puffAmp * 0.9,
+          x1,
+          topY
+        );
+      } else if (ctx.quadraticCurveTo) {
+        var crestLift = colIdx % 2 === 0 ? puffAmp * 1.15 : puffAmp * 0.65;
+        ctx.quadraticCurveTo(midX, topY - crestLift, x1, topY);
+      } else {
+        ctx.lineTo(x1, topY);
+      }
+    }
+
     function drawModularCloudTile(x, y, w, h, raw, hasTop, hasBottom, hasLeft, hasRight) {
-      var rw = w + 0.6;
-      var rh = h + 0.6;
-      var padL = hasLeft ? 0 : Math.max(2, w * 0.06);
-      var padR = hasRight ? 0 : Math.max(2, w * 0.06);
+      var overlap = 0.9;
+      var edgeY = y + (hasTop ? -overlap : 1.5);
+      var seamBottomY = y + (hasBottom ? h + overlap : h * 0.85);
+      var padL = hasLeft ? -overlap : Math.max(3, w * 0.12);
+      var padR = hasRight ? -overlap : Math.max(3, w * 0.12);
       var leftX = x + padL;
-      var rightX = x + rw - padR;
-      var spanW = Math.max(6, rightX - leftX);
-      var midX = (leftX + rightX) * 0.5;
-      var isPuff = raw === 'cloud-puff';
+      var rightX = x + w - padR;
+      var crestStartX = hasLeft ? leftX : leftX + Math.min(w * 0.16, 8);
+      var crestEndX = hasRight ? rightX : rightX - Math.min(w * 0.16, 8);
+      var botStartX = hasRight ? rightX : rightX - Math.min(w * 0.16, 8);
+      var botEndX = hasLeft ? leftX : leftX + Math.min(w * 0.16, 8);
+      var midX = (crestStartX + crestEndX) * 0.5;
+      var sideY = y + h * 0.48;
       var colIdx = Math.abs(Math.round(x / Math.max(1, w)));
-      var billowDip = hasBottom ? h : (isPuff ? h * 0.92 : (colIdx % 2 === 0 ? h * 0.88 : h * 0.82));
-      var sideY = y + h * 0.44;
-      var topY = y + (hasTop ? 0 : 1);
+      var botAmp = Math.max(3, Math.min(7, h * 0.14));
 
       ctx.save();
       ctx.beginPath();
-      if (hasTop) {
-        ctx.moveTo(hasLeft ? x : leftX, y);
-        ctx.lineTo(hasRight ? x + rw : rightX, y);
-      } else {
-        var crestL = hasLeft ? x : leftX + Math.min(w * 0.18, 9);
-        var crestR = hasRight ? x + rw : rightX - Math.min(w * 0.18, 9);
-        ctx.moveTo(crestL, topY);
-        if (isPuff && !hasLeft && !hasRight && ctx.quadraticCurveTo) {
-          ctx.quadraticCurveTo(midX, y - h * 0.04, crestR, topY);
-        } else {
-          ctx.lineTo(crestR, topY);
-        }
-      }
+      ctx.moveTo(crestStartX, edgeY);
+
+      traceRuntimeCloudTop(crestStartX, crestEndX, edgeY, w, colIdx, hasLeft, hasRight, hasTop);
 
       if (!hasRight && ctx.bezierCurveTo) {
-        ctx.bezierCurveTo(rightX + w * 0.03, topY + 1, rightX + w * 0.06, sideY - h * 0.1, rightX, sideY);
-        ctx.bezierCurveTo(rightX + w * 0.05, sideY + h * 0.24, rightX - w * 0.04, y + billowDip, rightX - spanW * 0.18, y + billowDip);
-      } else if (!hasRight && ctx.quadraticCurveTo) {
-        ctx.quadraticCurveTo(rightX + w * 0.04, sideY, rightX - spanW * 0.16, y + billowDip);
+        ctx.bezierCurveTo(
+          rightX + w * 0.04,
+          edgeY,
+          rightX + w * 0.08,
+          sideY - h * 0.12,
+          rightX + w * 0.04,
+          sideY
+        );
+        ctx.bezierCurveTo(
+          rightX + w * 0.06,
+          sideY + h * 0.2,
+          rightX - w * 0.02,
+          seamBottomY,
+          botStartX,
+          seamBottomY
+        );
       } else {
-        ctx.lineTo(x + rw, hasBottom ? y + rh : y + billowDip);
+        ctx.lineTo(botStartX, seamBottomY);
       }
 
       if (!hasBottom && ctx.bezierCurveTo) {
-        var startBX = hasRight ? x + rw : rightX - spanW * 0.18;
-        var endBX = hasLeft ? x : leftX + spanW * 0.18;
-        var bSpan = startBX - endBX;
-        var midDip = y + Math.min(h * 0.96, billowDip + h * 0.11);
-        ctx.bezierCurveTo(startBX - bSpan * 0.18, y + billowDip + h * 0.12, midX + bSpan * 0.14, midDip, midX, y + billowDip - h * 0.04);
-        ctx.bezierCurveTo(midX - bSpan * 0.14, midDip, endBX + bSpan * 0.18, y + billowDip + h * 0.12, endBX, y + billowDip);
+        var bSpan = botStartX - botEndX;
+        var dipA = seamBottomY + (colIdx % 2 === 0 ? botAmp * 1.15 : botAmp * 0.85);
+        ctx.bezierCurveTo(
+          botStartX - bSpan * 0.22,
+          dipA,
+          midX + bSpan * 0.16,
+          dipA,
+          midX,
+          seamBottomY + botAmp * 0.22
+        );
+        ctx.bezierCurveTo(
+          midX - bSpan * 0.16,
+          dipA,
+          botEndX + bSpan * 0.22,
+          dipA,
+          botEndX,
+          seamBottomY
+        );
       } else {
-        ctx.lineTo(hasLeft ? x : leftX + spanW * 0.18, hasBottom ? y + rh : y + billowDip);
+        ctx.lineTo(botEndX, seamBottomY);
       }
 
       if (!hasLeft && ctx.bezierCurveTo) {
-        ctx.bezierCurveTo(leftX + w * 0.04, y + billowDip, leftX - w * 0.05, sideY + h * 0.24, leftX, sideY);
-        ctx.bezierCurveTo(leftX - w * 0.06, sideY - h * 0.1, leftX - w * 0.03, topY + 1, hasTop ? leftX : leftX + Math.min(w * 0.18, 9), topY);
-      } else if (!hasLeft && ctx.quadraticCurveTo) {
-        ctx.quadraticCurveTo(leftX - w * 0.04, sideY, leftX + Math.min(w * 0.18, 9), topY);
+        ctx.bezierCurveTo(
+          leftX - w * 0.02,
+          seamBottomY,
+          leftX - w * 0.06,
+          sideY + h * 0.2,
+          leftX - w * 0.04,
+          sideY
+        );
+        ctx.bezierCurveTo(
+          leftX - w * 0.08,
+          sideY - h * 0.12,
+          leftX - w * 0.04,
+          edgeY,
+          crestStartX,
+          edgeY
+        );
       } else {
-        ctx.lineTo(x, topY);
+        ctx.lineTo(crestStartX, edgeY);
       }
       ctx.closePath();
 
       if (ctx.createLinearGradient) {
         var cg = ctx.createLinearGradient(0, y, 0, y + h);
         cg.addColorStop(0, '#FFFFFF');
-        cg.addColorStop(0.45, '#EAF6FF');
-        cg.addColorStop(1, '#BCE0F7');
+        cg.addColorStop(0.5, '#ECF7FF');
+        cg.addColorStop(1, '#BCE1F8');
         ctx.fillStyle = cg;
       } else {
         ctx.fillStyle = '#E6F4FE';
       }
       ctx.fill();
-      ctx.strokeStyle = '#7DB4DC';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
 
       if (ctx.arc) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
         ctx.beginPath();
-        ctx.arc(x + w * 0.3, y + h * 0.38, Math.max(4, w * 0.18), 0, Math.PI * 2);
-        ctx.arc(x + w * 0.68, y + h * 0.42, Math.max(4, w * 0.16), 0, Math.PI * 2);
+        ctx.arc(x + w * 0.34, y + h * 0.42, Math.max(4, w * 0.17), 0, Math.PI * 2);
+        ctx.arc(x + w * 0.66, y + h * 0.46, Math.max(4, w * 0.15), 0, Math.PI * 2);
         ctx.fill();
       }
 
+      // Stroke ONLY exposed outer edges so internal shared borders stay seamless
+      ctx.strokeStyle = '#7DB4DC';
+      ctx.lineWidth = 1.7;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
       if (!hasTop) {
-        var deckL = hasLeft ? x : leftX + Math.min(w * 0.12, 6);
-        var deckR = hasRight ? x + rw : rightX - Math.min(w * 0.12, 6);
-        var deckW = Math.max(4, deckR - deckL);
-        var deckH = Math.max(5, Math.round(h * 0.18));
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(deckL, y, deckW, deckH);
-        ctx.fillStyle = '#D7EEFC';
-        ctx.fillRect(deckL, y + deckH - 1.5, deckW, 1.5);
+        ctx.beginPath();
+        ctx.moveTo(crestStartX, edgeY);
+        traceRuntimeCloudTop(crestStartX, crestEndX, edgeY, w, colIdx, hasLeft, hasRight, false);
+        ctx.stroke();
+
+        if (ctx.quadraticCurveTo) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.lineWidth = Math.max(2, h * 0.08);
+          ctx.beginPath();
+          ctx.moveTo(crestStartX, edgeY + 1.5);
+          traceRuntimeCloudTop(crestStartX, crestEndX, edgeY + 1.5, w, colIdx, hasLeft, hasRight, false);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
+
+      if (!hasRight) {
+        ctx.beginPath();
+        ctx.moveTo(crestEndX, edgeY);
+        if (ctx.bezierCurveTo) {
+          ctx.bezierCurveTo(
+            rightX + w * 0.04,
+            edgeY,
+            rightX + w * 0.08,
+            sideY - h * 0.12,
+            rightX + w * 0.04,
+            sideY
+          );
+          ctx.bezierCurveTo(
+            rightX + w * 0.06,
+            sideY + h * 0.2,
+            rightX - w * 0.02,
+            seamBottomY,
+            botStartX,
+            seamBottomY
+          );
+        } else {
+          ctx.lineTo(botStartX, seamBottomY);
+        }
+        ctx.stroke();
+      }
+
+      if (!hasBottom) {
+        ctx.beginPath();
+        ctx.moveTo(botStartX, seamBottomY);
+        if (ctx.bezierCurveTo) {
+          var bSpanS = botStartX - botEndX;
+          var dipAS = seamBottomY + (colIdx % 2 === 0 ? botAmp * 1.15 : botAmp * 0.85);
+          ctx.bezierCurveTo(
+            botStartX - bSpanS * 0.22,
+            dipAS,
+            midX + bSpanS * 0.16,
+            dipAS,
+            midX,
+            seamBottomY + botAmp * 0.22
+          );
+          ctx.bezierCurveTo(
+            midX - bSpanS * 0.16,
+            dipAS,
+            botEndX + bSpanS * 0.22,
+            dipAS,
+            botEndX,
+            seamBottomY
+          );
+        } else {
+          ctx.lineTo(botEndX, seamBottomY);
+        }
+        ctx.stroke();
+      }
+
+      if (!hasLeft) {
+        ctx.beginPath();
+        ctx.moveTo(botEndX, seamBottomY);
+        if (ctx.bezierCurveTo) {
+          ctx.bezierCurveTo(
+            leftX - w * 0.02,
+            seamBottomY,
+            leftX - w * 0.06,
+            sideY + h * 0.2,
+            leftX - w * 0.04,
+            sideY
+          );
+          ctx.bezierCurveTo(
+            leftX - w * 0.08,
+            sideY - h * 0.12,
+            leftX - w * 0.04,
+            edgeY,
+            crestStartX,
+            edgeY
+          );
+        } else {
+          ctx.lineTo(crestStartX, edgeY);
+        }
+        ctx.stroke();
+      }
+
       ctx.restore();
     }
 
@@ -3704,15 +3998,21 @@ export const STANDALONE_RUNNER_JS = `
             }
             continue;
           }
+          var isStileCloud = isCloudRef(stile.ref);
+          var hasN = function(nc, nr) {
+            var nt = state.solidMap[nc + ',' + nr];
+            if (!nt) return false;
+            return isStileCloud ? isCloudRef(nt.ref) : !isCloudRef(nt.ref);
+          };
           var tileNeighbors = {
-            top: Boolean(state.solidMap[stile.col + ',' + (stile.row - 1)]),
-            bottom: Boolean(state.solidMap[stile.col + ',' + (stile.row + 1)]),
-            left: Boolean(state.solidMap[(stile.col - 1) + ',' + stile.row]),
-            right: Boolean(state.solidMap[(stile.col + 1) + ',' + stile.row]),
-            topLeft: Boolean(state.solidMap[(stile.col - 1) + ',' + (stile.row - 1)]),
-            topRight: Boolean(state.solidMap[(stile.col + 1) + ',' + (stile.row - 1)]),
-            bottomLeft: Boolean(state.solidMap[(stile.col - 1) + ',' + (stile.row + 1)]),
-            bottomRight: Boolean(state.solidMap[(stile.col + 1) + ',' + (stile.row + 1)])
+            top: hasN(stile.col, stile.row - 1),
+            bottom: hasN(stile.col, stile.row + 1),
+            left: hasN(stile.col - 1, stile.row),
+            right: hasN(stile.col + 1, stile.row),
+            topLeft: hasN(stile.col - 1, stile.row - 1),
+            topRight: hasN(stile.col + 1, stile.row - 1),
+            bottomLeft: hasN(stile.col - 1, stile.row + 1),
+            bottomRight: hasN(stile.col + 1, stile.row + 1)
           };
           if (drawModularSolidTile(tx, stile.y, stile.w, stile.h, stile.ref, tileNeighbors)) {
             continue;
@@ -3737,25 +4037,37 @@ export const STANDALONE_RUNNER_JS = `
           }
         }
 
-        // Moving platforms
+        // Moving platforms (render connected cells as one cohesive group)
         for (var mpiDraw = 0; mpiDraw < state.movingPlatforms.length; mpiDraw++) {
           var mpD = state.movingPlatforms[mpiDraw];
           var mpx = mpD.x - state.scrollX;
-          if (mpx < -mpD.w - 10 || mpx > W + 10) continue;
-          if (!drawModularSolidTile(mpx, mpD.y, mpD.w, mpD.h, mpD.ref, { top: false, bottom: false, left: false, right: false })) {
-            var mpImg = getImg(mpD.ref);
-            if (mpImg && mpImg.complete && mpImg.naturalWidth > 0) {
-              ctx.drawImage(mpImg, mpx, mpD.y, mpD.w, mpD.h);
-            } else {
-              ctx.fillStyle = '#E0F2FE';
-              ctx.fillRect(mpx, mpD.y, mpD.w, mpD.h);
+          if (mpx < -mpD.w - 20 || mpx > W + 20) continue;
+          var mpDrawCells = (mpD.cells && mpD.cells.length)
+            ? mpD.cells
+            : [{ ox: 0, oy: 0, w: mpD.w, h: mpD.h, ref: mpD.ref, neighbors: { top: false, bottom: false, left: false, right: false } }];
+          for (var mdci = 0; mdci < mpDrawCells.length; mdci++) {
+            var mCellD = mpDrawCells[mdci];
+            var mCellX = mpx + (mCellD.ox || 0);
+            var mCellY = mpD.y + (mCellD.oy || 0);
+            var mCellW = mCellD.w || state.tileSize;
+            var mCellH = mCellD.h || state.tileSize;
+            var mCellRef = mCellD.ref || mpD.ref;
+            var mCellNb = mCellD.neighbors || { top: false, bottom: false, left: false, right: false };
+            if (!drawModularSolidTile(mCellX, mCellY, mCellW, mCellH, mCellRef, mCellNb)) {
+              var mpImg = getImg(mCellRef);
+              if (mpImg && mpImg.complete && mpImg.naturalWidth > 0) {
+                ctx.drawImage(mpImg, mCellX, mCellY, mCellW, mCellH);
+              } else {
+                ctx.fillStyle = '#E0F2FE';
+                ctx.fillRect(mCellX, mCellY, mCellW, mCellH);
+              }
             }
           }
           ctx.save();
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
-          ctx.font = '800 11px Onest, sans-serif';
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.5)';
+          ctx.font = '800 12px Onest, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(mpD.direction === 'horizontal' ? '↔' : '↕', mpx + mpD.w * 0.5, mpD.y + mpD.h * 0.62);
+          ctx.fillText(mpD.direction === 'horizontal' ? '↔' : '↕', mpx + mpD.w * 0.5, mpD.y + mpD.h * 0.56);
           ctx.restore();
         }
 
@@ -3904,12 +4216,17 @@ export const STANDALONE_RUNNER_JS = `
           ctx.scale(spinScaleX, 1);
           ctx.translate(-cxCoin, -cyCoin);
         }
+        var colVisScale = 0.82;
+        var colDrawW = it.w * colVisScale;
+        var colDrawH = it.h * colVisScale;
+        var colDrawX = sx + (it.w - colDrawW) * 0.5;
+        var colDrawY = it.y + bob + (it.h - colDrawH) * 0.5;
         if (img && img.complete && img.naturalWidth > 0) {
-          drawObjectContain(img, sx, it.y + bob, it.w, it.h, false);
+          drawObjectContain(img, colDrawX, colDrawY, colDrawW, colDrawH, false);
         } else {
           ctx.fillStyle = '#F3C54A';
           ctx.beginPath();
-          ctx.arc(sx + it.w / 2, it.y + it.h / 2 + bob, 18, 0, Math.PI * 2);
+          ctx.arc(sx + it.w / 2, it.y + it.h / 2 + bob, Math.round(18 * colVisScale), 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -4404,6 +4721,7 @@ export const STANDALONE_RUNNER_JS = `
             ctx.rotate(tiltAngle);
             ctx.translate(-heroScreenX, -(pRect.y + pRect.h * 0.55));
           }
+          applySpriteSmoothing(pImg);
           ctx.drawImage(pImg, pRect.x, pRect.y, pRect.w, pRect.h);
         } else {
           var drawY = playerFootY - pTargetH;
@@ -4472,6 +4790,13 @@ export const STANDALONE_RUNNER_JS = `
         ctx.fillStyle = '#FFFFFF';
         ctx.font = '700 12px Onest, sans-serif';
         ctx.fillText('Цель: Победить босса уровня!', 24, 78);
+      } else {
+        var simpleGoalLabel = pgHud.label || (pgHud.type === 'timed' ? 'Успеть до финиша' : 'Добраться до финиша');
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.fillRect(16, 60, 256, 28);
+        ctx.fillStyle = '#263D45';
+        ctx.font = '700 12px Onest, sans-serif';
+        ctx.fillText('Цель: ' + simpleGoalLabel.slice(0, 32), 24, 78);
       }
 
       // Boss HP Bar at top center when an alive boss is on the level

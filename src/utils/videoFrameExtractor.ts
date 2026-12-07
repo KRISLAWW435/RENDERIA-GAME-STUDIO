@@ -54,7 +54,24 @@ export interface ExtractedVideoCandidates {
   canPlayTypeResult: string;
   trimStartSec: number;
   trimEndSec: number;
+  lowResolutionWarning?: string;
   stageTimingsMs: Partial<Record<VideoProcessingStage, number>>;
+}
+
+export function evaluateSourceVideoResolution(
+  videoWidth: number,
+  videoHeight: number,
+): { isLowResolution: boolean; warning?: string } {
+  const minSide = Math.min(videoWidth, videoHeight);
+  const maxSide = Math.max(videoWidth, videoHeight);
+  const isLow =
+    minSide < VIDEO_RUN_CONFIG.minRecommendedHeight ||
+    maxSide < VIDEO_RUN_CONFIG.minRecommendedWidth;
+  if (!isLow) return { isLowResolution: false };
+  return {
+    isLowResolution: true,
+    warning: `Низкое разрешение видео (${videoWidth}×${videoHeight} px) — кадры сохранены без искусственного размытия. Для лучшей чёткости героя загрузи видео 720p или выше.`,
+  };
 }
 
 function describeMediaError(err: MediaError | null): string {
@@ -675,6 +692,10 @@ export async function extractCandidateFramesFromVideo(
         technicalReason: 'canvas.getContext("2d") returned null',
       });
     }
+    ctx.imageSmoothingEnabled = scale < 1;
+    if (scale < 1) {
+      ctx.imageSmoothingQuality = 'high';
+    }
 
     const hasTrim =
       typeof trimStartSec === 'number' || typeof trimEndSec === 'number';
@@ -872,6 +893,8 @@ export async function extractCandidateFramesFromVideo(
       stageTimingsMs: { ...stageTimingsMs },
     });
 
+    const resEval = evaluateSourceVideoResolution(videoWidth, videoHeight);
+
     return {
       candidates,
       nonEmptyFrameCount,
@@ -882,6 +905,7 @@ export async function extractCandidateFramesFromVideo(
       canPlayTypeResult: check.canPlayTypeResult || 'unknown',
       trimStartSec: effectiveTrimStart,
       trimEndSec: effectiveTrimEnd,
+      ...(resEval.warning ? { lowResolutionWarning: resEval.warning } : {}),
       stageTimingsMs,
     };
   } finally {

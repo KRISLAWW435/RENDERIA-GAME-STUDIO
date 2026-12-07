@@ -64,8 +64,10 @@ export const VIDEO_RUN_CONFIG = {
   edgeTrimRatio: 0.08,
   targetFrameCount: 6,
   sampleCandidateCount: 12,
-  analysisMaxDim: 480,
-  normalizedMaxDim: 384,
+  analysisMaxDim: 1280,
+  normalizedMaxDim: 768,
+  minRecommendedWidth: 480,
+  minRecommendedHeight: 360,
   paddingRatio: 0.07,
   defaultFps: 10,
   minFps: 6,
@@ -231,4 +233,5 @@ export const VIDEO_RUN_WARNING_MESSAGES = {
   heroMatchesBg: 'Цвет героя очень похож на фон — попробуй поправить чувствительность или выбрать другой цвет фона',
   sideViewChanged: 'В одном из кадров ракурс героя отличается от бокового — замени или удали этот кадр',
   appearanceChanged: 'Внешность или цвета героя заметно меняются между кадрами — замени неудачный кадр',
+  lowResolution: 'Низкое разрешение исходного видео — кадры извлечены без искусственного растягивания. Для максимальной чёткости лучше загрузить видео 720p или выше.',
 } as const;

@@ -14,16 +14,21 @@ import {
   Maximize2,
   MousePointer2,
   Paintbrush,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
+  Plus,
   Redo2,
   RotateCcw,
   Save,
   Scan,
   SlidersHorizontal,
   Sparkles,
+  Target,
   Trash2,
   Undo2,
   Upload,
+  User,
   X,
   ZoomIn,
   ZoomOut,
@@ -42,10 +47,13 @@ import {
 import type {
   AssetPurpose,
   HazardBehaviorConfig,
+  HeroGameplayConfig,
   PlatformBehaviorConfig,
   PlatformerDifficultyPreset,
+  PrimaryGoalConfig,
   Project,
   RunnerLevelConfig,
+  SaveStatus,
   ThemeId,
   TileCategory,
   TilemapCell,
@@ -56,6 +64,13 @@ import {
   resolveCellPlatformType,
   updateCellAtCoordinates,
 } from '../../utils/cellProperties';
+import {
+  HERO_LIMITS,
+  computeHeroWorldMetrics,
+  computeJumpHeightCells,
+  computeJumpVelocityForCells,
+  resolveEffectiveHeroConfig,
+} from '../../utils/heroConfig';
 import {
   LEVEL_EDITOR_TABS,
   buildLevelEditorCatalog,
@@ -74,13 +89,29 @@ import { getMarkSpriteKey } from '../../utils/spriteAssets';
 import {
   drawModularTileCell,
   getModularTileThumbDataUrl,
+  isCloudTileRef,
   isModularTileRef,
 } from '../../utils/tileRenderer';
+import { clampCharacterScale } from '../common/CharacterScaleControl';
 import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
+import {
+  LEVEL1_MAX_ENEMIES,
+  canLaunchLesson2Playtest,
+  canMoveEnemyToCell,
+  canPlaceEnemyOnLevel,
+  countTilemapEnemies,
+  createDefaultLesson1Goal,
+  describeLevelGoalForChild,
+  getNormalizedLesson2QuestState,
+  resolveLevelPrimaryGoal,
+  verifyAndAdvanceLesson2Quest,
+  type Lesson2QuestTargetTab,
+} from '../../utils/lesson2MarkQuests';
 import {
   LEVEL_EDITOR_TOUR_STORAGE_KEY,
   LevelEditorOnboarding,
 } from './LevelEditorOnboarding';
+import { Lesson2MarkQuestWidget } from './Lesson2MarkQuestWidget';
 import { PlayPreviewStage } from './PlayPreviewStage';
 import { SelectedCellInspector } from './SelectedCellInspector';
 
@@ -94,6 +125,10 @@ interface TilemapEditorProps {
     eventDetail?: string,
   ) => void;
   onUpdateLives?: (lives: number) => void;
+  onUpdateHeroConfig?: (patch: {
+    scale?: number;
+    gameplay?: Partial<HeroGameplayConfig>;
+  }) => void;
   onUploadCustomTile?: (
     file: File,
     category: TileCategory,
@@ -117,10 +152,13 @@ interface TilemapEditorProps {
   onPlayTestRequest?: () => void;
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
-  onSaveRequest?: () => void;
+  saveStatus?: SaveStatus;
+  onSaveRequest?: () => Promise<void> | void;
+  onUpdateProject?: (updater: (prev: Project) => Project) => void;
 }
 
 type EditorTool = 'select' | 'brush' | 'hand' | 'erase' | 'spawn' | 'portal';
+type EditorSidebarTab = LevelEditorLibraryTab | 'hero' | 'goal';
 
 type SelectedPlacedTarget =
   | { type: 'cell'; col: number; row: number }
@@ -211,6 +249,7 @@ export function TilemapEditor({
   levelIndex,
   onUpdateLevel,
   onUpdateLives,
+  onUpdateHeroConfig,
   onUploadCustomTile,
   onOpenCustomCreator,
   externalBrushSelection,
@@ -222,7 +261,9 @@ export function TilemapEditor({
   onPlayTestRequest,
   onPlayTested,
   onLevelCompleted,
+  saveStatus = 'saved',
   onSaveRequest,
+  onUpdateProject,
 }: TilemapEditorProps) {
   const activeThemeId: ThemeId = useMemo(
     () => level.themeId || inferThemeIdFromWorld(project.gameBrief.world, 'forest'),
@@ -241,6 +282,7 @@ export function TilemapEditor({
   const [isFullscreen, setIsFullscreen] = useState(defaultFullscreen);
   const [browserFullscreen, setBrowserFullscreen] = useState(false);
   const editorRootRef = useRef<HTMLDivElement>(null);
+  const heroPreviewCanvasRef = useRef<HTMLCanvasElement>(null);
   const prevLesson2FocusRef = useRef(lesson2Focus);
   useEffect(() => {
     if (prevLesson2FocusRef.current !== lesson2Focus) {
@@ -258,7 +300,8 @@ export function TilemapEditor({
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onFsChange = () => {
-      setBrowserFullscreen(Boolean(document.fullscreenElement));
+      const fsEl = document.fullscreenElement;
+      setBrowserFullscreen(Boolean(fsEl && (!editorRootRef.current || fsEl === editorRootRef.current)));
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
@@ -266,7 +309,7 @@ export function TilemapEditor({
   const [isPlayTesting, setIsPlayTesting] = useState(false);
   const [playTestNonce, setPlayTestNonce] = useState(0);
   const [activeTool, setActiveTool] = useState<EditorTool>('brush');
-  const [activeTab, setActiveTab] = useState<LevelEditorLibraryTab>(() =>
+  const [activeTab, setActiveTab] = useState<EditorSidebarTab>(() =>
     simplifiedLesson2 && lesson2Focus === 'items-hazards' ? 'bonuses' : 'blocks',
   );
   const [showAllWorlds, setShowAllWorlds] = useState(false);
@@ -317,7 +360,12 @@ export function TilemapEditor({
     };
   });
 
-  const [cellPx, setCellPx] = useState<number>(() => (defaultFullscreen ? 44 : 36));
+  const [cellPx, setCellPx] = useState<number>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 1380) {
+      return defaultFullscreen ? 36 : 32;
+    }
+    return defaultFullscreen ? 44 : 36;
+  });
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [undoStack, setUndoStack] = useState<TilemapLevelData[]>([]);
   const [redoStack, setRedoStack] = useState<TilemapLevelData[]>([]);
@@ -327,39 +375,111 @@ export function TilemapEditor({
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
   const [imgDrawTick, setImgDrawTick] = useState(0);
   const [uploadingTile, setUploadingTile] = useState(false);
-  const [uploadRole, setUploadRole] = useState<'block' | 'collectible' | 'hazard' | 'enemy'>('block');
+  const [uploadRole, setUploadRole] = useState<'block' | 'decor' | 'collectible' | 'hazard' | 'enemy'>('block');
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [techSettingsOpen, setTechSettingsOpen] = useState(false);
   const [passabilityModalOpen, setPassabilityModalOpen] = useState(false);
   const [testedLevelIds, setTestedLevelIds] = useState<Record<string, boolean>>({});
   const [showPlaytestRouteDialog, setShowPlaytestRouteDialog] = useState(false);
   const [helpModalOpen, setHelpModalOpen] = useState(false);
-  const [tourOpen, setTourOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
 
-  useEffect(() => {
-    if (!isFullscreen || isPlayTesting || typeof window === 'undefined') return;
+  const initialOnboardingDone = useMemo(() => {
+    const qState = getNormalizedLesson2QuestState(project);
+    if (qState.editorOnboardingCompleted) return true;
+    if (simplifiedLesson2 && qState.completedIds.length > 0) return true;
+    if (typeof window === 'undefined') return false;
     try {
-      if (window.localStorage.getItem(LEVEL_EDITOR_TOUR_STORAGE_KEY) !== 'done') {
-        const timer = window.setTimeout(() => setTourOpen(true), 180);
-        return () => window.clearTimeout(timer);
+      const scopedDone =
+        window.localStorage.getItem(`${LEVEL_EDITOR_TOUR_STORAGE_KEY}:${project.projectId}`) ===
+        'done';
+      if (scopedDone) return true;
+      if (!simplifiedLesson2) {
+        return window.localStorage.getItem(LEVEL_EDITOR_TOUR_STORAGE_KEY) === 'done';
       }
     } catch {
       // Ignore storage restriction
     }
-  }, [isFullscreen, isPlayTesting]);
+    return false;
+    // Only evaluate initial mount state cleanly per project
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.projectId]);
 
-  const handleCloseTour = useCallback(() => {
-    setTourOpen(false);
-    try {
-      window.localStorage.setItem(LEVEL_EDITOR_TOUR_STORAGE_KEY, 'done');
-    } catch {
-      // Ignore storage restriction
+  const [tourOpen, setTourOpen] = useState<boolean>(
+    () => (defaultFullscreen || simplifiedLesson2) && !initialOnboardingDone,
+  );
+  const [openQuestAfterTourNonce, setOpenQuestAfterTourNonce] = useState(0);
+
+  useEffect(() => {
+    if (tourOpen) {
+      setSidebarCollapsed(false);
     }
+  }, [tourOpen]);
+
+  const handleCloseTour = useCallback(
+    (_completed = true) => {
+      setTourOpen(false);
+      try {
+        window.localStorage.setItem(`${LEVEL_EDITOR_TOUR_STORAGE_KEY}:${project.projectId}`, 'done');
+        window.localStorage.setItem(LEVEL_EDITOR_TOUR_STORAGE_KEY, 'done');
+      } catch {
+        // Ignore storage restriction
+      }
+      if (onUpdateProject) {
+        onUpdateProject((prev) => {
+          const prevM2 = prev.missions['mission-02'] ?? {
+            missionId: 'mission-02',
+            status: 'in_progress' as const,
+            steps: {},
+          };
+          const prevQ = getNormalizedLesson2QuestState(prev);
+          if (prevQ.editorOnboardingCompleted) return prev;
+          return {
+            ...prev,
+            missions: {
+              ...prev.missions,
+              'mission-02': {
+                ...prevM2,
+                lesson2Quests: {
+                  ...prevQ,
+                  editorOnboardingCompleted: true,
+                },
+              },
+            },
+          };
+        });
+      }
+      if (simplifiedLesson2) {
+        setOpenQuestAfterTourNonce((n) => n + 1);
+      }
+    },
+    [project.projectId, onUpdateProject, simplifiedLesson2],
+  );
+
+  const handleReplayOnboarding = useCallback(() => {
+    setHelpModalOpen(false);
+    setSidebarCollapsed(false);
+    setTourOpen(true);
   }, []);
+
   const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
   const [limitNotice, setLimitNotice] = useState<string | null>(null);
+  const limitNoticeTimerRef = useRef<number | null>(null);
   const savedPlaytestScrollRef = useRef<{ left: number; top: number } | null>(null);
+
+  const showLimitNotice = useCallback((msg: string) => {
+    setLimitNotice(msg);
+    if (limitNoticeTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(limitNoticeTimerRef.current);
+    }
+    if (typeof window !== 'undefined') {
+      limitNoticeTimerRef.current = window.setTimeout(() => {
+        setLimitNotice(null);
+        limitNoticeTimerRef.current = null;
+      }, 4200);
+    }
+  }, []);
 
   const [selectedPlaced, setSelectedPlaced] = useState<SelectedPlacedTarget | null>(null);
   const [dragMoveTarget, setDragMoveTarget] = useState<{ col: number; row: number } | null>(null);
@@ -440,7 +560,7 @@ export function TilemapEditor({
       title: externalBrushSelection.title,
     });
     setActiveTool('brush');
-    if (externalBrushSelection.kind === 'enemy' && !simplifiedLesson2) {
+    if (externalBrushSelection.kind === 'enemy') {
       setActiveTab('enemies');
     } else if (externalBrushSelection.ref.startsWith('blob:')) {
       setActiveTab('my-materials');
@@ -449,7 +569,7 @@ export function TilemapEditor({
     } else if (externalBrushSelection.kind === 'hazard') {
       setActiveTab('hazards');
     }
-  }, [externalBrushSelection, simplifiedLesson2]);
+  }, [externalBrushSelection]);
 
   // Load IndexedDB blobs for custom sprites & world background
   useEffect(() => {
@@ -541,14 +661,14 @@ export function TilemapEditor({
     return map;
   }, [tilemap.cells]);
 
-  const solidKeySet = useMemo(() => {
-    const set = new Set<string>();
+  const solidCellMap = useMemo(() => {
+    const map = new Map<string, TilemapCell>();
     for (const c of tilemap.cells) {
       if (resolveTileKind(c) === 'solid') {
-        set.add(`${c.col},${c.row}`);
+        map.set(`${c.col},${c.row}`, c);
       }
     }
-    return set;
+    return map;
   }, [tilemap.cells]);
 
   const passability = useMemo(
@@ -700,11 +820,18 @@ export function TilemapEditor({
     }
   }, [isFullscreen]);
 
-  const handleSaveNow = useCallback(() => {
-    soundFx.playSuccess();
-    onSaveRequest?.();
-    setSavedFeedback('Сохранено ✓');
-    window.setTimeout(() => setSavedFeedback(null), 2200);
+  const handleSaveNow = useCallback(async () => {
+    setSavedFeedback(null);
+    try {
+      await onSaveRequest?.();
+      soundFx.playSuccess();
+      setSavedFeedback('Сохранено ✓');
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => setSavedFeedback(null), 2200);
+      }
+    } catch {
+      soundFx.playError();
+    }
   }, [onSaveRequest]);
 
   const commitMoveTarget = useCallback(
@@ -747,6 +874,21 @@ export function TilemapEditor({
       }
       const movingCell = cellMap.get(`${origin.col},${origin.row}`);
       if (!movingCell) return;
+      if (resolveTileKind(movingCell) === 'enemy') {
+        const moveCheck = canMoveEnemyToCell(
+          tilemap,
+          origin.col,
+          origin.row,
+          destCol,
+          destRow,
+          { levelIndex, isLesson2: simplifiedLesson2 },
+        );
+        if (!moveCheck.allowed) {
+          soundFx.playError();
+          if (moveCheck.reason) showLimitNotice(moveCheck.reason);
+          return;
+        }
+      }
       soundFx.playClick();
       const nextCells = tilemap.cells.filter(
         (c) =>
@@ -766,7 +908,7 @@ export function TilemapEditor({
       );
       setSelectedPlaced({ type: 'cell', col: destCol, row: destRow });
     },
-    [tilemap, cellMap, commitTilemapChange],
+    [tilemap, cellMap, commitTilemapChange, levelIndex, simplifiedLesson2, showLimitNotice],
   );
 
   // Global pointer up / pan / drag-move
@@ -819,7 +961,13 @@ export function TilemapEditor({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isPlayTesting) return;
+      if (isPlayTesting) {
+        if (e.key === 'Escape' && (typeof document === 'undefined' || !document.fullscreenElement)) {
+          e.preventDefault();
+          closePlayTest();
+        }
+        return;
+      }
       if (isTyping(e.target)) return;
 
       const lower = e.key.toLowerCase();
@@ -1022,13 +1170,24 @@ export function TilemapEditor({
         });
       }
 
+      if (selectedBrush.kind === 'enemy') {
+        const enemyCheck = canPlaceEnemyOnLevel(tilemap, targetCols, row, {
+          levelIndex,
+          isLesson2: simplifiedLesson2,
+        });
+        if (!enemyCheck.allowed) {
+          soundFx.playError();
+          if (enemyCheck.reason) showLimitNotice(enemyCheck.reason);
+          return;
+        }
+      }
+
       if (simplifiedLesson2 && selectedBrush.kind === 'hazard') {
         const nextHazardCount = nextCells.filter((c) => resolveTileKind(c) === 'hazard').length;
         if (nextHazardCount > 3) {
-          setLimitNotice(
+          showLimitNotice(
             'В Уроке 2 можно поставить до 3 простых преград — так первый уровень останется лёгким!',
           );
-          window.setTimeout(() => setLimitNotice(null), 3200);
           return;
         }
       }
@@ -1037,7 +1196,17 @@ export function TilemapEditor({
       setLimitNotice(null);
       commitTilemapChange({ ...tilemap, cells: nextCells }, pushHistoryOnce);
     },
-    [tilemap, activeTool, levelIndex, cellMap, selectedPlaced, selectedBrush, commitTilemapChange, simplifiedLesson2],
+    [
+      tilemap,
+      activeTool,
+      levelIndex,
+      cellMap,
+      selectedPlaced,
+      selectedBrush,
+      commitTilemapChange,
+      simplifiedLesson2,
+      showLimitNotice,
+    ],
   );
 
   // Render interactive map Canvas (mirrored seamless background + seamless tiles + flush objects/hero/portal + grid + selection)
@@ -1135,16 +1304,44 @@ export function TilemapEditor({
       drawSpriteFlush(c.ref, c.col * cellPx + 2, c.row * cellPx + 2, cellPx - 4, cellPx - 2, true);
     }
 
-    // 3. Solid terrain & platforms (neighbor-aware seamless flat-top 2D tiles)
+    // 3. Solid terrain & platforms (neighbor-aware seamless flat-top 2D tiles & organic clouds)
+    const getMovingSig = (cell: TilemapCell) => {
+      const pType = resolveCellPlatformType(cell);
+      if (pType !== 'moving') return '';
+      const cfg = cell.platformConfig;
+      const dirMode =
+        cfg?.direction === 'horizontal' || cfg?.direction === 'left' || cfg?.direction === 'right'
+          ? 'horizontal'
+          : 'vertical';
+      const rawDir = cfg?.direction || (dirMode === 'vertical' ? 'vertical' : 'right');
+      return `${dirMode}:${rawDir}`;
+    };
+
+    const matchesSolidNeighbor = (base: TilemapCell, neighborCol: number, neighborRow: number) => {
+      const nc = solidCellMap.get(`${neighborCol},${neighborRow}`);
+      if (!nc) return false;
+      if (isCloudTileRef(base.ref) !== isCloudTileRef(nc.ref)) return false;
+      const baseMoving = getMovingSig(base);
+      const nMoving = getMovingSig(nc);
+      if (baseMoving || nMoving) {
+        return baseMoving !== '' && baseMoving === nMoving;
+      }
+      return true;
+    };
+
     for (const c of tilemap.cells) {
       if (resolveTileKind(c) !== 'solid') continue;
       const x = c.col * cellPx;
       const y = c.row * cellPx;
+      const nTop = matchesSolidNeighbor(c, c.col, c.row - 1);
+      const nBottom = matchesSolidNeighbor(c, c.col, c.row + 1);
+      const nLeft = matchesSolidNeighbor(c, c.col - 1, c.row);
+      const nRight = matchesSolidNeighbor(c, c.col + 1, c.row);
       const drewModular = drawModularTileCell(ctx, x, y, cellPx, cellPx, c.ref, {
-        top: solidKeySet.has(`${c.col},${c.row - 1}`),
-        bottom: solidKeySet.has(`${c.col},${c.row + 1}`),
-        left: solidKeySet.has(`${c.col - 1},${c.row}`),
-        right: solidKeySet.has(`${c.col + 1},${c.row}`),
+        top: nTop,
+        bottom: nBottom,
+        left: nLeft,
+        right: nRight,
       });
       if (!drewModular) {
         const src = resolveSrcForRef(c.ref);
@@ -1160,42 +1357,48 @@ export function TilemapEditor({
 
       const pType = resolveCellPlatformType(c);
       if (pType !== 'normal') {
-        const badgeGlyph =
-          pType === 'moving'
-            ? '↔'
-            : pType === 'breakable'
-              ? '✕'
-              : pType === 'disappearing'
-                ? '◌'
-                : pType === 'slippery'
-                  ? '❄'
-                  : pType === 'sticky'
-                    ? '●'
-                    : '▲';
-        const badgeColor =
-          pType === 'moving'
-            ? '#0EA5E9'
-            : pType === 'breakable'
-              ? '#F97316'
-              : pType === 'disappearing'
-                ? '#F59E0B'
-                : pType === 'slippery'
-                  ? '#38BDF8'
-                  : pType === 'sticky'
-                    ? '#A855F7'
-                    : '#10B981';
-        ctx.save();
-        ctx.fillStyle = 'rgba(11, 18, 24, 0.85)';
-        ctx.fillRect(x + 2, y + 2, 13, 13);
-        ctx.strokeStyle = badgeColor;
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(x + 2, y + 2, 13, 13);
-        ctx.fillStyle = badgeColor;
-        ctx.font = '800 9px Onest, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(badgeGlyph, x + 8.5, y + 8.5);
-        ctx.restore();
+        const showMovingBadge = pType !== 'moving' || (!nLeft && !nTop);
+        if (showMovingBadge) {
+          const mSig = getMovingSig(c);
+          const badgeGlyph =
+            pType === 'moving'
+              ? mSig.startsWith('vertical:')
+                ? '↕'
+                : '↔'
+              : pType === 'breakable'
+                ? '✕'
+                : pType === 'disappearing'
+                  ? '◌'
+                  : pType === 'slippery'
+                    ? '❄'
+                    : pType === 'sticky'
+                      ? '●'
+                      : '▲';
+          const badgeColor =
+            pType === 'moving'
+              ? '#0EA5E9'
+              : pType === 'breakable'
+                ? '#F97316'
+                : pType === 'disappearing'
+                  ? '#F59E0B'
+                  : pType === 'slippery'
+                    ? '#38BDF8'
+                    : pType === 'sticky'
+                      ? '#A855F7'
+                      : '#10B981';
+          ctx.save();
+          ctx.fillStyle = 'rgba(11, 18, 24, 0.85)';
+          ctx.fillRect(x + 2, y + 2, 13, 13);
+          ctx.strokeStyle = badgeColor;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(x + 2, y + 2, 13, 13);
+          ctx.fillStyle = badgeColor;
+          ctx.font = '800 9px Onest, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeGlyph, x + 8.5, y + 8.5);
+          ctx.restore();
+        }
       }
     }
 
@@ -1206,7 +1409,7 @@ export function TilemapEditor({
       const x = c.col * cellPx;
       const y = c.row * cellPx;
       if (kind === 'collectible') {
-        const pad = Math.round(cellPx * 0.14);
+        const pad = Math.round(cellPx * 0.2);
         drawSpriteFlush(c.ref, x + pad, y + pad, cellPx - pad * 2, cellPx - pad * 2, false);
       } else {
         drawSpriteFlush(c.ref, x + 2, y + 2, cellPx - 4, cellPx - 2, true);
@@ -1453,7 +1656,7 @@ export function TilemapEditor({
     tilemap,
     cellPx,
     showGrid,
-    solidKeySet,
+    solidCellMap,
     cellMap,
     visibleProblemCells,
     heroIdleRef,
@@ -1711,9 +1914,10 @@ export function TilemapEditor({
     if (!onUploadCustomTile || !file.type.startsWith('image/')) return;
     setUploadingTile(true);
     try {
-      const targetCategory: TileCategory = uploadRole === 'block' ? 'platform' : 'object';
+      const targetCategory: TileCategory =
+        uploadRole === 'block' ? 'platform' : uploadRole === 'decor' ? 'decor' : 'object';
       const targetPurpose: AssetPurpose =
-        uploadRole === 'block'
+        uploadRole === 'block' || uploadRole === 'decor'
           ? 'other'
           : uploadRole === 'collectible'
             ? 'collectible'
@@ -1727,11 +1931,13 @@ export function TilemapEditor({
         const kind: NonNullable<TilemapCell['kind']> =
           uploadRole === 'block'
             ? 'solid'
-            : uploadRole === 'collectible'
-              ? 'collectible'
-              : uploadRole === 'enemy'
-                ? 'enemy'
-                : 'hazard';
+            : uploadRole === 'decor'
+              ? 'decor'
+              : uploadRole === 'collectible'
+                ? 'collectible'
+                : uploadRole === 'enemy'
+                  ? 'enemy'
+                  : 'hazard';
         setSelectedBrush({
           ref,
           category: targetCategory,
@@ -1779,7 +1985,20 @@ export function TilemapEditor({
     setActiveTool('brush');
   };
 
+  const playtestGate = useMemo(
+    () => (simplifiedLesson2 ? canLaunchLesson2Playtest(project) : { allowed: true }),
+    [simplifiedLesson2, project],
+  );
+
   const launchPlayTest = () => {
+    if (!playtestGate.allowed) {
+      soundFx.playError();
+      showLimitNotice(
+        playtestGate.reason ||
+          'Сначала выполни задания 1–6 (включая выбор «Цели уровня»), и тогда откроется тест игры.',
+      );
+      return;
+    }
     soundFx.playClick();
     if (canvasScrollRef.current) {
       savedPlaytestScrollRef.current = {
@@ -1792,6 +2011,30 @@ export function TilemapEditor({
     setShowPlaytestRouteDialog(report.status === 'unpassable' || report.issues.length > 0);
     setPlayTestNonce((n) => n + 1);
     setIsPlayTesting(true);
+    if (simplifiedLesson2 && onUpdateProject) {
+      onUpdateProject((prev) => {
+        const prevM2 = prev.missions['mission-02'] ?? {
+          missionId: 'mission-02',
+          status: 'in_progress' as const,
+          steps: {},
+        };
+        const prevQ = prevM2.lesson2Quests ?? { completedIds: [] };
+        if (prevQ.playtestLaunched) return prev;
+        return {
+          ...prev,
+          missions: {
+            ...prev.missions,
+            'mission-02': {
+              ...prevM2,
+              lesson2Quests: {
+                ...prevQ,
+                playtestLaunched: true,
+              },
+            },
+          },
+        };
+      });
+    }
     onPlayTested?.();
     onPlayTestRequest?.();
   };
@@ -1817,13 +2060,293 @@ export function TilemapEditor({
     activeThemeId,
     project.gameBrief.isCustomWorld ? project.gameBrief.world : undefined,
   );
-  const visibleTabs = useMemo(
+  const visibleTabs = useMemo(() => LEVEL_EDITOR_TABS, []);
+  const effectiveCatalogTab: LevelEditorLibraryTab =
+    activeTab === 'hero' || activeTab === 'goal' ? 'blocks' : activeTab;
+  const currentTabMeta = visibleTabs.find((t) => t.id === effectiveCatalogTab) ?? visibleTabs[0];
+  const currentTabItems = catalog[effectiveCatalogTab] ?? [];
+  const placedEnemyCount = countTilemapEnemies(tilemap);
+  const isLevel1EnemyLimited = simplifiedLesson2 || levelIndex === 0;
+  const currentLevelGoal: PrimaryGoalConfig = useMemo(
     () =>
-      LEVEL_EDITOR_TABS.filter((tab) => !(simplifiedLesson2 && tab.id === 'enemies')),
-    [simplifiedLesson2],
+      level.primaryGoal?.type
+        ? level.primaryGoal
+        : simplifiedLesson2 || levelIndex === 0
+          ? createDefaultLesson1Goal()
+          : resolveLevelPrimaryGoal(level, project.runnerGame.gameRules),
+    [level, project.runnerGame.gameRules, simplifiedLesson2, levelIndex],
   );
-  const currentTabMeta = visibleTabs.find((t) => t.id === activeTab) ?? visibleTabs[0];
-  const currentTabItems = catalog[activeTab] ?? [];
+  const updateLevelPrimaryGoal = useCallback(
+    (nextGoal: PrimaryGoalConfig) => {
+      soundFx.playClick();
+      onUpdateLevel(
+        { primaryGoal: nextGoal },
+        'Изменена цель уровня',
+        describeLevelGoalForChild(nextGoal),
+      );
+      if (simplifiedLesson2 && onUpdateProject) {
+        onUpdateProject((prev) => {
+          const prevM2 = prev.missions['mission-02'] ?? {
+            missionId: 'mission-02',
+            status: 'in_progress' as const,
+            steps: {},
+          };
+          const prevQ = getNormalizedLesson2QuestState(prev);
+          const withGoalFlag: Project = {
+            ...prev,
+            missions: {
+              ...prev.missions,
+              'mission-02': {
+                ...prevM2,
+                lesson2Quests: {
+                  ...prevQ,
+                  goalConfigured: true,
+                },
+              },
+            },
+          };
+          return withGoalFlag;
+        });
+      }
+    },
+    [onUpdateLevel, simplifiedLesson2, onUpdateProject],
+  );
+
+  const handleConfirmLevelGoal = useCallback(() => {
+    soundFx.playSuccess();
+    onUpdateLevel(
+      { primaryGoal: currentLevelGoal },
+      'Подтверждена цель уровня',
+      describeLevelGoalForChild(currentLevelGoal),
+    );
+    if (simplifiedLesson2 && onUpdateProject) {
+      onUpdateProject((prev) => {
+        const prevM2 = prev.missions['mission-02'] ?? {
+          missionId: 'mission-02',
+          status: 'in_progress' as const,
+          steps: {},
+        };
+        const prevQ = getNormalizedLesson2QuestState(prev);
+        const prepared: Project = {
+          ...prev,
+          missions: {
+            ...prev.missions,
+            'mission-02': {
+              ...prevM2,
+              lesson2Quests: {
+                ...prevQ,
+                goalConfigured: true,
+              },
+            },
+          },
+        };
+        const curQ = getNormalizedLesson2QuestState(prepared);
+        if (curQ.completedIds.includes('q5_enemy') && !curQ.completedIds.includes('q6_goal')) {
+          return verifyAndAdvanceLesson2Quest(prepared, 'q6_goal').nextProject;
+        }
+        return prepared;
+      });
+    }
+  }, [onUpdateLevel, currentLevelGoal, simplifiedLesson2, onUpdateProject]);
+
+  const effectiveHeroGameplay = useMemo(
+    () => resolveEffectiveHeroConfig(project, levelIndex),
+    [project, levelIndex],
+  );
+  const heroScale = clampCharacterScale(project.runnerGame.character.scale ?? 1);
+  const heroTileSize = tilemap.tileSize || 45;
+  const heroWorldMetrics = useMemo(
+    () => computeHeroWorldMetrics(heroTileSize, effectiveHeroGameplay, heroScale),
+    [heroTileSize, effectiveHeroGameplay, heroScale],
+  );
+  const heroJumpHeightCells = useMemo(
+    () =>
+      computeJumpHeightCells(
+        effectiveHeroGameplay.jumpVelocityPxSec || tilemap.jumpVelocityPxSec || 730,
+        heroTileSize,
+      ),
+    [effectiveHeroGameplay.jumpVelocityPxSec, tilemap.jumpVelocityPxSec, heroTileSize],
+  );
+
+  // Live hero scale mini-preview on canvas when "Мой герой" tab is open
+  useEffect(() => {
+    if (activeTab !== 'hero') return;
+    const canvas = heroPreviewCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const cw = canvas.width;
+    const ch = canvas.height;
+    ctx.clearRect(0, 0, cw, ch);
+
+    const sky = ctx.createLinearGradient(0, 0, 0, ch);
+    sky.addColorStop(0, '#9AD7FA');
+    sky.addColorStop(1, '#E6F5FF');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, cw, ch);
+
+    const pTs = 44;
+    const scaleRatio = pTs / Math.max(20, heroTileSize);
+    const groundY = ch - pTs;
+
+    // Ground platform blocks (3 cells wide)
+    const groundRef = catalog.blocks[0]?.ref || 'preset:tile:set:grass-dirt';
+    const startBlockX = Math.round((cw - pTs * 3) / 2);
+    for (let i = 0; i < 3; i++) {
+      const bx = startBlockX + i * pTs;
+      drawModularTileCell(ctx, bx, groundY, pTs, pTs, groundRef, {
+        top: false,
+        bottom: true,
+        left: i > 0,
+        right: i < 2,
+      });
+    }
+
+    // Coin collectible next to hero (at 0.82 visual scale)
+    const colRef = catalog.bonuses[0]?.ref || 'preset:col:coin';
+    const colSrc = resolveSrcForRef(colRef);
+    const colImg = colSrc ? getCachedCanvasImg(colSrc) : null;
+    const coinPad = Math.round(pTs * 0.2);
+    const coinSize = pTs - coinPad * 2;
+    const coinX = startBlockX + pTs * 2 + coinPad;
+    const coinY = groundY - pTs + coinPad;
+    if (colImg && colImg.complete && colImg.naturalWidth > 0) {
+      const b = getOpaqueBoundsForImg(colImg, imgBoundsCacheRef.current);
+      const cs = Math.min(coinSize / Math.max(1, b.sw), coinSize / Math.max(1, b.sh));
+      const dw = b.sw * cs;
+      const dh = b.sh * cs;
+      ctx.drawImage(
+        colImg,
+        b.sx,
+        b.sy,
+        b.sw,
+        b.sh,
+        coinX + (coinSize - dw) / 2,
+        coinY + (coinSize - dh) / 2,
+        dw,
+        dh,
+      );
+    } else {
+      ctx.fillStyle = '#F59E0B';
+      ctx.beginPath();
+      ctx.arc(coinX + coinSize / 2, coinY + coinSize / 2, coinSize * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Hero standing flush on middle tile
+    const heroBoxW = heroWorldMetrics.drawMaxW * scaleRatio;
+    const heroBoxH = heroWorldMetrics.drawBoxH * scaleRatio;
+    const hitBoxW = heroWorldMetrics.hitW * scaleRatio;
+    const hitBoxH = heroWorldMetrics.hitH * scaleRatio;
+    const heroCenterX = startBlockX + pTs * 0.85;
+
+    const heroSrc = resolveSrcForRef(heroIdleRef);
+    const heroImg = heroSrc ? getCachedCanvasImg(heroSrc) : null;
+    if (heroImg && heroImg.complete && heroImg.naturalWidth > 0) {
+      const hb = getOpaqueBoundsForImg(heroImg, imgBoundsCacheRef.current);
+      const hs = Math.min(heroBoxW / Math.max(1, hb.sw), heroBoxH / Math.max(1, hb.sh));
+      const dw = hb.sw * hs;
+      const dh = hb.sh * hs;
+      ctx.drawImage(
+        heroImg,
+        hb.sx,
+        hb.sy,
+        hb.sw,
+        hb.sh,
+        heroCenterX - dw / 2,
+        groundY - dh,
+        dw,
+        dh,
+      );
+    } else {
+      ctx.fillStyle = '#20B5A7';
+      ctx.fillRect(heroCenterX - hitBoxW / 2, groundY - hitBoxH, hitBoxW, hitBoxH);
+    }
+
+    // Subtle physical hitbox outline around hero feet for clear sizing feedback
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = 'rgba(14, 116, 144, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(
+      heroCenterX - hitBoxW / 2,
+      groundY - hitBoxH,
+      hitBoxW,
+      hitBoxH,
+    );
+    ctx.restore();
+  }, [
+    activeTab,
+    catalog.blocks,
+    catalog.bonuses,
+    heroIdleRef,
+    heroTileSize,
+    heroWorldMetrics,
+    resolveSrcForRef,
+    getCachedCanvasImg,
+    imgDrawTick,
+  ]);
+
+  const handleUpdateHeroScaleAndPhysics = (patch: {
+    scale?: number;
+    moveSpeedPxSec?: number;
+    jumpHeightCells?: number;
+  }) => {
+    const nextMoveSpeed =
+      patch.moveSpeedPxSec !== undefined
+        ? patch.moveSpeedPxSec
+        : effectiveHeroGameplay.moveSpeedPxSec;
+    const nextJumpCells =
+      patch.jumpHeightCells !== undefined
+        ? patch.jumpHeightCells
+        : heroJumpHeightCells;
+    const nextJumpVel = computeJumpVelocityForCells(nextJumpCells, heroTileSize);
+
+    if (onUpdateHeroConfig) {
+      onUpdateHeroConfig({
+        scale: patch.scale,
+        gameplay: {
+          moveSpeedPxSec: nextMoveSpeed,
+          jumpHeightCells: nextJumpCells,
+          jumpVelocityPxSec: nextJumpVel,
+        },
+      });
+    } else if (patch.moveSpeedPxSec !== undefined || patch.jumpHeightCells !== undefined) {
+      commitTilemapChange(
+        {
+          ...tilemap,
+          moveSpeedPxSec: nextMoveSpeed,
+          jumpVelocityPxSec: nextJumpVel,
+        },
+        false,
+      );
+    }
+  };
+
+  const handleResetHeroParams = () => {
+    soundFx.playClick();
+    const defaultVel = computeJumpVelocityForCells(3.2, heroTileSize);
+    if (onUpdateHeroConfig) {
+      onUpdateHeroConfig({
+        scale: 1,
+        gameplay: {
+          moveSpeedPxSec: 265,
+          jumpHeightCells: 3.2,
+          jumpVelocityPxSec: defaultVel,
+        },
+      });
+    } else {
+      commitTilemapChange(
+        {
+          ...tilemap,
+          moveSpeedPxSec: 265,
+          jumpVelocityPxSec: defaultVel,
+        },
+        false,
+      );
+    }
+  };
 
   // Sequential 1-at-a-time hint for Lesson 2 Level 1 builder (no unpassable warnings before playtest)
   const lesson2SequentialHint = useMemo(() => {
@@ -2185,15 +2708,15 @@ export function TilemapEditor({
       <div
         ref={editorRootRef}
         className={
-          isFullscreen
+          isFullscreen || browserFullscreen
             ? 'fixed inset-0 z-50 w-screen h-[100dvh] bg-[#F4F8F7] text-[#263D45] flex flex-col overflow-hidden'
-            : 'rounded-2xl border border-[#DFE9E7] bg-[#F4F8F7] text-[#263D45] overflow-hidden shadow-sm flex flex-col'
+            : 'relative rounded-2xl border border-[#DFE9E7] bg-[#F4F8F7] text-[#263D45] overflow-hidden shadow-sm flex flex-col'
         }
         data-testid="level-editor-root"
-        data-fullscreen={isFullscreen ? 'true' : 'false'}
+        data-fullscreen={isFullscreen || browserFullscreen ? 'true' : 'false'}
       >
         {/* Single Unified Top Studio Toolbar (No duplicate action dock below) */}
-        <header className="px-2.5 sm:px-3.5 py-2 bg-white border-b border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2 shrink-0 shadow-2xs">
+        <header className="relative z-30 px-2.5 sm:px-3.5 py-2 bg-white border-b border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2 shrink-0 shadow-2xs">
           {/* Left: Back to Lesson + Level & World Identity + Route Check */}
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             {isFullscreen && !hideBackButtonInFullscreen ? (
@@ -2403,12 +2926,29 @@ export function TilemapEditor({
             </button>
           </div>
 
-          {/* Right: Mobile Drawer Toggle + Single Save + Single Play Test */}
+          {/* Right: Collapse Toggle + Mobile Drawer + Real Save + Single Playtest */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              title={sidebarCollapsed ? 'Показать панель материалов' : 'Свернуть панель материалов'}
+              aria-label={sidebarCollapsed ? 'Показать материалы' : 'Свернуть материалы'}
+              className="hidden lg:inline-flex min-h-[38px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {sidebarCollapsed ? (
+                <PanelRightOpen className="w-3.5 h-3.5 text-[#168E86]" />
+              ) : (
+                <PanelRightClose className="w-3.5 h-3.5 text-[#4C656C]" />
+              )}
+              <span className="hidden 2xl:inline">
+                {sidebarCollapsed ? 'Материалы' : 'Свернуть'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setMobilePaletteOpen((v) => !v)}
-              className={`lg:hidden min-h-[38px] px-3 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`lg:hidden min-h-[38px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 mobilePaletteOpen
                   ? 'bg-[#F59E0B] border-[#F59E0B] text-[#263D45]'
                   : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
@@ -2420,36 +2960,94 @@ export function TilemapEditor({
 
             <button
               type="button"
-              onClick={handleSaveNow}
+              data-testid="editor-save-btn"
+              onClick={() => void handleSaveNow()}
+              disabled={saveStatus === 'saving'}
               title="Сохранить уровень (Ctrl+S)"
               aria-label="Сохранить"
-              className={`min-h-[38px] px-3 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                savedFeedback
-                  ? 'bg-[#168E86] border-[#168E86] text-white'
-                  : 'bg-[#20B5A7] hover:bg-[#168E86] border-[#20B5A7] text-white'
+              className={`min-h-[38px] px-2.5 sm:px-3 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                saveStatus === 'error'
+                  ? 'bg-[#FFF3EF] border-[#F28C69] text-[#B54325] hover:bg-[#FFE6DF]'
+                  : saveStatus === 'saving'
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] cursor-wait'
+                    : savedFeedback
+                      ? 'bg-[#168E86] border-[#168E86] text-white'
+                      : 'bg-[#20B5A7] hover:bg-[#168E86] border-[#20B5A7] text-white'
               }`}
             >
-              <Save className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{savedFeedback || 'Сохранить'}</span>
+              <Save className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {saveStatus === 'saving'
+                  ? 'Сохраняем…'
+                  : saveStatus === 'error'
+                    ? 'Ошибка сохранения — повторить'
+                    : savedFeedback || (saveStatus === 'saved' ? 'Сохранено' : 'Сохранить')}
+              </span>
             </button>
 
             <button
               type="button"
               data-tour-target="playtest-btn"
+              data-testid="editor-playtest-btn"
               onClick={launchPlayTest}
-              className="min-h-[38px] px-3.5 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+              disabled={!playtestGate.allowed}
+              aria-disabled={!playtestGate.allowed}
+              title={
+                playtestGate.allowed
+                  ? 'Запустить тест уровня'
+                  : playtestGate.reason || 'Сначала выполни задания 1–6'
+              }
+              className={`min-h-[38px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
+                playtestGate.allowed
+                  ? 'bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] cursor-pointer'
+                  : 'bg-[#E5ECEB] border border-[#CFDCD9] text-[#6E858C] cursor-not-allowed'
+              }`}
             >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Запустить тест игры</span>
+              <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+              <span>Тест игры</span>
             </button>
           </div>
         </header>
+
+        {/* Mark's Sequential Quest Card inside Lesson 2 */}
+        {simplifiedLesson2 && onUpdateProject && (
+          <Lesson2MarkQuestWidget
+            project={project}
+            onUpdateProject={onUpdateProject}
+            onReplayOnboarding={handleReplayOnboarding}
+            openQuestAfterTourNonce={openQuestAfterTourNonce}
+            insideFullscreenContainer={isFullscreen || browserFullscreen}
+            suppressAutoPopup={tourOpen || isPlayTesting}
+            onNavigateEditorTarget={(targetTab: Lesson2QuestTargetTab, targetTool) => {
+              setSidebarCollapsed(false);
+              setActiveTab(targetTab);
+              setMobilePaletteOpen(true);
+              if (targetTool === 'brush' || targetTool === 'select') {
+                setActiveTool(targetTool);
+              }
+              if (targetTab !== 'hero' && targetTab !== 'goal') {
+                const firstItem = catalog[targetTab]?.[0];
+                if (firstItem) {
+                  setSelectedBrush({
+                    ref: firstItem.ref,
+                    category: firstItem.category,
+                    kind: firstItem.kind,
+                    title: firstItem.title,
+                    brushSpanCols: firstItem.brushSpanCols,
+                    defaultPlatformConfig: firstItem.defaultPlatformConfig,
+                    defaultHazardConfig: firstItem.defaultHazardConfig,
+                  });
+                }
+              }
+            }}
+          />
+        )}
 
         {/* Main Studio Split: Left Canvas + Bottom Minimap | Right Object Library */}
         <div className="flex-1 min-h-0 flex relative overflow-hidden">
           {/* Left + Center Column: Main Interactive Level Field + Minimap */}
           <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#E8F1EF] relative">
-            {lesson2SequentialHint && (
+            {lesson2SequentialHint && !(simplifiedLesson2 && onUpdateProject) && (
               <div className="px-3 py-1.5 bg-[#EAF8F6] border-b border-[#BCE6E0] text-[11px] font-bold text-[#116E67] flex items-center justify-between gap-2 shrink-0">
                 <span>{lesson2SequentialHint}</span>
                 {limitNotice && (
@@ -2459,9 +3057,13 @@ export function TilemapEditor({
                 )}
               </div>
             )}
-            {!lesson2SequentialHint && limitNotice && (
-              <div className="px-3 py-1.5 bg-[#FFF4DC] border-b border-[#F3C54A] text-[11px] font-extrabold text-[#9A6300] shrink-0">
-                {limitNotice}
+            {(simplifiedLesson2 && onUpdateProject ? Boolean(limitNotice) : !lesson2SequentialHint && Boolean(limitNotice)) && (
+              <div
+                data-testid="editor-limit-notice"
+                className="px-3 py-2 bg-[#FFF4DC] border-b border-[#F3C54A] text-xs font-extrabold text-[#9A6300] shrink-0 flex items-center gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 text-[#D97706]" />
+                <span>{limitNotice}</span>
               </div>
             )}
 
@@ -2628,15 +3230,19 @@ export function TilemapEditor({
             </div>
           </div>
 
-          {/* Right Sidebar: 5-Tab Material Library (Single clean catalog panel without duplicate Save/Playtest dock) */}
+          {/* Right Sidebar: Collapsible Material Library (Fits cleanly on 1024px+ laptops) */}
           <aside
             data-tour-target="library"
             className={`${
-              mobilePaletteOpen ? 'flex fixed inset-y-0 right-0 top-[54px] z-30 shadow-2xl' : 'hidden lg:flex'
-            } flex-col w-full sm:w-[340px] xl:w-[368px] shrink-0 bg-[#F9FCFB] border-l border-[#DFE9E7]`}
+              mobilePaletteOpen
+                ? 'flex fixed inset-y-0 right-0 top-[54px] z-30 shadow-2xl'
+                : sidebarCollapsed
+                  ? 'hidden'
+                  : 'hidden lg:flex'
+            } flex-col w-full sm:w-[316px] lg:w-[276px] xl:w-[324px] 2xl:w-[356px] shrink-0 bg-[#F9FCFB] border-l border-[#DFE9E7]`}
           >
             {/* World Header + All Worlds Filter */}
-            <div className="p-3 bg-white border-b border-[#DFE9E7] space-y-2.5 shrink-0">
+            <div className="p-2.5 xl:p-3 bg-white border-b border-[#DFE9E7] space-y-2 shrink-0">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
@@ -2667,7 +3273,7 @@ export function TilemapEditor({
                 </div>
               </div>
 
-              {/* Library Tabs (Hides Enemies tab in Lesson 2 guarded mode) */}
+              {/* Library Tabs (All 6 tabs including Enemies, plus Мой герой and Цель уровня) */}
               <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Разделы библиотеки уровня">
                 {visibleTabs.map((tab) => {
                   const active = activeTab === tab.id;
@@ -2678,11 +3284,12 @@ export function TilemapEditor({
                       type="button"
                       role="tab"
                       aria-selected={active}
+                      data-testid={`editor-tab-${tab.id}`}
                       onClick={() => {
                         soundFx.playClick();
                         setActiveTab(tab.id);
                       }}
-                      className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                      className={`min-h-[32px] px-2 py-1 rounded-xl border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
                           : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
@@ -2693,119 +3300,739 @@ export function TilemapEditor({
                     </button>
                   );
                 })}
+                <button
+                  key="hero"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'hero'}
+                  data-testid="editor-tab-hero"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setActiveTab('hero');
+                  }}
+                  className={`min-h-[32px] px-2 py-1 rounded-xl border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                    activeTab === 'hero'
+                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                  }`}
+                >
+                  <User className="w-3 h-3 shrink-0" />
+                  <span>Мой герой</span>
+                </button>
+                <button
+                  key="goal"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'goal'}
+                  data-testid="editor-tab-goal"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setActiveTab('goal');
+                  }}
+                  className={`min-h-[32px] px-2 py-1 rounded-xl border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                    activeTab === 'goal'
+                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                  }`}
+                >
+                  <Target className="w-3 h-3 shrink-0" />
+                  <span>Цель уровня</span>
+                </button>
               </div>
             </div>
 
-            {/* My Materials Upload Bar (Uses CustomObjectCreatorModal when provided) */}
-            {activeTab === 'my-materials' && (onOpenCustomCreator || onUploadCustomTile) && (
+            {/* Fallback Upload Bar only when CustomObjectCreatorModal isn't provided */}
+            {activeTab === 'my-materials' && !onOpenCustomCreator && onUploadCustomTile && (
               <div className="p-3 bg-[#EAF8F6]/70 border-b border-[#DFE9E7] space-y-2 shrink-0">
-                {onOpenCustomCreator ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFx.playClick();
-                      onOpenCustomCreator('collectible');
-                    }}
-                    className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>+ Создать или загрузить свой материал</span>
-                  </button>
-                ) : (
-                  <>
-                    <div className="text-[11px] font-extrabold text-[#263D45]">
-                      Роль загружаемого PNG:
-                    </div>
-                    <div className="grid grid-cols-4 gap-1">
-                      {(
-                        [
-                          { id: 'block', label: 'Блок' },
-                          { id: 'collectible', label: 'Бонус' },
-                          { id: 'hazard', label: 'Опасн.' },
-                          ...(simplifiedLesson2 ? [] : [{ id: 'enemy', label: 'Враг' } as const]),
-                        ] as const
-                      ).map((role) => (
-                        <button
-                          key={role.id}
-                          type="button"
-                          onClick={() => setUploadRole(role.id)}
-                          className={`min-h-[32px] px-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                            uploadRole === role.id
-                              ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                              : 'bg-white border-[#DFE9E7] text-[#263D45]'
-                          }`}
-                        >
-                          {role.label}
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      ref={uploadInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void handleCustomUpload(f);
-                        e.currentTarget.value = '';
-                      }}
-                    />
+                <div className="text-[11px] font-extrabold text-[#263D45]">
+                  Роль загружаемого PNG:
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {(
+                    [
+                      { id: 'block', label: 'Блок' },
+                      { id: 'decor', label: 'Декор' },
+                      { id: 'collectible', label: 'Бонус' },
+                      { id: 'hazard', label: 'Опасн.' },
+                      { id: 'enemy', label: 'Враг' },
+                    ] as const
+                  ).map((role) => (
                     <button
+                      key={role.id}
                       type="button"
-                      disabled={uploadingTile}
-                      onClick={() => uploadInputRef.current?.click()}
-                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      onClick={() => setUploadRole(role.id)}
+                      className={`min-h-[32px] px-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                        uploadRole === role.id
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                          : 'bg-white border-[#DFE9E7] text-[#263D45]'
+                      }`}
                     >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{uploadingTile ? 'Загружаем...' : 'Загрузить свой PNG'}</span>
+                      {role.label}
                     </button>
-                  </>
-                )}
+                  ))}
+                </div>
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleCustomUpload(f);
+                    e.currentTarget.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={uploadingTile}
+                  onClick={() => uploadInputRef.current?.click()}
+                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingTile ? 'Загружаем...' : 'Загрузить свой PNG'}</span>
+                </button>
               </div>
             )}
 
-            {/* 2-Column Object Card Grid */}
+            {/* Right Sidebar Body: "Цель уровня", "Мой герой", or 2-Column Object Card Grid */}
             <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
-              {currentTabItems.length === 0 ? (
+              {activeTab === 'goal' ? (
+                <div className="space-y-3" data-testid="editor-goal-panel">
+                  <div className="p-3 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 space-y-1">
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
+                      Текущая цель уровня {levelIndex + 1}
+                    </div>
+                    <div className="text-xs font-extrabold text-[#263D45] leading-snug">
+                      {describeLevelGoalForChild(currentLevelGoal)}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-extrabold text-[#4C656C] px-0.5">
+                      Выбери условие победы:
+                    </div>
+                    {(
+                      [
+                        {
+                          type: 'portal',
+                          title: 'Добраться до финиша',
+                          desc: 'Пройти маршрут от старта до портала',
+                          defaultGoal: { type: 'portal', label: 'Добраться до финиша' } as PrimaryGoalConfig,
+                        },
+                        {
+                          type: 'collect_n',
+                          title: 'Собрать предметы',
+                          desc: 'Победа сразу после сбора нужного числа наград',
+                          defaultGoal: {
+                            type: 'collect_n',
+                            targetCount: currentLevelGoal.targetCount || 3,
+                            label: `Собрать ${currentLevelGoal.targetCount || 3} предметов`,
+                          } as PrimaryGoalConfig,
+                        },
+                        {
+                          type: 'collect_and_portal',
+                          title: 'Собрать предметы и в портал',
+                          desc: 'Собери награды и затем войди в финишный портал',
+                          defaultGoal: {
+                            type: 'collect_and_portal',
+                            targetCount: currentLevelGoal.targetCount || 3,
+                            label: `Собрать ${currentLevelGoal.targetCount || 3} и дойти до портала`,
+                          } as PrimaryGoalConfig,
+                        },
+                        {
+                          type: 'timed',
+                          title: 'Успеть за время',
+                          desc: 'Добежать до финишного портала до конца таймера',
+                          defaultGoal: {
+                            type: 'timed',
+                            timerSeconds: currentLevelGoal.timerSeconds || 45,
+                            label: `Добежать до финиша за ${currentLevelGoal.timerSeconds || 45}с`,
+                          } as PrimaryGoalConfig,
+                        },
+                        ...(!simplifiedLesson2
+                          ? [
+                              {
+                                type: 'defeat_boss',
+                                title: 'Победить босса',
+                                desc: 'Одолеть босса на арене уровня',
+                                defaultGoal: {
+                                  type: 'defeat_boss',
+                                  label: 'Победить босса уровня',
+                                } as PrimaryGoalConfig,
+                              },
+                            ]
+                          : []),
+                      ] as const
+                    ).map((opt) => {
+                      const active = currentLevelGoal.type === opt.type;
+                      return (
+                        <button
+                          key={opt.type}
+                          type="button"
+                          data-testid={`goal-option-${opt.type}`}
+                          onClick={() => updateLevelPrimaryGoal(opt.defaultGoal)}
+                          className={`w-full p-2.5 rounded-xl border text-left cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/25'
+                              : 'bg-white border-[#DFE9E7] hover:border-[#20B5A7]/70'
+                          }`}
+                        >
+                          <div className="text-xs font-extrabold text-[#263D45]">{opt.title}</div>
+                          <div className="text-[11px] text-[#667D82] mt-0.5 leading-snug">
+                            {opt.desc}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(currentLevelGoal.type === 'collect_n' ||
+                    currentLevelGoal.type === 'collect_and_portal') && (
+                    <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold text-[#263D45]">
+                          Сколько предметов собрать:
+                        </span>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextCount = Math.max(1, (currentLevelGoal.targetCount || 3) - 1);
+                              updateLevelPrimaryGoal({
+                                ...currentLevelGoal,
+                                targetCount: nextCount,
+                                label:
+                                  currentLevelGoal.type === 'collect_n'
+                                    ? `Собрать ${nextCount} предметов`
+                                    : `Собрать ${nextCount} и дойти до портала`,
+                              });
+                            }}
+                            className="w-7 h-7 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-extrabold cursor-pointer"
+                          >
+                            −
+                          </button>
+                          <span className="w-7 text-center font-extrabold tabular-nums text-[#168E86]">
+                            {currentLevelGoal.targetCount || 3}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextCount = Math.min(20, (currentLevelGoal.targetCount || 3) + 1);
+                              updateLevelPrimaryGoal({
+                                ...currentLevelGoal,
+                                targetCount: nextCount,
+                                label:
+                                  currentLevelGoal.type === 'collect_n'
+                                    ? `Собрать ${nextCount} предметов`
+                                    : `Собрать ${nextCount} и дойти до портала`,
+                              });
+                            }}
+                            className="w-7 h-7 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-extrabold cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-[#4C656C]">
+                        На карте сейчас наград:{' '}
+                        <strong className="text-[#263D45]">{passability.stats.collectibleCount}</strong>
+                        {passability.stats.collectibleCount < (currentLevelGoal.targetCount || 3) && (
+                          <span className="block text-[#B45309] font-bold mt-1">
+                            Добавь ещё награды во вкладке «Бонусы» или уменьши число цели.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {currentLevelGoal.type === 'timed' && (
+                    <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2 text-xs">
+                      <div className="font-extrabold text-[#263D45]">Время на уровень:</div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[30, 45, 60, 90].map((secs) => {
+                          const active = (currentLevelGoal.timerSeconds || 45) === secs;
+                          return (
+                            <button
+                              key={secs}
+                              type="button"
+                              onClick={() =>
+                                updateLevelPrimaryGoal({
+                                  type: 'timed',
+                                  timerSeconds: secs,
+                                  label: `Добежать до финиша за ${secs}с`,
+                                })
+                              }
+                              className={`min-h-[34px] rounded-xl border text-xs font-extrabold cursor-pointer tabular-nums ${
+                                active
+                                  ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                              }`}
+                            >
+                              {secs} с
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {simplifiedLesson2 && (
+                    <button
+                      type="button"
+                      data-testid="confirm-level-goal-btn"
+                      onClick={handleConfirmLevelGoal}
+                      className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Подтвердить цель уровня</span>
+                    </button>
+                  )}
+                </div>
+              ) : activeTab === 'hero' ? (
+                <div className="space-y-3" data-testid="editor-hero-panel">
+                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2.5">
+                    <div className="flex items-center gap-3">
+                      {renderPaletteVisual(
+                        heroIdleRef,
+                        project.runnerGame.character.name || 'Мой герой',
+                        'w-12 h-12 object-contain shrink-0 rounded-xl bg-[#EAF8F6] border border-[#C6E8E3] p-1',
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold text-[#263D45] truncate">
+                          {project.runnerGame.character.name || 'Герой игры'}
+                        </div>
+                        <div className="text-[11px] font-semibold text-[#4C656C] tabular-nums">
+                          Размер в игре: {heroWorldMetrics.hitW} × {heroWorldMetrics.hitH} px (~
+                          {(heroWorldMetrics.drawBoxH / heroTileSize).toFixed(1)} кл.)
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl overflow-hidden border border-[#C6D8D5] bg-[#E8F5FD]">
+                      <canvas
+                        ref={heroPreviewCanvasRef}
+                        width={288}
+                        height={136}
+                        className="w-full h-[136px] block"
+                      />
+                    </div>
+                    <p className="text-[10px] text-[#667D82] leading-snug">
+                      Сравнение в игре: герой стоит на блоке рядом с монеткой. Пунктир — хитбокс опоры.
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-3 text-xs">
+                    <label className="space-y-1 block">
+                      <div className="flex justify-between font-bold text-[#263D45]">
+                        <span>Масштаб героя</span>
+                        <span className="tabular-nums text-[#168E86]">
+                          {Math.round(heroScale * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={70}
+                        max={140}
+                        step={5}
+                        value={Math.round(heroScale * 100)}
+                        onChange={(e) =>
+                          handleUpdateHeroScaleAndPhysics({
+                            scale: Number(e.target.value) / 100,
+                          })
+                        }
+                        className="w-full accent-[#20B5A7] cursor-pointer"
+                      />
+                    </label>
+
+                    <label className="space-y-1 block">
+                      <div className="flex justify-between font-bold text-[#263D45]">
+                        <span>Скорость движения</span>
+                        <span className="tabular-nums text-[#168E86]">
+                          {Math.round(effectiveHeroGameplay.moveSpeedPxSec)} px/с
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={180}
+                        max={400}
+                        step={5}
+                        value={Math.round(effectiveHeroGameplay.moveSpeedPxSec)}
+                        onChange={(e) =>
+                          handleUpdateHeroScaleAndPhysics({
+                            moveSpeedPxSec: Number(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#20B5A7] cursor-pointer"
+                      />
+                    </label>
+
+                    <label className="space-y-1 block">
+                      <div className="flex justify-between font-bold text-[#263D45]">
+                        <span>Высота прыжка</span>
+                        <span className="tabular-nums text-[#168E86]">
+                          {heroJumpHeightCells.toFixed(1)} кл.
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={HERO_LIMITS.minJumpHeightCells}
+                        max={HERO_LIMITS.maxJumpHeightCells}
+                        step={0.1}
+                        value={heroJumpHeightCells}
+                        onChange={(e) =>
+                          handleUpdateHeroScaleAndPhysics({
+                            jumpHeightCells: Number(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#20B5A7] cursor-pointer"
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={handleResetHeroParams}
+                      className="w-full min-h-[36px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Сбросить параметры</span>
+                    </button>
+                  </div>
+                </div>
+              ) : currentTabItems.length === 0 && !(activeTab === 'my-materials' && onOpenCustomCreator) ? (
                 <div className="p-4 rounded-xl bg-white border border-dashed border-[#C6D8D5] text-xs text-[#4C656C] text-center leading-relaxed">
                   {currentTabMeta.emptyHint}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  {currentTabItems.map((item) => {
-                    const selected = activeTool === 'brush' && selectedBrush.ref === item.ref;
-                    return (
+                <div className="space-y-2">
+                  {activeTab === 'enemies' && isLevel1EnemyLimited && (
+                    <div
+                      data-testid="level1-enemy-limit-banner"
+                      className="p-2.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 text-[11px] text-[#116E67] space-y-0.5"
+                    >
+                      <div className="font-extrabold">
+                        Враги на Уровне 1: {placedEnemyCount} / {LEVEL1_MAX_ENEMIES}
+                      </div>
+                      <div>
+                        Выбери любого противника и поставь одного на карту. На этом уровне можно разместить только одного врага.
+                      </div>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    {activeTab === 'my-materials' && onOpenCustomCreator && (
                       <button
-                        key={item.ref}
                         type="button"
-                        onClick={() => handleSelectCatalogItem(item)}
-                        className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer transition-all ${
-                          selected
-                            ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/30 shadow-xs'
-                            : 'bg-white border-[#DFE9E7] hover:border-[#20B5A7]/70 hover:shadow-2xs'
-                        }`}
+                        data-testid="my-materials-create-card"
+                        onClick={() => {
+                          soundFx.playClick();
+                          if (typeof document !== 'undefined' && document.fullscreenElement) {
+                            void document.exitFullscreen?.().catch(() => {});
+                          }
+                          onOpenCustomCreator('collectible');
+                        }}
+                        className="col-span-2 p-3.5 rounded-2xl border-2 border-dashed border-[#20B5A7] bg-[#EAF8F6]/70 hover:bg-[#EAF8F6] text-left flex items-center gap-3 cursor-pointer transition-colors shadow-2xs"
                       >
-                        {renderPaletteVisual(
-                          item.ref,
-                          item.title,
-                          'w-10 h-10 object-contain shrink-0 rounded-lg bg-[#F4F8F7] border border-[#EDF3F2] p-1',
-                        )}
+                        <div className="w-11 h-11 rounded-xl bg-[#20B5A7] text-white flex items-center justify-center shrink-0">
+                          <Plus className="w-6 h-6" />
+                        </div>
                         <div className="min-w-0 flex-1">
-                          <div className="text-[11px] font-extrabold text-[#263D45] leading-tight line-clamp-2">
-                            {item.title}
+                          <div className="text-xs font-extrabold text-[#116E67]">
+                            + Создать свой объект
                           </div>
-                          <div className="text-[10px] text-[#667D82] truncate mt-0.5">
-                            {item.roleLabel}
+                          <div className="text-[11px] text-[#4C656C] leading-snug mt-0.5">
+                            Опиши идею, скопируй промпт для ИИ и загрузи готовый PNG
                           </div>
                         </div>
                       </button>
-                    );
-                  })}
+                    )}
+
+                    {currentTabItems.map((item) => {
+                      const selected = activeTool === 'brush' && selectedBrush.ref === item.ref;
+                      return (
+                        <button
+                          key={item.ref}
+                          type="button"
+                          onClick={() => handleSelectCatalogItem(item)}
+                          className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer transition-all ${
+                            selected
+                              ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/30 shadow-xs'
+                              : 'bg-white border-[#DFE9E7] hover:border-[#20B5A7]/70 hover:shadow-2xs'
+                          }`}
+                        >
+                          {renderPaletteVisual(
+                            item.ref,
+                            item.title,
+                            'w-10 h-10 object-contain shrink-0 rounded-lg bg-[#F4F8F7] border border-[#EDF3F2] p-1',
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11px] font-extrabold text-[#263D45] leading-tight line-clamp-2">
+                              {item.title}
+                            </div>
+                            <div className="text-[10px] text-[#667D82] truncate mt-0.5">
+                              {item.roleLabel}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
           </aside>
         </div>
+
+        {/* Fullscreen Popover Modals & Live Play Test inside editorRootRef so native requestFullscreen keeps them interactive */}
+        {isFullscreen && settingsModalOpen && (
+          <div className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[55] bg-[#14282E]/45 backdrop-blur-xs flex items-center justify-center p-4`}>
+            <div className="w-full max-w-lg rounded-2xl bg-white border border-[#DFE9E7] text-[#263D45] p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-extrabold text-base text-[#263D45]">
+                  Настройки уровня и сброс
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSettingsModalOpen(false)}
+                  className="p-1.5 rounded-xl bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer"
+                  aria-label="Закрыть настройки"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {renderSettingsContent(false)}
+            </div>
+          </div>
+        )}
+
+        {passabilityModalOpen && (
+          <div className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[55] bg-[#14282E]/45 backdrop-blur-xs flex items-center justify-center p-4`}>
+            <div className="w-full max-w-md rounded-2xl bg-white border border-[#DFE9E7] text-[#263D45] p-5 space-y-3 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-extrabold text-base text-[#263D45]">
+                  {!hasTestedCurrentLevel
+                    ? 'Проверка маршрута'
+                    : `Проверка маршрута: ${passability.label}`}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setPassabilityModalOpen(false)}
+                  className="p-1.5 rounded-xl bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {!hasTestedCurrentLevel ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-[#4C656C] leading-relaxed">
+                    Твой уровень ещё не проверен. Сначала построй маршрут, а затем запусти игру.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPassabilityModalOpen(false);
+                      launchPlayTest();
+                    }}
+                    className="min-h-[38px] px-4 py-2 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Тест игры</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <p className="text-xs text-[#4C656C] leading-relaxed">
+                    {playtestFeedback.hasProblem ? playtestFeedback.message : passability.summary}
+                  </p>
+                  {simplifiedLesson2 && playtestFeedback.solutionHint && (
+                    <p className="text-xs text-[#168E86] font-bold">{playtestFeedback.solutionHint}</p>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {helpModalOpen && (
+          <div className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[55] bg-[#14282E]/45 backdrop-blur-xs flex items-center justify-center p-4`}>
+            <div className="w-full max-w-md rounded-2xl bg-white border border-[#DFE9E7] text-[#263D45] p-5 space-y-3 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-extrabold text-base text-[#263D45]">
+                  Управление редактором
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setHelpModalOpen(false)}
+                  className="p-1.5 rounded-xl bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <ul className="space-y-1.5 text-xs text-[#4C656C]">
+                <li>• <strong className="text-[#263D45]">Кисть (B)</strong> — нажми или проведи по сетке, чтобы поставить блоки и объекты.</li>
+                <li>• <strong className="text-[#263D45]">Выбор (V)</strong> — нажми и перетащи любой блок, старт или портал; <kbd className="px-1.5 py-0.5 bg-[#F4F8F7] border border-[#DFE9E7] rounded text-[#263D45]">Del</kbd> удаляет.</li>
+                <li>• <strong className="text-[#263D45]">Ластик (E) или Правая кнопка</strong> — быстрое удаление.</li>
+                <li>• <strong className="text-[#263D45]">Рука (H) или Пробел+тянуть</strong> — перемещение по карте.</li>
+                <li>• <strong className="text-[#263D45]">Мини-карта внизу</strong> — быстрый прыжок к любой части уровня.</li>
+                <li>• <strong className="text-[#263D45]">G</strong> — сетка, <strong className="text-[#263D45]">+ / - / 0</strong> — масштаб и вместить, <strong className="text-[#263D45]">Ctrl+Z / Ctrl+Y</strong> — отмена и повтор.</li>
+              </ul>
+              <div className="pt-2 border-t border-[#E6EFED] flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={handleReplayOnboarding}
+                  className="min-h-[38px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#199C90] text-white text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Пройти обучение заново
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <LevelEditorOnboarding
+          open={tourOpen && !isPlayTesting}
+          containerRef={editorRootRef}
+          onClose={(completed) => handleCloseTour(completed)}
+        />
+
+        {isPlayTesting && (
+          <div
+            className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[60] bg-[#0B1218] text-white flex flex-col overflow-auto p-3 sm:p-5 gap-3`}
+            data-testid="level-editor-playtest"
+          >
+            <div className="w-full max-w-[1040px] mx-auto flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={closePlayTest}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Вернуться к редактированию</span>
+                </button>
+                <span className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+                  Тест уровня: {level.name || `Уровень ${levelIndex + 1}`}
+                </span>
+              </div>
+              <span className="text-xs text-slate-300 font-semibold">
+                ←/→ или A/D — идти · Пробел или ↑ — прыжок · P — пауза
+              </span>
+            </div>
+
+            <div className="w-full max-w-[1040px] mx-auto flex-1 flex items-center justify-center relative">
+              <div className="w-full rounded-2xl bg-white p-2 sm:p-3 text-[#263D45] shadow-2xl">
+                <PlayPreviewStage
+                  key={`editor-playtest-${levelIndex}-${playTestNonce}`}
+                  project={project}
+                  activeLevelIndex={levelIndex}
+                  previewTarget="level"
+                  autoStartLevel
+                  allowDebugToggles={project.experienceMode === 'pro'}
+                  defaultShowSafeZones={false}
+                  onPlayTested={() => {
+                    onPlayTested?.();
+                    onPlayTestRequest?.();
+                  }}
+                  onPlayProgress={({ moved, jumped, completed }) => {
+                    if (!simplifiedLesson2 || !onUpdateProject) return;
+                    if (!moved && !jumped && !completed) return;
+                    onUpdateProject((prev) => {
+                      const prevM2 = prev.missions['mission-02'] ?? {
+                        missionId: 'mission-02',
+                        status: 'in_progress' as const,
+                        steps: {},
+                      };
+                      const prevQ = prevM2.lesson2Quests ?? { completedIds: [] };
+                      const nextMovedOrJumped = Boolean(prevQ.playtestMovedOrJumped || moved || jumped);
+                      const nextReached = Boolean(prevQ.playtestReachedFinish || completed);
+                      const nextLaunched = Boolean(prevQ.playtestLaunched || true);
+                      if (
+                        prevQ.playtestLaunched === nextLaunched &&
+                        prevQ.playtestMovedOrJumped === nextMovedOrJumped &&
+                        prevQ.playtestReachedFinish === nextReached
+                      ) {
+                        return prev;
+                      }
+                      return {
+                        ...prev,
+                        missions: {
+                          ...prev.missions,
+                          'mission-02': {
+                            ...prevM2,
+                            lesson2Quests: {
+                              ...prevQ,
+                              playtestLaunched: nextLaunched,
+                              playtestMovedOrJumped: nextMovedOrJumped,
+                              playtestReachedFinish: nextReached,
+                            },
+                          },
+                        },
+                      };
+                    });
+                  }}
+                  onLevelCompleted={onLevelCompleted}
+                />
+              </div>
+
+              {showPlaytestRouteDialog && playtestFeedback.hasProblem && (
+                <div
+                  data-testid="playtest-route-dialog"
+                  role="dialog"
+                  aria-modal="true"
+                  className="absolute inset-0 z-30 rounded-2xl bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+                >
+                  <div className="w-full max-w-md rounded-3xl bg-white border-2 border-[#20B5A7]/50 text-[#263D45] p-5 space-y-4 shadow-2xl">
+                    <div className="flex items-start gap-3">
+                      <div className="w-16 h-16 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-center justify-center">
+                        <SpriteImage
+                          spriteKey={getMarkSpriteKey(simplifiedLesson2 ? 'thinking' : 'concerned')}
+                          alt="Марк"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                      <div className="space-y-1 min-w-0">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
+                          Марк · Проверка маршрута
+                        </div>
+                        <h3 className="font-display font-extrabold text-base text-[#263D45] leading-snug">
+                          {playtestFeedback.title}
+                        </h3>
+                        <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
+                          {playtestFeedback.message}
+                        </p>
+                      </div>
+                    </div>
+
+                    {simplifiedLesson2 && playtestFeedback.solutionHint && (
+                      <div className="p-3 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 text-xs font-bold text-[#116E67] leading-relaxed">
+                        {playtestFeedback.solutionHint}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={closePlayTest}
+                        className="min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        Вернуться к редактированию
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playClick();
+                          setShowPlaytestRouteDialog(false);
+                          setPlayTestNonce((n) => n + 1);
+                        }}
+                        className="min-h-[40px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold cursor-pointer"
+                      >
+                        Попробовать ещё раз
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
       )}
 
@@ -2891,123 +4118,8 @@ export function TilemapEditor({
         </>
       )}
 
-      {/* Fullscreen Popover Modals (Settings / Passability / Help) */}
-      {isFullscreen && settingsModalOpen && (
-        <div className="fixed inset-0 z-[55] bg-[#14282E]/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white border border-[#DFE9E7] text-[#263D45] p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-extrabold text-base text-[#263D45]">
-                Настройки уровня и сброс
-              </h3>
-              <button
-                type="button"
-                onClick={() => setSettingsModalOpen(false)}
-                className="p-1.5 rounded-xl bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer"
-                aria-label="Закрыть настройки"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {renderSettingsContent(false)}
-          </div>
-        </div>
-      )}
-
-      {passabilityModalOpen && (
-        <div className="fixed inset-0 z-[55] bg-[#14282E]/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white border border-[#DFE9E7] text-[#263D45] p-5 space-y-3 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-extrabold text-base text-[#263D45]">
-                {!hasTestedCurrentLevel
-                  ? 'Проверка маршрута'
-                  : `Проверка маршрута: ${passability.label}`}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setPassabilityModalOpen(false)}
-                className="p-1.5 rounded-xl bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {!hasTestedCurrentLevel ? (
-              <div className="space-y-3">
-                <p className="text-xs text-[#4C656C] leading-relaxed">
-                  Твой уровень ещё не проверен. Сначала построй маршрут, а затем запусти игру.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPassabilityModalOpen(false);
-                    launchPlayTest();
-                  }}
-                  className="min-h-[38px] px-4 py-2 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Тест игры</span>
-                </button>
-              </div>
-            ) : (
-              <>
-                <p className="text-xs text-[#4C656C] leading-relaxed">
-                  {playtestFeedback.hasProblem ? playtestFeedback.message : passability.summary}
-                </p>
-                {simplifiedLesson2 && playtestFeedback.solutionHint && (
-                  <p className="text-xs text-[#168E86] font-bold">{playtestFeedback.solutionHint}</p>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {helpModalOpen && (
-        <div className="fixed inset-0 z-[55] bg-[#14282E]/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white border border-[#DFE9E7] text-[#263D45] p-5 space-y-3 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-extrabold text-base text-[#263D45]">
-                Управление редактором
-              </h3>
-              <button
-                type="button"
-                onClick={() => setHelpModalOpen(false)}
-                className="p-1.5 rounded-xl bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <ul className="space-y-1.5 text-xs text-[#4C656C]">
-              <li>• <strong className="text-[#263D45]">Кисть (B)</strong> — нажми или проведи по сетке, чтобы поставить блоки и объекты.</li>
-              <li>• <strong className="text-[#263D45]">Выбор (V)</strong> — нажми и перетащи любой блок, старт или портал; <kbd className="px-1.5 py-0.5 bg-[#F4F8F7] border border-[#DFE9E7] rounded text-[#263D45]">Del</kbd> удаляет.</li>
-              <li>• <strong className="text-[#263D45]">Ластик (E) или Правая кнопка</strong> — быстрое удаление.</li>
-              <li>• <strong className="text-[#263D45]">Рука (H) или Пробел+тянуть</strong> — перемещение по карте.</li>
-              <li>• <strong className="text-[#263D45]">Мини-карта внизу</strong> — быстрый прыжок к любой части уровня.</li>
-              <li>• <strong className="text-[#263D45]">G</strong> — сетка, <strong className="text-[#263D45]">+ / - / 0</strong> — масштаб и вместить, <strong className="text-[#263D45]">Ctrl+Z / Ctrl+Y</strong> — отмена и повтор.</li>
-            </ul>
-            <div className="pt-2 border-t border-[#E6EFED] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setHelpModalOpen(false);
-                  setTourOpen(true);
-                }}
-                className="min-h-[38px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#199C90] text-white text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
-              >
-                Пройти обучение заново
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <LevelEditorOnboarding
-        open={tourOpen && !isPlayTesting}
-        containerRef={editorRootRef}
-        onClose={() => handleCloseTour()}
-      />
-
-      {/* Integrated Live Play Test Overlay (Synced 1:1 to Current Level Edits) */}
-      {isPlayTesting && (
+      {/* Integrated Live Play Test Overlay fallback when compact inline Lesson 2 card is used */}
+      {!(isFullscreen || !simplifiedLesson2) && isPlayTesting && (
         <div
           className="fixed inset-0 z-[60] bg-[#0B1218] text-white flex flex-col overflow-auto p-3 sm:p-5 gap-3"
           data-testid="level-editor-playtest"

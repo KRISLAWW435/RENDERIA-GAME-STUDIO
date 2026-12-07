@@ -162,8 +162,8 @@ export const PLATFORM_SETS: PlatformSetMeta[] = [
   {
     id: 'cloud',
     ref: 'preset:tile:set:cloud',
-    title: 'Облачные островки',
-    description: 'Пушистые воздушные платформы для прыжков в небе',
+    title: 'Неподвижное облако',
+    description: 'Цельная облачная платформа — соседние клетки плавно соединяются в одно облако',
     themes: ['clouds', 'forest', 'ice'],
     palette: {
       body: '#CFE7F7',

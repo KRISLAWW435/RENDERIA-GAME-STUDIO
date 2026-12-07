@@ -236,8 +236,9 @@ export function computeHeroWorldMetrics(
     HERO_LIMITS.maxHeightCells,
   );
   const s = clampNumber(Number(charScale) || 1, 0.6, 1.8);
+  const physWScale = clampNumber(s, 0.85, 1.15);
   return {
-    hitW: Math.round(clampNumber(ts * wCells * s, Math.round(ts * 0.52), Math.round(ts * 1.45))),
+    hitW: Math.round(clampNumber(ts * wCells * physWScale, Math.round(ts * 0.48), Math.round(ts * 0.78))),
     hitH: Math.round(clampNumber(ts * hCells * s, Math.round(ts * 0.9), Math.round(ts * 2.4))),
     drawBoxH: Math.round(clampNumber(ts * hCells * 1.06 * s, Math.round(ts * 0.95), 240)),
     drawMaxW: Math.round(clampNumber(ts * wCells * 1.48 * s, Math.round(ts * 0.7), 240)),

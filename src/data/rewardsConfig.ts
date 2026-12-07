@@ -30,4 +30,47 @@ export const STAGE_REWARDS = {
     amount: 5,
     reason: 'Первый дизайн: приёмка Урока 1 (стартовый экран)',
   },
+  m2HeroMotions: {
+    id: 'reward-m2-hero-motions',
+    amount: 5,
+    reason: 'Герой ожил: настроены покой, бег, прыжок и падение (Урок 2)',
+  },
+  m2QuestRoute: {
+    id: 'reward-m2-quest-route',
+    amount: 2,
+    reason: 'Задание Марка 1: построена проходимая тропинка (Урок 2)',
+  },
+  m2QuestObstacle: {
+    id: 'reward-m2-quest-obstacle',
+    amount: 1,
+    reason: 'Задание Марка 2: добавлено препятствие на маршрут (Урок 2)',
+  },
+  m2QuestDecor: {
+    id: 'reward-m2-quest-decor',
+    amount: 1,
+    reason: 'Задание Марка 3: уровень украшен декором (Урок 2)',
+  },
+  m2QuestCollectible: {
+    id: 'reward-m2-quest-collectible',
+    amount: 2,
+    reason: 'Задание Марка 4: добавлена доступная награда (Урок 2)',
+  },
+  m2QuestEnemy: {
+    id: 'reward-m2-quest-enemy',
+    amount: 1,
+    reason: 'Задание Марка 5: добавлен первый противник (Урок 2)',
+  },
+  m2QuestGoal: {
+    id: 'reward-m2-quest-goal',
+    amount: 1,
+    reason: 'Задание Марка 6: выбрана цель уровня (Урок 2)',
+  },
+  m2QuestPlaytest: {
+    id: 'reward-m2-quest-playtest',
+    amount: 2,
+    reason: 'Задание Марка 7: пройдена проверка приключения в игре (Урок 2)',
+  },
 } as const;
+
+export const LESSON2_MAX_COINS = 15;
+

@@ -16,11 +16,13 @@ import type {
   EnemyAttackType,
   Project,
   RunnerLevelConfig,
+  SaveStatus,
   TileCategory,
   TilemapCell,
 } from '../../types/project';
 import { BUILTIN_ENEMY_CATALOG, resolveConfiguredEnemyProfile } from '../../utils/enemyCatalog';
 import { clampHeroGameplayConfig } from '../../utils/heroConfig';
+import { syncLesson2QuestIntegrity } from '../../utils/lesson2MarkQuests';
 import { getWorldTitle, inferThemeIdFromWorld } from '../../utils/levelEditorLibrary';
 import { soundFx } from '../../utils/soundFx';
 import { GameRulesStep } from '../mission-runner/steps/GameRulesStep';
@@ -28,6 +30,7 @@ import {
   CustomObjectCreatorModal,
   type CustomMaterialCategory,
 } from './CustomObjectCreatorModal';
+import { clampCharacterScale } from '../common/CharacterScaleControl';
 import { TilemapEditor } from './TilemapEditor';
 import { EnemyStudioPanel } from './panels/EnemyStudioPanel';
 import { HeroStudioPanel } from './panels/HeroStudioPanel';
@@ -38,6 +41,8 @@ export type StudioMode = 'lesson2-basic' | 'lesson3-full' | 'builder-studio';
 
 interface UnifiedStudioViewProps {
   project: Project;
+  saveStatus?: SaveStatus;
+  onSaveProjectNow?: () => Promise<void> | void;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   activeLevelIdx: number;
   onActiveLevelChange: (idx: number) => void;
@@ -74,6 +79,8 @@ const STUDIO_TABS: Array<{
 
 export function UnifiedStudioView({
   project,
+  saveStatus,
+  onSaveProjectNow,
   onUpdateProject,
   activeLevelIdx,
   onActiveLevelChange,
@@ -143,7 +150,7 @@ export function UnifiedStudioView({
           nextAch = unlockAchievementOnce(nextAch, 'level-master', 'mission-03');
         }
       }
-      return {
+      const nextProject: Project = {
         ...prev,
         runnerGame: {
           ...prev.runnerGame,
@@ -155,12 +162,29 @@ export function UnifiedStudioView({
             ? appendBuildEvent(prev.buildEvents, eventLabel, eventDetail)
             : prev.buildEvents,
       };
+      if (!isLesson2) return nextProject;
+      const syncedQuests = syncLesson2QuestIntegrity(nextProject);
+      const prevM2 = nextProject.missions['mission-02'] ?? {
+        missionId: 'mission-02',
+        status: 'in_progress' as const,
+        steps: {},
+      };
+      return {
+        ...nextProject,
+        missions: {
+          ...nextProject.missions,
+          'mission-02': {
+            ...prevM2,
+            lesson2Quests: syncedQuests,
+          },
+        },
+      };
     });
     onLevelEdited?.();
   };
 
   const openCreatorModal = (cat: CustomMaterialCategory = 'collectible') => {
-    setCreatorCategory(isLesson2 && cat === 'enemy' ? 'hazard' : cat);
+    setCreatorCategory(cat);
     setCreatorOpen(true);
   };
 
@@ -312,6 +336,60 @@ export function UnifiedStudioView({
               },
             }))
           }
+          onUpdateHeroConfig={(patch) =>
+            onUpdateProject((prev) => {
+              const prevLevels = prev.runnerGame.levels;
+              const targetLevel = prevLevels[safeLevelIdx] ?? prevLevels[0];
+              const ts = targetLevel?.tilemap?.tileSize || 45;
+              const nextScale =
+                patch.scale !== undefined
+                  ? clampCharacterScale(patch.scale)
+                  : prev.runnerGame.character.scale;
+              const nextGameplay = patch.gameplay
+                ? clampHeroGameplayConfig(
+                    {
+                      ...(prev.runnerGame.character.gameplay || {}),
+                      ...patch.gameplay,
+                    },
+                    prev.runnerGame.lives,
+                    ts,
+                    targetLevel?.tilemap,
+                  )
+                : prev.runnerGame.character.gameplay;
+              const nextLives =
+                nextGameplay && patch.gameplay?.maxHp !== undefined
+                  ? nextGameplay.maxHp
+                  : prev.runnerGame.lives;
+              const nextLevels =
+                nextGameplay && targetLevel?.tilemap
+                  ? prevLevels.map((lvl, idx) =>
+                      idx === safeLevelIdx && lvl.tilemap
+                        ? {
+                            ...lvl,
+                            tilemap: {
+                              ...lvl.tilemap,
+                              moveSpeedPxSec: nextGameplay.moveSpeedPxSec,
+                              jumpVelocityPxSec: nextGameplay.jumpVelocityPxSec,
+                            },
+                          }
+                        : lvl,
+                    )
+                  : prevLevels;
+              return {
+                ...prev,
+                runnerGame: {
+                  ...prev.runnerGame,
+                  lives: nextLives,
+                  levels: nextLevels,
+                  character: {
+                    ...prev.runnerGame.character,
+                    scale: nextScale,
+                    gameplay: nextGameplay,
+                  },
+                },
+              };
+            })
+          }
           onUploadCustomTile={onUploadCustomTile}
           onOpenCustomCreator={openCreatorModal}
           externalBrushSelection={externalBrush}
@@ -323,7 +401,12 @@ export function UnifiedStudioView({
           onPlayTestRequest={onPlayTestRequest}
           onPlayTested={onPlayTested}
           onLevelCompleted={onLevelCompleted}
-          onSaveRequest={() => onLevelEdited?.()}
+          saveStatus={saveStatus}
+          onSaveRequest={() => {
+            onLevelEdited?.();
+            return onSaveProjectNow?.();
+          }}
+          onUpdateProject={onUpdateProject}
         />
 
         {alphaWarningBanner}

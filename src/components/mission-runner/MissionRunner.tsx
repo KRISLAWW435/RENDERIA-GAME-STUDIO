@@ -94,6 +94,7 @@ type ContextualToolId =
 interface MissionRunnerProps {
   project: Project;
   saveStatus: SaveStatus;
+  onSaveProjectNow?: () => Promise<void> | void;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   onExportZip: () => void;
   onBackToDashboard: () => void;
@@ -102,6 +103,7 @@ interface MissionRunnerProps {
 export function MissionRunner({
   project,
   saveStatus,
+  onSaveProjectNow,
   onUpdateProject,
   onExportZip,
   onBackToDashboard,
@@ -1966,6 +1968,8 @@ export function MissionRunner({
             <div className="space-y-5">
               <LevelWorkspacePanel
                 project={project}
+                saveStatus={saveStatus}
+                onSaveProjectNow={onSaveProjectNow}
                 onUpdateProject={onUpdateProject}
                 mode={isLesson3Levels ? 'lesson3-full' : 'lesson2-basic'}
                 lesson2Stage={
@@ -2695,6 +2699,8 @@ export function MissionRunner({
                     {activeTool === 'level1-objects' && (
                       <LevelWorkspacePanel
                         project={project}
+                        saveStatus={saveStatus}
+                        onSaveProjectNow={onSaveProjectNow}
                         onUpdateProject={onUpdateProject}
                         mode="lesson2-basic"
                         activeLevelIdx={0}
@@ -2710,6 +2716,8 @@ export function MissionRunner({
                     {activeTool === 'levels' && (
                       <LevelWorkspacePanel
                         project={project}
+                        saveStatus={saveStatus}
+                        onSaveProjectNow={onSaveProjectNow}
                         onUpdateProject={onUpdateProject}
                         mode="lesson3-full"
                         activeLevelIdx={activeLevelIdx}

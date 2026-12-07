@@ -34,6 +34,8 @@ export interface RunnerEngineSnapshot {
   timeElapsed: number;
   timeUp: boolean;
   levelCompleteReason?: string;
+  heroMoved?: boolean;
+  heroJumped?: boolean;
 }
 
 export type StartArtworkLoadStatus = 'none' | 'unresolved' | 'loading' | 'loaded' | 'error';

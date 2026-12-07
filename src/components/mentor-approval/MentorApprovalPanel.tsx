@@ -11,8 +11,13 @@ import {
   X,
 } from 'lucide-react';
 import { resolvePresetAssetDataUrl } from '../../assets/starterLibrary';
+import { LESSON2_MAX_COINS } from '../../data/rewardsConfig';
 import { awardCoinsIdempotent, unlockAchievementOnce } from '../../storage/projectFactory';
 import type { MissionStepConfig, Project } from '../../types/project';
+import {
+  awardLesson2CoinsWithCap,
+  getMission2CoinsEarned,
+} from '../../utils/lesson2MarkQuests';
 import { soundFx } from '../../utils/soundFx';
 import {
   getPinLockState,
@@ -282,14 +287,24 @@ export function MentorApprovalPanel({
       let nextCheckpoints = prev.checkpoints;
 
       if (decision === 'approved') {
-        nextCoins = awardCoinsIdempotent(
-          nextCoins,
-          baseCoins,
-          `Приёмка этапа: ${step.checkpointLabel || step.title}`,
-          `approve-${mId}-${step.id}`,
-          mId,
-          step.id,
-        );
+        if (mId === 'mission-02') {
+          nextCoins = awardLesson2CoinsWithCap(
+            nextCoins,
+            baseCoins,
+            `Приёмка этапа: ${step.checkpointLabel || step.title}`,
+            `approve-${mId}-${step.id}`,
+            step.id,
+          ).wallet;
+        } else {
+          nextCoins = awardCoinsIdempotent(
+            nextCoins,
+            baseCoins,
+            `Приёмка этапа: ${step.checkpointLabel || step.title}`,
+            `approve-${mId}-${step.id}`,
+            mId,
+            step.id,
+          );
+        }
         if (step.achievementId) {
           nextAchievements = unlockAchievementOnce(nextAchievements, step.achievementId, mId);
         }
@@ -378,7 +393,9 @@ export function MentorApprovalPanel({
           <div className="space-y-2 text-center sm:text-left">
             <div className="text-xs font-bold text-[#168E86]">Контрольная точка принята!</div>
             <h3 className="font-display font-extrabold text-2xl text-[#263D45]">
-              Награда начислена: +{step.coinReward ?? 10} ReCoins
+              {step.missionId === 'mission-02' && (step.coinReward ?? 0) === 0
+                ? `Награды Урока 2: ${getMission2CoinsEarned(project.coins)} / ${LESSON2_MAX_COINS} ReCoins`
+                : `Награда начислена: +${step.coinReward ?? 10} ReCoins`}
             </h3>
             <p className="text-sm text-[#263D45]">
               Контрольная копия готова! Обязательно скачай свежий ZIP-архив, чтобы перенести проект на любой другой компьютер.
@@ -764,7 +781,20 @@ export function MentorApprovalPanel({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <span className="text-xs text-[#667D82]">
-              Награда за этап: <strong>+{step.coinReward ?? 10} ReCoins</strong> (начисляется автоматически один раз)
+              {step.missionId === 'mission-02' && (step.coinReward ?? 0) === 0 ? (
+                <>
+                  За Урок 2 начислено:{' '}
+                  <strong>
+                    {getMission2CoinsEarned(project.coins)} / {LESSON2_MAX_COINS} ReCoins
+                  </strong>{' '}
+                  (5 за движения героя + 10 за задания уровня)
+                </>
+              ) : (
+                <>
+                  Награда за этап: <strong>+{step.coinReward ?? 10} ReCoins</strong> (начисляется
+                  автоматически один раз)
+                </>
+              )}
             </span>
             <div className="flex flex-wrap gap-3">
               <button
@@ -779,7 +809,9 @@ export function MentorApprovalPanel({
                 onClick={() => handleDecision('approved')}
                 className="min-h-[44px] px-6 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-display font-bold text-sm cursor-pointer shadow-sm"
               >
-                Принять этап и выдать {step.coinReward ?? 10} ReCoins
+                {step.missionId === 'mission-02' && (step.coinReward ?? 0) === 0
+                  ? 'Принять этап и завершить Урок 2'
+                  : `Принять этап и выдать ${step.coinReward ?? 10} ReCoins`}
               </button>
             </div>
           </div>

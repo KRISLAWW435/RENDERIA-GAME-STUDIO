@@ -54,6 +54,67 @@ export function isModularTileRef(ref: string): boolean {
   return normalizeModularTileKey(ref) !== null;
 }
 
+export function isCloudTileRef(ref: string): boolean {
+  if (!ref || !ref.startsWith('preset:tile:')) return false;
+  const raw = ref.slice('preset:tile:'.length);
+  return (
+    raw === 'set:cloud' ||
+    raw === 'cloud' ||
+    raw === 'cloud-short' ||
+    raw === 'cloud-long' ||
+    raw === 'cloud-puff' ||
+    raw === 'cloud-moving'
+  );
+}
+
+export function isMovingCloudTileRef(ref: string): boolean {
+  return ref === 'preset:tile:cloud-moving';
+}
+
+function traceCloudTopEdge(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  x1: number,
+  topY: number,
+  w: number,
+  colIdx: number,
+  hasLeft: boolean,
+  hasRight: boolean,
+  hasTop: boolean,
+) {
+  if (hasTop) {
+    ctx.lineTo(x1, topY);
+    return;
+  }
+  const span = Math.max(4, x1 - x0);
+  const midX = (x0 + x1) * 0.5;
+  const puffAmp = Math.max(2.5, Math.min(6, w * 0.11));
+  if (!hasLeft && !hasRight && typeof ctx.bezierCurveTo === 'function') {
+    // Standalone 1-cell puffy cloud: soft double crest
+    ctx.bezierCurveTo(
+      x0 + span * 0.22,
+      topY - puffAmp * 1.15,
+      midX - span * 0.08,
+      topY - puffAmp * 1.25,
+      midX,
+      topY - puffAmp * 0.45,
+    );
+    ctx.bezierCurveTo(
+      midX + span * 0.1,
+      topY - puffAmp * 1.05,
+      x1 - span * 0.2,
+      topY - puffAmp * 0.9,
+      x1,
+      topY,
+    );
+  } else if (typeof ctx.quadraticCurveTo === 'function') {
+    const crestLift = colIdx % 2 === 0 ? puffAmp * 1.15 : puffAmp * 0.65;
+    ctx.quadraticCurveTo(midX, topY - crestLift, x1, topY);
+  } else {
+    ctx.lineTo(x1, topY);
+  }
+}
+
 function drawCloudTileCell(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -67,153 +128,219 @@ function drawCloudTileCell(
   hasRight: boolean,
   drawMovingBadge: boolean,
 ) {
-  const rw = w + 0.6;
-  const rh = h + 0.6;
-  const padL = hasLeft ? 0 : Math.max(2, w * 0.06);
-  const padR = hasRight ? 0 : Math.max(2, w * 0.06);
+  const overlap = 0.9;
+  const edgeY = y + (hasTop ? -overlap : 1.5);
+  const seamBottomY = y + (hasBottom ? h + overlap : h * 0.85);
+  const padL = hasLeft ? -overlap : Math.max(3, w * 0.12);
+  const padR = hasRight ? -overlap : Math.max(3, w * 0.12);
   const leftX = x + padL;
-  const rightX = x + rw - padR;
-  const spanW = Math.max(6, rightX - leftX);
-  const midX = (leftX + rightX) * 0.5;
-  const isPuff = raw === 'cloud-puff';
+  const rightX = x + w - padR;
+  const crestStartX = hasLeft ? leftX : leftX + Math.min(w * 0.16, 8);
+  const crestEndX = hasRight ? rightX : rightX - Math.min(w * 0.16, 8);
+  const botStartX = hasRight ? rightX : rightX - Math.min(w * 0.16, 8);
+  const botEndX = hasLeft ? leftX : leftX + Math.min(w * 0.16, 8);
+  const midX = (crestStartX + crestEndX) * 0.5;
+  const sideY = y + h * 0.48;
   const colIdx = Math.abs(Math.round(x / Math.max(1, w)));
-  const billowDip = hasBottom
-    ? h
-    : isPuff
-      ? h * 0.92
-      : colIdx % 2 === 0
-        ? h * 0.88
-        : h * 0.82;
-  const sideY = y + h * 0.44;
-  const topY = y + (hasTop ? 0 : 1);
+  const botAmp = Math.max(3, Math.min(7, h * 0.14));
 
   ctx.save();
   ctx.beginPath();
+  ctx.moveTo(crestStartX, edgeY);
 
-  if (hasTop) {
-    ctx.moveTo(hasLeft ? x : leftX, y);
-    ctx.lineTo(hasRight ? x + rw : rightX, y);
-  } else {
-    const crestL = hasLeft ? x : leftX + Math.min(w * 0.18, 9);
-    const crestR = hasRight ? x + rw : rightX - Math.min(w * 0.18, 9);
-    ctx.moveTo(crestL, topY);
-    if (isPuff && !hasLeft && !hasRight && typeof ctx.quadraticCurveTo === 'function') {
-      ctx.quadraticCurveTo(midX, y - h * 0.04, crestR, topY);
-    } else {
-      ctx.lineTo(crestR, topY);
-    }
-  }
+  // 1. Top edge
+  traceCloudTopEdge(ctx, crestStartX, crestEndX, edgeY, w, colIdx, hasLeft, hasRight, hasTop);
 
-  // Right outer cloud lobe
+  // 2. Right edge
   if (!hasRight && typeof ctx.bezierCurveTo === 'function') {
     ctx.bezierCurveTo(
-      rightX + w * 0.03,
-      topY + 1,
-      rightX + w * 0.06,
-      sideY - h * 0.1,
-      rightX,
+      rightX + w * 0.04,
+      edgeY,
+      rightX + w * 0.08,
+      sideY - h * 0.12,
+      rightX + w * 0.04,
       sideY,
     );
     ctx.bezierCurveTo(
-      rightX + w * 0.05,
-      sideY + h * 0.24,
-      rightX - w * 0.04,
-      y + billowDip,
-      rightX - spanW * 0.18,
-      y + billowDip,
+      rightX + w * 0.06,
+      sideY + h * 0.2,
+      rightX - w * 0.02,
+      seamBottomY,
+      botStartX,
+      seamBottomY,
     );
-  } else if (!hasRight && typeof ctx.quadraticCurveTo === 'function') {
-    ctx.quadraticCurveTo(rightX + w * 0.04, sideY, rightX - spanW * 0.16, y + billowDip);
   } else {
-    ctx.lineTo(x + rw, hasBottom ? y + rh : y + billowDip);
+    ctx.lineTo(botStartX, seamBottomY);
   }
 
-  // Scalloped puffy lower cloud billows
+  // 3. Bottom edge
   if (!hasBottom && typeof ctx.bezierCurveTo === 'function') {
-    const startBillowX = hasRight ? x + rw : rightX - spanW * 0.18;
-    const endBillowX = hasLeft ? x : leftX + spanW * 0.18;
-    const bSpan = startBillowX - endBillowX;
-    const midDip = y + Math.min(h * 0.96, billowDip + h * 0.11);
+    const bSpan = botStartX - botEndX;
+    const dipA = seamBottomY + (colIdx % 2 === 0 ? botAmp * 1.15 : botAmp * 0.85);
     ctx.bezierCurveTo(
-      startBillowX - bSpan * 0.18,
-      y + billowDip + h * 0.12,
-      midX + bSpan * 0.14,
-      midDip,
+      botStartX - bSpan * 0.22,
+      dipA,
+      midX + bSpan * 0.16,
+      dipA,
       midX,
-      y + billowDip - h * 0.04,
+      seamBottomY + botAmp * 0.22,
     );
     ctx.bezierCurveTo(
-      midX - bSpan * 0.14,
-      midDip,
-      endBillowX + bSpan * 0.18,
-      y + billowDip + h * 0.12,
-      endBillowX,
-      y + billowDip,
+      midX - bSpan * 0.16,
+      dipA,
+      botEndX + bSpan * 0.22,
+      dipA,
+      botEndX,
+      seamBottomY,
     );
   } else {
-    ctx.lineTo(hasLeft ? x : leftX + spanW * 0.18, hasBottom ? y + rh : y + billowDip);
+    ctx.lineTo(botEndX, seamBottomY);
   }
 
-  // Left outer cloud lobe
+  // 4. Left edge
   if (!hasLeft && typeof ctx.bezierCurveTo === 'function') {
     ctx.bezierCurveTo(
-      leftX + w * 0.04,
-      y + billowDip,
-      leftX - w * 0.05,
-      sideY + h * 0.24,
-      leftX,
+      leftX - w * 0.02,
+      seamBottomY,
+      leftX - w * 0.06,
+      sideY + h * 0.2,
+      leftX - w * 0.04,
       sideY,
     );
     ctx.bezierCurveTo(
-      leftX - w * 0.06,
-      sideY - h * 0.1,
-      leftX - w * 0.03,
-      topY + 1,
-      hasTop ? leftX : leftX + Math.min(w * 0.18, 9),
-      topY,
+      leftX - w * 0.08,
+      sideY - h * 0.12,
+      leftX - w * 0.04,
+      edgeY,
+      crestStartX,
+      edgeY,
     );
-  } else if (!hasLeft && typeof ctx.quadraticCurveTo === 'function') {
-    ctx.quadraticCurveTo(leftX - w * 0.04, sideY, leftX + Math.min(w * 0.18, 9), topY);
   } else {
-    ctx.lineTo(x, topY);
+    ctx.lineTo(crestStartX, edgeY);
   }
-
   ctx.closePath();
 
   if (typeof ctx.createLinearGradient === 'function') {
     const grad = ctx.createLinearGradient(0, y, 0, y + h);
     grad.addColorStop(0, '#FFFFFF');
-    grad.addColorStop(0.45, '#EAF6FF');
-    grad.addColorStop(1, '#BCE0F7');
+    grad.addColorStop(0.5, '#ECF7FF');
+    grad.addColorStop(1, '#BCE1F8');
     ctx.fillStyle = grad;
   } else {
     ctx.fillStyle = '#E6F4FE';
   }
   ctx.fill();
 
-  ctx.strokeStyle = '#7DB4DC';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  // Inner volumetric cloud puffs
+  // Inner soft volumetric cloud highlights (clipped to cloud body so no square seams)
   if (typeof ctx.arc === 'function') {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
     ctx.beginPath();
-    ctx.arc(x + w * 0.3, y + h * 0.38, Math.max(4, w * 0.18), 0, Math.PI * 2);
-    ctx.arc(x + w * 0.68, y + h * 0.42, Math.max(4, w * 0.16), 0, Math.PI * 2);
+    ctx.arc(x + w * 0.34, y + h * 0.42, Math.max(4, w * 0.17), 0, Math.PI * 2);
+    ctx.arc(x + w * 0.66, y + h * 0.46, Math.max(4, w * 0.15), 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Crisp flat walkable snow-white crest at exact y so feet always align cleanly
+  // Stroke ONLY exposed outer edges (never internal shared boundaries)
+  ctx.strokeStyle = '#7DB4DC';
+  ctx.lineWidth = 1.7;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
   if (!hasTop) {
-    const deckLeft = hasLeft ? x : leftX + Math.min(w * 0.12, 6);
-    const deckRight = hasRight ? x + rw : rightX - Math.min(w * 0.12, 6);
-    const deckW = Math.max(4, deckRight - deckLeft);
-    const deckH = Math.max(5, Math.round(h * 0.18));
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(deckLeft, y, deckW, deckH);
-    ctx.fillStyle = '#D7EEFC';
-    ctx.fillRect(deckLeft, y + deckH - 1.5, deckW, 1.5);
+    ctx.beginPath();
+    ctx.moveTo(crestStartX, edgeY);
+    traceCloudTopEdge(ctx, crestStartX, crestEndX, edgeY, w, colIdx, hasLeft, hasRight, false);
+    ctx.stroke();
+
+    // Soft bright top rim highlight following organic contour
+    if (typeof ctx.quadraticCurveTo === 'function') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = Math.max(2, h * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(crestStartX + (hasLeft ? 0 : 2), edgeY + 2);
+      traceCloudTopEdge(
+        ctx,
+        crestStartX + (hasLeft ? 0 : 2),
+        crestEndX - (hasRight ? 0 : 2),
+        edgeY + 2,
+        w,
+        colIdx,
+        hasLeft,
+        hasRight,
+        false,
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  if (!hasRight && typeof ctx.bezierCurveTo === 'function') {
+    ctx.beginPath();
+    ctx.moveTo(crestEndX, edgeY);
+    ctx.bezierCurveTo(
+      rightX + w * 0.04,
+      edgeY,
+      rightX + w * 0.08,
+      sideY - h * 0.12,
+      rightX + w * 0.04,
+      sideY,
+    );
+    ctx.bezierCurveTo(
+      rightX + w * 0.06,
+      sideY + h * 0.2,
+      rightX - w * 0.02,
+      seamBottomY,
+      botStartX,
+      seamBottomY,
+    );
+    ctx.stroke();
+  }
+
+  if (!hasBottom && typeof ctx.bezierCurveTo === 'function') {
+    const bSpan = botStartX - botEndX;
+    const dipA = seamBottomY + (colIdx % 2 === 0 ? botAmp * 1.15 : botAmp * 0.85);
+    ctx.beginPath();
+    ctx.moveTo(botStartX, seamBottomY);
+    ctx.bezierCurveTo(
+      botStartX - bSpan * 0.22,
+      dipA,
+      midX + bSpan * 0.16,
+      dipA,
+      midX,
+      seamBottomY + botAmp * 0.22,
+    );
+    ctx.bezierCurveTo(
+      midX - bSpan * 0.16,
+      dipA,
+      botEndX + bSpan * 0.22,
+      dipA,
+      botEndX,
+      seamBottomY,
+    );
+    ctx.stroke();
+  }
+
+  if (!hasLeft && typeof ctx.bezierCurveTo === 'function') {
+    ctx.beginPath();
+    ctx.moveTo(botEndX, seamBottomY);
+    ctx.bezierCurveTo(
+      leftX - w * 0.02,
+      seamBottomY,
+      leftX - w * 0.06,
+      sideY + h * 0.2,
+      leftX - w * 0.04,
+      sideY,
+    );
+    ctx.bezierCurveTo(
+      leftX - w * 0.08,
+      sideY - h * 0.12,
+      leftX - w * 0.04,
+      edgeY,
+      crestStartX,
+      edgeY,
+    );
+    ctx.stroke();
   }
 
   if (drawMovingBadge && raw === 'cloud-moving') {
@@ -221,7 +348,7 @@ function drawCloudTileCell(
     ctx.font = `900 ${Math.max(10, Math.round(h * 0.3))}px Onest, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('↕', x + w * 0.5, y + h * 0.62);
+    ctx.fillText('↕', x + w * 0.5, y + h * 0.56);
   }
 
   ctx.restore();

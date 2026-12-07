@@ -61,12 +61,16 @@ export interface PlatformerPassabilityReport {
   problemCells: PassabilityProblemCell[];
   portalReachable: boolean;
   reachablePercent: number;
+  reachableCells: Array<{ col: number; row: number }>;
+  routeMinCol: number;
+  routeMaxCol: number;
   jumpHeightPx: number;
   jumpReachPx: number;
   jumpHeightTiles: number;
   jumpReachTiles: number;
   stats: {
     solidCount: number;
+    maxConnectedSolidChain: number;
     collectibleCount: number;
     hazardCount: number;
     enemyCount: number;
@@ -143,6 +147,38 @@ export function analyzePlatformerPassability(
       enemyCount += 1;
     } else if (kind === 'checkpoint') {
       checkpointCount += 1;
+    }
+  }
+
+  // Largest connected component of solid blocks (horizontal, vertical, or diagonal steps)
+  let maxConnectedSolidChain = 0;
+  {
+    const solidVisited = new Set<string>();
+    for (const sk of solidSet) {
+      if (solidVisited.has(sk)) continue;
+      solidVisited.add(sk);
+      const compQueue = [sk];
+      let compSize = 0;
+      while (compQueue.length > 0) {
+        const curKey = compQueue.shift()!;
+        compSize += 1;
+        const [colStr, rowStr] = curKey.split(',');
+        const cc = Number(colStr);
+        const rr = Number(rowStr);
+        for (let dc = -1; dc <= 1; dc++) {
+          for (let dr = -1; dr <= 1; dr++) {
+            if (dc === 0 && dr === 0) continue;
+            const nk = keyOf(cc + dc, rr + dr);
+            if (solidSet.has(nk) && !solidVisited.has(nk)) {
+              solidVisited.add(nk);
+              compQueue.push(nk);
+            }
+          }
+        }
+      }
+      if (compSize > maxConnectedSolidChain) {
+        maxConnectedSolidChain = compSize;
+      }
     }
   }
 
@@ -473,6 +509,12 @@ export function analyzePlatformerPassability(
         ? 'Уровень можно пройти, но некоторые прыжки впритык. Проверь высокие платформы.'
         : 'Марк подсказывает: поставь недостающую платформу или подвинь портал ближе, чтобы герой точно допрыгнул!';
 
+  const reachableCells: Array<{ col: number; row: number }> = [];
+  for (const vk of visited) {
+    const [vcStr, vrStr] = vk.split(',');
+    reachableCells.push({ col: Number(vcStr), row: Number(vrStr) });
+  }
+
   return {
     status,
     label,
@@ -483,12 +525,16 @@ export function analyzePlatformerPassability(
     problemCells,
     portalReachable,
     reachablePercent,
+    reachableCells,
+    routeMinCol: routeStartCol,
+    routeMaxCol: routeEndCol,
     jumpHeightPx,
     jumpReachPx,
     jumpHeightTiles,
     jumpReachTiles,
     stats: {
       solidCount: solidSet.size,
+      maxConnectedSolidChain,
       collectibleCount,
       hazardCount,
       enemyCount,
@@ -497,4 +543,97 @@ export function analyzePlatformerPassability(
       maxPitTiles,
     },
   };
+}
+
+/**
+ * Checks whether a target grid cell (e.g. a collectible) is reachable by the player's
+ * movement & jump physics from any visited standable cell along the playable route.
+ */
+export function isGridCellAccessibleFromRoute(
+  tilemap: TilemapLevelData,
+  targetCol: number,
+  targetRow: number,
+  report: Pick<PlatformerPassabilityReport, 'reachableCells' | 'jumpHeightTiles' | 'jumpReachTiles'>,
+): boolean {
+  const cols = Math.max(16, tilemap.cols || 48);
+  const rows = Math.max(8, tilemap.rows || 12);
+  const c = Math.floor(targetCol);
+  const r = Math.floor(targetRow);
+  if (c < 0 || c >= cols || r < 0 || r >= rows) return false;
+
+  // Reject items buried inside a solid block
+  const solidSet = new Set<string>();
+  const springSet = new Set<string>();
+  for (const cell of tilemap.cells || []) {
+    if (!cell || !cell.ref) continue;
+    const kind = resolveCellKind(cell);
+    const k = keyOf(Math.floor(cell.col), Math.floor(cell.row));
+    if (kind === 'solid') solidSet.add(k);
+    else if (kind === 'spring') springSet.add(k);
+  }
+  if (solidSet.has(keyOf(c, r))) return false;
+
+  const maxJumpUp = Math.max(2, report.jumpHeightTiles + 0.9);
+  const maxJumpHoriz = Math.max(3, Math.ceil(report.jumpReachTiles * 0.72));
+
+  for (const rc of report.reachableCells) {
+    // Directly reachable by walking/standing (hero is ~1.5-2 tiles tall)
+    if (Math.abs(rc.col - c) <= 1 && r >= rc.row - 2 && r <= rc.row) {
+      return true;
+    }
+    // Reachable mid-jump or drop from a visited platform tile
+    const hasSpring = springSet.has(keyOf(rc.col, rc.row));
+    const effJumpUp = hasSpring ? maxJumpUp * 1.45 : maxJumpUp;
+    const dc = Math.abs(rc.col - c);
+    const upTiles = rc.row - r;
+    const downTiles = r - rc.row;
+    if (dc <= maxJumpHoriz && upTiles >= -2 && upTiles <= effJumpUp) {
+      return true;
+    }
+    if (dc <= 2 && downTiles > 0 && downTiles <= 3) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks whether a hazard cell is placed on or near the playable route (not isolated off-map
+ * and not overlapping spawn/portal directly).
+ */
+export function isHazardOnPlayableRoute(
+  tilemap: TilemapLevelData,
+  hazardCol: number,
+  hazardRow: number,
+  report: Pick<PlatformerPassabilityReport, 'reachableCells' | 'jumpHeightTiles' | 'routeMinCol' | 'routeMaxCol'>,
+): boolean {
+  const cols = Math.max(16, tilemap.cols || 48);
+  const rows = Math.max(8, tilemap.rows || 12);
+  const c = Math.floor(hazardCol);
+  const r = Math.floor(hazardRow);
+  if (c < 0 || c >= cols || r < 0 || r >= rows) return false;
+  if (c === tilemap.spawn.col && r === tilemap.spawn.row) return false;
+  if (c === tilemap.portal.col && r === tilemap.portal.row) return false;
+
+  const solidSet = new Set<string>();
+  for (const cell of tilemap.cells || []) {
+    if (!cell || !cell.ref) continue;
+    if (resolveCellKind(cell) === 'solid') {
+      solidSet.add(keyOf(Math.floor(cell.col), Math.floor(cell.row)));
+    }
+  }
+  if (solidSet.has(keyOf(c, r))) return false;
+
+  // Must sit within/near the active route column corridor and near reachable platforms
+  const nearRouteCorridor =
+    c >= Math.max(0, report.routeMinCol - 1) && c <= Math.min(cols - 1, report.routeMaxCol + 1);
+  if (!nearRouteCorridor) return false;
+
+  const maxVerticalDelta = Math.max(3, Math.ceil(report.jumpHeightTiles + 1));
+  for (const rc of report.reachableCells) {
+    if (Math.abs(rc.col - c) <= 4 && Math.abs(rc.row - r) <= maxVerticalDelta) {
+      return true;
+    }
+  }
+  return false;
 }

@@ -714,3 +714,99 @@ test('Stage 1 Collectibles & Audio: coins spin/bob, spawn particles, count stric
     sim.restore();
   }
 });
+
+test('TZ Runtime Physics: connected moving cloud cells form 1 unified vertical group (<= 3 cells) and 1.4x hero falls cleanly at edge', () => {
+  const sim = createRuntimeHarness();
+  try {
+    const cells: TilemapCell[] = [
+      // 3 adjacent moving cloud tiles at cols 3,4,5 row 9 with excessive distanceCells=9 (must clamp to 3)
+      {
+        col: 3,
+        row: 9,
+        kind: 'solid',
+        category: 'platform',
+        ref: 'preset:tile:cloud-moving',
+        platformConfig: { type: 'moving', direction: 'vertical', distanceCells: 9, speedPxSec: 80 },
+      },
+      {
+        col: 4,
+        row: 9,
+        kind: 'solid',
+        category: 'platform',
+        ref: 'preset:tile:cloud-moving',
+        platformConfig: { type: 'moving', direction: 'vertical', distanceCells: 9, speedPxSec: 80 },
+      },
+      {
+        col: 5,
+        row: 9,
+        kind: 'solid',
+        category: 'platform',
+        ref: 'preset:tile:cloud-moving',
+        platformConfig: { type: 'moving', direction: 'vertical', distanceCells: 9, speedPxSec: 80 },
+      },
+      // Static edge test ledge from col 12..14 at row 10 (ends at x = 675)
+      { col: 12, row: 10, kind: 'solid', category: 'surface', ref: 'preset:tile:grass' },
+      { col: 13, row: 10, kind: 'solid', category: 'surface', ref: 'preset:tile:grass' },
+      { col: 14, row: 10, kind: 'solid', category: 'surface', ref: 'preset:tile:grass' },
+    ];
+    const proj = makePlatformerProject(cells, { spawn: { col: 3, row: 8 } });
+    const eng = sim.engineNs.createRunnerEngine({
+      canvas: sim.mockCanvas,
+      config: proj.runnerGame,
+      assetUrls: {},
+      initialState: 'playing',
+    });
+
+    try {
+      const st0 = eng.getState();
+      assert.equal(st0.movingPlatforms.length, 1, 'Adjacent moving cloud tiles merge into 1 unified group');
+      assert.ok(st0.ridingPlatformId && st0.ridingPlatformId.startsWith('mpg-'));
+
+      // Track vertical travel of unified moving cloud group for ~120 frames (2.4s)
+      let minY = st0.movingPlatforms[0].y;
+      let maxY = minY;
+      for (let i = 0; i < 120; i++) {
+        sim.stepFrames(1, 20);
+        const st = eng.getState();
+        const mp = st.movingPlatforms[0];
+        if (mp.y < minY) minY = mp.y;
+        if (mp.y > maxY) maxY = mp.y;
+        assert.equal(st.isGrounded, true, 'Hero stays carried vertically by moving cloud');
+      }
+      const travelPx = maxY - minY;
+      assert.ok(travelPx > 45 && travelPx <= 136, `Vertical travel ${travelPx}px must be bounded <= 3 cells (135px)`);
+    } finally {
+      eng.destroy();
+    }
+
+    // Separate run: hero at 1.4x scale stepping off edge at col 14 (x = 675)
+    const edgeProj = makePlatformerProject(cells, { spawn: { col: 13, row: 9 } });
+    edgeProj.runnerGame.character.scale = 1.4;
+    const engEdge = sim.engineNs.createRunnerEngine({
+      canvas: sim.mockCanvas,
+      config: edgeProj.runnerGame,
+      assetUrls: {},
+      initialState: 'playing',
+    });
+    try {
+      sim.dispatchKey('keydown', 'ArrowRight');
+      let fellCleanly = false;
+      for (let i = 0; i < 45; i++) {
+        sim.stepFrames(1, 20);
+        const st = engEdge.getState();
+        if (!st.isGrounded && st.playerY > 450) {
+          // Verify hero started falling before center moved more than 20px past edge (x=675)
+          assert.ok(st.playerX <= 695, `1.4x hero fell cleanly at x=${st.playerX} without floating past edge x=675`);
+          fellCleanly = true;
+          break;
+        }
+      }
+      assert.equal(fellCleanly, true, '1.4x scaled hero falls cleanly when feet leave platform edge');
+    } finally {
+      engEdge.destroy();
+    }
+  } finally {
+    sim.restore();
+  }
+});
+

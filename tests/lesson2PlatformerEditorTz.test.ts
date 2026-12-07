@@ -125,10 +125,10 @@ test('Level Editor Library: Strictly blocks workshop frames, masks, videos, and 
   assert.equal(isUserLevelMaterialAsset(validUserCoin), true);
 });
 
-test('Level Editor Library: 5 tabs, strict ref deduplication, and world filtering for Волшебный лес', () => {
+test('Level Editor Library: 6 tabs including Декор, strict ref deduplication, and world filtering for Волшебный лес', () => {
   assert.deepEqual(
     LEVEL_EDITOR_TABS.map((t) => t.id),
-    ['blocks', 'bonuses', 'hazards', 'enemies', 'my-materials'],
+    ['blocks', 'decor', 'bonuses', 'hazards', 'enemies', 'my-materials'],
   );
   assert.equal(inferThemeIdFromWorld('Волшебный лес'), 'forest');
 

@@ -705,11 +705,41 @@ export interface StepState {
   updatedAt: string;
 }
 
+export type Lesson2QuestId =
+  | 'q1_route'
+  | 'q2_obstacle'
+  | 'q3_decor'
+  | 'q4_collectible'
+  | 'q5_enemy'
+  | 'q6_goal'
+  | 'q6_playtest';
+
+export interface Lesson2QuestProgressState {
+  completedIds: Lesson2QuestId[];
+  needsRecheckIds?: Lesson2QuestId[];
+  activeQuestId?: Lesson2QuestId;
+  dismissedPopupQuestId?: Lesson2QuestId | null;
+  editorOnboardingCompleted?: boolean;
+  goalConfigured?: boolean;
+  playtestLaunched?: boolean;
+  playtestMovedOrJumped?: boolean;
+  playtestReachedFinish?: boolean;
+  lastFeedback?: {
+    questId: Lesson2QuestId;
+    ok: boolean;
+    message: string;
+    markEmotion: MarkEmotion;
+    coinsAwarded?: number;
+    checkedAt: string;
+  };
+}
+
 export interface MissionProgress {
   missionId: string;
   status: 'locked' | 'available' | 'in_progress' | 'completed';
   startedWithStarterKit?: boolean;
   steps: Record<string, StepState>;
+  lesson2Quests?: Lesson2QuestProgressState;
 }
 
 export interface MentorApprovalRecord {

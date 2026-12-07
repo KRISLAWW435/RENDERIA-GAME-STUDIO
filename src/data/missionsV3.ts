@@ -448,7 +448,7 @@ export const MISSION_02_V3: MissionConfig = {
       requiresMentorApproval: true,
       checkpointId: 'CP03',
       checkpointLabel: 'Урок 2: Оживший герой и Уровень 1',
-      coinReward: 15,
+      coinReward: 0,
       achievementId: 'first-jump',
     },
   ],

@@ -43,6 +43,7 @@ interface PlayPreviewStageProps {
   onModeChange?: (isPlaying: boolean) => void;
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
+  onPlayProgress?: (info: { moved: boolean; jumped: boolean; completed: boolean }) => void;
   onReturnToArtwork?: () => void;
 }
 
@@ -73,6 +74,7 @@ export function PlayPreviewStage({
   onModeChange,
   onPlayTested,
   onLevelCompleted,
+  onPlayProgress,
   onReturnToArtwork,
 }: PlayPreviewStageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -81,7 +83,10 @@ export function PlayPreviewStage({
   const engineRef = useRef<RunnerEngineInstance | null>(null);
   const onLevelCompletedRef = useRef(onLevelCompleted);
   onLevelCompletedRef.current = onLevelCompleted;
+  const onPlayProgressRef = useRef(onPlayProgress);
+  onPlayProgressRef.current = onPlayProgress;
   const levelCompletedFiredRef = useRef(false);
+  const lastProgressKeyRef = useRef('');
 
   const [stageScale, setStageScale] = useState(1);
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(fullscreenOnly);
@@ -150,7 +155,7 @@ export function PlayPreviewStage({
         } else {
           setIsFullscreenPlay(false);
         }
-        if (document.fullscreenElement && document.exitFullscreen) {
+        if (document.fullscreenElement && document.fullscreenElement === containerRef.current && document.exitFullscreen) {
           void document.exitFullscreen().catch(() => {});
         }
       }
@@ -366,14 +371,25 @@ export function PlayPreviewStage({
         const playing = nextSnap.mode === 'playing';
         setIsPlaying(playing);
         onModeChange?.(playing);
+        const isCompletedState =
+          nextSnap.mode === 'levelComplete' || nextSnap.mode === 'victory';
         if (nextSnap.mode === 'playing' || nextSnap.mode === 'menu') {
           levelCompletedFiredRef.current = false;
-        } else if (
-          (nextSnap.mode === 'levelComplete' || nextSnap.mode === 'victory') &&
-          !levelCompletedFiredRef.current
-        ) {
+        } else if (isCompletedState && !levelCompletedFiredRef.current) {
           levelCompletedFiredRef.current = true;
           onLevelCompletedRef.current?.();
+        }
+        const progKey = `${Boolean(nextSnap.heroMoved)}:${Boolean(nextSnap.heroJumped)}:${isCompletedState}`;
+        if (
+          (nextSnap.heroMoved || nextSnap.heroJumped || isCompletedState) &&
+          progKey !== lastProgressKeyRef.current
+        ) {
+          lastProgressKeyRef.current = progKey;
+          onPlayProgressRef.current?.({
+            moved: Boolean(nextSnap.heroMoved),
+            jumped: Boolean(nextSnap.heroJumped),
+            completed: isCompletedState,
+          });
         }
       },
       onAssetStatusChange: (nextAssetStatus) => {
@@ -456,7 +472,7 @@ export function PlayPreviewStage({
 
   const exitFullscreenTest = () => {
     if (containerRef.current) containerRef.current.dataset.nativeFs = '0';
-    if (document.fullscreenElement && document.exitFullscreen) {
+    if (document.fullscreenElement && document.fullscreenElement === containerRef.current && document.exitFullscreen) {
       void document.exitFullscreen().catch(() => {});
     }
     if (fullscreenOnly && onCloseFullscreen) {

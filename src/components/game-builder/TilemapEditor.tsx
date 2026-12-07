@@ -356,7 +356,7 @@ export function TilemapEditor({
   );
   const [showAllWorlds, setShowAllWorlds] = useState(false);
   const [enemyMovementFilter, setEnemyMovementFilter] = useState<'all' | EnemyMovementType>('all');
-  const [enemyAnimMovePhase, setEnemyAnimMovePhase] = useState(false);
+  const [enemyAnimStep, setEnemyAnimStep] = useState(-1);
 
   const catalog = useMemo(
     () =>
@@ -440,8 +440,8 @@ export function TilemapEditor({
   useEffect(() => {
     if (activeTab !== 'enemies' && hoveredCatalogItem?.kind !== 'enemy') return;
     const id = window.setInterval(() => {
-      setEnemyAnimMovePhase((v) => !v);
-    }, 340);
+      setEnemyAnimStep((v) => (v + 1) % 4);
+    }, 250);
     return () => window.clearInterval(id);
   }, [activeTab, hoveredCatalogItem?.kind]);
 
@@ -1094,7 +1094,7 @@ export function TilemapEditor({
         if (supportedEnemy) {
           soundFx.playError();
           showLimitNotice(
-            `Под наземным врагом нельзя убрать опору — сначала удали или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+            `Марк: под наземным врагом нельзя убрать опору — сначала удали или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
           );
           return;
         }
@@ -1284,7 +1284,7 @@ export function TilemapEditor({
           if (supportedEnemy) {
             soundFx.playError();
             showLimitNotice(
-              `Под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+              `Марк: под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
             );
             return;
           }
@@ -1430,7 +1430,7 @@ export function TilemapEditor({
           if (supportedEnemy) {
             soundFx.playError();
             showLimitNotice(
-              `Под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+              `Марк: под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
             );
             return;
           }
@@ -1655,7 +1655,11 @@ export function TilemapEditor({
       const dh = bounds.sh * scale;
       const dx = x + (w - dw) / 2;
       const dy = anchorBottom ? y + h - dh : y + (h - dh) / 2;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, bounds.sx, bounds.sy, bounds.sw, bounds.sh, dx, dy, dw, dh);
+      ctx.restore();
       return true;
     };
 
@@ -1772,15 +1776,14 @@ export function TilemapEditor({
         const pad = Math.round(cellPx * 0.2);
         drawSpriteFlush(c.ref, x + pad, y + pad, cellPx - pad * 2, cellPx - pad * 2, false);
       } else if (kind === 'enemy') {
-        const isFlyer = getEnemyCapabilities(c.ref, c.enemyConfig).canFly;
-        drawSpriteFlush(
-          c.ref,
-          x + 2,
-          y + 2,
-          cellPx - 4,
-          cellPx - (isFlyer ? 4 : 2),
-          !isFlyer,
-        );
+        const caps = getEnemyCapabilities(c.ref, c.enemyConfig);
+        const isFlyer = caps.canFly;
+        const sizeBoost = caps.movementType === 'boss' ? 1.38 : 1.15;
+        const drawW = Math.round(cellPx * sizeBoost);
+        const drawH = Math.round(cellPx * sizeBoost);
+        const drawX = x + (cellPx - drawW) / 2;
+        const drawY = isFlyer ? y + (cellPx - drawH) / 2 : y + cellPx - drawH;
+        drawSpriteFlush(c.ref, drawX, drawY, drawW, drawH, !isFlyer);
       } else {
         drawSpriteFlush(c.ref, x + 2, y + 2, cellPx - 4, cellPx - 2, true);
         if (kind === 'checkpoint') {
@@ -2425,8 +2428,10 @@ export function TilemapEditor({
     let resolvedRef = ref;
     if (animateMove && ref.startsWith('preset:enemy:')) {
       const frames = getBuiltinEnemyFrameRefs(ref);
-      const moveRef = frames?.run?.[0];
-      if (moveRef) resolvedRef = moveRef;
+      const runRefs = frames?.run;
+      if (runRefs && runRefs.length) {
+        resolvedRef = runRefs[Math.max(0, enemyAnimStep) % runRefs.length] || ref;
+      }
     }
     const src =
       modularThumb ||
@@ -3639,6 +3644,9 @@ export function TilemapEditor({
                 className="px-3 py-2 bg-[#FFF4DC] border-b border-[#F3C54A] text-xs font-extrabold text-[#9A6300] shrink-0 flex items-center gap-2"
               >
                 <AlertTriangle className="w-4 h-4 shrink-0 text-[#D97706]" />
+                <span className="px-1.5 py-0.5 rounded bg-[#F59E0B] text-[#111827] text-[10px] font-extrabold shrink-0">
+                  Марк
+                </span>
                 <span>{limitNotice}</span>
               </div>
             )}
@@ -3827,7 +3835,7 @@ export function TilemapEditor({
                       if (supportedEnemy) {
                         soundFx.playError();
                         showLimitNotice(
-                          `Под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+                          `Марк: под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
                         );
                         return;
                       }
@@ -4536,7 +4544,7 @@ export function TilemapEditor({
                       const isAnimatedEnemy =
                         item.kind === 'enemy' &&
                         (selected || hoveredCatalogItem?.ref === item.ref) &&
-                        enemyAnimMovePhase;
+                        enemyAnimStep >= 0;
                       return (
                         <button
                           key={item.ref}
@@ -4615,7 +4623,7 @@ export function TilemapEditor({
                       </span>
                     );
                   }
-                  const animatePreview = previewItem.kind === 'enemy' && enemyAnimMovePhase;
+                  const animatePreview = previewItem.kind === 'enemy' && enemyAnimStep >= 0;
                   return (
                     <>
                       {previewItem.kind === 'enemy' && (

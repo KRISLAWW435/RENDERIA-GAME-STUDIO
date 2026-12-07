@@ -843,31 +843,29 @@ export function SelectedCellInspector({
             />
           </label>
 
-          {enemyCfg.behavior !== 'patrol' && (
-            <label className="block space-y-1">
-              <div className="flex justify-between text-[11px] font-bold text-[#263D45] tabular-nums">
-                <span>Дальность реакции</span>
-                <span className="text-[#6E52B8]">
-                  {Math.max(3, Math.round((enemyCfg.detectRadius ?? 200) / Math.max(24, tileSize)))} кл.
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Дальность реакции врага"
-                min={3}
-                max={12}
-                step={1}
-                value={Math.min(
-                  12,
-                  Math.max(3, Math.round((enemyCfg.detectRadius ?? 200) / Math.max(24, tileSize))),
-                )}
-                onChange={(e) =>
-                  updateEnemy({ detectRadius: Number(e.target.value) * Math.max(24, tileSize) })
-                }
-                className="w-full accent-[#9679DD]"
-              />
-            </label>
-          )}
+          <label className="block space-y-1">
+            <div className="flex justify-between text-[11px] font-bold text-[#263D45] tabular-nums">
+              <span>Радиус обнаружения</span>
+              <span className="text-[#6E52B8]">
+                {Math.max(3, Math.round((enemyCfg.detectRadius ?? 200) / Math.max(24, tileSize)))} кл.
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Радиус обнаружения героя"
+              min={3}
+              max={12}
+              step={1}
+              value={Math.min(
+                12,
+                Math.max(3, Math.round((enemyCfg.detectRadius ?? 200) / Math.max(24, tileSize))),
+              )}
+              onChange={(e) =>
+                updateEnemy({ detectRadius: Number(e.target.value) * Math.max(24, tileSize) })
+              }
+              className="w-full accent-[#9679DD]"
+            />
+          </label>
 
           <label className="block space-y-1">
             <span className="text-[11px] font-bold text-[#4C656C]">Тип атаки</span>

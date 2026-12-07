@@ -7,7 +7,7 @@ import compExampleGoodUrl from '../assets/images/comp_example_good_1796094527891
 import markArtDirectorUrl from '../assets/images/mark_art_director_1796050066488.jpg';
 import markExpressionsExtraUrl from '../assets/images/mark_3d_expressions_extra_1796057912068.png';
 import markExpressionsPrimaryUrl from '../assets/images/mark_3d_expressions_primary_1796057912492.png';
-import objectsCollectiblesGridUrl from '../assets/images/objects_collectibles_grid_1796094528361.jpg';
+import objectsCollectiblesGridUrl from '../assets/images/objects_collectibles_grid_1796094528361.png';
 import objectsEnemiesGridUrl from '../assets/images/objects_enemies_grid_1796094527848.jpg';
 import objectsHazardsGridUrl from '../assets/images/objects_hazards_grid_1796094527869.jpg';
 import sceneActionsAnimalRobotUrl from '../assets/images/scene_actions_animal_robot_1796121293768.jpg';
@@ -316,15 +316,15 @@ const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
     removeWhiteBg: false,
   },
   // Raster transparent PNG object sheets (3x3 grids)
-  'obj-coin-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
-  'obj-coin-silver': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
-  'obj-crystal-green': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
-  'obj-crystal-red': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
-  'obj-berry-magic': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
-  'obj-star-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
-  'obj-key-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
-  'obj-chest-treasure': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
-  'obj-heart-gem': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
+  'obj-coin-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
+  'obj-coin-silver': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
+  'obj-crystal-green': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
+  'obj-crystal-red': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
+  'obj-berry-magic': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
+  'obj-star-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 1, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
+  'obj-key-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
+  'obj-chest-treasure': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
+  'obj-heart-gem': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
 
   'obj-spikes-wood': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
   'obj-spikes-ice': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },

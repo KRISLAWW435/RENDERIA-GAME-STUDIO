@@ -1028,7 +1028,12 @@ export const STANDALONE_RUNNER_JS = `
           if (!enKey) return null;
           return {
             idle: ['preset:enemy-frame:' + enKey + ':idle'],
-            run: ['preset:enemy-frame:' + enKey + ':move', 'preset:enemy-frame:' + enKey + ':idle'],
+            run: [
+              'preset:enemy-frame:' + enKey + ':move_1',
+              'preset:enemy-frame:' + enKey + ':move_2',
+              'preset:enemy-frame:' + enKey + ':move_3',
+              'preset:enemy-frame:' + enKey + ':move_2'
+            ],
             attack: ['preset:enemy-frame:' + enKey + ':attack'],
             hit: ['preset:enemy-frame:' + enKey + ':hit'],
             death: ['preset:enemy-frame:' + enKey + ':death']
@@ -1111,7 +1116,7 @@ export const STANDALONE_RUNNER_JS = `
               rightC += 1;
             }
           }
-          var enSize = tierVal === 'boss' ? Math.round(ts * 1.56) : tierVal === 'elite' ? Math.round(ts * 1.18) : Math.round(ts * 1.04);
+          var enSize = tierVal === 'boss' ? Math.round(ts * 1.84) : tierVal === 'elite' ? Math.round(ts * 1.40) : Math.round(ts * 1.24);
           var baseFootY = (pe.row + 1) * ts;
           var startX = (pe.col + 0.5) * ts - enSize * 0.5;
           var rawStartY = baseFootY - enSize;
@@ -1156,8 +1161,11 @@ export const STANDALONE_RUNNER_JS = `
             facing: (pei % 2 === 0 ? 1 : -1),
             lastDx: 0,
             lastDy: 0,
+            moveAnimTime: (pei % 4) * 0.25,
+            idleAnimTime: (pei % 4) * 0.35,
             attackTimer: 0.4 + (pei % 3) * 0.25,
             windupTimer: 0,
+            attackAnimTimer: 0,
             hitFlashTimer: 0,
             dying: false,
             deathTimer: 0,
@@ -1257,15 +1265,23 @@ export const STANDALONE_RUNNER_JS = `
           enemies.push({
             baseX: eX,
             x: eX,
-            y: behavior === 'fly' ? GROUND_Y - 120 : GROUND_Y - 62,
-            w: 60,
-            h: 60,
+            y: behavior === 'fly' ? GROUND_Y - 130 : GROUND_Y - 70,
+            w: 70,
+            h: 70,
             ref: eRef,
             canFly: autoCanFly,
             behavior: behavior,
+            moveAnimTime: (eIdx % 4) * 0.25,
+            idleAnimTime: (eIdx % 4) * 0.35,
+            attackAnimTimer: 0,
             presetFrames: autoEnemyKey ? {
               idle: ['preset:enemy-frame:' + autoEnemyKey + ':idle'],
-              run: ['preset:enemy-frame:' + autoEnemyKey + ':move', 'preset:enemy-frame:' + autoEnemyKey + ':idle'],
+              run: [
+                'preset:enemy-frame:' + autoEnemyKey + ':move_1',
+                'preset:enemy-frame:' + autoEnemyKey + ':move_2',
+                'preset:enemy-frame:' + autoEnemyKey + ':move_3',
+                'preset:enemy-frame:' + autoEnemyKey + ':move_2'
+              ],
               attack: ['preset:enemy-frame:' + autoEnemyKey + ':attack'],
               hit: ['preset:enemy-frame:' + autoEnemyKey + ':hit'],
               death: ['preset:enemy-frame:' + autoEnemyKey + ':death']
@@ -1413,13 +1429,13 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function getEnemyHitbox(en, ex) {
-      var ew = Math.max(24, en.w || 46);
-      var eh = Math.max(24, en.h || 46);
+      var ew = Math.max(24, en.w || 56);
+      var eh = Math.max(24, en.h || 56);
       var isFlyer = Boolean(en.canFly || en.behavior === 'fly');
       var isBoss = en.tier === 'boss';
-      var padX = isFlyer ? Math.round(ew * 0.16) : Math.round(ew * 0.14);
-      var padTop = isFlyer ? Math.round(eh * 0.18) : isBoss ? Math.round(eh * 0.12) : Math.round(eh * 0.16);
-      var padBot = isFlyer ? Math.round(eh * 0.14) : 4;
+      var padX = isFlyer ? Math.round(ew * 0.16) : Math.round(ew * 0.15);
+      var padTop = isFlyer ? Math.round(eh * 0.20) : isBoss ? Math.round(eh * 0.12) : Math.round(eh * 0.17);
+      var padBot = isFlyer ? Math.round(eh * 0.18) : 4;
       return {
         x: ex + padX,
         y: en.y + padTop,
@@ -2520,6 +2536,7 @@ export const STANDALONE_RUNNER_JS = `
         if (en.hitFlashTimer > 0) en.hitFlashTimer = Math.max(0, en.hitFlashTimer - dt);
         if (en.attackTimer > 0) en.attackTimer = Math.max(0, en.attackTimer - dt);
         if (en.windupTimer > 0) en.windupTimer = Math.max(0, en.windupTimer - dt);
+        if (en.attackAnimTimer > 0) en.attackAnimTimer = Math.max(0, en.attackAnimTimer - dt);
 
         var enCx = en.x + en.w * 0.5;
         var enCy = en.y + en.h * 0.5;
@@ -2585,10 +2602,12 @@ export const STANDALONE_RUNNER_JS = `
                   });
                 }
                 en.attackTimer = enraged ? Math.max(0.85, (en.attackCooldown || 1.5) * 0.72) : (en.attackCooldown || 1.5);
+                en.attackAnimTimer = 0.42;
                 en.bossState = 'patrol';
               } else {
                 en.bossState = 'charge';
                 en.chargeDir = en.facing;
+                en.attackAnimTimer = 0.45;
               }
             }
           } else if (en.bossState === 'charge') {
@@ -2636,7 +2655,8 @@ export const STANDALONE_RUNNER_JS = `
               en.y += (fDy / fDist) * chaseStep;
             }
             if (en.attackType !== 'ranged' && distHero <= (en.attackRange || 54) && en.attackTimer <= 0) {
-              en.windupTimer = 0.25;
+              en.windupTimer = 0.36;
+              en.attackAnimTimer = 0.38;
               en.attackTimer = en.attackCooldown || 1.2;
             }
           } else {
@@ -2667,7 +2687,8 @@ export const STANDALONE_RUNNER_JS = `
               en.x = clampNum(en.x + en.facing * (moveSpeed * 1.25) * dt, en.minX, en.maxX);
             }
             if (distHero <= (en.attackRange || 54) && en.attackTimer <= 0) {
-              en.windupTimer = 0.28;
+              en.windupTimer = 0.36;
+              en.attackAnimTimer = 0.38;
               en.attackTimer = en.attackCooldown || 1.2;
             }
           } else {
@@ -2689,7 +2710,8 @@ export const STANDALONE_RUNNER_JS = `
               en.x = clampNum(en.x + en.facing * (moveSpeed * 1.32) * dt, en.minX, en.maxX);
             }
             if (distHero <= (en.attackRange || 52) && en.attackTimer <= 0) {
-              en.windupTimer = 0.28;
+              en.windupTimer = 0.36;
+              en.attackAnimTimer = 0.38;
               en.attackTimer = en.attackCooldown || 1.2;
             }
           } else if (span > 10) {
@@ -2729,11 +2751,18 @@ export const STANDALONE_RUNNER_JS = `
         }
         en.lastDx = en.x - prevEnX;
         en.lastDy = en.y - prevEnY;
+        var enMovedDist = Math.abs(en.lastDx || 0) + Math.abs(en.lastDy || 0);
+        if (en.canFly || en.behavior === 'fly' || enMovedDist > 0.05) {
+          en.moveAnimTime = (en.moveAnimTime || 0) + dt;
+        } else {
+          en.idleAnimTime = (en.idleAnimTime || 0) + dt;
+        }
 
         // Non-boss ranged attack firing (for ranged behavior OR fly with attackType === 'ranged')
         if (en.tier !== 'boss' && (en.behavior === 'ranged' || en.attackType === 'ranged') && seesHero && distHero <= (en.attackRange || 260) && en.attackTimer <= 0) {
           en.facing = dxHero >= 0 ? 1 : -1;
-          en.windupTimer = 0.32;
+          en.windupTimer = 0.36;
+          en.attackAnimTimer = 0.44;
           en.attackTimer = en.attackCooldown || 1.85;
           var pLen = Math.max(1, distHero);
           var pSpeed = 290;
@@ -2770,7 +2799,8 @@ export const STANDALONE_RUNNER_JS = `
 
             if (state.invulnTimer <= 0) {
               var dmgAmount = Math.max(1, en.damage || 1);
-              en.windupTimer = 0.25;
+              en.windupTimer = 0.32;
+              en.attackAnimTimer = 0.36;
               applyHeroDamage(dmgAmount, 'player_damage', en.effect);
               break;
             }
@@ -3314,6 +3344,46 @@ export const STANDALONE_RUNNER_JS = `
       var dh = natH * scale;
       var dx = x + (boxW - dw) / 2;
       var dy = anchorBottom ? (y + boxH - dh) : (y + (boxH - dh) / 2);
+      ctx.save();
+      applySpriteSmoothing(img);
+      ctx.drawImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
+      ctx.restore();
+    }
+
+    function drawEnemySpriteFrame(img, activeFrames, x, y, boxW, boxH, anchorBottom) {
+      var sb = getSpriteContentBounds(img);
+      var sx = sb ? sb.x : 0;
+      var sy = sb ? sb.y : 0;
+      var natW = Math.max(1, (sb && sb.w) || img.naturalWidth || boxW);
+      var natH = Math.max(1, (sb && sb.h) || img.naturalHeight || boxH);
+      var refList = null;
+      if (activeFrames && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        refList = []
+          .concat(activeFrames.idle || [])
+          .concat(activeFrames.run || []);
+      }
+      var uBounds = (refList && refList.length >= 2)
+        ? getRunFramesUnifiedBounds(refList, img.naturalWidth, img.naturalHeight)
+        : null;
+      var scale;
+      if (uBounds && uBounds.w > 0 && uBounds.h > 0) {
+        var baseScale = Math.min(boxW / uBounds.w, boxH / uBounds.h);
+        var maxAttackFit = Math.min((boxW * 1.24) / natW, (boxH * 1.12) / natH);
+        scale = Math.min(baseScale, maxAttackFit);
+      } else {
+        scale = Math.min(boxW / natW, boxH / natH);
+      }
+      var dw = natW * scale;
+      var dh = natH * scale;
+      var dx = x + (boxW - dw) / 2;
+      var dy;
+      if (anchorBottom) {
+        dy = y + boxH - dh;
+      } else if (uBounds && uBounds.h > 0 && sb && scale <= Math.min(boxW / uBounds.w, boxH / uBounds.h) + 0.0001) {
+        dy = y + (boxH - uBounds.h * scale) * 0.5 + (sb.y - uBounds.y) * scale;
+      } else {
+        dy = y + (boxH - dh) / 2;
+      }
       ctx.save();
       applySpriteSmoothing(img);
       ctx.drawImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
@@ -4906,43 +4976,55 @@ export const STANDALONE_RUNNER_JS = `
         ctx.restore();
       }
 
-      // Enemies (crisp PNG multi-state frames: idle, move/run, attack, hit, death + custom frames + directional flip)
+      // Enemies (crisp PNG multi-state frames: idle, 3-frame move ping-pong at 4 FPS, event-driven attack, hit, death)
       for (var k = 0; k < state.enemies.length; k++) {
         var en = state.enemies[k];
         if (en.dead) continue;
         var ex = worldToScreenX(en.x);
-        if (ex < -110 || ex > W + 110) continue;
+        if (ex < -140 || ex > W + 140) continue;
 
-        var isMovingEn = !en.dying && (Math.abs(en.lastDx || 0) > 0.1 || Math.abs(en.lastDy || 0) > 0.1);
+        var isFlyEnemy = Boolean(en.canFly || en.behavior === 'fly');
+        var isMovingEn = !en.dying && (Math.abs(en.lastDx || 0) > 0.05 || Math.abs(en.lastDy || 0) > 0.05);
+        var isAttackingEn = !en.dying && ((en.windupTimer || 0) > 0 || (en.attackAnimTimer || 0) > 0);
         var activeEnRef = en.ref;
         var activeFrames = en.customFrames || en.presetFrames;
+        var enStateMode = 'idle';
         if (activeFrames) {
           var frameList = null;
           if (en.dying && activeFrames.death && activeFrames.death.length) {
             frameList = activeFrames.death;
+            enStateMode = 'death';
           } else if (en.hitFlashTimer > 0 && activeFrames.hit && activeFrames.hit.length) {
             frameList = activeFrames.hit;
-          } else if (en.windupTimer > 0 && activeFrames.attack && activeFrames.attack.length) {
+            enStateMode = 'hit';
+          } else if (isAttackingEn && activeFrames.attack && activeFrames.attack.length) {
             frameList = activeFrames.attack;
+            enStateMode = 'attack';
           } else if (
             activeFrames.run &&
             activeFrames.run.length &&
-            (isMovingEn || en.canFly || en.behavior === 'fly')
+            (isMovingEn || isFlyEnemy)
           ) {
             frameList = activeFrames.run;
+            enStateMode = 'run';
           } else if (activeFrames.idle && activeFrames.idle.length) {
             frameList = activeFrames.idle;
+            enStateMode = 'idle';
           }
           if (frameList && frameList.length) {
-            activeEnRef = frameList[Math.floor(state.runTimer * 6.5) % frameList.length] || en.ref;
+            var frameClock = enStateMode === 'run'
+              ? (typeof en.moveAnimTime === 'number' ? en.moveAnimTime : state.runTimer)
+              : (typeof en.idleAnimTime === 'number' ? en.idleAnimTime : state.runTimer);
+            var frameRate = enStateMode === 'run' ? 4 : 3;
+            activeEnRef = frameList[Math.floor(frameClock * frameRate) % frameList.length] || en.ref;
           }
         }
 
-        if (!en.dying && en.windupTimer > 0) {
+        if (!en.dying && isAttackingEn) {
           ctx.save();
-          ctx.fillStyle = en.attackType === 'ranged' ? 'rgba(56, 189, 248, 0.35)' : 'rgba(244, 63, 94, 0.32)';
+          ctx.fillStyle = en.attackType === 'ranged' ? 'rgba(56, 189, 248, 0.24)' : 'rgba(244, 63, 94, 0.22)';
           ctx.beginPath();
-          ctx.arc(ex + en.w * 0.5, en.y + en.h * 0.5, en.w * 0.65, 0, Math.PI * 2);
+          ctx.arc(ex + en.w * 0.5, en.y + en.h * 0.5, en.w * 0.56, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
@@ -4957,21 +5039,22 @@ export const STANDALONE_RUNNER_JS = `
           animScaleX = 1 - deathProgress * 0.25;
           animScaleY = 1 - deathProgress * 0.25;
           animOy = deathProgress * 6;
-        } else if (en.canFly || en.behavior === 'fly') {
-          var flap = Math.sin(state.runTimer * 12 + k);
-          animScaleY = 1 + flap * 0.05;
-          animScaleX = 1 - flap * 0.03;
-          animOy = Math.sin(state.runTimer * 5.2 + k) * 2.5;
-          animRot = (en.facing || 1) * (en.nearHero ? 0.09 : 0.035);
-        } else if (en.windupTimer > 0) {
-          animScaleX = 1.06;
-          animScaleY = 0.94;
-          animRot = (en.facing || 1) * 0.08;
+        } else if (isAttackingEn) {
+          animScaleX = 1.03;
+          animScaleY = 0.98;
+          animRot = (en.facing || 1) * 0.045;
+        } else if (isFlyEnemy) {
+          var flyClock = typeof en.moveAnimTime === 'number' ? en.moveAnimTime : state.runTimer;
+          animOy = Math.sin(flyClock * 2.6 + k) * 2.0;
+          animRot = (en.facing || 1) * (en.nearHero ? 0.045 : 0.02);
         } else if (isMovingEn) {
-          animOy = -Math.abs(Math.sin(state.runTimer * 10 + k)) * 2.5;
-          animRot = Math.sin(state.runTimer * 10 + k) * 0.03;
+          // Ground multi-frame stride sprites convey leg/body motion cleanly without artificial vertical hopping
+          animOy = 0;
+          animRot = 0;
         } else {
-          animScaleY = 1 + Math.sin(state.runTimer * 3.4 + k) * 0.025;
+          // Calm stationary idle with ultra-subtle gentle breathing anchored at feet
+          var idleClock = typeof en.idleAnimTime === 'number' ? en.idleAnimTime : state.runTimer;
+          animScaleY = 1 + Math.sin(idleClock * 2.1 + k) * 0.012;
         }
         ctx.save();
         if (en.dying) {
@@ -4980,13 +5063,13 @@ export const STANDALONE_RUNNER_JS = `
           ctx.globalAlpha = Math.floor(en.hitFlashTimer * 24) % 2 === 0 ? 0.65 : 0.95;
         }
         var ePivotX = ex + en.w * 0.5;
-        var ePivotY = en.y + en.h * 0.5 + animOy;
+        var ePivotY = isFlyEnemy ? (en.y + en.h * 0.5 + animOy) : (en.y + en.h + animOy);
         ctx.translate(ePivotX, ePivotY);
         if (animRot !== 0) ctx.rotate(animRot);
         ctx.scale((en.facing === -1 ? -1 : 1) * animScaleX, animScaleY);
-        ctx.translate(-(ex + en.w * 0.5), -(en.y + en.h * 0.5));
+        ctx.translate(-ePivotX, -(isFlyEnemy ? (en.y + en.h * 0.5) : (en.y + en.h)));
         if (eImg && eImg.complete && eImg.naturalWidth > 0) {
-          drawObjectContain(eImg, ex, en.y, en.w, en.h, !(en.canFly || en.behavior === 'fly'));
+          drawEnemySpriteFrame(eImg, activeFrames, ex, en.y, en.w, en.h, !isFlyEnemy);
         } else {
           ctx.fillStyle = '#9679DD';
           ctx.beginPath();

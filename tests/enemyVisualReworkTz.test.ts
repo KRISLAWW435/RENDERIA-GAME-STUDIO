@@ -13,6 +13,7 @@ import {
   buildDefaultPlatformerTilemap,
   createDefaultRunnerGame,
   createNewProject,
+  normalizeLoadedProject,
 } from '../src/storage/projectFactory.ts';
 import {
   BUILTIN_ENEMY_CATALOG,
@@ -27,6 +28,7 @@ import {
   resolveBuiltinEnemySpriteUrl,
   resolveCanonicalEnemyRef,
 } from '../src/utils/enemySprites.ts';
+import { computeLaplacianSharpness } from '../src/utils/imageTechnicalCheck.ts';
 import {
   canMoveEnemyToCell,
   canPlaceEnemyOnLevel,
@@ -36,17 +38,109 @@ import {
   buildLevelEditorCatalog,
   resolvePaletteItemTitle,
 } from '../src/utils/levelEditorLibrary.ts';
+import zlib from 'node:zlib';
 
-function readPngHeader(filePath: string): { width: number; height: number; isPng: boolean } {
+function decodePngRgba(filePath: string): {
+  width: number;
+  height: number;
+  isPng: boolean;
+  colorType: number;
+  edgeOpaque: number;
+  semiWhiteHalo: number;
+  rgbaPixels: Uint8ClampedArray;
+} {
   const buf = fs.readFileSync(filePath);
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   const isPng = sig.every((b, idx) => buf[idx] === b);
-  const width = buf.readUInt32BE(16);
-  const height = buf.readUInt32BE(20);
-  return { width, height, isPng };
+  let off = 8;
+  let width = 0;
+  let height = 0;
+  let colorType = 0;
+  const idat: Buffer[] = [];
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idat.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    off += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  let prev = Buffer.alloc(stride);
+  let pos = 0;
+  let edgeOpaque = 0;
+  let semiWhiteHalo = 0;
+  const rgbaPixels = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[pos++];
+    const row = Buffer.from(raw.subarray(pos, pos + stride));
+    pos += stride;
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? row[i - bpp] : 0;
+      const b = prev[i];
+      const c = i >= bpp ? prev[i - bpp] : 0;
+      if (filter === 1) row[i] = (row[i] + a) & 255;
+      else if (filter === 2) row[i] = (row[i] + b) & 255;
+      else if (filter === 3) row[i] = (row[i] + ((a + b) >> 1)) & 255;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        row[i] = (row[i] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      }
+    }
+    prev = row;
+    for (let x = 0; x < width; x++) {
+      const si = x * bpp;
+      const r = row[si];
+      const g = row[si + 1];
+      const b = row[si + 2];
+      const a = bpp === 4 ? row[si + 3] : 255;
+      const di = (y * width + x) * 4;
+      rgbaPixels[di] = r;
+      rgbaPixels[di + 1] = g;
+      rgbaPixels[di + 2] = b;
+      rgbaPixels[di + 3] = a;
+      if (a > 12 && (x === 0 || x === width - 1 || y === 0 || y === height - 1)) {
+        edgeOpaque++;
+      }
+      if (a > 12 && a < 220 && r > 235 && g > 235 && b > 235) {
+        semiWhiteHalo++;
+      }
+    }
+  }
+  return { width, height, isPng, colorType, edgeOpaque, semiWhiteHalo, rgbaPixels };
 }
 
-test('1. All 16 enemies have 5 high-res RGBA PNG sprite states on disk with uniform dimensions', () => {
+function computeSilhouetteDiffRatio(a: Uint8ClampedArray, b: Uint8ClampedArray): number {
+  let unionVisible = 0;
+  let changed = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const visA = a[i + 3] > 24;
+    const visB = b[i + 3] > 24;
+    if (!visA && !visB) continue;
+    unionVisible++;
+    if (
+      visA !== visB ||
+      Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 38
+    ) {
+      changed++;
+    }
+  }
+  return unionVisible === 0 ? 0 : changed / unionVisible;
+}
+
+test('1. All 16 enemies have 7+ distinct high-res RGBA PNG frames on disk with uniform dimensions', () => {
   const expectedIds = [
     'bat',
     'beetle',
@@ -65,7 +159,7 @@ test('1. All 16 enemies have 5 high-res RGBA PNG sprite states on disk with unif
     'slime',
     'spark',
   ];
-  const states = ['idle', 'move', 'attack', 'hit', 'death'] as const;
+  const states = ['idle', 'move_1', 'move_2', 'move_3', 'move', 'attack', 'hit', 'death'] as const;
 
   assert.equal(Object.keys(ENEMY_SPRITE_SETS).length, 16);
 
@@ -75,23 +169,46 @@ test('1. All 16 enemies have 5 high-res RGBA PNG sprite states on disk with unif
     const minDim = isBoss ? 288 : 256;
     const dims = new Set<string>();
     const hashes = new Set<string>();
+    const pixelsByState: Record<string, Uint8ClampedArray> = {};
 
     for (const st of states) {
       const fp = path.resolve(process.cwd(), 'src', 'assets', 'enemies', id, `${st}.png`);
       assert.ok(fs.existsSync(fp), `Missing PNG file: ${fp}`);
-      const hdr = readPngHeader(fp);
+      const hdr = decodePngRgba(fp);
       assert.equal(hdr.isPng, true, `Invalid PNG signature: ${fp}`);
+      assert.equal(hdr.colorType, 6, `Expected RGBA alpha PNG (colorType=6): ${fp}`);
+      assert.equal(hdr.edgeOpaque, 0, `Sprite touches outer edge (clipped limb): ${fp}`);
+      assert.equal(hdr.semiWhiteHalo, 0, `Semi-transparent white halo found: ${fp}`);
       assert.ok(hdr.width >= minDim && hdr.height >= minDim, `${fp} too small: ${hdr.width}x${hdr.height}`);
       dims.add(`${hdr.width}x${hdr.height}`);
       hashes.add(fs.readFileSync(fp).toString('base64'));
+      pixelsByState[st] = hdr.rgbaPixels;
     }
 
     assert.equal(dims.size, 1, `Uniform frame size required for ${id}, got ${Array.from(dims).join(', ')}`);
-    assert.ok(hashes.size >= 3, `Expected distinct animation frames for ${id}, got ${hashes.size}`);
+    assert.ok(hashes.size >= 6, `Expected at least 6 distinct image files for ${id}, got ${hashes.size}`);
+
+    // Verify move_1, move_2, move_3 and attack are genuinely distinct poses (not minor tweaks)
+    assert.ok(
+      computeSilhouetteDiffRatio(pixelsByState.move_1, pixelsByState.move_2) > 0.1,
+      `move_1 vs move_2 too similar for ${id}`,
+    );
+    assert.ok(
+      computeSilhouetteDiffRatio(pixelsByState.move_2, pixelsByState.move_3) > 0.1,
+      `move_2 vs move_3 too similar for ${id}`,
+    );
+    assert.ok(
+      computeSilhouetteDiffRatio(pixelsByState.move_1, pixelsByState.move_3) > 0.1,
+      `move_1 vs move_3 too similar for ${id}`,
+    );
+    assert.ok(
+      computeSilhouetteDiffRatio(pixelsByState.idle, pixelsByState.attack) > 0.1,
+      `idle vs attack too similar for ${id}`,
+    );
   }
 });
 
-test('2. Sprite resolver & aliases return PNG assets for all enemies and animation states', async () => {
+test('2. Sprite resolver returns 4-step move ping-pong cycle without mixing Idle and preserves legacy move alias', async () => {
   for (const def of BUILTIN_ENEMY_CATALOG) {
     const syncUrl = resolvePresetAssetDataUrl(def.ref);
     const asyncUrl = await resolvePresetAssetDataUrlAsync(def.ref);
@@ -102,6 +219,17 @@ test('2. Sprite resolver & aliases return PNG assets for all enemies and animati
     if (!frameRefs) {
       assert.fail(`Missing frameRefs for ${def.ref}`);
     }
+    assert.equal(frameRefs.idle.length, 1);
+    assert.equal(frameRefs.run.length, 4);
+    assert.ok(
+      frameRefs.run[0].endsWith(':move_1') &&
+        frameRefs.run[1].endsWith(':move_2') &&
+        frameRefs.run[2].endsWith(':move_3') &&
+        frameRefs.run[3].endsWith(':move_2'),
+      `Expected [move_1, move_2, move_3, move_2] run cycle for ${def.ref}, got ${frameRefs.run.join(', ')}`,
+    );
+    assert.equal(frameRefs.run.some((r) => r.endsWith(':idle')), false);
+
     for (const st of ['idle', 'run', 'attack', 'hit', 'death'] as const) {
       const refs: string[] = frameRefs[st];
       assert.ok(Array.isArray(refs) && refs.length > 0, `Missing ${st} frame refs for ${def.ref}`);
@@ -112,6 +240,8 @@ test('2. Sprite resolver & aliases return PNG assets for all enemies and animati
         assert.equal(resolvePresetAssetDataUrl(fRef), frameUrl);
       }
     }
+    // Legacy :move alias still resolves cleanly
+    assert.ok(resolveBuiltinEnemySpriteUrl(`preset:enemy-frame:${def.id}:move`));
   }
 
   assert.equal(resolveCanonicalEnemyRef('preset:enemy:slime-patrol'), 'preset:enemy:slime');
@@ -190,6 +320,7 @@ test('4. Ground vs Air enemy placement & floor-erase protection work across all 
     enemyRef: 'preset:enemy:slime',
   });
   assert.equal(groundAirCheck.allowed, false);
+  assert.ok(groundAirCheck.reason && groundAirCheck.reason.includes('Марк:'));
   assert.ok(groundAirCheck.reason && groundAirCheck.reason.includes('платформ'));
 
   const bossAirCheck = canPlaceEnemyOnLevel(tm, [8], 6, {
@@ -351,7 +482,10 @@ test('5. Runtime engine sets up presetFrames, drone.canFly, new enemies, and dyi
       config: cfg,
       assetUrls: {
         'preset:enemy-frame:drone:idle': 'data:image/png;base64,AA==',
-        'preset:enemy-frame:drone:move': 'data:image/png;base64,AA==',
+        'preset:enemy-frame:drone:move_1': 'data:image/png;base64,AA==',
+        'preset:enemy-frame:drone:move_2': 'data:image/png;base64,AA==',
+        'preset:enemy-frame:drone:move_3': 'data:image/png;base64,AA==',
+        'preset:enemy-frame:drone:attack': 'data:image/png;base64,AA==',
         'preset:enemy-frame:forest-monster:idle': 'data:image/png;base64,AA==',
         'preset:enemy-frame:sky-griffin:idle': 'data:image/png;base64,AA==',
       },
@@ -371,6 +505,12 @@ test('5. Runtime engine sets up presetFrames, drone.canFly, new enemies, and dyi
     assert.ok(STANDALONE_RUNNER_JS.includes("'forest-monster'"));
     assert.ok(STANDALONE_RUNNER_JS.includes("'sky-griffin'"));
     assert.ok(STANDALONE_RUNNER_JS.includes('buildBuiltinPresetFrames'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('moveAnimTime'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('attackAnimTimer'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('drawEnemySpriteFrame'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('getRunFramesUnifiedBounds'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('ts * 1.24'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('ts * 1.84'));
     assert.ok(STANDALONE_RUNNER_JS.includes('deathTimer'));
     assert.ok(STANDALONE_RUNNER_JS.includes("drone: { name: 'Патрульный дрон', tier: 'elite', canFly: true"));
   } finally {
@@ -433,7 +573,7 @@ test('6. Offline HTML Export bundles all 5 enemy PNG animation frames (idle, mov
     const exported = await buildStandaloneGameHtml(proj);
     for (const id of ['forest-monster', 'sky-griffin']) {
       assert.ok(exported.html.includes(`preset:enemy:${id}`), `Missing base ref for ${id}`);
-      for (const st of ['idle', 'move', 'attack', 'hit', 'death']) {
+      for (const st of ['idle', 'move_1', 'move_2', 'move_3', 'move', 'attack', 'hit', 'death']) {
         assert.ok(
           exported.html.includes(`preset:enemy-frame:${id}:${st}`),
           `Missing exported frame preset:enemy-frame:${id}:${st}`,
@@ -443,4 +583,58 @@ test('6. Offline HTML Export bundles all 5 enemy PNG animation frames (idle, mov
   } finally {
     (globalThis as Record<string, unknown>).document = prevDoc;
   }
+});
+
+test('7. Sprite sharpness check, legacy save normalization, and patrol/detect config work cleanly', () => {
+  // Blurry/flat sprite produces near-zero sharpness vs crisp high-contrast sprite
+  const w = 16;
+  const h = 16;
+  const blurry = new Uint8ClampedArray(w * h * 4);
+  const crisp = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      blurry[idx] = 128;
+      blurry[idx + 1] = 128;
+      blurry[idx + 2] = 128;
+      blurry[idx + 3] = 255;
+
+      const checker = (x + y) % 2 === 0 ? 230 : 30;
+      crisp[idx] = checker;
+      crisp[idx + 1] = checker;
+      crisp[idx + 2] = checker;
+      crisp[idx + 3] = 255;
+    }
+  }
+  assert.equal(computeLaplacianSharpness(blurry, w, h) < 4.5, true);
+  assert.equal(computeLaplacianSharpness(crisp, w, h) > 20, true);
+
+  // Legacy project save normalization preserves legacy enemy refs & configured patrolSpan/detectRadius
+  const legacyProj = createNewProject('Тест', 'Старое сохранение');
+  legacyProj.runnerGame.levels[0] = {
+    ...legacyProj.runnerGame.levels[0],
+    gameplayMode: 'platformer',
+    tilemap: buildDefaultPlatformerTilemap('forest', 'easy'),
+  };
+  legacyProj.runnerGame.levels[0].tilemap!.cells.push({
+    col: 7,
+    row: 9,
+    ref: 'preset:enemy:slime-patrol',
+    category: 'object',
+    kind: 'enemy',
+    enemyConfig: { patrolSpan: 280, detectRadius: 340 },
+  });
+  const normalized = normalizeLoadedProject(legacyProj);
+  const savedEnemy = normalized.runnerGame.levels[0].tilemap?.cells.find(
+    (c) => c.ref === 'preset:enemy:slime-patrol',
+  );
+  assert.ok(savedEnemy);
+  const resolved = resolveConfiguredEnemyProfile(
+    savedEnemy.ref,
+    normalized.runnerGame.objectSettings,
+    savedEnemy.enemyConfig,
+  );
+  assert.equal(resolved.name, 'Лесной слизень');
+  assert.equal(resolved.patrolSpan, 280);
+  assert.equal(resolved.detectRadius, 340);
 });

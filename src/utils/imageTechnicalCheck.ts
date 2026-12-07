@@ -27,7 +27,7 @@ export interface CharacterPixelAnalysisOptions {
   referenceBoundsList?: Array<Pick<TechnicalImageCheckBounds, 'widthRatio' | 'heightRatio'>>;
 }
 
-function computeLaplacianSharpness(
+export function computeLaplacianSharpness(
   data: Uint8ClampedArray,
   sw: number,
   sh: number,

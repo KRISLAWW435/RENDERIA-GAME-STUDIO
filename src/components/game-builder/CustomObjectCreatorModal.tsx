@@ -19,11 +19,13 @@ import type {
   EnemyAttackType,
   EnemyBehavior,
   EnemyCustomFrames,
+  EnemyMovementType,
   EnemyProfileConfig,
   EnemyTier,
   Project,
 } from '../../types/project';
 import { ENEMY_BEHAVIOR_LABELS, ENEMY_TIER_LABELS } from '../../utils/enemyCatalog';
+import { computeLaplacianSharpness } from '../../utils/imageTechnicalCheck';
 import { soundFx } from '../../utils/soundFx';
 import { WhiteBgRemoverModal } from '../common/WhiteBgRemoverModal';
 
@@ -147,8 +149,9 @@ interface ImageQualityReport {
   width: number;
   height: number;
   hasAlpha: boolean;
+  sharpnessScore?: number;
   warnings: Array<{
-    code: 'white_bg' | 'edge_clipping' | 'aspect_or_res' | 'frames_imbalance';
+    code: 'white_bg' | 'edge_clipping' | 'aspect_or_res' | 'frames_imbalance' | 'low_sharpness';
     message: string;
   }>;
 }
@@ -167,8 +170,10 @@ async function analyzeCustomObjectImage(
     });
     const natW = img.naturalWidth || 128;
     const natH = img.naturalHeight || 128;
-    const cw = Math.min(96, natW);
-    const ch = Math.min(96, natH);
+    const maxSampleDim = 256;
+    const sampleScale = Math.min(1, maxSampleDim / Math.max(natW, natH, 1));
+    const cw = Math.max(1, Math.round(natW * sampleScale));
+    const ch = Math.max(1, Math.round(natH * sampleScale));
     const canvas = document.createElement('canvas');
     canvas.width = cw;
     canvas.height = ch;
@@ -178,16 +183,23 @@ async function analyzeCustomObjectImage(
     let totalCornerSamples = 0;
     let borderOpaqueCount = 0;
     let borderTotal = 0;
+    let sharpnessScore = 0;
 
     if (ctx) {
+      ctx.imageSmoothingEnabled = sampleScale < 1;
+      if (sampleScale < 1) {
+        ctx.imageSmoothingQuality = 'high';
+      }
       ctx.drawImage(img, 0, 0, cw, ch);
       const data = ctx.getImageData(0, 0, cw, ch).data;
+      sharpnessScore = computeLaplacianSharpness(data, cw, ch);
       for (let idx = 3; idx < data.length; idx += 4) {
         if (data[idx] < 245) {
           hasAlpha = true;
           break;
         }
       }
+      const cornerSpan = Math.max(4, Math.round(Math.min(cw, ch) * 0.08));
       // Sample corners & border ring
       for (let y = 0; y < ch; y++) {
         for (let x = 0; x < cw; x++) {
@@ -200,7 +212,7 @@ async function analyzeCustomObjectImage(
           const a = data[off + 3];
           borderTotal++;
           const isLightOpaque = a > 235 && r > 228 && g > 228 && b > 228;
-          if ((x < 8 || x >= cw - 8) && (y < 8 || y >= ch - 8)) {
+          if ((x < cornerSpan || x >= cw - cornerSpan) && (y < cornerSpan || y >= ch - cornerSpan)) {
             totalCornerSamples++;
             if (isLightOpaque) brightOpaqueCornerPixels++;
           }
@@ -238,12 +250,23 @@ async function analyzeCustomObjectImage(
         code: 'aspect_or_res',
         message: `Необычный размер или пропорции (${natW}×${natH}px) — объект может вытянуться в клетке.`,
       });
+    } else if (natW < 180 || natH < 180) {
+      warnings.push({
+        code: 'low_sharpness',
+        message: `Исходный спрайт невысокого разрешения (${natW}×${natH}px) — для чётких контуров без размытия лучше загрузить PNG от 220×220px.`,
+      });
+    } else if (sharpnessScore > 0 && sharpnessScore < 4.5) {
+      warnings.push({
+        code: 'low_sharpness',
+        message: 'Спрайт выглядит недостаточно чётким (слегка размыт) — для лучшего качества лучше загрузить более резкий PNG без сжатия.',
+      });
     }
 
     return {
       width: natW,
       height: natH,
       hasAlpha,
+      sharpnessScore,
       warnings,
     };
   } finally {
@@ -309,11 +332,13 @@ export function CustomObjectCreatorModal({
 
   // Enemy settings (decoupled from sprite visuals)
   const [enemyTier, setEnemyTier] = useState<EnemyTier>('normal');
+  const [enemyMovementType, setEnemyMovementType] = useState<'ground' | 'air'>('ground');
   const [enemyBehavior, setEnemyBehavior] = useState<EnemyBehavior>('patrol');
   const [enemyHp, setEnemyHp] = useState(2);
   const [enemyDamage, setEnemyDamage] = useState(1);
   const [enemySpeed, setEnemySpeed] = useState(95);
   const [enemyPatrolSpan, setEnemyPatrolSpan] = useState(145);
+  const [enemyDetectRadius, setEnemyDetectRadius] = useState(220);
   const [qualityReport, setQualityReport] = useState<ImageQualityReport | null>(null);
   const [framesWarning, setFramesWarning] = useState<string | null>(null);
 
@@ -521,15 +546,22 @@ export function CustomObjectCreatorModal({
             customFrames[slot.key] = [frameRef];
           }
         }
+        const resolvedMovementType: EnemyMovementType =
+          enemyTier === 'boss'
+            ? 'boss'
+            : enemyBehavior === 'fly'
+              ? 'air'
+              : enemyMovementType;
         enemyProfile = {
           name: label,
           description: idea.trim() || 'Свой враг, созданный с помощью ИИ',
           tier: enemyTier,
+          movementType: resolvedMovementType,
           hp: enemyHp,
           maxHp: enemyHp,
           damage: enemyDamage,
           speed: enemySpeed,
-          detectRadius: enemyTier === 'boss' ? 340 : enemyBehavior === 'ranged' ? 300 : 210,
+          detectRadius: enemyTier === 'boss' ? Math.max(260, enemyDetectRadius) : enemyDetectRadius,
           attackRange: enemyBehavior === 'ranged' ? 255 : 54,
           attackType,
           behavior: enemyBehavior,
@@ -867,7 +899,13 @@ export function CustomObjectCreatorModal({
                   </label>
                   <select
                     value={enemyBehavior}
-                    onChange={(e) => setEnemyBehavior(e.target.value as EnemyBehavior)}
+                    onChange={(e) => {
+                      const nextBeh = e.target.value as EnemyBehavior;
+                      setEnemyBehavior(nextBeh);
+                      if (nextBeh === 'fly' && enemyTier !== 'boss') {
+                        setEnemyMovementType('air');
+                      }
+                    }}
                     className="w-full min-h-[40px] px-3 rounded-xl bg-[#0D1620] border border-[#2C4157] text-xs font-bold text-white"
                   >
                     {(Object.keys(ENEMY_BEHAVIOR_LABELS) as EnemyBehavior[]).map((beh) => (
@@ -938,19 +976,74 @@ export function CustomObjectCreatorModal({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-[#CBD5E1] mb-1">
-                  Зона патруля: {enemyPatrolSpan} px
-                </label>
-                <input
-                  type="range"
-                  min={70}
-                  max={280}
-                  step={10}
-                  value={enemyPatrolSpan}
-                  onChange={(e) => setEnemyPatrolSpan(Number(e.target.value))}
-                  className="w-full max-w-xs accent-[#F59E0B]"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                {enemyTier !== 'boss' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#CBD5E1] mb-1">
+                      Тип размещения
+                    </label>
+                    <div className="flex gap-1.5">
+                      {(
+                        [
+                          { id: 'ground', label: 'Наземный' },
+                          { id: 'air', label: 'Воздушный' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setEnemyMovementType(opt.id);
+                            if (opt.id === 'air' && (enemyBehavior === 'patrol' || enemyBehavior === 'guard')) {
+                              setEnemyBehavior('fly');
+                            } else if (opt.id === 'ground' && enemyBehavior === 'fly') {
+                              setEnemyBehavior('patrol');
+                            }
+                          }}
+                          className={`flex-1 min-h-[36px] rounded-xl font-extrabold text-xs border cursor-pointer ${
+                            enemyMovementType === opt.id
+                              ? opt.id === 'air'
+                                ? 'bg-[#0284C7] border-[#0284C7] text-white'
+                                : 'bg-[#20B5A7] border-[#20B5A7] text-[#071318]'
+                              : 'bg-[#0D1620] border-[#2C4157] text-[#CBD5E1]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[#CBD5E1] mb-1">
+                    Зона патруля: {enemyPatrolSpan} px
+                  </label>
+                  <input
+                    type="range"
+                    min={70}
+                    max={360}
+                    step={10}
+                    value={enemyPatrolSpan}
+                    onChange={(e) => setEnemyPatrolSpan(Number(e.target.value))}
+                    className="w-full accent-[#F59E0B]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[#CBD5E1] mb-1">
+                    Радиус обнаружения: {enemyDetectRadius} px
+                  </label>
+                  <input
+                    type="range"
+                    min={110}
+                    max={440}
+                    step={10}
+                    value={enemyDetectRadius}
+                    onChange={(e) => setEnemyDetectRadius(Number(e.target.value))}
+                    className="w-full accent-[#9679DD]"
+                  />
+                </div>
               </div>
 
               {/* Optional Pose-Sheet Animation Wizard */}

@@ -68,12 +68,12 @@ export function EnemyStudioPanel({
   const [movementFilter, setMovementFilter] = useState<'all' | EnemyMovementType>('all');
   const [selectedRef, setSelectedRef] = useState<string>(BUILTIN_ENEMY_CATALOG[0].ref);
   const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
-  const [animMoveFrame, setAnimMoveFrame] = useState(false);
+  const [animFrameIdx, setAnimFrameIdx] = useState(0);
 
   useEffect(() => {
     const id = window.setInterval(() => {
-      setAnimMoveFrame((v) => !v);
-    }, 340);
+      setAnimFrameIdx((v) => (v + 1) % 4);
+    }, 250);
     return () => window.clearInterval(id);
   }, []);
 
@@ -168,6 +168,15 @@ export function EnemyStudioPanel({
     };
     onUpdateProject((prev) => ({
       ...prev,
+      assets: prev.assets.map((a) =>
+        `blob:${a.assetId}` === ref
+          ? {
+              ...a,
+              label: merged.name,
+              enemyProfile: merged,
+            }
+          : a,
+      ),
       runnerGame: {
         ...prev.runnerGame,
         objectSettings: {
@@ -200,8 +209,11 @@ export function EnemyStudioPanel({
       );
     }
     const frameRefs = getBuiltinEnemyFrameRefs(ref);
-    const moveFrameRef = frameRefs?.run?.[0];
-    const activeFrameRef = animated && animMoveFrame && moveFrameRef ? moveFrameRef : ref;
+    const runRefs = frameRefs?.run;
+    const activeFrameRef =
+      animated && runRefs && runRefs.length
+        ? runRefs[animFrameIdx % runRefs.length] || ref
+        : ref;
     const src =
       thumbUrls[activeFrameRef] ||
       thumbUrls[ref] ||
@@ -322,10 +334,12 @@ export function EnemyStudioPanel({
               const p = entry.profile;
               const isBoss = p.tier === 'boss';
               const moveType = entry.caps.movementType;
+              const tooltipText = `${p.name} (${ENEMY_MOVEMENT_BADGES[moveType]} · ${p.hp} HP). ${p.description || ENEMY_BEHAVIOR_EXPLANATIONS[p.behavior]}`;
               return (
                 <button
                   key={entry.ref}
                   type="button"
+                  title={tooltipText}
                   onClick={() => {
                     soundFx.playClick();
                     setSelectedRef(entry.ref);
@@ -389,7 +403,7 @@ export function EnemyStudioPanel({
                 {renderSprite(activeEntry.ref, activeProfile.name, 'w-full h-full object-contain', true)}
                 {!activeEntry.isCustom && (
                   <span className="absolute -bottom-1.5 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-600 text-[8px] font-extrabold uppercase tracking-wider text-cyan-300">
-                    {animMoveFrame ? 'move' : 'idle'}
+                    {`move ${animFrameIdx === 3 ? 2 : animFrameIdx + 1}`}
                   </span>
                 )}
               </div>
@@ -421,7 +435,12 @@ export function EnemyStudioPanel({
                     {ENEMY_MOVEMENT_BADGES[activeCapabilities.movementType]}
                   </span>
                 </div>
-                <p className="text-xs text-[#667D82] mt-0.5">
+                {activeProfile.description && (
+                  <p className="text-xs font-semibold text-[#263D45] mt-1">
+                    {activeProfile.description}
+                  </p>
+                )}
+                <p className="text-[11px] text-[#667D82] mt-0.5">
                   Настрой поведение и характеристики — изменения сразу действуют на уровне и в HTML-экспорте.
                 </p>
               </div>
@@ -558,6 +577,87 @@ export function EnemyStudioPanel({
                 ))}
               </select>
             </label>
+
+            <label className="p-3 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-1 block">
+              <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
+                <span>Расстояние патрулирования</span>
+                <span className="text-[#168E86]">
+                  {activeProfile.patrolSpan ?? 140} px (≈{Math.max(2, Math.round((activeProfile.patrolSpan ?? 140) / 45))} кл.)
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Расстояние патрулирования"
+                min={70}
+                max={420}
+                step={15}
+                value={activeProfile.patrolSpan ?? 140}
+                onChange={(e) =>
+                  updateEnemyProfile(activeEntry.ref, { patrolSpan: Number(e.target.value) })
+                }
+                className="w-full accent-[#20B5A7]"
+              />
+            </label>
+
+            <label className="p-3 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-1 block">
+              <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
+                <span>Радиус обнаружения героя</span>
+                <span className="text-[#6E52B8]">
+                  {activeProfile.detectRadius ?? 210} px (≈{Math.max(2, Math.round((activeProfile.detectRadius ?? 210) / 45))} кл.)
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Радиус обнаружения героя"
+                min={100}
+                max={480}
+                step={15}
+                value={activeProfile.detectRadius ?? 210}
+                onChange={(e) =>
+                  updateEnemyProfile(activeEntry.ref, { detectRadius: Number(e.target.value) })
+                }
+                className="w-full accent-[#9679DD]"
+              />
+            </label>
+
+            {activeEntry.isCustom && activeProfile.tier !== 'boss' && (
+              <label className="space-y-1 block sm:col-span-2">
+                <span className="font-bold text-[#263D45]">Среда передвижения (для своего врага)</span>
+                <div className="flex gap-2">
+                  {(
+                    [
+                      { id: 'ground', label: 'Наземный (ставится на платформу)' },
+                      { id: 'air', label: 'Воздушный (можно ставить в воздухе)' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        updateEnemyProfile(activeEntry.ref, {
+                          movementType: opt.id,
+                          behavior:
+                            opt.id === 'air' && (activeProfile.behavior === 'patrol' || activeProfile.behavior === 'guard')
+                              ? 'fly'
+                              : opt.id === 'ground' && activeProfile.behavior === 'fly'
+                                ? 'patrol'
+                                : activeProfile.behavior,
+                        })
+                      }
+                      className={`flex-1 min-h-[36px] px-3 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                        activeCapabilities.movementType === opt.id
+                          ? opt.id === 'air'
+                            ? 'bg-[#0284C7] border-[#0284C7] text-white'
+                            : 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </label>
+            )}
 
             <label className="p-3 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-1 block">
               <div className="flex justify-between font-bold text-[#263D45] tabular-nums">

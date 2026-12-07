@@ -8,6 +8,7 @@ import {
 } from '../engine/startScreenLayout';
 import type { Project } from '../types/project';
 import { getBuiltinEnemyFrameRefs } from '../utils/enemySprites';
+import { buildExportedGameUiBundle } from '../utils/gameUiExportHtml';
 import { resolveEffectiveHeroConfig } from '../utils/heroConfig';
 import { getAllProjectBlobs } from './indexeddb';
 import { OFFLINE_EXPORT_FONT_CSS } from './offlineFonts';
@@ -154,6 +155,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
 
   const safeTitle = escapeHtml(cfg.startScreen.title || 'Моя игра');
   const safeAuthor = escapeHtml(project.studentDisplayName);
+  const exportedUi = buildExportedGameUiBundle(cfg.uiConfig);
 
   const html = `<!doctype html>
 <html lang="ru">
@@ -253,15 +255,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       pointer-events: none;
       z-index: 4;
     }
-    .overlay {
-      position: absolute; inset: 0; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; gap: 14px;
-      background: rgba(20, 34, 40, 0.72); color: #FFFFFF; text-align: center; padding: 20px;
-      z-index: 10;
-    }
-    .overlay.hidden { display: none; }
-    .overlay h2 { margin: 0; font-size: clamp(22px, 4vw, 34px); }
-    .overlay p { margin: 0; font-size: 15px; opacity: 0.92; max-width: 480px; }
+    ${exportedUi.css}
     .rotate-overlay {
       position: fixed; inset: 0; z-index: 50;
       background: rgba(20, 34, 40, 0.92); color: #FFFFFF;
@@ -347,11 +341,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             <button id="menuPlayBtn" class="btn-start" type="button">${escapeHtml(cfg.startScreen.buttonText || 'Начать игру')}</button>
           </div>
         </div>
-      </div>
-      <div id="stateOverlay" class="overlay hidden">
-        <h2 id="ovTitle"></h2>
-        <p id="ovSub"></p>
-        <button id="ovBtn" class="btn-start" type="button">Продолжить</button>
+        ${exportedUi.markupHtml}
       </div>
     </div>
 
@@ -385,16 +375,46 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var GAME_CONFIG = ${JSON.stringify(cfg).replace(/</g, '\\u003c')};
       var ASSET_URLS = ${JSON.stringify(assetUrls).replace(/</g, '\\u003c')};
       var CUSTOM_AUDIO = ${JSON.stringify(customAudioData).replace(/</g, '\\u003c')};
+      var UI_CFG = ${exportedUi.configJson};
+      var UI_ICONS = ${exportedUi.iconsJson};
 
       var gameShell = document.getElementById('gameShell');
       var stage = document.getElementById('gameStage');
       var canvas = document.getElementById('gameCanvas');
       var menuSlot = document.getElementById('menuStartSlot');
       var menuPlayBtn = document.getElementById('menuPlayBtn');
+      var rgsUiRoot = document.getElementById('rgsUiRoot');
+      var rgsHealthPanel = document.getElementById('rgsHealthPanel');
+      var rgsGoalPanel = document.getElementById('rgsGoalPanel');
+      var rgsGoalText = document.getElementById('rgsGoalText');
+      var rgsGoalFill = document.getElementById('rgsGoalFill');
+      var rgsTimerPanel = document.getElementById('rgsTimerPanel');
+      var rgsTimerVal = document.getElementById('rgsTimerVal');
+      var rgsCompactGoalPanel = document.getElementById('rgsCompactGoalPanel');
+      var rgsCompactGoalText = document.getElementById('rgsCompactGoalText');
+      var rgsCoinsPanel = document.getElementById('rgsCoinsPanel');
+      var rgsCoinsVal = document.getElementById('rgsCoinsVal');
+      var rgsScorePanel = document.getElementById('rgsScorePanel');
+      var rgsScoreVal = document.getElementById('rgsScoreVal');
+      var rgsLevelPanel = document.getElementById('rgsLevelPanel');
+      var rgsLevelName = document.getElementById('rgsLevelName');
+      var rgsLevelRatio = document.getElementById('rgsLevelRatio');
+      var rgsLevelFill = document.getElementById('rgsLevelFill');
+      var rgsHudPauseBtn = document.getElementById('rgsHudPauseBtn');
+      var rgsBossBar = document.getElementById('rgsBossBar');
+      var rgsBossName = document.getElementById('rgsBossName');
+      var rgsBossHpRatio = document.getElementById('rgsBossHpRatio');
+      var rgsBossFill = document.getElementById('rgsBossFill');
+      var rgsToastBanner = document.getElementById('rgsToastBanner');
       var overlay = document.getElementById('stateOverlay');
+      var ovEmblem = document.getElementById('ovEmblem');
       var ovTitle = document.getElementById('ovTitle');
       var ovSub = document.getElementById('ovSub');
-      var ovBtn = document.getElementById('ovBtn');
+      var ovCoinsVal = document.getElementById('ovCoinsVal');
+      var ovScoreVal = document.getElementById('ovScoreVal');
+      var ovBonusMeta = document.getElementById('ovBonusMeta');
+      var ovBonusList = document.getElementById('ovBonusList');
+      var ovActions = document.getElementById('ovActions');
       var muteBtn = document.getElementById('muteBtn');
       var pauseBtn = document.getElementById('pauseBtn');
       var fullscreenBtn = document.getElementById('fullscreenBtn');
@@ -437,12 +457,55 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       });
 
       var currentMode = 'menu';
+      var prevLives = -1;
+      var prevCoins = 0;
+      var prevScoreTarget = 0;
+      var displayedScore = 0;
+      var scoreAnimRaf = 0;
+
+      function animateScoreTo(target) {
+        if (target > prevScoreTarget && rgsScoreVal) {
+          rgsScoreVal.classList.remove('rgs-score-pop');
+          void rgsScoreVal.offsetWidth;
+          rgsScoreVal.classList.add('rgs-score-pop');
+        }
+        prevScoreTarget = target;
+        if (target === displayedScore) {
+          if (rgsScoreVal) rgsScoreVal.textContent = String(target);
+          return;
+        }
+        if (scoreAnimRaf) cancelAnimationFrame(scoreAnimRaf);
+        var startVal = displayedScore;
+        var diff = target - startVal;
+        var startTs = performance.now();
+        var dur = Math.min(260, Math.max(90, Math.abs(diff) * 14));
+        function step(now) {
+          var t = Math.min(1, (now - startTs) / dur);
+          var eased = 1 - Math.pow(1 - t, 3);
+          displayedScore = Math.round(startVal + diff * eased);
+          if (rgsScoreVal) rgsScoreVal.textContent = String(displayedScore);
+          if (t < 1) scoreAnimRaf = requestAnimationFrame(step);
+        }
+        scoreAnimRaf = requestAnimationFrame(step);
+      }
+
+      function makeOvBtn(cls, iconHtml, label, onClick) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = cls;
+        btn.innerHTML = (iconHtml ? '<span style="width:16px;height:16px;display:inline-flex;">' + iconHtml + '</span>' : '') + '<span></span>';
+        btn.querySelector('span:last-child').textContent = label;
+        btn.addEventListener('click', onClick);
+        return btn;
+      }
+
       var engine = window.RenderiaRunnerEngine.createRunnerEngine({
         canvas: canvas,
         config: GAME_CONFIG,
         assetUrls: ASSET_URLS,
         customAudioData: CUSTOM_AUDIO,
         initialState: 'menu',
+        useExternalThemedHud: true,
         onStateChange: function(snap) {
           currentMode = snap.mode;
           if (dpadWrap && controlsHint) {
@@ -456,46 +519,215 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
               : 'Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P';
           }
           menuSlot.style.display = snap.mode === 'menu' ? 'block' : 'none';
-          if (snap.mode === 'paused') {
-            ovTitle.textContent = 'Пауза';
-            ovSub.textContent = 'Уровень: ' + snap.levelName;
-            ovBtn.textContent = 'Продолжить';
-            overlay.classList.remove('hidden');
-          } else if (snap.mode === 'levelComplete') {
-            ovTitle.textContent = 'Уровень пройден!';
-            var lcGoals = (snap.bonusGoalsResults || []).map(function(g) {
-              return (g.isNote ? '• ' : g.achieved ? '✓ ' : '○ ') + g.label;
-            });
-            var lcParts = [
-              'Собрано предметов: ' + (snap.collectedCount || 0),
-              'Игровые очки: ' + snap.score,
-              snap.bonusPoints ? ('Бонус уровня: +' + snap.bonusPoints + ' игр. очков') : '',
-              snap.earnedStar ? '★ Бонусная звезда!' : ''
-            ].concat(lcGoals).filter(Boolean);
-            ovSub.textContent = lcParts.join(' · ');
-            ovBtn.textContent = 'Следующий уровень';
-            overlay.classList.remove('hidden');
-          } else if (snap.mode === 'gameOver') {
-            ovTitle.textContent = snap.timeUp ? 'Время вышло!' : 'Попробуй ещё раз!';
-            ovSub.textContent = (snap.timeUp ? 'Таймер закончился. ' : 'Закончились жизни. ') + 'Игровые очки: ' + snap.score;
-            ovBtn.textContent = 'Сыграть заново';
-            overlay.classList.remove('hidden');
-          } else if (snap.mode === 'victory') {
-            ovTitle.textContent = 'Победа! Все уровни пройдены!';
-            var vGoals = (snap.bonusGoalsResults || []).map(function(g) {
-              return (g.isNote ? '• ' : g.achieved ? '✓ ' : '○ ') + g.label;
-            });
-            var vParts = [
-              'Итоговый счёт: ' + snap.score + ' игр. очков',
-              'Предметов собрано: ' + (snap.collectedCount || 0),
-              snap.bonusPoints ? ('Бонус: +' + snap.bonusPoints) : '',
-              snap.earnedStar ? '★ Звезда выполнена!' : ''
-            ].concat(vGoals).filter(Boolean);
-            ovSub.textContent = vParts.join(' · ');
-            ovBtn.textContent = 'Сыграть снова';
-            overlay.classList.remove('hidden');
+          if (rgsUiRoot) {
+            rgsUiRoot.style.display = (snap.mode === 'menu' || snap.mode === 'ready') ? 'none' : 'block';
+          }
+          if (snap.mode === 'menu' || snap.mode === 'ready') {
+            prevLives = snap.lives;
+            prevCoins = 0;
+            displayedScore = snap.score;
+            prevScoreTarget = snap.score;
+            return;
+          }
+
+          var vis = UI_CFG.visibility || {};
+          var maxL = Math.max(1, snap.maxLives || 3);
+          var curL = Math.max(0, Math.min(maxL, snap.lives));
+          if (rgsHealthPanel) {
+            rgsHealthPanel.style.display = (vis.showHealth !== false || vis.showLives !== false) ? 'inline-flex' : 'none';
+            if (vis.showHealth === false) {
+              rgsHealthPanel.innerHTML =
+                '<span class="rgs-ui-icon">' + (curL > 0 ? UI_ICONS.heartFull : UI_ICONS.heartEmpty) + '</span>' +
+                '<div class="rgs-metric-col"><span class="rgs-metric-label">Жизни</span><span class="rgs-metric-val">×' + curL + '</span></div>';
+            } else if (UI_CFG.healthMode === 'bar') {
+              var hpPct = Math.round((curL / maxL) * 100);
+              rgsHealthPanel.innerHTML =
+                '<span class="rgs-ui-icon">' + (curL > 0 ? UI_ICONS.heartFull : UI_ICONS.heartEmpty) + '</span>' +
+                '<div class="rgs-metric-col"><span class="rgs-metric-label">Здоровье</span><div class="rgs-hp-bar-track"><div class="rgs-hp-bar-fill" style="width:' + hpPct + '%"></div></div></div>' +
+                (vis.showLives !== false ? '<span class="rgs-metric-val" style="font-size:13px;">×' + curL + '</span>' : '');
+            } else {
+              var heartsHtml = '<div class="rgs-hearts-list">';
+              for (var hi = 0; hi < maxL; hi++) {
+                var filled = hi < curL;
+                var lostCls = (prevLives >= 0 && curL < prevLives && hi === curL) ? ' is-lost' : '';
+                var healCls = (prevLives >= 0 && curL > prevLives && hi === curL - 1) ? ' is-healed' : '';
+                heartsHtml += '<span class="rgs-heart-slot' + (filled ? '' : ' is-empty') + lostCls + healCls + '">' + (filled ? UI_ICONS.heartFull : UI_ICONS.heartEmpty) + '</span>';
+              }
+              if (vis.showLives !== false && UI_CFG.hudLayout !== 'compact-split') {
+                heartsHtml += '<span class="rgs-metric-val" style="font-size:13px;margin-left:3px;">' + curL + '/' + maxL + '</span>';
+              }
+              heartsHtml += '</div>';
+              rgsHealthPanel.innerHTML = heartsHtml;
+            }
+          }
+          prevLives = curL;
+
+          var hasGoalTgt = snap.goalType === 'collect_n' || snap.goalType === 'collect_and_portal';
+          var gCur = snap.goalCurrent != null ? snap.goalCurrent : (snap.collectedCount || 0);
+          var gTgt = Math.max(1, snap.goalTarget || 5);
+          var gPct = hasGoalTgt ? Math.min(100, Math.round((gCur / gTgt) * 100)) : (snap.goalAchieved ? 100 : Math.min(95, Math.round((snap.progress || 0) * 100)));
+          var gLabel = hasGoalTgt
+            ? (gCur + '/' + gTgt + (snap.goalType === 'collect_and_portal' ? (snap.goalAchieved ? ' → Портал!' : ' + портал') : ''))
+            : (snap.primaryGoalLabel || 'К финишу!');
+
+          if (rgsGoalPanel && rgsGoalText && rgsGoalFill) {
+            rgsGoalPanel.style.display = (vis.showGoal !== false && UI_CFG.hudLayout !== 'compact-split') ? 'inline-flex' : 'none';
+            rgsGoalText.textContent = gLabel;
+            rgsGoalFill.style.width = gPct + '%';
+            rgsGoalPanel.classList.toggle('is-done', Boolean(snap.goalAchieved));
+          }
+          if (rgsCompactGoalPanel && rgsCompactGoalText) {
+            rgsCompactGoalPanel.style.display = (vis.showGoal !== false && UI_CFG.hudLayout === 'compact-split') ? 'inline-flex' : 'none';
+            rgsCompactGoalText.textContent = gLabel;
+            rgsCompactGoalPanel.classList.toggle('is-done', Boolean(snap.goalAchieved));
+          }
+
+          if (rgsTimerPanel && rgsTimerVal) {
+            if (vis.showTimer !== false && snap.timeRemaining !== null) {
+              var secsLeft = Math.ceil(snap.timeRemaining);
+              rgsTimerPanel.style.display = 'inline-flex';
+              rgsTimerPanel.style.borderColor = secsLeft <= 10 ? '#EF4444' : '';
+              rgsTimerVal.textContent = secsLeft + 'с';
+            } else {
+              rgsTimerPanel.style.display = 'none';
+            }
+          }
+
+          var cVal = snap.coinsCount || 0;
+          if (rgsCoinsPanel && rgsCoinsVal) {
+            rgsCoinsPanel.style.display = vis.showCoins !== false ? 'inline-flex' : 'none';
+            rgsCoinsVal.textContent = String(cVal);
+            if (cVal > prevCoins) {
+              rgsCoinsPanel.classList.remove('rgs-coin-pop');
+              void rgsCoinsPanel.offsetWidth;
+              rgsCoinsPanel.classList.add('rgs-coin-pop');
+            }
+          }
+          prevCoins = cVal;
+
+          if (rgsScorePanel) {
+            rgsScorePanel.style.display = vis.showScore !== false ? 'inline-flex' : 'none';
+            animateScoreTo(snap.score || 0);
+          }
+
+          if (rgsLevelPanel && rgsLevelName && rgsLevelRatio && rgsLevelFill) {
+            rgsLevelPanel.style.display = (vis.showLevelProgress !== false && UI_CFG.hudLayout !== 'compact-split') ? 'inline-flex' : 'none';
+            rgsLevelName.textContent = snap.levelName || '';
+            rgsLevelRatio.textContent = (snap.levelIndex + 1) + '/' + snap.totalLevels;
+            rgsLevelFill.style.width = Math.round((snap.progress || 0) * 100) + '%';
+          }
+
+          if (rgsHudPauseBtn) {
+            rgsHudPauseBtn.style.display = vis.showPauseButton !== false ? 'inline-flex' : 'none';
+            rgsHudPauseBtn.querySelector('span:last-child').textContent = snap.mode === 'paused' ? 'Идет пауза' : 'Пауза';
+          }
+          if (pauseBtn) {
+            pauseBtn.textContent = snap.mode === 'paused' ? 'Продолжить' : 'Пауза';
+          }
+
+          if (rgsBossBar && rgsBossName && rgsBossHpRatio && rgsBossFill) {
+            if (snap.hasBoss) {
+              rgsBossBar.style.display = 'flex';
+              rgsBossName.textContent = 'БОСС: ' + (snap.bossName || 'Босс');
+              rgsBossHpRatio.textContent = (snap.bossHp || 0) + '/' + (snap.bossMaxHp || 1);
+              rgsBossFill.style.width = Math.round(((snap.bossHp || 0) / Math.max(1, snap.bossMaxHp || 1)) * 100) + '%';
+            } else {
+              rgsBossBar.style.display = 'none';
+            }
+          }
+
+          if (rgsToastBanner) {
+            var toastMsg = snap.portalHintText || (snap.checkpointToast ? ('✓ ' + snap.checkpointToast) : '');
+            if (toastMsg) {
+              rgsToastBanner.style.display = 'inline-flex';
+              rgsToastBanner.textContent = toastMsg;
+            } else {
+              rgsToastBanner.style.display = 'none';
+            }
+          }
+
+          if (!overlay) return;
+          if (snap.mode === 'paused' || snap.mode === 'levelComplete' || snap.mode === 'gameOver' || snap.mode === 'victory') {
+            overlay.style.display = 'flex';
+            var totalCoins = snap.mode === 'victory' ? (snap.totalCoinsCount != null ? snap.totalCoinsCount : cVal) : cVal;
+            if (ovCoinsVal) ovCoinsVal.textContent = String(totalCoins);
+            if (ovScoreVal) ovScoreVal.textContent = String(snap.score || 0);
+            if (ovEmblem) {
+              ovEmblem.className = 'rgs-overlay-emblem' + ((snap.mode === 'victory' || snap.mode === 'levelComplete') ? ' is-victory' : '');
+              ovEmblem.innerHTML = '<span style="width:32px;height:32px;display:inline-flex;">' + (snap.mode === 'paused' ? UI_ICONS.pause : snap.mode === 'gameOver' ? UI_ICONS.defeat : UI_ICONS.victory) + '</span>';
+            }
+            if (ovBonusMeta) {
+              if (snap.mode === 'levelComplete' || snap.mode === 'victory') {
+                var metaParts = [];
+                if ((snap.collectedCount || 0) !== totalCoins) metaParts.push('Предметов собрано: ' + (snap.collectedCount || 0));
+                if (snap.bonusPoints) metaParts.push('Бонус: +' + snap.bonusPoints);
+                if (snap.earnedStar) metaParts.push('★ Звезда выполнена!');
+                if (snap.timeElapsed > 0) metaParts.push('Время: ' + snap.timeElapsed + 'с');
+                ovBonusMeta.textContent = metaParts.join(' · ');
+                ovBonusMeta.style.display = metaParts.length ? 'block' : 'none';
+              } else {
+                ovBonusMeta.style.display = 'none';
+              }
+            }
+            if (ovBonusList) {
+              if (snap.mode !== 'paused' && snap.bonusGoalsResults && snap.bonusGoalsResults.length) {
+                ovBonusList.innerHTML = '';
+                snap.bonusGoalsResults.forEach(function(g) {
+                  var row = document.createElement('div');
+                  row.style.cssText = 'display:flex;justify-content:space-between;gap:8px;color:' + (g.achieved ? '#22C55E' : 'var(--rgs-muted)') + ';font-weight:' + (g.achieved ? '700' : '500');
+                  var lbl = document.createElement('span');
+                  lbl.textContent = (g.isNote ? '• ' : g.achieved ? '✓ ' : '○ ') + g.label;
+                  row.appendChild(lbl);
+                  if (g.achieved && g.rewardPoints > 0) {
+                    var pts = document.createElement('span');
+                    pts.textContent = '+' + g.rewardPoints;
+                    row.appendChild(pts);
+                  }
+                  ovBonusList.appendChild(row);
+                });
+                ovBonusList.style.display = 'flex';
+              } else {
+                ovBonusList.style.display = 'none';
+              }
+            }
+            if (ovActions) ovActions.innerHTML = '';
+
+            if (snap.mode === 'paused') {
+              ovTitle.textContent = 'Пауза';
+              ovSub.textContent = snap.levelName + ' · ' + (snap.primaryGoalLabel || 'Доберись до финиша');
+              ovActions.appendChild(makeOvBtn('rgs-btn-primary', UI_ICONS.play, 'Продолжить', function() { engine.togglePause(); }));
+              ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.restart, 'Начать уровень заново', function() {
+                if (engine.restartCurrentLevel) engine.restartCurrentLevel();
+                else engine.startGame(snap.levelIndex || 0);
+              }));
+              ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.menu, 'Вернуться в меню', function() { engine.returnToMenu(); }));
+            } else if (snap.mode === 'levelComplete') {
+              ovTitle.textContent = 'Уровень пройден!';
+              ovSub.textContent = snap.levelCompleteReason || 'Отличная работа! Все испытания уровня выполнены.';
+              ovActions.appendChild(makeOvBtn('rgs-btn-primary', '', 'Следующий уровень →', function() { engine.nextLevel(); }));
+              ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.restart, 'Пройти заново', function() {
+                if (engine.restartCurrentLevel) engine.restartCurrentLevel();
+                else engine.startGame(snap.levelIndex || 0);
+              }));
+              ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.menu, 'Вернуться в меню', function() { engine.returnToMenu(); }));
+            } else if (snap.mode === 'gameOver') {
+              ovTitle.textContent = snap.timeUp ? 'Время вышло!' : 'Поражение!';
+              ovSub.textContent = snap.timeUp
+                ? 'Таймер уровня истёк. Попробуй пройти маршрут быстрее!'
+                : 'Закончились жизни (0 из ' + maxL + '). Попробуй ещё раз — ты справишься!';
+              ovActions.appendChild(makeOvBtn('rgs-btn-primary', UI_ICONS.restart, 'Пройти заново', function() {
+                if (engine.restartCurrentLevel) engine.restartCurrentLevel();
+                else engine.startGame(snap.levelIndex || 0);
+              }));
+              ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.menu, 'Вернуться в меню', function() { engine.returnToMenu(); }));
+            } else {
+              ovTitle.textContent = 'Победа! Все уровни пройдены!';
+              ovSub.textContent = snap.levelCompleteReason || 'Ты успешно прошёл всю игру!';
+              ovActions.appendChild(makeOvBtn('rgs-btn-primary', UI_ICONS.restart, 'Пройти заново', function() { engine.startGame(0); }));
+              ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.menu, 'Вернуться в меню', function() { engine.returnToMenu(); }));
+            }
           } else {
-            overlay.classList.add('hidden');
+            overlay.style.display = 'none';
           }
         }
       });
@@ -508,11 +740,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         } catch(e) {}
         engine.startGame(0);
       });
-      ovBtn.addEventListener('click', function() {
-        if (currentMode === 'paused') engine.togglePause();
-        else if (currentMode === 'levelComplete') engine.nextLevel();
-        else engine.startGame(0);
-      });
+      if (rgsHudPauseBtn) {
+        rgsHudPauseBtn.addEventListener('click', function() { engine.togglePause(); });
+      }
       pauseBtn.addEventListener('click', function() { engine.togglePause(); });
       jumpBtn.addEventListener('pointerdown', function(e) {
         e.preventDefault();

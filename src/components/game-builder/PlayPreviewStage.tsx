@@ -29,6 +29,7 @@ import {
 } from '../../engine/startScreenLayout';
 import { getAllProjectBlobs } from '../../storage/indexeddb';
 import type { Project } from '../../types/project';
+import { GameUiStageOverlay } from './GameUiStageOverlay';
 
 interface PlayPreviewStageProps {
   project: Project;
@@ -389,6 +390,7 @@ export function PlayPreviewStage({
       initialState: autoStartLevel ? 'playing' : 'menu',
       initialLevelIndex: activeLevelIndex,
       showHitboxes,
+      useExternalThemedHud: !neutralTestMode,
       onStateChange: (nextSnap) => {
         setSnap(nextSnap);
         const playing = nextSnap.mode === 'playing';
@@ -666,33 +668,18 @@ export function PlayPreviewStage({
               : 'relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#1D2D34] shadow-md select-none'
         }
       >
-        {editorPlaytestMinimal && (snap.mode === 'playing' || snap.mode === 'paused') && (
-          <div className="absolute top-3 right-3 z-25 flex items-center gap-1.5">
+        {editorPlaytestMinimal && onExitEditorPlaytest && (snap.mode === 'playing' || snap.mode === 'paused') && (
+          <div className="absolute bottom-3 right-3 z-25 flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                engineRef.current?.togglePause();
-                canvasRef.current?.focus({ preventScroll: true });
-              }}
-              aria-label={snap.mode === 'paused' ? 'Продолжить' : 'Пауза'}
-              title={snap.mode === 'paused' ? 'Продолжить (P)' : 'Пауза (P)'}
-              className="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-950/70 hover:bg-slate-900/90 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer backdrop-blur-xs"
+              data-testid="exit-playtest-btn"
+              onClick={onExitEditorPlaytest}
+              title="Выйти из теста (Esc)"
+              className="min-h-[34px] px-3 py-1.5 rounded-xl bg-slate-950/78 hover:bg-slate-900/95 border border-white/25 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer backdrop-blur-xs shadow-lg"
             >
-              <Pause className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{snap.mode === 'paused' ? 'Продолжить' : 'Пауза'}</span>
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Выйти из теста</span>
             </button>
-            {onExitEditorPlaytest && (
-              <button
-                type="button"
-                data-testid="exit-playtest-btn"
-                onClick={onExitEditorPlaytest}
-                title="Выйти из теста (Esc)"
-                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-950/75 hover:bg-slate-900/95 border border-white/25 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer backdrop-blur-xs"
-              >
-                <Minimize2 className="w-3.5 h-3.5" />
-                <span>Выйти из теста</span>
-              </button>
-            )}
           </div>
         )}
         <canvas
@@ -830,96 +817,41 @@ export function PlayPreviewStage({
           </div>
         )}
 
-        {/* State Overlays */}
-        {(snap.mode === 'paused' ||
-          snap.mode === 'levelComplete' ||
-          snap.mode === 'gameOver' ||
-          snap.mode === 'victory') && (
-          <div className="absolute inset-0 z-20 bg-[#1B2C33]/78 flex flex-col items-center justify-center p-6 text-center text-white gap-3">
-            <h3 className="font-display font-extrabold text-2xl sm:text-3xl">
-              {snap.mode === 'paused'
-                ? 'Пауза'
-                : snap.mode === 'levelComplete'
-                  ? 'Уровень пройден!'
-                  : snap.mode === 'gameOver'
-                    ? snap.timeUp
-                      ? 'Время вышло!'
-                      : 'Попробуй ещё раз!'
-                    : 'Победа! Все уровни пройдены!'}
-            </h3>
-            {snap.mode === 'paused' ? (
-              <div className="space-y-1">
-                <p className="text-sm text-[#E4F4F2]">
-                  {snap.levelName} · Игровые очки: {snap.score}
-                </p>
-                {snap.primaryGoalLabel && (
-                  <p className="text-xs text-[#C7F2EC]">Цель: {snap.primaryGoalLabel}</p>
-                )}
-              </div>
-            ) : (
-              <div className="bg-white/10 border border-white/20 rounded-2xl px-5 py-3 text-sm text-[#E4F4F2] space-y-1.5 max-w-md">
-                {snap.levelCompleteReason && (
-                  <div className="font-bold text-[#F3C54A]">{snap.levelCompleteReason}</div>
-                )}
-                <div>
-                  Игровые очки: <strong>{snap.score}</strong> · Предметов собрано:{' '}
-                  <strong>{snap.collectedCount}</strong>
-                </div>
-                {(snap.mode === 'levelComplete' || snap.mode === 'victory') && (
-                  <div className="text-xs text-[#C7F2EC]">
-                    Бонус уровня: +{snap.bonusPoints} игр. очков
-                    {snap.earnedStar ? ' · ★ Бонусная звезда выполнена!' : ''}
-                    {snap.timeElapsed > 0 ? ` · Время: ${snap.timeElapsed}с` : ''}
-                  </div>
-                )}
-                {snap.bonusGoalsResults && snap.bonusGoalsResults.length > 0 && (
-                  <div className="pt-1.5 border-t border-white/15 space-y-1 text-left text-xs">
-                    {snap.bonusGoalsResults.map((bg, i) => (
-                      <div
-                        key={i}
-                        className={`flex items-center justify-between gap-2 ${
-                          bg.achieved ? 'text-[#A6F4C5] font-semibold' : 'text-white/70'
-                        }`}
-                      >
-                        <span>
-                          {bg.isNote ? '•' : bg.achieved ? '✓' : '○'} {bg.label}
-                        </span>
-                        {bg.achieved && bg.rewardPoints > 0 && (
-                          <span>+{bg.rewardPoints} очк.</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  if (snap.mode === 'paused') engineRef.current?.togglePause();
-                  else if (snap.mode === 'levelComplete') engineRef.current?.nextLevel();
-                  else engineRef.current?.startGame(previewTarget === 'level' ? activeLevelIndex : 0);
-                }}
-                className="min-h-[44px] px-6 py-2.5 rounded-full bg-[#F3C54A] hover:bg-[#F7D166] text-[#263D45] font-display font-extrabold text-sm shadow-lg cursor-pointer"
-              >
-                {snap.mode === 'paused'
-                  ? 'Продолжить'
-                  : snap.mode === 'levelComplete'
-                    ? 'Следующий уровень →'
-                    : 'Сыграть снова'}
-              </button>
-              {onExitEditorPlaytest && (
-                <button
-                  type="button"
-                  onClick={onExitEditorPlaytest}
-                  className="min-h-[44px] px-5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/30 text-white font-display font-extrabold text-sm cursor-pointer"
-                >
-                  Вернуться в редактор
-                </button>
-              )}
-            </div>
-          </div>
+        {/* Unified Themed HUD + Pause/Victory/Defeat Overlays inside 960x540 Scaled Layer */}
+        {!neutralTestMode && (
+          <GameUiStageOverlay
+            uiConfig={project.runnerGame.uiConfig}
+            snap={snap}
+            stageScale={stageScale}
+            onTogglePause={() => {
+              engineRef.current?.togglePause();
+              canvasRef.current?.focus({ preventScroll: true });
+            }}
+            onContinue={() => {
+              engineRef.current?.togglePause();
+              canvasRef.current?.focus({ preventScroll: true });
+            }}
+            onRestartLevel={() => {
+              if (engineRef.current?.restartCurrentLevel) {
+                engineRef.current.restartCurrentLevel();
+              } else {
+                engineRef.current?.startGame(snap.levelIndex);
+              }
+              canvasRef.current?.focus({ preventScroll: true });
+            }}
+            onNextLevel={() => {
+              engineRef.current?.nextLevel();
+              canvasRef.current?.focus({ preventScroll: true });
+            }}
+            onRestartGame={() => {
+              engineRef.current?.startGame(previewTarget === 'level' ? activeLevelIndex : 0);
+              canvasRef.current?.focus({ preventScroll: true });
+            }}
+            onReturnToMenu={() => {
+              engineRef.current?.returnToMenu();
+            }}
+            onExitEditorPlaytest={onExitEditorPlaytest}
+          />
         )}
       </div>
 

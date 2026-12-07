@@ -290,6 +290,7 @@ export const STANDALONE_RUNNER_JS = `
       gameplayMode: 'auto-runner',
       levelIndex: Math.min(initialLevelIndex, Math.max(0, projectConfig.levels.length - 1)),
       score: 0,
+      levelStartScore: 0,
       lives: projectConfig.lives || 3,
       maxLives: projectConfig.lives || 3,
       scrollX: 0,
@@ -353,6 +354,9 @@ export const STANDALONE_RUNNER_JS = `
       heroSlashTimer: 0,
       heroSlashBox: null,
       collectedCount: 0,
+      coinsCount: 0,
+      totalCoinsCount: 0,
+      levelStartCoins: 0,
       rareCollectedCount: 0,
       collectedByRef: {},
       damageTaken: 0,
@@ -572,6 +576,7 @@ export const STANDALONE_RUNNER_JS = `
       state.invulnTimer = 0;
       state.portalHintTimer = 0;
       state.collectedCount = 0;
+      state.coinsCount = 0;
       state.rareCollectedCount = 0;
       state.collectedByRef = {};
       state.damageTaken = 0;
@@ -1116,7 +1121,7 @@ export const STANDALONE_RUNNER_JS = `
               rightC += 1;
             }
           }
-          var enSize = tierVal === 'boss' ? Math.round(ts * 1.84) : tierVal === 'elite' ? Math.round(ts * 1.40) : Math.round(ts * 1.24);
+          var enSize = tierVal === 'boss' ? Math.round(ts * 2.16) : tierVal === 'elite' ? Math.round(ts * 1.65) : Math.round(ts * 1.46);
           var baseFootY = (pe.row + 1) * ts;
           var startX = (pe.col + 0.5) * ts - enSize * 0.5;
           var rawStartY = baseFootY - enSize;
@@ -1317,6 +1322,21 @@ export const STANDALONE_RUNNER_JS = `
       var prog = state.gameplayMode === 'platformer'
         ? Math.min(1, state.playerX / Math.max(1, state.levelLength))
         : Math.min(1, state.scrollX / Math.max(1, state.levelLength));
+      var goalTargetVal = (pg.type === 'collect_n' || pg.type === 'collect_and_portal')
+        ? Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5)
+        : pg.type === 'defeat_boss'
+          ? 1
+          : 1;
+      var goalCurrentVal = (pg.type === 'collect_n' || pg.type === 'collect_and_portal')
+        ? state.collectedCount
+        : pg.type === 'defeat_boss'
+          ? (aliveBoss ? 0 : 1)
+          : (state.mode === 'levelComplete' || state.mode === 'victory' ? 1 : 0);
+      var goalAchievedVal = (pg.type === 'collect_n' || pg.type === 'collect_and_portal')
+        ? state.collectedCount >= goalTargetVal
+        : pg.type === 'defeat_boss'
+          ? !aliveBoss
+          : (state.mode === 'levelComplete' || state.mode === 'victory');
       onStateChange({
         mode: state.mode,
         gameplayMode: state.gameplayMode,
@@ -1336,10 +1356,17 @@ export const STANDALONE_RUNNER_JS = `
         maxLives: state.maxLives,
         progress: prog,
         collectedCount: state.collectedCount,
+        coinsCount: state.coinsCount,
+        totalCoinsCount: state.totalCoinsCount,
         bonusPoints: state.bonusPoints,
         earnedStar: state.earnedStar,
         bonusGoalsResults: state.bonusGoalsResults || [],
         primaryGoalLabel: pg.label || '',
+        goalType: pg.type || 'portal',
+        goalCurrent: goalCurrentVal,
+        goalTarget: goalTargetVal,
+        goalAchieved: goalAchievedVal,
+        portalHintText: state.portalHintTimer > 0 ? state.portalHintText : '',
         timeRemaining: state.timeRemaining,
         timeElapsed: Math.round(state.timeElapsed),
         timeUp: state.timeUp,
@@ -1553,6 +1580,22 @@ export const STANDALONE_RUNNER_JS = `
       var gp = getHeroGameplay();
       state.levelIndex = typeof fromLevelIdx === 'number' ? fromLevelIdx : 0;
       state.score = 0;
+      state.levelStartScore = 0;
+      state.totalCoinsCount = 0;
+      state.levelStartCoins = 0;
+      state.lives = gp.maxHp || projectConfig.lives || 3;
+      state.maxLives = gp.maxHp || projectConfig.lives || 3;
+      buildLevelEntities(currentLevel());
+      state.mode = 'playing';
+      audio.playSfx('game_start');
+      audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
+      notifyState();
+    }
+
+    function restartCurrentLevel() {
+      var gp = getHeroGameplay();
+      state.score = state.levelStartScore || 0;
+      state.totalCoinsCount = state.levelStartCoins || 0;
       state.lives = gp.maxHp || projectConfig.lives || 3;
       state.maxLives = gp.maxHp || projectConfig.lives || 3;
       buildLevelEntities(currentLevel());
@@ -1573,6 +1616,8 @@ export const STANDALONE_RUNNER_JS = `
     function nextLevel() {
       if (state.levelIndex + 1 < projectConfig.levels.length) {
         state.levelIndex += 1;
+        state.levelStartScore = state.score;
+        state.levelStartCoins = state.totalCoinsCount;
         buildLevelEntities(currentLevel());
         state.mode = 'playing';
         audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
@@ -2225,6 +2270,10 @@ export const STANDALONE_RUNNER_JS = `
           }
           state.collectFlash = 0.25;
           var isCoin = isCoinCollectible(it);
+          if (isCoin) {
+            state.coinsCount += 1;
+            state.totalCoinsCount += 1;
+          }
           spawnParticles(it.x + it.w * 0.5, it.y + it.h * 0.5, isCoin ? '#FACC15' : '#38BDF8', 10, 145, 220);
           audio.playSfx(isCoin ? 'coin_collect' : 'collect');
           var collectGoalTarget = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
@@ -2752,7 +2801,8 @@ export const STANDALONE_RUNNER_JS = `
         en.lastDx = en.x - prevEnX;
         en.lastDy = en.y - prevEnY;
         var enMovedDist = Math.abs(en.lastDx || 0) + Math.abs(en.lastDy || 0);
-        if (en.canFly || en.behavior === 'fly' || enMovedDist > 0.05) {
+        var enMoveSpeedPx = dt > 0 ? (enMovedDist / dt) : 0;
+        if (en.canFly || en.behavior === 'fly' || enMoveSpeedPx > 4) {
           en.moveAnimTime = (en.moveAnimTime || 0) + dt;
         } else {
           en.idleAnimTime = (en.idleAnimTime || 0) + dt;
@@ -2857,8 +2907,10 @@ export const STANDALONE_RUNNER_JS = `
         ) {
           var portalTargetCount = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
           if (pg.type === 'collect_and_portal' && state.collectedCount < portalTargetCount) {
+            var hadPortalHint = state.portalHintTimer > 0;
             state.portalHintTimer = 1.6;
             state.portalHintText = 'Собери все предметы (' + state.collectedCount + '/' + portalTargetCount + ') для портала!';
+            if (!hadPortalHint) notifyState();
           } else {
             var pCenterX = pb.drawX + (state.tileSize || 45) * 0.5;
             var pCenterY = pb.footY - 22;
@@ -2932,7 +2984,10 @@ export const STANDALONE_RUNNER_JS = `
       state.timeElapsed += dt;
       if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - dt);
       if (state.collectFlash > 0) state.collectFlash = Math.max(0, state.collectFlash - dt);
-      if (state.portalHintTimer > 0) state.portalHintTimer = Math.max(0, state.portalHintTimer - dt);
+      if (state.portalHintTimer > 0) {
+        state.portalHintTimer = Math.max(0, state.portalHintTimer - dt);
+        if (state.portalHintTimer === 0) notifyState();
+      }
 
       if (state.timeRemaining !== null) {
         var prevSec = Math.ceil(state.timeRemaining);
@@ -3034,6 +3089,10 @@ export const STANDALONE_RUNNER_JS = `
           }
           state.collectFlash = 0.25;
           var isCoinAuto = isCoinCollectible(it);
+          if (isCoinAuto) {
+            state.coinsCount += 1;
+            state.totalCoinsCount += 1;
+          }
           spawnParticles(it.x + it.w * 0.5, it.y + it.h * 0.5, isCoinAuto ? '#FACC15' : '#38BDF8', 10, 145, 220);
           audio.playSfx(isCoinAuto ? 'coin_collect' : 'collect');
           var collectGoalTarget = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
@@ -5424,6 +5483,20 @@ export const STANDALONE_RUNNER_JS = `
         return;
       }
 
+      // Skip legacy canvas HUD boxes when external themed DOM/SVG HUD is active
+      if (options.useExternalThemedHud || projectConfig.uiConfig) {
+        if (state.portalTransition && state.portalTransition.active) {
+          var fProgOnly = clampNum(state.portalTransition.timer / Math.max(0.1, state.portalTransition.duration), 0, 1);
+          if (fProgOnly > 0.5) {
+            ctx.save();
+            ctx.fillStyle = 'rgba(254, 249, 195, ' + clampNum((fProgOnly - 0.5) * 1.15, 0, 0.6) + ')';
+            ctx.fillRect(0, 0, W, H);
+            ctx.restore();
+          }
+        }
+        return;
+      }
+
       var pgHud = getLevelPrimaryGoal(lvl, getRules());
       ctx.save();
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
@@ -5558,6 +5631,7 @@ export const STANDALONE_RUNNER_JS = `
 
     return {
       startGame: startGame,
+      restartCurrentLevel: restartCurrentLevel,
       returnToMenu: returnToMenu,
       nextLevel: nextLevel,
       jump: triggerJump,

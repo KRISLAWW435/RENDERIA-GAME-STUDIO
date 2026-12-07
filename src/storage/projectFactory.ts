@@ -39,6 +39,10 @@ import {
   summarizeHeroAppearance,
 } from '../utils/heroPromptBuilder';
 import { clampHeroGameplayConfig } from '../utils/heroConfig';
+import {
+  createDefaultGameUiConfig,
+  normalizeGameUiConfig,
+} from '../utils/gameUiThemes';
 
 export function buildPrimaryGoalFromLegacy(
   goalTemplateId?: GameGoalTemplateId,
@@ -887,6 +891,7 @@ export function createDefaultRunnerGame(
       accentColor: theme.accentHex,
     },
     gameRules: createDefaultGameRules(),
+    uiConfig: createDefaultGameUiConfig(undefined, themeId),
   };
 }
 
@@ -1084,6 +1089,7 @@ export function migrateProjectV2ToV3(raw: Record<string, unknown>): Project {
     ...rawRunner,
     gameRules: migrateGameRulesToV5(rawRunner.gameRules),
     objectSettings: rawRunner.objectSettings || {},
+    uiConfig: normalizeGameUiConfig(rawRunner.uiConfig, rawRunner.themeId),
   };
 
   return {
@@ -1791,6 +1797,10 @@ export function normalizeLoadedProject(project: Project): Project {
       },
       gameRules: migratedRules,
       objectSettings: project.runnerGame?.objectSettings || {},
+      uiConfig: normalizeGameUiConfig(
+        project.runnerGame?.uiConfig,
+        project.runnerGame?.themeId,
+      ),
     },
     startScreenPipeline: {
       ...createDefaultStartScreenPipeline(),

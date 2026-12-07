@@ -17,6 +17,7 @@ import {
   MousePointer2,
   MoveHorizontal,
   Paintbrush,
+  Palette,
   PanelRightClose,
   PanelRightOpen,
   Play,
@@ -136,6 +137,7 @@ import {
 import { Lesson2MarkQuestWidget } from './Lesson2MarkQuestWidget';
 import { PlayPreviewStage } from './PlayPreviewStage';
 import { SelectedCellInspector } from './SelectedCellInspector';
+import { GameUiStudioPanel } from './panels/GameUiStudioPanel';
 
 interface TilemapEditorProps {
   project: Project;
@@ -177,6 +179,7 @@ interface TilemapEditorProps {
   saveStatus?: SaveStatus;
   onSaveRequest?: () => Promise<void> | void;
   onUpdateProject?: (updater: (prev: Project) => Project) => void;
+  onOpenUiTheme?: () => void;
 }
 
 type EditorTool = 'select' | 'brush' | 'hand' | 'erase' | 'spawn' | 'portal';
@@ -286,6 +289,7 @@ export function TilemapEditor({
   saveStatus = 'saved',
   onSaveRequest,
   onUpdateProject,
+  onOpenUiTheme,
 }: TilemapEditorProps) {
   const activeThemeId: ThemeId = useMemo(
     () => level.themeId || inferThemeIdFromWorld(project.gameBrief.world, 'forest'),
@@ -426,6 +430,7 @@ export function TilemapEditor({
   const [testedLevelIds, setTestedLevelIds] = useState<Record<string, boolean>>({});
   const [showPlaytestRouteDialog, setShowPlaytestRouteDialog] = useState(false);
   const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [uiThemeModalOpen, setUiThemeModalOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [isDraggingStroke, setIsDraggingStroke] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -1778,7 +1783,7 @@ export function TilemapEditor({
       } else if (kind === 'enemy') {
         const caps = getEnemyCapabilities(c.ref, c.enemyConfig);
         const isFlyer = caps.canFly;
-        const sizeBoost = caps.movementType === 'boss' ? 1.38 : 1.15;
+        const sizeBoost = caps.movementType === 'boss' ? 1.62 : 1.36;
         const drawW = Math.round(cellPx * sizeBoost);
         const drawH = Math.round(cellPx * sizeBoost);
         const drawX = x + (cellPx - drawW) / 2;
@@ -3416,6 +3421,26 @@ export function TilemapEditor({
               </button>
             )}
 
+            {onUpdateProject && (
+              <button
+                type="button"
+                data-testid="editor-ui-theme-btn"
+                onClick={() => {
+                  soundFx.playClick();
+                  if (!isFullscreen && !browserFullscreen && onOpenUiTheme) {
+                    onOpenUiTheme();
+                  } else {
+                    setUiThemeModalOpen(true);
+                  }
+                }}
+                title="Оформление и интерфейс игры (HUD, монеты, пауза, победа)"
+                className="min-h-[34px] px-2.5 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Palette className="w-3.5 h-3.5 shrink-0" />
+                <span>Интерфейс игры</span>
+              </button>
+            )}
+
             {/* Secondary actions compact dropdown */}
             <div className="relative" ref={moreMenuRef}>
               <button
@@ -3437,6 +3462,23 @@ export function TilemapEditor({
 
               {moreMenuOpen && (
                 <div className="absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-white border border-[#DFE9E7] shadow-xl p-1.5 z-50 space-y-1">
+                  {onUpdateProject && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        if (!isFullscreen && !browserFullscreen && onOpenUiTheme) {
+                          onOpenUiTheme();
+                        } else {
+                          setUiThemeModalOpen(true);
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                    >
+                      <Palette className="w-3.5 h-3.5 text-[#168E86]" />
+                      <span>Интерфейс игры (HUD)</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -4768,6 +4810,42 @@ export function TilemapEditor({
                 >
                   Пройти обучение заново
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {uiThemeModalOpen && onUpdateProject && (
+          <div
+            className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[55] bg-[#14282E]/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5`}
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setUiThemeModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-6xl max-h-[92vh] rounded-3xl bg-[#F8FBFA] border border-[#DFE9E7] text-[#263D45] shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3 bg-white border-b border-[#DFE9E7] flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2 text-sm font-display font-extrabold text-[#263D45]">
+                  <Palette className="w-4 h-4 text-[#20B5A7]" />
+                  <span>Интерфейс игры</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUiThemeModalOpen(false)}
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>Готово</span>
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+                <GameUiStudioPanel
+                  project={project}
+                  activeLevelIdx={levelIndex}
+                  onUpdateProject={onUpdateProject}
+                />
               </div>
             </div>
           </div>

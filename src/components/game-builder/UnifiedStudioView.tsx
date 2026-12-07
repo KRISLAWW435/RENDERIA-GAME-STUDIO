@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   Layers,
+  Palette,
   ShieldCheck,
   Skull,
   Sparkles,
@@ -33,9 +34,10 @@ import {
 import { clampCharacterScale } from '../common/CharacterScaleControl';
 import { TilemapEditor } from './TilemapEditor';
 import { EnemyStudioPanel } from './panels/EnemyStudioPanel';
+import { GameUiStudioPanel } from './panels/GameUiStudioPanel';
 import { HeroStudioPanel } from './panels/HeroStudioPanel';
 
-export type StudioSectionTab = 'level' | 'hero' | 'enemies' | 'rules';
+export type StudioSectionTab = 'level' | 'hero' | 'enemies' | 'rules' | 'ui-theme';
 
 export type StudioMode = 'lesson2-basic' | 'lesson3-full' | 'builder-studio';
 
@@ -75,6 +77,7 @@ const STUDIO_TABS: Array<{
   { id: 'hero', label: '2. Герой', shortDesc: 'Размер, бег, прыжок и атака', icon: User },
   { id: 'enemies', label: '3. Противники', shortDesc: 'Обычные, усиленные и боссы', icon: Skull },
   { id: 'rules', label: '4. Правила игры', shortDesc: 'Цель уровня, жизни и бонусы', icon: ShieldCheck },
+  { id: 'ui-theme', label: '5. Интерфейс игры', shortDesc: 'Темы HUD, монеты, пауза и победа', icon: Palette },
 ];
 
 export function UnifiedStudioView({
@@ -412,6 +415,7 @@ export function UnifiedStudioView({
             return onSaveProjectNow?.();
           }}
           onUpdateProject={onUpdateProject}
+          onOpenUiTheme={() => setActiveTab('ui-theme')}
         />
 
         {alphaWarningBanner}
@@ -478,6 +482,20 @@ export function UnifiedStudioView({
             compact
             hideBossGoal={isLesson2}
             project={project}
+            onUpdateProject={(updater) => {
+              onUpdateProject(updater);
+              onLevelEdited?.();
+            }}
+          />
+        </div>
+      )}
+
+      {/* SECTION 5: GAME UI THEME */}
+      {effectiveTab === 'ui-theme' && (
+        <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3 sm:p-4">
+          <GameUiStudioPanel
+            project={project}
+            activeLevelIdx={safeLevelIdx}
             onUpdateProject={(updater) => {
               onUpdateProject(updater);
               onLevelEdited?.();

@@ -651,6 +651,44 @@ export interface PosterConfig {
   savedAssetId?: string;
 }
 
+export type GameUiThemeId =
+  | 'adventure'
+  | 'fantasy'
+  | 'pixel'
+  | 'cyber'
+  | 'cute'
+  | 'minimal';
+
+export type GameUiPanelShape = 'rounded' | 'sharp' | 'chamfer' | 'pixel' | 'pill';
+
+export type GameUiLayoutPreset = 'corners' | 'top-bar' | 'compact-split';
+
+export type GameUiHealthMode = 'hearts' | 'bar';
+
+export interface GameUiVisibility {
+  showHealth: boolean;
+  showLives: boolean;
+  showCoins: boolean;
+  showScore: boolean;
+  showGoal: boolean;
+  showTimer: boolean;
+  showLevelProgress: boolean;
+  showPauseButton: boolean;
+}
+
+export interface GameUiConfig {
+  themeId: GameUiThemeId;
+  primaryColor: string;
+  accentColor: string;
+  panelShape: GameUiPanelShape;
+  hudScale: number;
+  iconScale: number;
+  panelOpacity: number;
+  hudLayout: GameUiLayoutPreset;
+  healthMode: GameUiHealthMode;
+  visibility: GameUiVisibility;
+}
+
 export interface RunnerGameConfig {
   themeId: ThemeId;
   gameplayMode?: GamePlayMode;
@@ -662,6 +700,7 @@ export interface RunnerGameConfig {
   poster: PosterConfig;
   gameRules?: GameRulesConfig;
   objectSettings?: Record<string, ObjectItemSettings>;
+  uiConfig?: GameUiConfig;
 }
 
 export interface BuildEventRecord {
@@ -846,6 +885,7 @@ export type BuilderSection =
   | 'collectibles'
   | 'obstacles'
   | 'levels'
+  | 'ui-theme'
   | 'sound-lab'
   | 'poster';
 

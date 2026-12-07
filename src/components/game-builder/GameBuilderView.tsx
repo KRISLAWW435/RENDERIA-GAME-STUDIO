@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   Mountain,
   Music,
+  Palette,
   Plus,
   RotateCcw,
   ShieldAlert,
@@ -51,6 +52,7 @@ import { PosterBuilderModal } from './PosterBuilderModal';
 import { SoundLabPanel } from './SoundLabPanel';
 import { SpriteSheetCutterModal } from './SpriteSheetCutterModal';
 import { CharacterPoseEditorPanel } from './panels/CharacterPoseEditorPanel';
+import { GameUiStudioPanel } from './panels/GameUiStudioPanel';
 import { LevelWorkspacePanel } from './panels/LevelWorkspacePanel';
 
 interface GameBuilderViewProps {
@@ -144,6 +146,7 @@ const SECTION_ITEMS: Array<{
   { id: 'collectibles', label: 'Предметы', icon: Sparkles },
   { id: 'obstacles', label: 'Препятствия', icon: ShieldAlert },
   { id: 'levels', label: 'Сложность', icon: Layers },
+  { id: 'ui-theme', label: 'Интерфейс игры', icon: Palette },
   { id: 'sound-lab', label: 'Звук (Sound Lab)', icon: Music },
   { id: 'poster', label: 'Афиша', icon: ImageIcon },
 ];
@@ -157,7 +160,8 @@ export function GameBuilderView({
   onExportZip,
   onReturnToLesson,
 }: GameBuilderViewProps) {
-  const resolveBuilderMode = (sec: BuilderSection): 'studio' | 'guided' | 'advanced' => {
+  const resolveBuilderMode = (sec: BuilderSection): 'studio' | 'guided' | 'ui-theme' | 'advanced' => {
+    if (sec === 'ui-theme') return 'ui-theme';
     if (sec === 'sound-lab' || sec === 'poster') return 'advanced';
     if (
       sec === 'character' ||
@@ -171,7 +175,7 @@ export function GameBuilderView({
     return 'guided';
   };
 
-  const [builderMode, setBuilderMode] = useState<'studio' | 'guided' | 'advanced'>(() =>
+  const [builderMode, setBuilderMode] = useState<'studio' | 'guided' | 'ui-theme' | 'advanced'>(() =>
     resolveBuilderMode(initialSection),
   );
   const [guidedStep, setGuidedStep] = useState<GuidedStepId>(() =>
@@ -793,7 +797,7 @@ export function GameBuilderView({
           />
 
           {/* Unified Mode Switcher */}
-          <div className="inline-flex rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] p-0.5">
+          <div className="inline-flex flex-wrap rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] p-0.5 gap-0.5">
             <button
               type="button"
               onClick={() => {
@@ -822,6 +826,24 @@ export function GameBuilderView({
               }`}
             >
               Стартовый экран
+            </button>
+            <button
+              type="button"
+              data-testid="builder-tab-ui-theme"
+              onClick={() => {
+                soundFx.playClick();
+                setBuilderMode('ui-theme');
+                setSection('ui-theme');
+                setFocusPlay(false);
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                builderMode === 'ui-theme'
+                  ? 'bg-[#20B5A7] text-white shadow-xs'
+                  : 'text-[#667D82] hover:text-[#263D45]'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>Интерфейс игры</span>
             </button>
             <button
               type="button"
@@ -863,7 +885,7 @@ export function GameBuilderView({
             </select>
           )}
 
-          {builderMode !== 'studio' && (
+          {builderMode !== 'studio' && builderMode !== 'ui-theme' && (
             <button
               type="button"
               onClick={() => {
@@ -880,7 +902,7 @@ export function GameBuilderView({
             </button>
           )}
 
-          {(builderMode === 'advanced' || builderMode === 'studio') && (
+          {(builderMode === 'advanced' || builderMode === 'studio' || builderMode === 'ui-theme') && (
             <>
               <button
                 type="button"
@@ -985,8 +1007,19 @@ export function GameBuilderView({
         </div>
       )}
 
+      {/* Dedicated Game UI Theme Studio Mode (Full Width) */}
+      {builderMode === 'ui-theme' && (
+        <div className="bg-white rounded-3xl border border-[#DFE9E7] p-4 sm:p-5">
+          <GameUiStudioPanel
+            project={project}
+            activeLevelIdx={activeLevelIdx}
+            onUpdateProject={onUpdateProject}
+          />
+        </div>
+      )}
+
       {/* Main Builder Layout (Guided Start Screen & Advanced Tools) */}
-      {builderMode !== 'studio' && (
+      {builderMode !== 'studio' && builderMode !== 'ui-theme' && (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* Left in Guided Mode: Persistent Live Moodboard Sidebar */}
         {!focusPlay && builderMode === 'guided' && (
@@ -1673,7 +1706,16 @@ export function GameBuilderView({
               </div>
             )}
 
-            {/* 7. SOUND LAB */}
+            {/* 7. GAME UI THEME */}
+            {builderMode === 'advanced' && section === 'ui-theme' && (
+              <GameUiStudioPanel
+                project={project}
+                activeLevelIdx={activeLevelIdx}
+                onUpdateProject={onUpdateProject}
+              />
+            )}
+
+            {/* 8. SOUND LAB */}
             {builderMode === 'advanced' && section === 'sound-lab' && (
               <SoundLabPanel project={project} onUpdateProject={onUpdateProject} />
             )}

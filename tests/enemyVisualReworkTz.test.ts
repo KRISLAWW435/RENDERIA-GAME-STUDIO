@@ -509,8 +509,10 @@ test('5. Runtime engine sets up presetFrames, drone.canFly, new enemies, and dyi
     assert.ok(STANDALONE_RUNNER_JS.includes('attackAnimTimer'));
     assert.ok(STANDALONE_RUNNER_JS.includes('drawEnemySpriteFrame'));
     assert.ok(STANDALONE_RUNNER_JS.includes('getRunFramesUnifiedBounds'));
-    assert.ok(STANDALONE_RUNNER_JS.includes('ts * 1.24'));
-    assert.ok(STANDALONE_RUNNER_JS.includes('ts * 1.84'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('ts * 1.46'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('ts * 1.65'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('ts * 2.16'));
+    assert.ok(STANDALONE_RUNNER_JS.includes('enMoveSpeedPx'));
     assert.ok(STANDALONE_RUNNER_JS.includes('deathTimer'));
     assert.ok(STANDALONE_RUNNER_JS.includes("drone: { name: 'Патрульный дрон', tier: 'elite', canFly: true"));
   } finally {
@@ -637,4 +639,206 @@ test('7. Sprite sharpness check, legacy save normalization, and patrol/detect co
   assert.equal(resolved.name, 'Лесной слизень');
   assert.equal(resolved.patrolSpan, 280);
   assert.equal(resolved.detectRadius, 340);
+});
+
+test('8. Stage 2 runtime drives 4 FPS ping-pong Move, calm Idle when stopped, enlarged bounds, and gates attack frames by attackType', () => {
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const prevImg = (globalThis as Record<string, unknown>).Image;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  const prevPerf = globalThis.performance;
+
+  let rafCb: ((now: number) => void) | null = null;
+  let nowMs = 0;
+  const drawnFrames: Array<{ src: string; dw: number; dh: number }> = [];
+
+  const mockCtx = new Proxy(
+    {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      globalAlpha: 1,
+      createLinearGradient: () => ({ addColorStop() {} }),
+      createRadialGradient: () => ({ addColorStop() {} }),
+      measureText: (t: string) => ({ width: String(t || '').length * 10 }),
+      getImageData: (_x: number, _y: number, w: number, h: number) => {
+        const data = new Uint8ClampedArray(w * h * 4);
+        // Simulate centered character pixels covering ~78% width x ~85% height
+        const x0 = Math.floor(w * 0.11);
+        const x1 = Math.ceil(w * 0.89);
+        const y0 = Math.floor(h * 0.08);
+        const y1 = Math.ceil(h * 0.93);
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            data[(y * w + x) * 4 + 3] = 255;
+          }
+        }
+        return { data };
+      },
+      drawImage: (
+        img: { src?: string },
+        _sx: number,
+        _sy: number,
+        _sw: number,
+        _sh: number,
+        _dx?: number,
+        _dy?: number,
+        dw?: number,
+        dh?: number,
+      ) => {
+        if (img && typeof img.src === 'string' && typeof dw === 'number' && typeof dh === 'number') {
+          drawnFrames.push({ src: img.src, dw, dh });
+        }
+      },
+    },
+    {
+      get(target, prop) {
+        if (prop in target) return (target as Record<PropertyKey, unknown>)[prop];
+        return () => {};
+      },
+    },
+  );
+
+  try {
+    const mockWin: Record<string, unknown> = {
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    (globalThis as Record<string, unknown>).window = mockWin;
+    (globalThis as Record<string, unknown>).document = {
+      createElement: () => ({ width: 256, height: 256, getContext: () => mockCtx }),
+    };
+    (globalThis as Record<string, unknown>).Image = class {
+      complete = true;
+      naturalWidth = 256;
+      naturalHeight = 256;
+      src = '';
+    };
+    globalThis.performance = { now: () => nowMs } as Performance;
+    globalThis.requestAnimationFrame = ((cb: (t: number) => void) => {
+      rafCb = cb;
+      return 1;
+    }) as unknown as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = () => {};
+
+    const evalEngine = new Function(
+      'window',
+      `${STANDALONE_RUNNER_JS}; return window.RenderiaRunnerEngine;`,
+    );
+    const engineNs = evalEngine(mockWin) as {
+      createRunnerEngine: (opts: unknown) => {
+        startGame: (idx?: number) => void;
+        getState: () => { mode: string };
+        destroy: () => void;
+      };
+    };
+
+    // Case A: Stationary guard-dog (patrolSpan=40 -> confined to 1 column -> stays idle!) vs flying bat (4 FPS ping-pong) vs ranged bot (attacks hero!)
+    const cfg = createDefaultRunnerGame('forest', 'Stage 2 Runtime');
+    const tm = buildDefaultPlatformerTilemap('forest', 'easy');
+    // Remove random preset cells except solids
+    tm.cells = tm.cells.filter((c) => c.kind === 'solid');
+    tm.cells.push(
+      // Stationary contact slime right next to hero (no patrol room, far-away check via contact)
+      {
+        col: 12,
+        row: 9,
+        ref: 'preset:enemy:slime',
+        category: 'object',
+        kind: 'enemy',
+        enemyConfig: { behavior: 'guard', attackType: 'contact', patrolSpan: 40, detectRadius: 120 },
+      },
+      // Patrolling melee beetle (cycles move_1 -> move_2 -> move_3 -> move_2 at 4 FPS)
+      {
+        col: 8,
+        row: 9,
+        ref: 'preset:enemy:beetle',
+        category: 'object',
+        kind: 'enemy',
+        enemyConfig: { behavior: 'patrol', attackType: 'melee', patrolSpan: 220, speed: 95 },
+      },
+      // Ranged bot near hero spawn so it fires and triggers attack frame
+      {
+        col: 6,
+        row: 9,
+        ref: 'preset:enemy:bot',
+        category: 'object',
+        kind: 'enemy',
+        enemyConfig: { behavior: 'ranged', attackType: 'ranged', detectRadius: 340, attackRange: 300 },
+      },
+    );
+    cfg.levels = [
+      {
+        ...cfg.levels[0],
+        gameplayMode: 'platformer',
+        tilemap: tm,
+      },
+    ];
+
+    const assetUrls: Record<string, string> = {};
+    for (const id of ['slime', 'beetle', 'bot']) {
+      for (const st of ['idle', 'move_1', 'move_2', 'move_3', 'attack', 'hit', 'death']) {
+        assetUrls[`preset:enemy-frame:${id}:${st}`] = `mock://${id}/${st}`;
+      }
+      assetUrls[`preset:enemy:${id}`] = `mock://${id}/idle`;
+    }
+
+    const engine = engineNs.createRunnerEngine({
+      canvas: { getContext: () => mockCtx, addEventListener() {}, removeEventListener() {} },
+      config: cfg,
+      assetUrls,
+      initialState: 'menu',
+    });
+
+    try {
+      engine.startGame(0);
+      const beetleSequence: string[] = [];
+      const slimeFrames: string[] = [];
+      const botFrames: string[] = [];
+      // Step in 60ms ticks (note RAF caps dt at 0.05s = 50ms) across ~1.2s -> captures all 4 ping-pong steps cleanly
+      for (let step = 0; step < 26; step++) {
+        drawnFrames.length = 0;
+        if (rafCb) (rafCb as (t: number) => void)((nowMs += 50));
+        for (const d of drawnFrames) {
+          if (d.src.startsWith('mock://beetle/')) {
+            const st = d.src.slice('mock://beetle/'.length);
+            if (beetleSequence[beetleSequence.length - 1] !== st) beetleSequence.push(st);
+            // Elite size at ts=45 is ~74px -> drawn character width/height must reflect enlarged scale
+            assert.ok(d.dw >= 64 && d.dh >= 64, `Expected enlarged elite draw bounds, got ${d.dw}x${d.dh}`);
+          } else if (d.src.startsWith('mock://slime/')) {
+            slimeFrames.push(d.src.slice('mock://slime/'.length));
+          } else if (d.src.startsWith('mock://bot/')) {
+            botFrames.push(d.src.slice('mock://bot/'.length));
+          }
+        }
+      }
+
+      // Stationary guard slime stays in calm idle and NEVER triggers attack frame (contact-only)
+      assert.ok(slimeFrames.length > 0 && slimeFrames.every((s) => s === 'idle'), `Expected stationary contact slime to stay in idle, got ${Array.from(new Set(slimeFrames)).join(',')}`);
+
+      // Patrolling beetle cycles move_1, move_2, move_3 (and ping-pong move_2) without mixing idle
+      assert.ok(
+        beetleSequence.includes('move_1') &&
+          beetleSequence.includes('move_2') &&
+          beetleSequence.includes('move_3'),
+        `Expected full 3-frame walk cycle on beetle, got ${beetleSequence.join(' -> ')}`,
+      );
+      assert.equal(beetleSequence.includes('idle'), false, `Patrolling beetle should not flash idle: ${beetleSequence.join(' -> ')}`);
+
+      // Ranged bot within detectRadius fires and triggers expressive attack frame
+      assert.ok(botFrames.includes('attack'), `Expected ranged bot to play attack frame, saw ${Array.from(new Set(botFrames)).join(',')}`);
+    } finally {
+      engine.destroy();
+    }
+  } finally {
+    (globalThis as Record<string, unknown>).window = prevWindow;
+    (globalThis as Record<string, unknown>).document = prevDoc;
+    (globalThis as Record<string, unknown>).Image = prevImg;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel;
+    globalThis.performance = prevPerf;
+  }
 });

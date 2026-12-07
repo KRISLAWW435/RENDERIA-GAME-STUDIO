@@ -26,10 +26,17 @@ export interface RunnerEngineSnapshot {
   maxLives: number;
   progress: number;
   collectedCount: number;
+  coinsCount?: number;
+  totalCoinsCount?: number;
   bonusPoints: number;
   earnedStar: boolean;
   bonusGoalsResults?: BonusGoalSnapshotResult[];
   primaryGoalLabel?: string;
+  goalType?: string;
+  goalCurrent?: number;
+  goalTarget?: number;
+  goalAchieved?: boolean;
+  portalHintText?: string;
   timeRemaining: number | null;
   timeElapsed: number;
   timeUp: boolean;
@@ -58,6 +65,7 @@ export interface RunnerAssetStatus {
 
 export interface RunnerEngineInstance {
   startGame: (fromLevelIdx?: number) => void;
+  restartCurrentLevel?: () => void;
   returnToMenu: () => void;
   nextLevel: () => void;
   jump: () => void;
@@ -98,6 +106,7 @@ export function createRunnerEngineInstance(options: {
   initialState?: 'menu' | 'playing';
   initialLevelIndex?: number;
   showHitboxes?: boolean;
+  useExternalThemedHud?: boolean;
   onStateChange: (snap: RunnerEngineSnapshot) => void;
   onAssetStatusChange?: (status: RunnerAssetStatus) => void;
   onSfx?: (event: string) => void;

@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   Lock,
   Music,
+  Palette,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -62,6 +63,7 @@ import { PosterBuilderModal } from '../game-builder/PosterBuilderModal';
 import { SoundLabPanel } from '../game-builder/SoundLabPanel';
 import { SpriteSheetCutterModal } from '../game-builder/SpriteSheetCutterModal';
 import { CharacterPoseEditorPanel } from '../game-builder/panels/CharacterPoseEditorPanel';
+import { GameUiStudioPanel } from '../game-builder/panels/GameUiStudioPanel';
 import { LevelWorkspacePanel } from '../game-builder/panels/LevelWorkspacePanel';
 import { MentorApprovalPanel } from '../mentor-approval/MentorApprovalPanel';
 import { MoodboardModal, MoodboardSidebar } from '../studio/MoodboardPanel';
@@ -87,6 +89,7 @@ type ContextualToolId =
   | 'character'
   | 'level1-objects'
   | 'rules'
+  | 'ui-theme'
   | 'levels'
   | 'sound'
   | 'poster';
@@ -2547,6 +2550,14 @@ export function MissionRunner({
             icon: Sparkles,
           },
           {
+            id: 'ui-theme',
+            label: 'Интерфейс игры',
+            desc: 'Выбор стиля HUD, сердечек, монет, паузы и экрана победы',
+            unlocked: true,
+            unlockHint: 'Доступно всегда',
+            icon: Palette,
+          },
+          {
             id: 'sound',
             label: 'Звук (Sound Lab)',
             desc: 'Музыка меню и уровней, звуковые эффекты и свои треки',
@@ -2709,6 +2720,13 @@ export function MissionRunner({
                     )}
                     {activeTool === 'rules' && (
                       <GameRulesStep project={project} onUpdateProject={onUpdateProject} />
+                    )}
+                    {activeTool === 'ui-theme' && (
+                      <GameUiStudioPanel
+                        project={project}
+                        activeLevelIdx={activeLevelIdx}
+                        onUpdateProject={onUpdateProject}
+                      />
                     )}
                     {activeTool === 'sound' && (
                       <SoundLabPanel project={project} onUpdateProject={onUpdateProject} />

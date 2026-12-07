@@ -21,9 +21,11 @@ import type {
 } from '../../../types/project';
 import {
   ENEMY_ATTACK_TYPE_LABELS,
+  ENEMY_BEHAVIOR_EXPLANATIONS,
   ENEMY_BEHAVIOR_LABELS,
   BUILTIN_ENEMY_CATALOG,
   ENEMY_TIER_LABELS,
+  getEnemyCapabilities,
   resolveConfiguredEnemyProfile,
 } from '../../../utils/enemyCatalog';
 import { soundFx } from '../../../utils/soundFx';
@@ -114,6 +116,7 @@ export function EnemyStudioPanel({
     allEntries[0];
 
   const activeProfile = activeEntry.profile;
+  const activeCapabilities = getEnemyCapabilities(activeEntry.ref, activeProfile);
 
   const updateEnemyProfile = (ref: string, patch: Partial<EnemyProfileConfig>) => {
     const merged: EnemyProfileConfig = {
@@ -375,7 +378,11 @@ export function EnemyStudioPanel({
             <label className="space-y-1 block">
               <span className="font-bold text-[#263D45]">Поведение (ИИ)</span>
               <select
-                value={activeProfile.behavior}
+                value={
+                  activeCapabilities.allowedBehaviors.includes(activeProfile.behavior)
+                    ? activeProfile.behavior
+                    : activeCapabilities.allowedBehaviors[0]
+                }
                 onChange={(e) =>
                   updateEnemyProfile(activeEntry.ref, {
                     behavior: e.target.value as EnemyBehavior,
@@ -383,18 +390,25 @@ export function EnemyStudioPanel({
                 }
                 className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] font-bold text-[#263D45]"
               >
-                {(Object.keys(ENEMY_BEHAVIOR_LABELS) as EnemyBehavior[]).map((b) => (
+                {activeCapabilities.allowedBehaviors.map((b) => (
                   <option key={b} value={b}>
                     {ENEMY_BEHAVIOR_LABELS[b]}
                   </option>
                 ))}
               </select>
+              <span className="block text-[11px] text-[#667D82] leading-snug">
+                {ENEMY_BEHAVIOR_EXPLANATIONS[activeProfile.behavior]}
+              </span>
             </label>
 
             <label className="space-y-1 block">
               <span className="font-bold text-[#263D45]">Тип атаки</span>
               <select
-                value={activeProfile.attackType}
+                value={
+                  activeCapabilities.allowedAttackTypes.includes(activeProfile.attackType)
+                    ? activeProfile.attackType
+                    : activeCapabilities.allowedAttackTypes[0]
+                }
                 onChange={(e) =>
                   updateEnemyProfile(activeEntry.ref, {
                     attackType: e.target.value as EnemyAttackType,
@@ -402,7 +416,7 @@ export function EnemyStudioPanel({
                 }
                 className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] font-bold text-[#263D45]"
               >
-                {(Object.keys(ENEMY_ATTACK_TYPE_LABELS) as EnemyAttackType[]).map((at) => (
+                {activeCapabilities.allowedAttackTypes.map((at) => (
                   <option key={at} value={at}>
                     {ENEMY_ATTACK_TYPE_LABELS[at]}
                   </option>

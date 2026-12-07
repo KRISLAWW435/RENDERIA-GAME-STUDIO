@@ -389,7 +389,10 @@ export function evaluateLesson2QuestCondition(
     };
   }
 
-  const report = analyzePlatformerPassability(tm, level1);
+  const report = analyzePlatformerPassability(tm, level1, {
+    gameplay: project.runnerGame?.character?.gameplay,
+    scale: project.runnerGame?.character?.scale,
+  });
   const cells = tm.cells;
 
   if (questId === 'q1_route') {
@@ -711,10 +714,16 @@ export function getNormalizedLesson2QuestState(project: Project): Lesson2QuestPr
   const freeBuildUnlocked = Boolean(
     raw?.freeBuildUnlocked || completedIds.length >= LESSON2_MARK_QUESTS.length,
   );
+  const allCompleted = completedIds.length >= LESSON2_MARK_QUESTS.length || freeBuildUnlocked;
+  const normalizedCompletedIds = allCompleted
+    ? LESSON2_MARK_QUESTS.map((q) => q.id)
+    : completedIds;
   return {
-    completedIds,
-    needsRecheckIds: (raw?.needsRecheckIds ?? []).filter((id) => completedSet.has(id)),
-    activeQuestId,
+    completedIds: normalizedCompletedIds,
+    needsRecheckIds: allCompleted
+      ? []
+      : (raw?.needsRecheckIds ?? []).filter((id) => completedSet.has(id)),
+    activeQuestId: allCompleted ? 'q6_playtest' : activeQuestId,
     dismissedPopupQuestId: raw?.dismissedPopupQuestId ?? null,
     editorOnboardingCompleted: Boolean(raw?.editorOnboardingCompleted),
     goalConfigured: Boolean(
@@ -784,6 +793,15 @@ export function isQuestUnlocked(
  */
 export function syncLesson2QuestIntegrity(project: Project): Lesson2QuestProgressState {
   const state = getNormalizedLesson2QuestState(project);
+  if (
+    state.freeBuildUnlocked ||
+    state.completedIds.length >= LESSON2_MARK_QUESTS.length
+  ) {
+    return {
+      ...state,
+      needsRecheckIds: [],
+    };
+  }
   const nextRecheck: Lesson2QuestId[] = [];
   for (const id of state.completedIds) {
     const check = evaluateLesson2QuestCondition(project, id, state);
@@ -877,7 +895,10 @@ export function verifyAndAdvanceLesson2Quest(
   const completedIds = LESSON2_MARK_QUESTS.map((q) => q.id).filter((id) =>
     completedSet.has(id),
   );
-  const remainingRecheck = (state.needsRecheckIds ?? []).filter((id) => id !== targetQuest.id);
+  const remainingRecheck =
+    completedIds.length >= LESSON2_MARK_QUESTS.length
+      ? []
+      : (state.needsRecheckIds ?? []).filter((id) => id !== targetQuest.id);
 
   const rewardOutcome = awardLesson2CoinsWithCap(
     project.coins,
@@ -895,7 +916,7 @@ export function verifyAndAdvanceLesson2Quest(
   const nextQuestState: Lesson2QuestProgressState = {
     ...state,
     completedIds,
-    needsRecheckIds: remainingRecheck,
+    needsRecheckIds: allCompleted ? [] : remainingRecheck,
     activeQuestId: nextActiveId,
     dismissedPopupQuestId: nextPending ? null : targetQuest.id,
     freeBuildUnlocked,

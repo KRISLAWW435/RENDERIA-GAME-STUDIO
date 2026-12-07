@@ -1421,14 +1421,16 @@ function normalizeLegacyLesson2Quests(
     const idx = completed.indexOf('q6_playtest');
     completed.splice(idx, 0, 'q6_goal');
   }
+  const freeBuildUnlocked = Boolean(raw.freeBuildUnlocked || completed.length >= 7);
   return {
     ...raw,
     completedIds: completed,
+    ...(freeBuildUnlocked ? { needsRecheckIds: [] } : {}),
     goalConfigured: Boolean(
       raw.goalConfigured || completed.includes('q6_goal') || completed.includes('q6_playtest'),
     ),
     editorOnboardingCompleted: Boolean(raw.editorOnboardingCompleted),
-    freeBuildUnlocked: Boolean(raw.freeBuildUnlocked || completed.length >= 7),
+    freeBuildUnlocked,
   };
 }
 
@@ -1542,35 +1544,57 @@ function repairCorruptedHeroBrief(
   };
 }
 
+export function getMaxColsForLevel(levelIndex: number): number {
+  return levelIndex === 0 ? 64 : 120;
+}
+
 export function normalizeLoadedProject(project: Project): Project {
   const fallbackThemeId = project.runnerGame?.themeId || 'forest';
-  const levels = (project.runnerGame?.levels || []).map((lvl) => {
+  const levels = (project.runnerGame?.levels || []).map((lvl, lvlIdx) => {
     const lvlTheme = lvl.themeId || fallbackThemeId;
     const hasScene = Boolean(lvl.backgroundRef || lvl.obstacleRefs?.length || lvl.collectibleRefs?.length);
+    const maxCols = getMaxColsForLevel(lvlIdx);
+    const clampedCols = lvl.tilemap
+      ? Math.max(24, Math.min(maxCols, Number(lvl.tilemap.cols) || 48))
+      : 48;
     const normalizedTilemap: TilemapLevelData | undefined = lvl.tilemap
       ? {
-          cols: Math.max(24, Math.min(120, Number(lvl.tilemap.cols) || 48)),
+          cols: clampedCols,
           rows: Math.max(8, Math.min(20, Number(lvl.tilemap.rows) || 12)),
           tileSize: Math.max(32, Math.min(72, Number(lvl.tilemap.tileSize) || 45)),
           cells: Array.isArray(lvl.tilemap.cells)
-            ? lvl.tilemap.cells.map((c) => ({
-                ...c,
-                ...(c.platformConfig ? { platformConfig: { ...c.platformConfig } } : {}),
-                ...(c.hazardConfig ? { hazardConfig: { ...c.hazardConfig } } : {}),
-                ...(c.enemyConfig ? { enemyConfig: { ...c.enemyConfig } } : {}),
-              }))
+            ? lvl.tilemap.cells
+                .filter((c) => c && c.col >= 0 && c.col < clampedCols)
+                .map((c) => ({
+                  ...c,
+                  ...(c.platformConfig ? { platformConfig: { ...c.platformConfig } } : {}),
+                  ...(c.hazardConfig ? { hazardConfig: { ...c.hazardConfig } } : {}),
+                  ...(c.enemyConfig ? { enemyConfig: { ...c.enemyConfig } } : {}),
+                }))
             : [],
           ...(Array.isArray(lvl.tilemap.decorCells)
             ? {
-                decorCells: lvl.tilemap.decorCells.map((c) => ({
-                  ...c,
-                  category: 'decor' as const,
-                  kind: 'decor' as const,
-                })),
+                decorCells: lvl.tilemap.decorCells
+                  .filter((c) => c && c.col >= 0 && c.col < clampedCols)
+                  .map((c) => ({
+                    ...c,
+                    category: 'decor' as const,
+                    kind: 'decor' as const,
+                  })),
               }
             : {}),
-          spawn: lvl.tilemap.spawn ? { ...lvl.tilemap.spawn } : { col: 2, row: 9 },
-          portal: lvl.tilemap.portal ? { ...lvl.tilemap.portal } : { col: 44, row: 9 },
+          spawn: lvl.tilemap.spawn
+            ? {
+                col: Math.max(0, Math.min(clampedCols - 1, lvl.tilemap.spawn.col)),
+                row: lvl.tilemap.spawn.row,
+              }
+            : { col: 2, row: 9 },
+          portal: lvl.tilemap.portal
+            ? {
+                col: Math.max(0, Math.min(clampedCols - 1, lvl.tilemap.portal.col)),
+                row: lvl.tilemap.portal.row,
+              }
+            : { col: Math.min(44, clampedCols - 4), row: 9 },
           moveSpeedPxSec: lvl.tilemap.moveSpeedPxSec,
           jumpVelocityPxSec: lvl.tilemap.jumpVelocityPxSec,
           animFps: lvl.tilemap.animFps,

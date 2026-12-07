@@ -258,16 +258,36 @@ export function buildPlaytestRouteFeedback(
 
   // Lesson 2: friendly message + concrete solution suggestion, without technical jump math
   const issuesText = report.issues.join(' ').toLowerCase();
+  const spawnIssue = report.issues.find((iss) => iss.toLowerCase().includes('старт')) || '';
+  const spawnIssueLower = spawnIssue.toLowerCase();
   let message =
     'Кажется, между платформами слишком большое расстояние. Попробуй добавить промежуточную платформу.';
   let solutionHint =
     'Поставь 1–2 блока платформы между разрывом, чтобы герой спокойно перепрыгнул к цели.';
 
-  if (issuesText.includes('старт')) {
-    message =
-      'Под точкой старта нет надёжной опоры или на старте стоит преграда. Проверь клетку старта!';
-    solutionHint =
-      'Поставь прочную платформу под героем и убери шипы с клетки старта.';
+  if (spawnIssue) {
+    if (spawnIssueLower.includes('границ')) {
+      message = 'Точка старта героя выходит за пределы уровня.';
+      solutionHint = 'Перемести зелёный маркер старта внутрь карты над твёрдой платформой.';
+    } else if (spawnIssueLower.includes('полный рост') || spawnIssueLower.includes('низкий блок')) {
+      message = 'Над точкой старта висит блок — герою не хватает высоты, чтобы встать.';
+      solutionHint = 'Удали блок прямо над зелёным маркером старта, чтобы над головой героя было свободно.';
+    } else if (spawnIssueLower.includes('застрял') || spawnIssueLower.includes('внутри')) {
+      message = 'Точка старта пересекается с твёрдым блоком — герой застрянет на месте.';
+      solutionHint = 'Убери блок с клетки старта или переставь зелёный маркер старта на свободное место над платформой.';
+    } else if (spawnIssueLower.includes('враг')) {
+      message = 'В точке появления героя стоит враг — герой сразу столкнётся с ним на старте.';
+      solutionHint = 'Переставь врага дальше по маршруту, чтобы у героя было безопасное место на старте.';
+    } else if (spawnIssueLower.includes('опасн') || spawnIssueLower.includes('шип') || spawnIssueLower.includes('ловушк')) {
+      message = 'В зоне старта стоит опасная преграда — герой получит урон сразу при появлении.';
+      solutionHint = 'Убери шипы или ловушку с клетки старта и соседних клеток перед героем.';
+    } else if (spawnIssueLower.includes('опор') || spawnIssueLower.includes('пропаст')) {
+      message = 'Под ногами героя на старте нет твёрдой платформы — он сразу упадёт вниз.';
+      solutionHint = 'Поставь прочную платформу прямо под зелёным маркером старта.';
+    } else {
+      message = spawnIssue;
+      solutionHint = report.hints[0] || 'Проверь зелёную точку старта: под ногами должна быть платформа, а вокруг — свободно.';
+    }
   } else if (issuesText.includes('портал') || issuesText.includes('финиш')) {
     if (issuesText.includes('шипы') || issuesText.includes('опасност') || issuesText.includes('замурован')) {
       message = 'Путь к финишному порталу перекрыт. Освободи клетку финиша от блоков или преград!';

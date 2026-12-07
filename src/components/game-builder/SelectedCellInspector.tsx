@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { ChevronDown, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import type {
+  EnemyAttackType,
+  EnemyBehavior,
+  EnemyProfileConfig,
   HazardBehaviorConfig,
+  ObjectItemSettings,
   PlatformBehaviorConfig,
   PlatformBehaviorType,
   TilemapCell,
@@ -14,6 +18,14 @@ import {
   resolveCellHazardConfig,
   resolveCellPlatformConfig,
 } from '../../utils/cellProperties';
+import {
+  ENEMY_ATTACK_TYPE_LABELS,
+  ENEMY_BEHAVIOR_EXPLANATIONS,
+  ENEMY_BEHAVIOR_LABELS,
+  ENEMY_TIER_LABELS,
+  getEnemyCapabilities,
+  resolveConfiguredEnemyProfile,
+} from '../../utils/enemyCatalog';
 
 interface SelectedCellInspectorProps {
   cell: TilemapCell;
@@ -21,6 +33,8 @@ interface SelectedCellInspectorProps {
   fallbackTitle: string;
   layer?: 'foreground' | 'decor';
   coexistingLayerLabel?: string;
+  objectSettings?: Record<string, ObjectItemSettings>;
+  tileSize?: number;
   onSwitchLayer?: () => void;
   onUpdateCell: (
     col: number,
@@ -37,6 +51,8 @@ export function SelectedCellInspector({
   fallbackTitle,
   layer,
   coexistingLayerLabel,
+  objectSettings,
+  tileSize = 45,
   onSwitchLayer,
   onUpdateCell,
   onDeleteCell,
@@ -46,11 +62,16 @@ export function SelectedCellInspector({
 
   const isPlatform = kind === 'solid';
   const isHazard = kind === 'hazard';
+  const isEnemy = kind === 'enemy';
   const isDecor = kind === 'decor' || layer === 'decor';
   const isCheckpoint = kind === 'checkpoint';
 
   const platformCfg = isPlatform ? resolveCellPlatformConfig(cell) : null;
   const hazardCfg = isHazard ? resolveCellHazardConfig(cell, fallbackTitle) : null;
+  const enemyCfg = isEnemy
+    ? resolveConfiguredEnemyProfile(cell.ref, objectSettings, cell.enemyConfig)
+    : null;
+  const enemyCaps = isEnemy && enemyCfg ? getEnemyCapabilities(cell.ref, enemyCfg) : null;
 
   const updatePlatform = (nextCfg: PlatformBehaviorConfig) => {
     onUpdateCell(cell.col, cell.row, (prev) => ({
@@ -77,6 +98,24 @@ export function SelectedCellInspector({
     }));
   };
 
+  const updateEnemy = (patch: Partial<EnemyProfileConfig>) => {
+    const current = resolveConfiguredEnemyProfile(cell.ref, objectSettings, cell.enemyConfig);
+    const merged: Partial<EnemyProfileConfig> = {
+      ...(cell.enemyConfig ?? {}),
+      ...patch,
+    };
+    if (patch.hp !== undefined) {
+      merged.maxHp = Math.max(1, patch.hp);
+    }
+    if (patch.behavior === 'ranged' && current.attackRange < 180 && patch.attackRange === undefined) {
+      merged.attackRange = 240;
+    }
+    onUpdateCell(cell.col, cell.row, (prev) => ({
+      ...prev,
+      enemyConfig: merged,
+    }));
+  };
+
   const hasPlatformTechnicalParams =
     platformCfg?.type === 'moving' ||
     platformCfg?.type === 'breakable' ||
@@ -93,7 +132,7 @@ export function SelectedCellInspector({
   return (
     <div
       data-testid="selected-cell-inspector"
-      className="pointer-events-auto w-[310px] sm:w-[344px] max-w-[calc(100vw-32px)] max-h-[360px] overflow-y-auto rounded-2xl bg-white/95 border border-[#20B5A7]/50 text-[#263D45] shadow-xl backdrop-blur-sm p-3.5 space-y-2.5"
+      className="pointer-events-auto w-[310px] sm:w-[344px] max-w-[calc(100vw-32px)] max-h-[380px] overflow-y-auto rounded-2xl bg-white/95 border border-[#20B5A7]/50 text-[#263D45] shadow-xl backdrop-blur-sm p-3.5 space-y-2.5"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2 border-b border-[#EDF3F2] pb-2">
@@ -105,15 +144,21 @@ export function SelectedCellInspector({
                 ? 'Свойства платформы'
                 : isHazard
                   ? 'Свойства опасности'
-                  : isDecor
-                    ? 'Слой декора (фон)'
-                    : isCheckpoint
-                      ? 'Чекпоинт'
-                      : 'Выбранный объект'}
+                  : isEnemy
+                    ? 'Свойства врага'
+                    : isDecor
+                      ? 'Слой декора (фон)'
+                      : isCheckpoint
+                        ? 'Чекпоинт'
+                        : 'Выбранный объект'}
             </span>
           </div>
           <div className="text-xs font-extrabold text-[#263D45] truncate mt-0.5">
-            {isHazard ? hazardCfg?.name || fallbackTitle : fallbackTitle}{' '}
+            {isHazard
+              ? hazardCfg?.name || fallbackTitle
+              : isEnemy
+                ? enemyCfg?.name || fallbackTitle
+                : fallbackTitle}{' '}
             <span className="text-[11px] font-mono-code text-[#667D82]">
               ({cell.col + 1}, {cell.row + 1})
             </span>
@@ -695,7 +740,257 @@ export function SelectedCellInspector({
         </div>
       )}
 
-      {!isPlatform && !isHazard && (
+      {/* Enemy Contextual Controls (per-cell enemyConfig only) */}
+      {isEnemy && enemyCfg && enemyCaps && (
+        <div className="space-y-2.5 text-xs" data-testid="enemy-cell-inspector">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${
+                enemyCfg.tier === 'boss'
+                  ? 'bg-[#FFF3EF] text-[#C64528] border border-[#F28C69]'
+                  : enemyCfg.tier === 'elite'
+                    ? 'bg-[#F8F5FD] text-[#6E52B8] border border-[#9679DD]/40'
+                    : 'bg-[#F4F8F7] text-[#168E86] border border-[#DFE9E7]'
+              }`}
+            >
+              {ENEMY_TIER_LABELS[enemyCfg.tier || 'normal']}
+            </span>
+            <span className="px-2 py-0.5 rounded-lg bg-[#EAF8F6] text-[#116E67] border border-[#20B5A7]/30 text-[10px] font-bold">
+              {enemyCaps.canFly ? 'Летающий' : 'Наземный'}
+            </span>
+          </div>
+
+          {enemyCfg.description && (
+            <p className="text-[11px] text-[#4C656C] leading-snug">{enemyCfg.description}</p>
+          )}
+
+          <label className="block space-y-1">
+            <span className="text-[11px] font-bold text-[#4C656C]">Название врага</span>
+            <input
+              type="text"
+              aria-label="Название врага"
+              value={enemyCfg.name ?? fallbackTitle}
+              onChange={(e) => updateEnemy({ name: e.target.value })}
+              placeholder={fallbackTitle}
+              className="w-full min-h-[36px] px-2.5 py-1 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] text-xs font-bold text-[#263D45] focus:border-[#20B5A7] outline-none"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] font-bold text-[#4C656C]">Поведение врага</span>
+            <select
+              aria-label="Поведение врага"
+              value={
+                enemyCaps.allowedBehaviors.includes(enemyCfg.behavior)
+                  ? enemyCfg.behavior
+                  : enemyCaps.allowedBehaviors[0]
+              }
+              onChange={(e) => {
+                const nextBehavior = e.target.value as EnemyBehavior;
+                updateEnemy({ behavior: nextBehavior });
+              }}
+              className="w-full min-h-[36px] px-2.5 py-1 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] text-xs font-bold text-[#263D45] focus:border-[#20B5A7] outline-none cursor-pointer"
+            >
+              {enemyCaps.allowedBehaviors.map((beh) => (
+                <option key={beh} value={beh}>
+                  {ENEMY_BEHAVIOR_LABELS[beh]}
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-[#667D82] leading-snug">
+              {ENEMY_BEHAVIOR_EXPLANATIONS[enemyCfg.behavior]}
+            </p>
+          </label>
+
+          <label className="block space-y-1 pt-1 border-t border-[#EDF3F2]">
+            <div className="flex justify-between text-[11px] font-bold text-[#263D45] tabular-nums">
+              <span>Скорость движения</span>
+              <span className="text-[#168E86]">{Math.round(enemyCfg.speed ?? 90)} px/с</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Скорость врага"
+              min={40}
+              max={220}
+              step={5}
+              value={Math.round(enemyCfg.speed ?? 90)}
+              onChange={(e) => updateEnemy({ speed: Number(e.target.value) })}
+              className="w-full accent-[#20B5A7]"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <div className="flex justify-between text-[11px] font-bold text-[#263D45] tabular-nums">
+              <span>Зона патруля</span>
+              <span className="text-[#168E86]">
+                {Math.max(2, Math.round((enemyCfg.patrolSpan ?? 135) / Math.max(24, tileSize)))} кл.
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Зона патруля врага"
+              min={2}
+              max={10}
+              step={1}
+              value={Math.min(
+                10,
+                Math.max(2, Math.round((enemyCfg.patrolSpan ?? 135) / Math.max(24, tileSize))),
+              )}
+              onChange={(e) =>
+                updateEnemy({ patrolSpan: Number(e.target.value) * Math.max(24, tileSize) })
+              }
+              className="w-full accent-[#20B5A7]"
+            />
+          </label>
+
+          {enemyCfg.behavior !== 'patrol' && (
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[11px] font-bold text-[#263D45] tabular-nums">
+                <span>Дальность реакции</span>
+                <span className="text-[#6E52B8]">
+                  {Math.max(3, Math.round((enemyCfg.detectRadius ?? 200) / Math.max(24, tileSize)))} кл.
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Дальность реакции врага"
+                min={3}
+                max={12}
+                step={1}
+                value={Math.min(
+                  12,
+                  Math.max(3, Math.round((enemyCfg.detectRadius ?? 200) / Math.max(24, tileSize))),
+                )}
+                onChange={(e) =>
+                  updateEnemy({ detectRadius: Number(e.target.value) * Math.max(24, tileSize) })
+                }
+                className="w-full accent-[#9679DD]"
+              />
+            </label>
+          )}
+
+          <label className="block space-y-1">
+            <span className="text-[11px] font-bold text-[#4C656C]">Тип атаки</span>
+            <select
+              aria-label="Тип атаки врага"
+              value={
+                enemyCaps.allowedAttackTypes.includes(enemyCfg.attackType)
+                  ? enemyCfg.attackType
+                  : enemyCaps.allowedAttackTypes[0]
+              }
+              onChange={(e) =>
+                updateEnemy({ attackType: e.target.value as EnemyAttackType })
+              }
+              className="w-full min-h-[36px] px-2.5 py-1 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] text-xs font-bold text-[#263D45] focus:border-[#20B5A7] outline-none cursor-pointer"
+            >
+              {enemyCaps.allowedAttackTypes.map((at) => (
+                <option key={at} value={at}>
+                  {ENEMY_ATTACK_TYPE_LABELS[at]}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {(enemyCfg.attackType !== 'contact' || enemyCfg.behavior === 'ranged') && (
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[11px] font-bold text-[#263D45] tabular-nums">
+                <span>Перезарядка атаки</span>
+                <span className="text-[#B45309]">
+                  {(enemyCfg.attackCooldown ?? 1.4).toFixed(1)} сек
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Перезарядка атаки врага"
+                min={0.5}
+                max={3.5}
+                step={0.1}
+                value={enemyCfg.attackCooldown ?? 1.4}
+                onChange={(e) => updateEnemy({ attackCooldown: Number(e.target.value) })}
+                className="w-full accent-[#F59E0B]"
+              />
+            </label>
+          )}
+
+          {/* Collapsible secondary parameters */}
+          <div className="rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setTechOpen((v) => !v)}
+              className="w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] font-bold text-[#4C656C] hover:text-[#263D45] cursor-pointer"
+            >
+              <span>Дополнительные параметры</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${techOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {techOpen && (
+              <div className="px-2.5 pb-2.5 pt-1.5 border-t border-[#EDF3F2] space-y-2">
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-[#4C656C] tabular-nums">
+                    <span>Здоровье (HP)</span>
+                    <span className="text-[#C64528] font-bold">{enemyCfg.hp} HP</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Здоровье врага"
+                    min={1}
+                    max={enemyCfg.tier === 'boss' ? 25 : 10}
+                    step={1}
+                    value={enemyCfg.hp}
+                    onChange={(e) => updateEnemy({ hp: Number(e.target.value) })}
+                    className="w-full accent-[#C64528]"
+                  />
+                </label>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-[#4C656C] tabular-nums">
+                    <span>Урон герою</span>
+                    <span className="text-[#C64528] font-bold">{enemyCfg.damage ?? 1} ❤️</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[1, 2, 3].map((dmg) => (
+                      <button
+                        key={dmg}
+                        type="button"
+                        onClick={() => updateEnemy({ damage: dmg })}
+                        className={`min-h-[28px] rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          (enemyCfg.damage ?? 1) === dmg
+                            ? 'bg-[#EF4444] border-[#EF4444] text-white'
+                            : 'bg-white border-[#DFE9E7] text-[#263D45]'
+                        }`}
+                      >
+                        -{dmg}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-[#4C656C] tabular-nums">
+                    <span>Награда за победу</span>
+                    <span className="text-[#D99B16] font-bold">
+                      +{enemyCfg.rewardPoints ?? 25} очк.
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Награда за врага"
+                    min={10}
+                    max={300}
+                    step={5}
+                    value={enemyCfg.rewardPoints ?? 25}
+                    onChange={(e) => updateEnemy({ rewardPoints: Number(e.target.value) })}
+                    className="w-full accent-[#F3C54A]"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!isPlatform && !isHazard && !isEnemy && (
         <div className="space-y-1.5 text-[11px] text-[#4C656C] leading-snug">
           {isCheckpoint && (
             <div className="p-2 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-[#116E67] font-semibold">

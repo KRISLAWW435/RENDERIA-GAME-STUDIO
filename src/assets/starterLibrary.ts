@@ -380,6 +380,8 @@ export const OBJECT_PRESETS: ObjectPresetMeta[] = [
   { ref: 'preset:enemy:bot', themeId: 'cyber', kind: 'enemy', subtype: 'ranged', behavior: 'ranged', title: 'Робот-страж' },
   { ref: 'preset:enemy:bat', themeId: 'clouds', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Летучая мышь' },
   { ref: 'preset:enemy:golem', themeId: 'forest', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Каменный голем' },
+  { ref: 'preset:enemy:guard-dog', themeId: 'forest', kind: 'enemy', subtype: 'guard', behavior: 'guard', title: 'Сторожевой пёс' },
+  { ref: 'preset:enemy:mini-dragon', themeId: 'clouds', kind: 'enemy', subtype: 'fly', behavior: 'fly', title: 'Маленький дракон' },
 ];
 
 export const GROUND_PRESETS: GroundPresetMeta[] = [
@@ -1415,6 +1417,8 @@ export const OBJECT_SPRITE_LOOKUP: Record<string, string> = {
   'preset:enemy:bot': 'obj-enemy-bot',
   'preset:enemy:bat': 'obj-enemy-bat',
   'preset:enemy:golem': 'obj-enemy-golem',
+  'preset:enemy:guard-dog': 'obj-enemy-guard-dog',
+  'preset:enemy:mini-dragon': 'obj-enemy-mini-dragon',
 };
 
 export const TILE_SPRITE_LOOKUP: Record<string, string> = Object.fromEntries(

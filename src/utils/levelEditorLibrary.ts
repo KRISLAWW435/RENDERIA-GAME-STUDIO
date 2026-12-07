@@ -17,6 +17,7 @@ import type {
 import {
   BUILTIN_ENEMY_CATALOG,
   ENEMY_ATTACK_TYPE_LABELS,
+  ENEMY_BEHAVIOR_EXPLANATIONS,
   ENEMY_BEHAVIOR_LABELS,
   ENEMY_TIER_LABELS,
   resolveConfiguredEnemyProfile,
@@ -82,6 +83,7 @@ export interface LevelEditorCatalogItem {
   title: string;
   roleLabel: string;
   description?: string;
+  tooltipText?: string;
   isPlatformSet?: boolean;
   obstacleTier?: 'simple' | 'advanced';
   defaultPlatformConfig?: PlatformBehaviorConfig;
@@ -588,12 +590,77 @@ export function buildLevelEditorCatalog(params: {
     }
   }
 
+  const withTooltips = (items: LevelEditorCatalogItem[]): LevelEditorCatalogItem[] =>
+    items.map((item) => ({
+      ...item,
+      tooltipText: buildCatalogItemTooltip(item),
+    }));
+
   return {
-    blocks,
-    decor,
-    bonuses,
-    hazards,
-    enemies,
-    'my-materials': myMaterials,
+    blocks: withTooltips(blocks),
+    decor: withTooltips(decor),
+    bonuses: withTooltips(bonuses),
+    hazards: withTooltips(hazards),
+    enemies: withTooltips(enemies),
+    'my-materials': withTooltips(myMaterials),
   };
+}
+
+export function buildCatalogItemTooltip(item: LevelEditorCatalogItem): string {
+  if (item.kind === 'solid') {
+    const isMovingDefault =
+      item.defaultPlatformConfig?.type === 'moving' || item.ref === 'preset:tile:cloud-moving';
+    const purpose = isMovingDefault
+      ? 'Движущаяся платформа: перевозит героя по воздуху в выбранную сторону.'
+      : 'Твёрдая платформа: опора и земля, по которой герой бегает и с которой прыгает.';
+    return `${item.title}. ${purpose} Коллизия: твёрдая (герой стоит сверху, не проходит сквозь блок). Настройка на карте: выбери клетку инструментом «Выбор» — можно сделать обычной, движущейся, разрушающейся, исчезающей, скользкой, липкой или пружинящей.`;
+  }
+
+  if (item.kind === 'decor') {
+    return `${item.title}. Украшение уровня для атмосферы на заднем фоне. Коллизия: нет (герой и враги свободно проходят мимо и не застревают). Настройка на карте: можно перенести или удалить отдельно от платформ.`;
+  }
+
+  if (item.kind === 'spring') {
+    return `${item.title}. Пружина-батут: высоко подбрасывает героя вверх без нажатия прыжка. Коллизия: срабатывает при касании сверху. Настройка на карте: перенос и удаление.`;
+  }
+
+  if (item.kind === 'checkpoint') {
+    return `${item.title}. Флаг сохранения прогресса: при касании запоминает место, и после потери жизни герой появится здесь, а не в начале. Коллизия: не мешает движению, срабатывает при касании.`;
+  }
+
+  if (item.kind === 'collectible') {
+    const effectDesc =
+      item.roleLabel.includes('+1')
+        ? 'восстанавливает +1 сердце (жизнь) героя'
+        : item.roleLabel.includes('Редкий')
+          ? 'даёт редкие бонусные очки и засчитывается в цели сбора'
+          : 'добавляет очки и засчитывается в цель сбора предметов';
+    return `${item.title}. Бонусный предмет: ${effectDesc}. Коллизия: не преграждает путь, исчезает при сборе героем.`;
+  }
+
+  if (item.kind === 'hazard') {
+    const hType = item.defaultHazardConfig?.type || 'static';
+    const behaviorText =
+      hType === 'bomb'
+        ? 'мигает при приближении героя и взрывается по таймеру'
+        : hType === 'falling_meteor'
+          ? 'предупреждает о падении сверху и срывается вниз'
+          : hType === 'rolling_boulder'
+            ? 'катится по площадке туда-обратно между препятствиями'
+            : 'наносит урон герою при касании';
+    return `${item.title}. Опасность: ${behaviorText}. Коллизия: при касании отнимает жизнь или очки. Настройка на карте: нажми «Выбор» и кликни по объекту, чтобы изменить имя, поведение, урон и скорость.`;
+  }
+
+  if (item.kind === 'enemy') {
+    const st = item.enemyStats;
+    const behExplain = st?.behavior
+      ? ENEMY_BEHAVIOR_EXPLANATIONS[st.behavior]
+      : 'Патрулирует участок и атакует героя при встрече.';
+    const statsSummary = st
+      ? `${st.hp} HP, урон ${st.damage}, атака: ${ENEMY_ATTACK_TYPE_LABELS[st.attackType]}`
+      : 'противник уровня';
+    return `${item.title} (${statsSummary}). ${behExplain} Коллизия: герой получает урон сбоку, но может победить врага прыжком сверху или атакой. Настройка на карте: выбери врага инструментом «Выбор» и настрой поведение, скорость, зону патруля, урон и HP.`;
+  }
+
+  return `${item.title}. ${item.description || item.roleLabel}.`;
 }

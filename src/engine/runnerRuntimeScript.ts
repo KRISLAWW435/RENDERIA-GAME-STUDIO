@@ -324,6 +324,9 @@ export const STANDALONE_RUNNER_JS = `
       springs: [],
       checkpoints: [],
       solidMap: {},
+      standingPlatformType: 'normal',
+      standingPlatformCfg: null,
+      stickyHoldTimer: 0,
       tileSize: 45,
       tileCols: 48,
       tileRows: 12,
@@ -543,6 +546,11 @@ export const STANDALONE_RUNNER_JS = `
       return lvlEffect || 'lose_life';
     }
 
+    function isSolidCellActive(col, row) {
+      var st = state.solidMap[col + ',' + row];
+      return Boolean(st && st.isSolidActive !== false);
+    }
+
     function buildLevelEntities(lvl) {
       var isPlat = isPlatformerLevel(lvl);
       state.gameplayMode = isPlat ? 'platformer' : 'auto-runner';
@@ -586,6 +594,9 @@ export const STANDALONE_RUNNER_JS = `
       state.checkpointToastText = '';
       state.checkpointSnapshot = null;
       state.solidMap = {};
+      state.standingPlatformType = 'normal';
+      state.standingPlatformCfg = null;
+      state.stickyHoldTimer = 0;
       state.projectiles = [];
       state.heroProjectiles = [];
       state.heroAttackCooldown = 0;
@@ -758,8 +769,9 @@ export const STANDALONE_RUNNER_JS = `
           }
 
           if (cKind === 'solid') {
-            var isMovingTile = Boolean((cell.platformConfig && cell.platformConfig.type === 'moving') || cell.ref === 'preset:tile:cloud-moving');
-            if (!isMovingTile) {
+            var pCfg = cell.platformConfig || {};
+            var pType = pCfg.type || (cell.ref === 'preset:tile:cloud-moving' ? 'moving' : 'normal');
+            if (pType !== 'moving') {
               var sTile = {
                 col: c,
                 row: r,
@@ -768,7 +780,13 @@ export const STANDALONE_RUNNER_JS = `
                 w: ts,
                 h: ts,
                 ref: cell.ref,
-                category: cell.category || 'surface'
+                category: cell.category || 'surface',
+                platformType: pType,
+                platformConfig: pCfg,
+                isSolidActive: true,
+                platState: 'intact',
+                stateTimer: 0,
+                bounceAnimTimer: 0
               };
               state.solidTiles.push(sTile);
               state.solidMap[c + ',' + r] = sTile;
@@ -996,18 +1014,20 @@ export const STANDALONE_RUNNER_JS = `
         }
 
         var BUILTIN_ENEMY_DEFAULTS = {
-          slime: { name: 'Лесной слизень', tier: 'normal', hp: 1, speed: 78, damage: 1, detectRadius: 150, attackRange: 38, attackType: 'contact', behavior: 'patrol', patrolSpan: 130, attackCooldown: 1.0, rewardPoints: 25 },
-          bat: { name: 'Летучая мышь', tier: 'normal', hp: 1, speed: 118, damage: 1, detectRadius: 230, attackRange: 54, attackType: 'melee', behavior: 'fly', patrolSpan: 175, attackCooldown: 1.3, rewardPoints: 30 },
-          spark: { name: 'Кибер-искра', tier: 'normal', hp: 1, speed: 128, damage: 1, detectRadius: 210, attackRange: 44, attackType: 'melee', behavior: 'chase', patrolSpan: 150, attackCooldown: 1.0, rewardPoints: 30 },
-          golem: { name: 'Каменный голем', tier: 'elite', hp: 3, speed: 70, damage: 1, detectRadius: 200, attackRange: 58, attackType: 'melee', behavior: 'guard', patrolSpan: 110, attackCooldown: 1.4, rewardPoints: 60 },
-          bot: { name: 'Робот-страж', tier: 'elite', hp: 2, speed: 84, damage: 1, detectRadius: 310, attackRange: 270, attackType: 'ranged', behavior: 'ranged', patrolSpan: 145, attackCooldown: 1.85, rewardPoints: 50, projectileColor: '#38BDF8' },
-          drone: { name: 'Патрульный дрон', tier: 'elite', hp: 2, speed: 112, damage: 1, detectRadius: 280, attackRange: 230, attackType: 'ranged', behavior: 'ranged', patrolSpan: 170, attackCooldown: 2.0, rewardPoints: 50, projectileColor: '#F43F5E' },
-          crab: { name: 'Коралловый краб', tier: 'elite', hp: 2, speed: 96, damage: 1, detectRadius: 190, attackRange: 50, attackType: 'melee', behavior: 'chase', patrolSpan: 140, attackCooldown: 1.15, rewardPoints: 45 },
-          ghost: { name: 'Ледяной дух', tier: 'elite', hp: 2, speed: 95, damage: 1, detectRadius: 240, attackRange: 210, attackType: 'ranged', behavior: 'fly', patrolSpan: 170, attackCooldown: 2.1, rewardPoints: 50, projectileColor: '#67E8F9' },
-          beetle: { name: 'Рогатый жук', tier: 'elite', hp: 2, speed: 108, damage: 1, detectRadius: 215, attackRange: 46, attackType: 'melee', behavior: 'chase', patrolSpan: 160, attackCooldown: 1.15, rewardPoints: 45 },
-          'boss-forest': { name: 'Король Шипов', tier: 'boss', hp: 8, speed: 96, damage: 1, detectRadius: 340, attackRange: 260, attackType: 'ranged', behavior: 'chase', patrolSpan: 240, attackCooldown: 1.6, rewardPoints: 150, bossPhaseThreshold: 0.5, projectileColor: '#F97316' },
-          'boss-titan': { name: 'Древний Титан', tier: 'boss', hp: 10, speed: 86, damage: 1, detectRadius: 360, attackRange: 250, attackType: 'melee', behavior: 'guard', patrolSpan: 220, attackCooldown: 1.5, rewardPoints: 200, bossPhaseThreshold: 0.5, projectileColor: '#38BDF8' },
-          'boss-cyberlord': { name: 'Кибер-Повелитель', tier: 'boss', hp: 9, speed: 108, damage: 1, detectRadius: 380, attackRange: 330, attackType: 'ranged', behavior: 'ranged', patrolSpan: 250, attackCooldown: 1.4, rewardPoints: 200, bossPhaseThreshold: 0.5, projectileColor: '#EC4899' }
+          slime: { name: 'Лесной слизень', tier: 'normal', canFly: false, hp: 1, speed: 78, damage: 1, detectRadius: 150, attackRange: 38, attackType: 'contact', behavior: 'patrol', patrolSpan: 130, attackCooldown: 1.0, rewardPoints: 25 },
+          bat: { name: 'Летучая мышь', tier: 'normal', canFly: true, hp: 1, speed: 118, damage: 1, detectRadius: 245, attackRange: 54, attackType: 'melee', behavior: 'fly', patrolSpan: 180, attackCooldown: 1.2, rewardPoints: 30 },
+          'guard-dog': { name: 'Сторожевой пёс', tier: 'normal', canFly: false, hp: 2, speed: 112, damage: 1, detectRadius: 215, attackRange: 54, attackType: 'melee', behavior: 'guard', patrolSpan: 140, attackCooldown: 1.05, rewardPoints: 35 },
+          spark: { name: 'Кибер-искра', tier: 'normal', canFly: false, hp: 1, speed: 128, damage: 1, detectRadius: 210, attackRange: 44, attackType: 'melee', behavior: 'chase', patrolSpan: 150, attackCooldown: 1.0, rewardPoints: 30 },
+          golem: { name: 'Каменный голем', tier: 'elite', canFly: false, hp: 3, speed: 70, damage: 1, detectRadius: 200, attackRange: 58, attackType: 'melee', behavior: 'guard', patrolSpan: 110, attackCooldown: 1.4, rewardPoints: 60 },
+          bot: { name: 'Робот-страж', tier: 'elite', canFly: false, hp: 2, speed: 84, damage: 1, detectRadius: 310, attackRange: 270, attackType: 'ranged', behavior: 'ranged', patrolSpan: 145, attackCooldown: 1.85, rewardPoints: 50, projectileColor: '#38BDF8' },
+          drone: { name: 'Патрульный дрон', tier: 'elite', canFly: false, hp: 2, speed: 112, damage: 1, detectRadius: 280, attackRange: 230, attackType: 'ranged', behavior: 'ranged', patrolSpan: 170, attackCooldown: 2.0, rewardPoints: 50, projectileColor: '#F43F5E' },
+          crab: { name: 'Коралловый краб', tier: 'elite', canFly: false, hp: 2, speed: 96, damage: 1, detectRadius: 190, attackRange: 50, attackType: 'melee', behavior: 'chase', patrolSpan: 140, attackCooldown: 1.15, rewardPoints: 45 },
+          ghost: { name: 'Ледяной дух', tier: 'elite', canFly: true, hp: 2, speed: 95, damage: 1, detectRadius: 240, attackRange: 210, attackType: 'ranged', behavior: 'fly', patrolSpan: 170, attackCooldown: 2.1, rewardPoints: 50, projectileColor: '#67E8F9' },
+          beetle: { name: 'Рогатый жук', tier: 'elite', canFly: false, hp: 2, speed: 108, damage: 1, detectRadius: 215, attackRange: 46, attackType: 'melee', behavior: 'chase', patrolSpan: 160, attackCooldown: 1.15, rewardPoints: 45 },
+          'mini-dragon': { name: 'Маленький дракон', tier: 'elite', canFly: true, hp: 3, speed: 108, damage: 1, detectRadius: 270, attackRange: 225, attackType: 'ranged', behavior: 'fly', patrolSpan: 185, attackCooldown: 1.7, rewardPoints: 65, projectileColor: '#F97316' },
+          'boss-forest': { name: 'Король Шипов', tier: 'boss', canFly: false, hp: 8, speed: 96, damage: 1, detectRadius: 340, attackRange: 260, attackType: 'ranged', behavior: 'chase', patrolSpan: 240, attackCooldown: 1.6, rewardPoints: 150, bossPhaseThreshold: 0.5, projectileColor: '#F97316' },
+          'boss-titan': { name: 'Древний Титан', tier: 'boss', canFly: false, hp: 10, speed: 86, damage: 1, detectRadius: 360, attackRange: 250, attackType: 'melee', behavior: 'guard', patrolSpan: 220, attackCooldown: 1.5, rewardPoints: 200, bossPhaseThreshold: 0.5, projectileColor: '#38BDF8' },
+          'boss-cyberlord': { name: 'Кибер-Повелитель', tier: 'boss', canFly: false, hp: 9, speed: 108, damage: 1, detectRadius: 380, attackRange: 330, attackType: 'ranged', behavior: 'ranged', patrolSpan: 250, attackCooldown: 1.4, rewardPoints: 200, bossPhaseThreshold: 0.5, projectileColor: '#22D3EE' }
         };
 
         var platEnemies = [];
@@ -1020,6 +1040,7 @@ export const STANDALONE_RUNNER_JS = `
           var baseDef = BUILTIN_ENEMY_DEFAULTS[enKey] || {
             name: es.title || 'Враг',
             tier: pe.ref.indexOf('boss') !== -1 ? 'boss' : 'normal',
+            canFly: false,
             hp: 1,
             speed: 88,
             damage: 1,
@@ -1033,6 +1054,11 @@ export const STANDALONE_RUNNER_JS = `
           };
           var tierVal = cellCfg.tier || esCfg.tier || baseDef.tier || 'normal';
           var behavior = cellCfg.behavior || esCfg.behavior || es.behavior || lvl.enemyBehavior || baseDef.behavior || 'patrol';
+          var isBuiltin = Boolean(BUILTIN_ENEMY_DEFAULTS[enKey]);
+          var canFly = isBuiltin ? Boolean(baseDef.canFly) : (behavior === 'fly');
+          if (!canFly && behavior === 'fly') {
+            behavior = 'chase';
+          }
           var attackType = cellCfg.attackType || esCfg.attackType || (behavior === 'ranged' ? 'ranged' : baseDef.attackType) || 'contact';
           var hpCap = tierVal === 'boss' ? 30 : 12;
           var hpVal = Math.max(1, Math.min(hpCap, Number(cellCfg.hp || esCfg.hp || baseDef.hp) || 1));
@@ -1051,7 +1077,7 @@ export const STANDALONE_RUNNER_JS = `
 
           var leftC = pe.col;
           var rightC = pe.col;
-          if (behavior === 'fly') {
+          if (behavior === 'fly' || canFly) {
             leftC = Math.max(0, pe.col - maxSideCols);
             rightC = Math.min(cols - 1, pe.col + maxSideCols);
           } else {
@@ -1065,10 +1091,17 @@ export const STANDALONE_RUNNER_JS = `
           var enSize = tierVal === 'boss' ? Math.round(ts * 1.56) : tierVal === 'elite' ? Math.round(ts * 1.18) : Math.round(ts * 1.04);
           var baseFootY = (pe.row + 1) * ts;
           var startX = (pe.col + 0.5) * ts - enSize * 0.5;
-          var startY = baseFootY - enSize;
+          var rawStartY = baseFootY - enSize;
+          var hoverBaseY = canFly
+            ? Math.max(24, rawStartY - (state.solidMap[pe.col + ',' + (pe.row + 1)] ? Math.round(ts * 0.45) : Math.round(ts * 0.2)))
+            : rawStartY;
+          var startY = canFly ? hoverBaseY : rawStartY;
           platEnemies.push({
             baseX: startX,
             baseY: startY,
+            hoverBaseY: hoverBaseY,
+            minY: Math.max(20, hoverBaseY - ts * 2.4),
+            maxY: Math.min(H - enSize - 8, rawStartY + Math.round(ts * 0.5)),
             x: startX,
             y: startY,
             minX: leftC * ts,
@@ -1078,6 +1111,7 @@ export const STANDALONE_RUNNER_JS = `
             ref: pe.ref,
             name: cellCfg.name || esCfg.name || es.title || baseDef.name || 'Враг',
             tier: tierVal,
+            canFly: canFly,
             behavior: behavior,
             attackType: attackType,
             hp: hpVal,
@@ -1096,6 +1130,8 @@ export const STANDALONE_RUNNER_JS = `
             customFrames: cellCfg.customFrames || esCfg.customFrames || null,
             dir: (pei % 2 === 0 ? 1 : -1),
             facing: (pei % 2 === 0 ? 1 : -1),
+            lastDx: 0,
+            lastDy: 0,
             attackTimer: 0.4 + (pei % 3) * 0.25,
             windupTimer: 0,
             hitFlashTimer: 0,
@@ -1370,13 +1406,20 @@ export const STANDALONE_RUNNER_JS = `
       var gp = getHeroGameplay();
       if (isPlatformerLevel(lvl)) {
         var jumpVel = gp.jumpVelocityPxSec || (lvl.tilemap && lvl.tilemap.jumpVelocityPxSec) || Math.abs(JUMP_MAP[lvl.jumpPreset] || 710);
-        state.playerVy = -Math.abs(Number(jumpVel) || 710);
+        var jumpMult = 1;
+        if (state.standingPlatformType === 'sticky') {
+          var sInt = clampNum(Number((state.standingPlatformCfg && state.standingPlatformCfg.intensity) || 0.65), 0.2, 1);
+          jumpMult = clampNum(1 - sInt * 0.22, 0.72, 0.92);
+        }
+        state.playerVy = -Math.abs(Number(jumpVel) || 710) * jumpMult;
       } else {
         state.playerVy = JUMP_MAP[lvl.jumpPreset] || -710;
       }
       state.isGrounded = false;
       state.wasGrounded = false;
       state.ridingPlatformId = null;
+      state.standingPlatformType = 'normal';
+      state.standingPlatformCfg = null;
       state.jumpBufferTimer = 0;
       state.landTimer = 0;
       state.airAnimTimer = 0;
@@ -1436,6 +1479,9 @@ export const STANDALONE_RUNNER_JS = `
       state.isGrounded = true;
       state.wasGrounded = true;
       state.ridingPlatformId = null;
+      state.standingPlatformType = 'normal';
+      state.standingPlatformCfg = null;
+      state.stickyHoldTimer = 0;
       state.jumpBufferTimer = 0;
       state.landTimer = 0;
       state.airAnimTimer = 0;
@@ -1683,6 +1729,46 @@ export const STANDALONE_RUNNER_JS = `
       }
       updateParticles(dt);
 
+      // Update special platform states (breakable, disappearing, bouncy animation)
+      for (var stIdx = 0; stIdx < state.solidTiles.length; stIdx++) {
+        var sT = state.solidTiles[stIdx];
+        if (sT.bounceAnimTimer > 0) sT.bounceAnimTimer = Math.max(0, sT.bounceAnimTimer - dt);
+        if (sT.platformType === 'breakable' || sT.platformType === 'disappearing') {
+          var pCfgT = sT.platformConfig || {};
+          if (sT.platState === 'triggered') {
+            sT.stateTimer -= dt;
+            if (sT.stateTimer <= 0) {
+              sT.platState = 'gone';
+              sT.isSolidActive = false;
+              sT.stateTimer = clampNum(
+                Number(pCfgT.respawnDelaySec) || (sT.platformType === 'breakable' ? 3.0 : 2.5),
+                0.5,
+                12
+              );
+              spawnParticles(
+                sT.x + sT.w * 0.5,
+                sT.y + sT.h * 0.5,
+                sT.platformType === 'breakable' ? '#D97706' : '#38BDF8',
+                10,
+                150,
+                180
+              );
+              if (sT.platformType === 'breakable') {
+                audio.playSfx('obstacle_hit');
+              }
+            }
+          } else if (sT.platState === 'gone') {
+            sT.stateTimer -= dt;
+            if (sT.stateTimer <= 0) {
+              sT.platState = 'intact';
+              sT.isSolidActive = true;
+              sT.stateTimer = 0;
+              spawnParticles(sT.x + sT.w * 0.5, sT.y + sT.h * 0.5, '#A7F3D0', 6, 90, 90);
+            }
+          }
+        }
+      }
+
       // Update moving platforms & compute per-frame deltas
       var ridingDeltaX = 0;
       var ridingDeltaY = 0;
@@ -1707,6 +1793,10 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
+      if (state.stickyHoldTimer > 0) {
+        state.stickyHoldTimer = Math.max(0, state.stickyHoldTimer - dt);
+      }
+
       var moveDir = 0;
       if (state.heldLeft || state.touchLeft) moveDir -= 1;
       if (state.heldRight || state.touchRight) moveDir += 1;
@@ -1718,9 +1808,25 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
+      var effectiveMaxSpeed = maxSpeed;
       var accel = state.isGrounded ? 2400 : 1700;
       var decel = state.isGrounded ? 2600 : 850;
-      var targetVx = moveDir * maxSpeed;
+      if (state.isGrounded && !state.ridingPlatformId) {
+        var standType = state.standingPlatformType || 'normal';
+        var standCfg = state.standingPlatformCfg || {};
+        if (standType === 'slippery') {
+          var slipInt = clampNum(Number(standCfg.intensity) || 0.7, 0.2, 1.0);
+          decel = Math.round(clampNum(280 - slipInt * 215, 45, 420));
+          accel = Math.round(clampNum(1320 - slipInt * 620, 520, 1400));
+        } else if (standType === 'sticky') {
+          var stickInt = clampNum(Number(standCfg.intensity) || 0.65, 0.2, 1.0);
+          var holdFactor = state.stickyHoldTimer > 0 ? 0.68 : 1;
+          effectiveMaxSpeed = maxSpeed * clampNum(1 - stickInt * 0.65, 0.28, 0.82) * holdFactor;
+          decel = 4200;
+          accel = 1600;
+        }
+      }
+      var targetVx = moveDir * effectiveMaxSpeed;
 
       if (moveDir !== 0) {
         var reversing = (state.playerVx > 0 && targetVx < 0) || (state.playerVx < 0 && targetVx > 0);
@@ -1771,7 +1877,7 @@ export const STANDALONE_RUNNER_JS = `
         for (var xc = xMinCol; xc <= xMaxCol; xc++) {
           var hitR = false;
           for (var xr = xMinRow; xr <= xMaxRow; xr++) {
-            if (state.solidMap[xc + ',' + xr]) {
+            if (isSolidCellActive(xc, xr)) {
               state.playerX = xc * ts - halfW - 0.01;
               if (state.playerVx > 0) state.playerVx = 0;
               hitR = true;
@@ -1784,7 +1890,7 @@ export const STANDALONE_RUNNER_JS = `
         for (var xcL = xMaxCol; xcL >= xMinCol; xcL--) {
           var hitL = false;
           for (var xrL = xMinRow; xrL <= xMaxRow; xrL++) {
-            if (state.solidMap[xcL + ',' + xrL]) {
+            if (isSolidCellActive(xcL, xrL)) {
               state.playerX = (xcL + 1) * ts + halfW + 0.01;
               if (state.playerVx < 0) state.playerVx = 0;
               hitL = true;
@@ -1815,6 +1921,7 @@ export const STANDALONE_RUNNER_JS = `
       if (state.playerVy >= 0) {
         var landStartRow = Math.max(0, Math.floor((prevBottom - 2) / ts));
         var bestLandY = null;
+        var bestLandRow = -1;
         var bestRideId = null;
         for (var yr = landStartRow; yr <= yMaxRow; yr++) {
           var tileTop = yr * ts;
@@ -1823,8 +1930,9 @@ export const STANDALONE_RUNNER_JS = `
           }
           var landed = false;
           for (var yc = yMinCol; yc <= yMaxCol; yc++) {
-            if (state.solidMap[yc + ',' + yr]) {
+            if (isSolidCellActive(yc, yr)) {
               bestLandY = tileTop;
+              bestLandRow = yr;
               landed = true;
               break;
             }
@@ -1858,15 +1966,66 @@ export const STANDALONE_RUNNER_JS = `
           state.playerVy = 0;
           state.isGrounded = true;
           state.ridingPlatformId = bestRideId;
+          if (!bestRideId && bestLandRow >= 0) {
+            var landedTile = null;
+            var bouncedTile = null;
+            for (var lc = yMinCol; lc <= yMaxCol; lc++) {
+              var lt = state.solidMap[lc + ',' + bestLandRow];
+              if (!lt || lt.isSolidActive === false) continue;
+              if (lt.platformType === 'bouncy' && !bouncedTile) {
+                bouncedTile = lt;
+              }
+              if ((lt.platformType === 'breakable' || lt.platformType === 'disappearing') && lt.platState === 'intact') {
+                var ltCfg = lt.platformConfig || {};
+                lt.platState = 'triggered';
+                lt.stateTimer = clampNum(
+                  Number(lt.platformType === 'breakable' ? ltCfg.breakDelaySec : ltCfg.fadeDelaySec) || (lt.platformType === 'breakable' ? 0.6 : 1.2),
+                  0.15,
+                  5
+                );
+              }
+              if (!landedTile || lt.platformType === 'sticky' || (lt.platformType === 'slippery' && landedTile.platformType !== 'sticky')) {
+                landedTile = lt;
+              }
+            }
+            if (bouncedTile) {
+              var bCfg = bouncedTile.platformConfig || {};
+              var bounceMult = clampNum(Number(bCfg.bounceMultiplier) || 1.4, 1.05, 2.5);
+              var baseJumpVel = Math.abs(gp.jumpVelocityPxSec || (tm && tm.jumpVelocityPxSec) || Math.abs(JUMP_MAP[lvl.jumpPreset] || 710));
+              state.playerVy = -(baseJumpVel * bounceMult);
+              state.isGrounded = false;
+              state.ridingPlatformId = null;
+              state.standingPlatformType = 'normal';
+              state.standingPlatformCfg = null;
+              bouncedTile.bounceAnimTimer = 0.28;
+              spawnParticles(state.playerX, bestLandY, '#2DD4BF', 8, 130, 120);
+              audio.playSfx('jump');
+            } else {
+              state.standingPlatformType = (landedTile && landedTile.platformType) || 'normal';
+              state.standingPlatformCfg = (landedTile && landedTile.platformConfig) || null;
+              if (!prevGroundedPlat && state.standingPlatformType === 'sticky') {
+                var holdSec = clampNum(Number((state.standingPlatformCfg && state.standingPlatformCfg.holdDurationSec) || 0.8), 0.2, 3);
+                state.stickyHoldTimer = holdSec * 0.6;
+              }
+            }
+          } else {
+            state.standingPlatformType = 'moving';
+            state.standingPlatformCfg = null;
+          }
+        } else {
+          state.standingPlatformType = 'normal';
+          state.standingPlatformCfg = null;
         }
       } else {
+        state.standingPlatformType = 'normal';
+        state.standingPlatformCfg = null;
         var headStartRow = Math.floor(prevTop / ts);
         for (var yrU = headStartRow; yrU >= yMinRow; yrU--) {
           var tileBot = (yrU + 1) * ts;
           if (prevTop < tileBot - 2) continue;
           var bonked = false;
           for (var ycU = yMinCol; ycU <= yMaxCol; ycU++) {
-            if (state.solidMap[ycU + ',' + yrU]) {
+            if (isSolidCellActive(ycU, yrU)) {
               state.playerY = tileBot + hitH + 0.01;
               state.playerVy = 0;
               bonked = true;
@@ -2113,7 +2272,7 @@ export const STANDALONE_RUNNER_JS = `
             }
             var mCol = Math.floor((ob.x + ob.w * 0.5) / ts);
             var mBotRow = Math.floor((ob.y + ob.h) / ts);
-            var hitGround = mBotRow >= 0 && mBotRow < state.tileRows && Boolean(state.solidMap[mCol + ',' + mBotRow]) && (ob.y + ob.h >= mBotRow * ts);
+            var hitGround = mBotRow >= 0 && mBotRow < state.tileRows && isSolidCellActive(mCol, mBotRow) && (ob.y + ob.h >= mBotRow * ts);
             if (hitGround || ob.y > H + 32) {
               if (hitGround) {
                 spawnParticles(ob.x + ob.w * 0.5, mBotRow * ts, '#F97316', 10, 140, 240);
@@ -2144,11 +2303,11 @@ export const STANDALONE_RUNNER_JS = `
           } else if (ob.boulderState === 'rolling') {
             var bCenterCol = Math.floor((ob.x + ob.w * 0.5) / ts);
             var bFootRow = Math.floor((ob.y + ob.h + 2) / ts);
-            if (!state.solidMap[bCenterCol + ',' + bFootRow]) {
+            if (!isSolidCellActive(bCenterCol, bFootRow)) {
               ob.vy = Math.min(900, (ob.vy || 0) + GRAVITY * dt);
               ob.y += ob.vy * dt;
               var bLandRow = Math.floor((ob.y + ob.h) / ts);
-              if (state.solidMap[bCenterCol + ',' + bLandRow]) {
+              if (isSolidCellActive(bCenterCol, bLandRow)) {
                 ob.y = bLandRow * ts - ob.h;
                 ob.vy = 0;
               }
@@ -2165,7 +2324,7 @@ export const STANDALONE_RUNNER_JS = `
               continue;
             }
             if (
-              state.solidMap[frontCol + ',' + midRow] ||
+              isSolidCellActive(frontCol, midRow) ||
               (ob.dir < 0 && ob.x <= ob.minX) ||
               (ob.dir > 0 && ob.x >= ob.maxX) ||
               ob.traveledPx >= ob.maxTravelPx
@@ -2278,7 +2437,7 @@ export const STANDALONE_RUNNER_JS = `
         }
         var hpCol = Math.floor(hpj.x / ts);
         var hpRow = Math.floor(hpj.y / ts);
-        if (state.solidMap[hpCol + ',' + hpRow]) {
+        if (isSolidCellActive(hpCol, hpRow)) {
           state.heroProjectiles.splice(hpjIdx, 1);
           continue;
         }
@@ -2332,6 +2491,8 @@ export const STANDALONE_RUNNER_JS = `
           }
         }
 
+        var prevEnX = en.x;
+        var prevEnY = en.y;
         if (en.tier === 'boss') {
           var enraged = en.hp <= Math.max(1, Math.ceil((en.maxHp || 1) * (en.bossPhaseThreshold || 0.5)));
           en.bossTimer = (en.bossTimer || 0) + dt;
@@ -2398,33 +2559,83 @@ export const STANDALONE_RUNNER_JS = `
             }
           }
         } else if (en.behavior === 'fly') {
-          if (seesHero && en.attackType !== 'ranged') {
+          var flyMinX = Math.max(0, en.minX - ts * 1.4);
+          var flyMaxX = Math.min(Math.max(0, state.levelLength - en.w), en.maxX + ts * 1.4);
+          var flyMinY = typeof en.minY === 'number' ? en.minY : Math.max(20, en.baseY - ts * 2.4);
+          var flyMaxY = typeof en.maxY === 'number' ? en.maxY : Math.min(H - en.h - 8, en.baseY + ts * 0.5);
+          var homeFlyY = typeof en.hoverBaseY === 'number' ? en.hoverBaseY : en.baseY;
+          if (seesHero) {
             en.facing = dxHero >= 0 ? 1 : -1;
-            var targetX = clampNum(state.playerX - en.w * 0.5, en.minX - 24, en.maxX + 24);
-            var targetY = clampNum(state.playerY - 46, Math.max(24, en.baseY - 90), en.baseY + 24);
-            var moveStepX = Math.sign(targetX - en.x) * Math.min(Math.abs(targetX - en.x), moveSpeed * 0.95 * dt);
-            var moveStepY = Math.sign(targetY - en.y) * Math.min(Math.abs(targetY - en.y), moveSpeed * 0.65 * dt);
-            en.x += moveStepX;
-            en.y += moveStepY;
+            var desiredFlyX = en.attackType === 'ranged'
+              ? clampNum(state.playerX - en.facing * Math.max(85, (en.attackRange || 200) * 0.55) - en.w * 0.5, flyMinX, flyMaxX)
+              : clampNum(state.playerX - en.w * 0.5, flyMinX, flyMaxX);
+            var desiredFlyY = en.attackType === 'ranged'
+              ? clampNum(state.playerY - en.h * 1.15, flyMinY, flyMaxY)
+              : clampNum(state.playerY - en.h * 0.72, flyMinY, flyMaxY);
+            var fDx = desiredFlyX - en.x;
+            var fDy = desiredFlyY - en.y;
+            var fDist = Math.sqrt(fDx * fDx + fDy * fDy);
+            if (fDist > 2) {
+              var chaseStep = Math.min(fDist, moveSpeed * 1.15 * dt);
+              en.x += (fDx / fDist) * chaseStep;
+              en.y += (fDy / fDist) * chaseStep;
+            }
+            if (en.attackType !== 'ranged' && distHero <= (en.attackRange || 54) && en.attackTimer <= 0) {
+              en.windupTimer = 0.25;
+              en.attackTimer = en.attackCooldown || 1.2;
+            }
           } else {
-            if (span > 10) {
+            if (en.x < en.minX - 2) {
+              en.x = Math.min(en.minX, en.x + moveSpeed * 0.9 * dt);
+              en.facing = 1;
+              en.dir = 1;
+            } else if (en.x > en.maxX + 2) {
+              en.x = Math.max(en.maxX, en.x - moveSpeed * 0.9 * dt);
+              en.facing = -1;
+              en.dir = -1;
+            } else if (span > 10) {
               en.x += (en.dir || 1) * moveSpeed * dt;
               if (en.x <= en.minX) { en.x = en.minX; en.dir = 1; }
               if (en.x >= en.maxX) { en.x = en.maxX; en.dir = -1; }
               en.facing = en.dir || 1;
             }
-            en.y = en.baseY - 34 + Math.sin(state.runTimer * 2.8 + ek) * 18;
+            var patrolWaveY = clampNum(homeFlyY + Math.sin(state.runTimer * 2.6 + ek) * Math.round(ts * 0.36), flyMinY, flyMaxY);
+            var yRetDelta = patrolWaveY - en.y;
+            var maxYRet = moveSpeed * 0.8 * dt;
+            if (Math.abs(yRetDelta) <= maxYRet) en.y = patrolWaveY;
+            else en.y += Math.sign(yRetDelta) * maxYRet;
           }
-        } else if (en.behavior === 'chase' || (en.behavior === 'guard' && seesHero)) {
+        } else if (en.behavior === 'guard') {
           if (seesHero) {
             en.facing = dxHero >= 0 ? 1 : -1;
-            if (Math.abs(dxHero) > 10) {
-              var chaseSpeed = en.behavior === 'chase' ? moveSpeed * 1.28 : moveSpeed * 1.15;
-              en.x = clampNum(en.x + en.facing * chaseSpeed * dt, en.minX, en.maxX);
+            if (Math.abs(dxHero) > 8) {
+              en.x = clampNum(en.x + en.facing * (moveSpeed * 1.25) * dt, en.minX, en.maxX);
+            }
+            if (distHero <= (en.attackRange || 54) && en.attackTimer <= 0) {
+              en.windupTimer = 0.28;
+              en.attackTimer = en.attackCooldown || 1.2;
+            }
+          } else {
+            var postDx = en.baseX - en.x;
+            if (Math.abs(postDx) > 2) {
+              var retStep = Math.min(Math.abs(postDx), moveSpeed * 0.78 * dt);
+              en.x += Math.sign(postDx) * retStep;
+              en.facing = postDx >= 0 ? 1 : -1;
+            } else {
+              en.x = en.baseX;
+              en.facing = Math.floor((state.runTimer + ek) / 1.8) % 2 === 0 ? 1 : -1;
+            }
+          }
+          en.y = en.baseY;
+        } else if (en.behavior === 'chase') {
+          if (seesHero) {
+            en.facing = dxHero >= 0 ? 1 : -1;
+            if (Math.abs(dxHero) > 8) {
+              en.x = clampNum(en.x + en.facing * (moveSpeed * 1.32) * dt, en.minX, en.maxX);
             }
             if (distHero <= (en.attackRange || 52) && en.attackTimer <= 0) {
               en.windupTimer = 0.28;
-              en.attackTimer = en.attackCooldown || 1.3;
+              en.attackTimer = en.attackCooldown || 1.2;
             }
           } else if (span > 10) {
             en.x += (en.dir || 1) * (moveSpeed * 0.65) * dt;
@@ -2436,8 +2647,11 @@ export const STANDALONE_RUNNER_JS = `
         } else if (en.behavior === 'ranged') {
           if (seesHero) {
             en.facing = dxHero >= 0 ? 1 : -1;
-            if (distHero > (en.attackRange || 240) * 0.72 && span > 10) {
-              en.x = clampNum(en.x + en.facing * (moveSpeed * 0.65) * dt, en.minX, en.maxX);
+            var prefRange = en.attackRange || 240;
+            if (distHero < prefRange * 0.36 && span > 10) {
+              en.x = clampNum(en.x - en.facing * (moveSpeed * 0.65) * dt, en.minX, en.maxX);
+            } else if (distHero > prefRange * 0.76 && span > 10) {
+              en.x = clampNum(en.x + en.facing * (moveSpeed * 0.68) * dt, en.minX, en.maxX);
             }
           } else if (span > 10) {
             en.x += (en.dir || 1) * (moveSpeed * 0.75) * dt;
@@ -2458,6 +2672,8 @@ export const STANDALONE_RUNNER_JS = `
           }
           en.y = en.baseY;
         }
+        en.lastDx = en.x - prevEnX;
+        en.lastDy = en.y - prevEnY;
 
         // Non-boss ranged attack firing (for ranged behavior OR fly with attackType === 'ranged')
         if (en.tier !== 'boss' && (en.behavior === 'ranged' || en.attackType === 'ranged') && seesHero && distHero <= (en.attackRange || 260) && en.attackTimer <= 0) {
@@ -2519,7 +2735,7 @@ export const STANDALONE_RUNNER_JS = `
         }
         var pCol = Math.floor(prj.x / ts);
         var pRow = Math.floor(prj.y / ts);
-        if (state.solidMap[pCol + ',' + pRow]) {
+        if (isSolidCellActive(pCol, pRow)) {
           state.projectiles.splice(prjIdx, 1);
           continue;
         }
@@ -4080,59 +4296,143 @@ export const STANDALONE_RUNNER_JS = `
           }
         }
 
-        // Solid terrain & platform tiles
+        // Solid terrain & special platform tiles
         for (var ti = 0; ti < state.solidTiles.length; ti++) {
           var stile = state.solidTiles[ti];
-          var tx = stile.x - state.scrollX;
-          if (tx < -stile.w - 10 || tx > W + 10) continue;
+          var txBase = stile.x - state.scrollX;
+          if (txBase < -stile.w - 10 || txBase > W + 10) continue;
+
+          if (stile.isSolidActive === false) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+            ctx.lineWidth = 1.5;
+            if (typeof ctx.setLineDash === 'function') ctx.setLineDash([4, 4]);
+            ctx.strokeRect(txBase + 2, stile.y + 2, stile.w - 4, stile.h - 4);
+            ctx.restore();
+            continue;
+          }
+
+          var tx = txBase;
+          var animDx = 0;
+          var animDy = 0;
+          var animScaleY = 1;
+          if (stile.platformType === 'breakable' && stile.platState === 'triggered') {
+            animDx = Math.sin(state.runTimer * 55 + stile.col * 2) * 2.5;
+          }
+          if (stile.platformType === 'bouncy' && stile.bounceAnimTimer > 0) {
+            var bProg = Math.sin((stile.bounceAnimTimer / 0.28) * Math.PI);
+            animDy = bProg * 5;
+            animScaleY = Math.max(0.7, (stile.h - bProg * 5) / Math.max(1, stile.h));
+          }
+
+          ctx.save();
+          if (animDx !== 0 || animDy !== 0) {
+            ctx.translate(animDx, animDy);
+          }
+          if (animScaleY !== 1) {
+            ctx.translate(0, stile.y);
+            ctx.scale(1, animScaleY);
+            ctx.translate(0, -stile.y);
+          }
+          if (stile.platformType === 'disappearing' && stile.platState === 'triggered') {
+            ctx.globalAlpha = 0.35 + 0.55 * Math.abs(Math.sin(state.runTimer * 12));
+          }
+
+          var drawnSpecialTile = false;
           if (isNeutralTest || stile.ref.indexOf('neutral:') === 0) {
             ctx.fillStyle = stile.row === 10 ? '#DCE8E5' : '#CFDFDC';
             ctx.fillRect(tx, stile.y, stile.w + 0.6, stile.h + 0.6);
-            if (!state.solidMap[stile.col + ',' + (stile.row - 1)]) {
+            if (!isSolidCellActive(stile.col, stile.row - 1)) {
               ctx.fillStyle = '#20B5A7';
               ctx.fillRect(tx, stile.y, stile.w + 0.6, 5);
               ctx.fillStyle = 'rgba(38, 61, 69, 0.14)';
               ctx.fillRect(tx, stile.y + 12, 2, 10);
             }
-            continue;
-          }
-          var isStileCloud = isCloudRef(stile.ref);
-          var hasN = function(nc, nr) {
-            var nt = state.solidMap[nc + ',' + nr];
-            if (!nt) return false;
-            return isStileCloud ? isCloudRef(nt.ref) : !isCloudRef(nt.ref);
-          };
-          var tileNeighbors = {
-            top: hasN(stile.col, stile.row - 1),
-            bottom: hasN(stile.col, stile.row + 1),
-            left: hasN(stile.col - 1, stile.row),
-            right: hasN(stile.col + 1, stile.row),
-            topLeft: hasN(stile.col - 1, stile.row - 1),
-            topRight: hasN(stile.col + 1, stile.row - 1),
-            bottomLeft: hasN(stile.col - 1, stile.row + 1),
-            bottomRight: hasN(stile.col + 1, stile.row + 1)
-          };
-          if (drawModularSolidTile(tx, stile.y, stile.w, stile.h, stile.ref, tileNeighbors)) {
-            continue;
-          }
-          var sImg = getImg(stile.ref);
-          if (sImg && sImg.complete && sImg.naturalWidth > 0) {
-            var sb = getSpriteContentBounds(sImg);
-            if (sb && sb.w > 0 && sb.h > 0) {
-              ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
-            } else {
-              ctx.drawImage(sImg, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
-            }
+            drawnSpecialTile = true;
           } else {
-            ctx.fillStyle = stile.category === 'platform'
-              ? (lvl.groundAccentColor || '#66B05E')
-              : (lvl.groundColor || '#3E6B48');
-            ctx.fillRect(tx, stile.y, stile.w + 0.6, stile.h + 0.6);
-            if (!state.solidMap[stile.col + ',' + (stile.row - 1)]) {
-              ctx.fillStyle = lvl.groundAccentColor || '#66B05E';
-              ctx.fillRect(tx, stile.y, stile.w + 0.6, 6);
+            var isStileCloud = isCloudRef(stile.ref);
+            var hasN = function(nc, nr) {
+              var nt = state.solidMap[nc + ',' + nr];
+              if (!nt || nt.isSolidActive === false) return false;
+              return isStileCloud ? isCloudRef(nt.ref) : !isCloudRef(nt.ref);
+            };
+            var tileNeighbors = {
+              top: hasN(stile.col, stile.row - 1),
+              bottom: hasN(stile.col, stile.row + 1),
+              left: hasN(stile.col - 1, stile.row),
+              right: hasN(stile.col + 1, stile.row),
+              topLeft: hasN(stile.col - 1, stile.row - 1),
+              topRight: hasN(stile.col + 1, stile.row - 1),
+              bottomLeft: hasN(stile.col - 1, stile.row + 1),
+              bottomRight: hasN(stile.col + 1, stile.row + 1)
+            };
+            if (drawModularSolidTile(tx, stile.y, stile.w, stile.h, stile.ref, tileNeighbors)) {
+              drawnSpecialTile = true;
+            } else {
+              var sImg = getImg(stile.ref);
+              if (sImg && sImg.complete && sImg.naturalWidth > 0) {
+                var sb = getSpriteContentBounds(sImg);
+                if (sb && sb.w > 0 && sb.h > 0) {
+                  ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+                } else {
+                  ctx.drawImage(sImg, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+                }
+              } else {
+                ctx.fillStyle = stile.category === 'platform'
+                  ? (lvl.groundAccentColor || '#66B05E')
+                  : (lvl.groundColor || '#3E6B48');
+                ctx.fillRect(tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+                if (!isSolidCellActive(stile.col, stile.row - 1)) {
+                  ctx.fillStyle = lvl.groundAccentColor || '#66B05E';
+                  ctx.fillRect(tx, stile.y, stile.w + 0.6, 6);
+                }
+              }
+              drawnSpecialTile = true;
             }
           }
+
+          // Visual overlays for special platform types
+          if (drawnSpecialTile && stile.platformType && stile.platformType !== 'normal') {
+            if (stile.platformType === 'slippery') {
+              ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
+              ctx.fillRect(tx, stile.y, stile.w + 0.6, 6);
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+              ctx.fillRect(tx + 6, stile.y + 2, Math.max(8, stile.w * 0.42), 2);
+            } else if (stile.platformType === 'sticky') {
+              ctx.fillStyle = '#A855F7';
+              ctx.fillRect(tx, stile.y, stile.w + 0.6, 6);
+              ctx.beginPath();
+              ctx.arc(tx + stile.w * 0.28, stile.y + 7, 3.5, 0, Math.PI * 2);
+              ctx.arc(tx + stile.w * 0.72, stile.y + 8, 3, 0, Math.PI * 2);
+              ctx.fill();
+            } else if (stile.platformType === 'bouncy') {
+              ctx.fillStyle = '#2DD4BF';
+              ctx.fillRect(tx + 2, stile.y, stile.w - 4, 6);
+              ctx.strokeStyle = '#0F766E';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(tx + stile.w * 0.35, stile.y + 14);
+              ctx.lineTo(tx + stile.w * 0.5, stile.y + 8);
+              ctx.lineTo(tx + stile.w * 0.65, stile.y + 14);
+              ctx.stroke();
+            } else if (stile.platformType === 'breakable') {
+              ctx.strokeStyle = stile.platState === 'triggered' ? '#DC2626' : 'rgba(69, 26, 3, 0.62)';
+              ctx.lineWidth = stile.platState === 'triggered' ? 2.4 : 1.6;
+              ctx.beginPath();
+              ctx.moveTo(tx + stile.w * 0.25, stile.y + 4);
+              ctx.lineTo(tx + stile.w * 0.48, stile.y + stile.h * 0.45);
+              ctx.lineTo(tx + stile.w * 0.36, stile.y + stile.h * 0.8);
+              ctx.moveTo(tx + stile.w * 0.48, stile.y + stile.h * 0.45);
+              ctx.lineTo(tx + stile.w * 0.74, stile.y + stile.h * 0.68);
+              ctx.stroke();
+            } else if (stile.platformType === 'disappearing') {
+              ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
+              ctx.lineWidth = 2;
+              if (typeof ctx.setLineDash === 'function') ctx.setLineDash([5, 4]);
+              ctx.strokeRect(tx + 2, stile.y + 2, stile.w - 4, stile.h - 4);
+            }
+          }
+          ctx.restore();
         }
 
         // Moving platforms (render connected cells as one cohesive group)
@@ -4585,16 +4885,37 @@ export const STANDALONE_RUNNER_JS = `
         }
 
         var eImg = getImg(activeEnRef) || getImg(en.ref);
+        var animOy = 0;
+        var animScaleX = 1;
+        var animScaleY = 1;
+        var animRot = 0;
+        var isMovingEn = Math.abs(en.lastDx || 0) > 0.1 || Math.abs(en.lastDy || 0) > 0.1;
+        if (en.canFly || en.behavior === 'fly') {
+          var flap = Math.sin(state.runTimer * 12 + k);
+          animScaleY = 1 + flap * 0.06;
+          animScaleX = 1 - flap * 0.04;
+          animOy = Math.sin(state.runTimer * 5.2 + k) * 2.5;
+          animRot = (en.facing || 1) * (en.nearHero ? 0.11 : 0.04);
+        } else if (en.windupTimer > 0) {
+          animScaleX = 1.07;
+          animScaleY = 0.93;
+          animRot = (en.facing || 1) * 0.09;
+        } else if (isMovingEn) {
+          animOy = -Math.abs(Math.sin(state.runTimer * 10 + k)) * 3.2;
+          animRot = Math.sin(state.runTimer * 10 + k) * 0.04;
+        } else {
+          animScaleY = 1 + Math.sin(state.runTimer * 3.4 + k) * 0.03;
+        }
         ctx.save();
         if (en.hitFlashTimer > 0) {
           ctx.globalAlpha = Math.floor(en.hitFlashTimer * 24) % 2 === 0 ? 0.55 : 0.92;
         }
-        if (en.facing === -1) {
-          var eCx = ex + en.w * 0.5;
-          ctx.translate(eCx, 0);
-          ctx.scale(-1, 1);
-          ctx.translate(-eCx, 0);
-        }
+        var ePivotX = ex + en.w * 0.5;
+        var ePivotY = en.y + en.h * 0.5 + animOy;
+        ctx.translate(ePivotX, ePivotY);
+        if (animRot !== 0) ctx.rotate(animRot);
+        ctx.scale((en.facing === -1 ? -1 : 1) * animScaleX, animScaleY);
+        ctx.translate(-(ex + en.w * 0.5), -(en.y + en.h * 0.5));
         if (eImg && eImg.complete && eImg.naturalWidth > 0) {
           drawObjectContain(eImg, ex, en.y, en.w, en.h, true);
         } else {

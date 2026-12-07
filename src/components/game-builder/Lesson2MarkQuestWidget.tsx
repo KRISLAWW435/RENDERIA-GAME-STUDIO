@@ -74,9 +74,10 @@ export function Lesson2MarkQuestWidget({
   const earnedM2Coins = getMission2CoinsEarned(project.coins);
   const completedCount = questState.completedIds.length;
   const totalQuests = LESSON2_MARK_QUESTS.length;
-  const allCompleted = completedCount >= totalQuests && (questState.needsRecheckIds?.length ?? 0) === 0;
-  const needsRecheck = questState.needsRecheckIds ?? [];
-  const progressPercent = Math.round((completedCount / totalQuests) * 100);
+  const allCompleted =
+    completedCount >= totalQuests || Boolean(questState.freeBuildUnlocked);
+  const needsRecheck = allCompleted ? [] : (questState.needsRecheckIds ?? []);
+  const progressPercent = allCompleted ? 100 : Math.round((completedCount / totalQuests) * 100);
 
   const [popupOpen, setPopupOpen] = useState(false);
   const [freeBuildModalOpen, setFreeBuildModalOpen] = useState(false);
@@ -110,6 +111,7 @@ export function Lesson2MarkQuestWidget({
   // Auto-open Mark's briefing strictly AFTER onboarding finishes / when entering a new unlocked quest
   useEffect(() => {
     if (suppressAutoPopup) return;
+    if (allCompleted) return;
     if (feedback) return;
     if (questState.completedIds.includes(currentQuest.id)) return;
     if (questState.dismissedPopupQuestId === currentQuest.id) return;
@@ -117,6 +119,7 @@ export function Lesson2MarkQuestWidget({
     setPopupOpen(true);
   }, [
     suppressAutoPopup,
+    allCompleted,
     feedback,
     currentQuest.id,
     questState.completedIds,
@@ -316,11 +319,11 @@ export function Lesson2MarkQuestWidget({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="text-[11px] font-extrabold text-[#168E86] whitespace-nowrap tabular-nums">
                 {allCompleted
-                  ? `Готово (${totalQuests}/${totalQuests})`
+                  ? `${totalQuests}/${totalQuests}`
                   : `Задание ${currentQuest.order} из ${totalQuests}`}
               </span>
               <span className="text-xs font-extrabold text-[#263D45] leading-snug break-words">
-                {allCompleted ? 'Свободное строительство открыто!' : currentQuest.shortTitle}
+                {allCompleted ? 'Все задания выполнены!' : currentQuest.shortTitle}
               </span>
               {allCompleted && questState.freeBuildNeedsRetest && (
                 <span
@@ -331,7 +334,7 @@ export function Lesson2MarkQuestWidget({
                   <span>Протестируй обновлённый уровень</span>
                 </span>
               )}
-              {needsRecheck.length > 0 && (
+              {!allCompleted && needsRecheck.length > 0 && (
                 <span className="px-1.5 py-0.5 rounded bg-[#FFF4DC] border border-[#F3C54A] text-[10px] font-extrabold text-[#9A6300] inline-flex items-center gap-1 whitespace-nowrap">
                   <AlertTriangle className="w-3 h-3 shrink-0" />
                   <span>Перепроверить</span>
@@ -341,8 +344,8 @@ export function Lesson2MarkQuestWidget({
             <p className="text-[11px] text-[#4C656C] font-medium leading-snug whitespace-normal break-words">
               {allCompleted
                 ? questState.freeBuildNeedsRetest
-                  ? 'Ты изменил карту! Расширяй маршрут, двигай финиш, добавляй до 3 врагов и проверь уровень в «Тесте игры».'
-                  : 'Расширяй карту, ставь до 3 врагов и переноси финиш куда захочешь (награда Урока 2: 15/15 ReCoins).'
+                  ? 'Свободное строительство открыто! Ты обновил карту — проверь новый маршрут в «Тесте игры».'
+                  : 'Свободное строительство открыто! Расширяй маршрут, двигай финиш и экспериментируй с объектами.'
                 : COMPACT_ACTION_BY_QUEST[currentQuest.id]}
             </p>
           </div>
@@ -485,14 +488,16 @@ export function Lesson2MarkQuestWidget({
                 </div>
                 <div className="min-w-0 space-y-1">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86] tabular-nums">
-                    Марк · Наставник уровня ({completedCount}/{totalQuests})
+                    Марк · Наставник уровня ({allCompleted ? totalQuests : completedCount}/{totalQuests})
                   </div>
                   <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45] leading-snug">
                     {feedback
                       ? feedback.ok
                         ? 'Отлично! Задание выполнено'
                         : 'Почти готово — давай проверим'
-                      : displayedQuest.title}
+                      : allCompleted
+                        ? 'Все задания выполнены!'
+                        : displayedQuest.title}
                   </h3>
                 </div>
               </div>
@@ -572,6 +577,25 @@ export function Lesson2MarkQuestWidget({
                       <ArrowRight className="w-4 h-4" />
                     </button>
                   )}
+                </div>
+              </div>
+            ) : allCompleted ? (
+              <div className="space-y-3">
+                <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 text-sm leading-relaxed font-medium text-[#116E67]">
+                  {LESSON2_FREE_BUILD_MESSAGE}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FFFDF4] border border-[#F3C54A] text-xs font-extrabold text-[#7D5700]">
+                    <Coins className="w-3.5 h-3.5 text-[#D97706]" />
+                    <span>Награда Урока 2: {earnedM2Coins}/{LESSON2_MAX_COINS} ReCoins</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => dismissPopupAndStart(displayedQuest.id, false)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                  >
+                    Вернуться к строительству
+                  </button>
                 </div>
               </div>
             ) : (

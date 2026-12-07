@@ -14,9 +14,19 @@ export interface BuiltinEnemyDefinition {
   title: string;
   description: string;
   tier: EnemyTier;
+  canFly: boolean;
+  allowedBehaviors: EnemyBehavior[];
+  allowedAttackTypes: EnemyAttackType[];
   themes: ThemeId[];
   profile: EnemyProfileConfig;
   svgMarkup: string;
+}
+
+export interface EnemyCapabilities {
+  canFly: boolean;
+  supportsRanged: boolean;
+  allowedBehaviors: EnemyBehavior[];
+  allowedAttackTypes: EnemyAttackType[];
 }
 
 export const ENEMY_TIER_LABELS: Record<EnemyTier, string> = {
@@ -33,6 +43,14 @@ export const ENEMY_BEHAVIOR_LABELS: Record<EnemyBehavior, string> = {
   ranged: 'Стреляет издалека',
 };
 
+export const ENEMY_BEHAVIOR_EXPLANATIONS: Record<EnemyBehavior, string> = {
+  patrol: 'Ходит влево-вправо по своей платформе и сталкивается с героем при касании.',
+  fly: 'Летает в воздухе по горизонтали и высоте, замечает героя, пикирует в погоню и плавно возвращается назад.',
+  guard: 'Стоит на своём посту и следит за проходом; бросается на героя, если тот подходит близко, затем возвращается на пост.',
+  chase: 'Замечает героя на расстоянии и быстро бежит за ним по своей площадке.',
+  ranged: 'Держит дистанцию и стреляет в героя, когда он попадает в зону обзора.',
+};
+
 export const ENEMY_ATTACK_TYPE_LABELS: Record<EnemyAttackType, string> = {
   contact: 'Касание',
   melee: 'Ближний удар',
@@ -46,6 +64,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     title: 'Лесной слизень',
     description: 'Прыгучий слизень, патрулирует тропу',
     tier: 'normal',
+    canFly: false,
+    allowedBehaviors: ['patrol', 'chase', 'guard'],
+    allowedAttackTypes: ['contact', 'melee'],
     themes: ['forest', 'underwater', 'clouds'],
     profile: {
       name: 'Лесной слизень',
@@ -80,8 +101,11 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:bat',
     id: 'bat',
     title: 'Летучая мышь',
-    description: 'Парит в воздухе и пикирует на героя',
+    description: 'Парит в воздухе, замечает героя и пикирует в атаку',
     tier: 'normal',
+    canFly: true,
+    allowedBehaviors: ['fly', 'chase'],
+    allowedAttackTypes: ['melee', 'contact'],
     themes: ['forest', 'clouds', 'ice', 'desert'],
     profile: {
       name: 'Летучая мышь',
@@ -91,27 +115,75 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       maxHp: 1,
       speed: 118,
       damage: 1,
-      detectRadius: 230,
+      detectRadius: 245,
       attackRange: 54,
       attackType: 'melee',
       behavior: 'fly',
-      patrolSpan: 175,
-      attackCooldown: 1.3,
+      patrolSpan: 180,
+      attackCooldown: 1.2,
       rewardPoints: 30,
     },
     svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-      <path d="M48 44 C34 26, 12 24, 6 38 C14 44, 16 54, 12 62 C22 57, 30 60, 36 65 Z" fill="#6D28D9" stroke="#2E1065" stroke-width="3" stroke-linejoin="round"/>
-      <path d="M48 44 C62 26, 84 24, 90 38 C82 44, 80 54, 84 62 C74 57, 66 60, 60 65 Z" fill="#6D28D9" stroke="#2E1065" stroke-width="3" stroke-linejoin="round"/>
-      <polygon points="35,34 39,16 46,30" fill="#7C3AED" stroke="#2E1065" stroke-width="2.5"/>
-      <polygon points="61,34 57,16 50,30" fill="#7C3AED" stroke="#2E1065" stroke-width="2.5"/>
+      <path d="M48 44 C34 24, 10 22, 4 38 C13 44, 15 55, 11 63 C22 57, 30 60, 36 65 Z" fill="#6D28D9" stroke="#2E1065" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M48 44 C62 24, 86 22, 92 38 C83 44, 81 55, 85 63 C74 57, 66 60, 60 65 Z" fill="#6D28D9" stroke="#2E1065" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M24 38 L16 54 M32 42 L26 57 M72 38 L80 54 M64 42 L70 57" stroke="#A78BFA" stroke-width="2" stroke-linecap="round"/>
+      <polygon points="35,34 39,14 46,30" fill="#7C3AED" stroke="#2E1065" stroke-width="2.5"/>
+      <polygon points="61,34 57,14 50,30" fill="#7C3AED" stroke="#2E1065" stroke-width="2.5"/>
       <ellipse cx="48" cy="52" rx="18" ry="20" fill="#4C1D95" stroke="#2E1065" stroke-width="3"/>
       <ellipse cx="48" cy="57" rx="11" ry="12" fill="#8B5CF6" opacity="0.55"/>
-      <circle cx="41" cy="48" r="4.5" fill="#FACC15"/>
-      <circle cx="55" cy="48" r="4.5" fill="#FACC15"/>
-      <circle cx="42" cy="48" r="1.8" fill="#1E1B4B"/>
-      <circle cx="54" cy="48" r="1.8" fill="#1E1B4B"/>
+      <circle cx="41" cy="48" r="4.6" fill="#FACC15"/>
+      <circle cx="55" cy="48" r="4.6" fill="#FACC15"/>
+      <circle cx="42" cy="48" r="1.9" fill="#1E1B4B"/>
+      <circle cx="54" cy="48" r="1.9" fill="#1E1B4B"/>
       <polygon points="43,59 45,65 47,59" fill="#FFFFFF"/>
       <polygon points="49,59 51,65 53,59" fill="#FFFFFF"/>
+    </svg>`,
+  },
+  {
+    ref: 'preset:enemy:guard-dog',
+    id: 'guard-dog',
+    title: 'Сторожевой пёс',
+    description: 'Зоркий охранник: сторожит пост и стремительно бросается на нарушителя',
+    tier: 'normal',
+    canFly: false,
+    allowedBehaviors: ['guard', 'chase', 'patrol'],
+    allowedAttackTypes: ['melee', 'contact'],
+    themes: ['forest', 'desert', 'clouds', 'cyber'],
+    profile: {
+      name: 'Сторожевой пёс',
+      description: 'Сторожит участок и бросается в атаку, когда герой подходит близко',
+      tier: 'normal',
+      hp: 2,
+      maxHp: 2,
+      speed: 112,
+      damage: 1,
+      detectRadius: 215,
+      attackRange: 52,
+      attackType: 'melee',
+      behavior: 'guard',
+      patrolSpan: 155,
+      attackCooldown: 1.15,
+      rewardPoints: 40,
+    },
+    svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+      <ellipse cx="48" cy="86" rx="30" ry="6" fill="rgba(15,23,42,0.28)"/>
+      <path d="M18 54 C10 46, 10 34, 18 32 C20 40, 22 46, 26 52 Z" fill="#B45309" stroke="#451A03" stroke-width="3" stroke-linejoin="round"/>
+      <rect x="26" y="64" width="12" height="19" rx="5" fill="#92400E" stroke="#451A03" stroke-width="2.8"/>
+      <rect x="54" y="64" width="12" height="19" rx="5" fill="#92400E" stroke="#451A03" stroke-width="2.8"/>
+      <ellipse cx="44" cy="58" rx="22" ry="16" fill="#D97706" stroke="#451A03" stroke-width="3"/>
+      <ellipse cx="44" cy="61" rx="13" ry="9" fill="#FDE68A"/>
+      <rect x="46" y="42" width="22" height="8" rx="4" fill="#EF4444" stroke="#451A03" stroke-width="2.2"/>
+      <polygon points="52,42 55,36 58,42" fill="#FACC15" stroke="#451A03" stroke-width="1.4"/>
+      <polygon points="60,42 63,36 66,42" fill="#FACC15" stroke="#451A03" stroke-width="1.4"/>
+      <polygon points="44,32 49,14 58,28" fill="#B45309" stroke="#451A03" stroke-width="2.8" stroke-linejoin="round"/>
+      <polygon points="64,30 72,14 75,32" fill="#B45309" stroke="#451A03" stroke-width="2.8" stroke-linejoin="round"/>
+      <ellipse cx="62" cy="36" rx="18" ry="15" fill="#F59E0B" stroke="#451A03" stroke-width="3"/>
+      <ellipse cx="74" cy="40" rx="11" ry="8" fill="#FDE68A" stroke="#451A03" stroke-width="2.5"/>
+      <ellipse cx="82" cy="38" rx="4.5" ry="3.5" fill="#1E293B"/>
+      <circle cx="62" cy="33" r="4.2" fill="#FFFFFF" stroke="#451A03" stroke-width="1.8"/>
+      <circle cx="63.5" cy="33" r="2.2" fill="#0F172A"/>
+      <path d="M56 26 L68 29" stroke="#451A03" stroke-width="3" stroke-linecap="round"/>
+      <polygon points="71,44 74,49 77,44" fill="#FFFFFF"/>
     </svg>`,
   },
   {
@@ -120,6 +192,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     title: 'Кибер-искра',
     description: 'Шустрый энерго-враг, бросается к герою',
     tier: 'normal',
+    canFly: false,
+    allowedBehaviors: ['chase', 'patrol', 'guard'],
+    allowedAttackTypes: ['contact', 'melee'],
     themes: ['cyber'],
     profile: {
       name: 'Кибер-искра',
@@ -138,24 +213,30 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       rewardPoints: 30,
     },
     svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-      <polygon points="48,10 58,31 82,25 66,46 84,65 60,64 52,86 40,65 15,72 28,49 14,29 38,32" fill="#FACC15" stroke="#92400E" stroke-width="3" stroke-linejoin="round"/>
-      <circle cx="48" cy="48" r="17" fill="#F97316"/>
-      <circle cx="42" cy="46" r="4" fill="#FFFFFF"/>
-      <circle cx="54" cy="46" r="4" fill="#FFFFFF"/>
-      <circle cx="43" cy="46" r="2" fill="#1E1B4B"/>
-      <circle cx="55" cy="46" r="2" fill="#1E1B4B"/>
+      <ellipse cx="48" cy="86" rx="22" ry="5" fill="rgba(56,189,248,0.28)"/>
+      <polygon points="48,6 59,28 84,18 68,42 90,56 64,62 72,86 48,70 24,86 32,62 6,56 28,42 12,18 37,28" fill="#FACC15" stroke="#B45309" stroke-width="2.8" stroke-linejoin="round"/>
+      <circle cx="48" cy="48" r="20" fill="#0F172A" stroke="#38BDF8" stroke-width="3"/>
+      <circle cx="48" cy="48" r="14" fill="#F97316"/>
+      <circle cx="42" cy="46" r="4.5" fill="#FFFFFF"/>
+      <circle cx="54" cy="46" r="4.5" fill="#FFFFFF"/>
+      <circle cx="43.5" cy="46" r="2" fill="#0F172A"/>
+      <circle cx="55.5" cy="46" r="2" fill="#0F172A"/>
+      <path d="M41 55 L48 59 L55 55" fill="none" stroke="#FEF08A" stroke-width="2.5" stroke-linecap="round"/>
     </svg>`,
   },
   {
     ref: 'preset:enemy:golem',
     id: 'golem',
     title: 'Каменный голем',
-    description: 'Бронированный страж с высокой прочностью',
+    description: 'Мшистый земляной страж из тяжёлых валунов с рунами',
     tier: 'elite',
+    canFly: false,
+    allowedBehaviors: ['guard', 'patrol', 'chase'],
+    allowedAttackTypes: ['melee', 'contact'],
     themes: ['forest', 'desert', 'ice', 'underwater'],
     profile: {
       name: 'Каменный голем',
-      description: 'Бронированный страж с высокой прочностью',
+      description: 'Бронированный мшистый страж с высокой прочностью',
       tier: 'elite',
       hp: 3,
       maxHp: 3,
@@ -170,18 +251,63 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       rewardPoints: 60,
     },
     svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-      <ellipse cx="48" cy="88" rx="31" ry="6" fill="rgba(15,23,42,0.3)"/>
-      <rect x="26" y="64" width="16" height="22" rx="5" fill="#475569" stroke="#1E293B" stroke-width="3"/>
-      <rect x="54" y="64" width="16" height="22" rx="5" fill="#475569" stroke="#1E293B" stroke-width="3"/>
-      <rect x="11" y="34" width="16" height="34" rx="7" fill="#64748B" stroke="#1E293B" stroke-width="3"/>
-      <rect x="69" y="34" width="16" height="34" rx="7" fill="#64748B" stroke="#1E293B" stroke-width="3"/>
-      <path d="M24 30 L34 18 L62 18 L72 30 L68 68 L28 68 Z" fill="#64748B" stroke="#1E293B" stroke-width="3.2" stroke-linejoin="round"/>
-      <path d="M31 20 Q42 13 54 19 L50 26 L33 25 Z" fill="#22C55E" opacity="0.85"/>
-      <rect x="33" y="29" width="30" height="12" rx="4" fill="#1E293B"/>
-      <circle cx="41" cy="35" r="3.4" fill="#38BDF8"/>
-      <circle cx="55" cy="35" r="3.4" fill="#38BDF8"/>
-      <polygon points="48,46 57,54 48,62 39,54" fill="#20B5A7" stroke="#0F172A" stroke-width="2"/>
-      <polygon points="48,49 53,54 48,59 43,54" fill="#99F6E4"/>
+      <ellipse cx="48" cy="88" rx="34" ry="6" fill="rgba(41,37,36,0.34)"/>
+      <ellipse cx="33" cy="77" rx="11" ry="10" fill="#57534E" stroke="#292524" stroke-width="3"/>
+      <ellipse cx="63" cy="77" rx="11" ry="10" fill="#57534E" stroke="#292524" stroke-width="3"/>
+      <circle cx="17" cy="52" r="12" fill="#78716C" stroke="#292524" stroke-width="3"/>
+      <circle cx="79" cy="52" r="12" fill="#78716C" stroke="#292524" stroke-width="3"/>
+      <path d="M22 46 C18 26, 32 16, 48 16 C64 16, 78 26, 74 46 C72 64, 62 72, 48 72 C34 72, 24 64, 22 46 Z" fill="#A8A29E" stroke="#292524" stroke-width="3.5"/>
+      <path d="M25 32 Q36 15 54 18 Q65 21 70 30 Q54 27 42 33 Z" fill="#22C55E" stroke="#14532D" stroke-width="2"/>
+      <path d="M12 43 Q19 36 27 44" fill="none" stroke="#16A34A" stroke-width="4" stroke-linecap="round"/>
+      <path d="M69 44 Q77 36 84 43" fill="none" stroke="#16A34A" stroke-width="4" stroke-linecap="round"/>
+      <path d="M36 45 L45 52 L41 62" fill="none" stroke="#F59E0B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="40" cy="39" r="4.5" fill="#292524"/>
+      <circle cx="56" cy="39" r="4.5" fill="#292524"/>
+      <circle cx="40" cy="39" r="2.4" fill="#FBBF24"/>
+      <circle cx="56" cy="39" r="2.4" fill="#FBBF24"/>
+      <path d="M40 58 Q48 53 56 58" fill="none" stroke="#292524" stroke-width="3" stroke-linecap="round"/>
+    </svg>`,
+  },
+  {
+    ref: 'preset:enemy:mini-dragon',
+    id: 'mini-dragon',
+    title: 'Маленький дракон',
+    description: 'Крылатый дракончик: парит, догоняет и выпускает огненные шары',
+    tier: 'elite',
+    canFly: true,
+    allowedBehaviors: ['fly', 'chase', 'ranged'],
+    allowedAttackTypes: ['ranged', 'melee', 'contact'],
+    themes: ['forest', 'desert', 'ice', 'clouds'],
+    profile: {
+      name: 'Маленький дракон',
+      description: 'Крылатый дракон: летает в небе, преследует героя и дышит огнём',
+      tier: 'elite',
+      hp: 2,
+      maxHp: 2,
+      speed: 116,
+      damage: 1,
+      detectRadius: 265,
+      attackRange: 210,
+      attackType: 'ranged',
+      behavior: 'fly',
+      patrolSpan: 190,
+      attackCooldown: 1.75,
+      rewardPoints: 55,
+      projectileColor: '#F97316',
+    },
+    svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+      <path d="M38 40 C20 20, 6 22, 8 42 C16 44, 24 48, 32 54 Z" fill="#FB923C" stroke="#7C2D12" stroke-width="2.8" stroke-linejoin="round"/>
+      <path d="M56 36 C74 14, 88 18, 86 38 C78 40, 70 46, 62 52 Z" fill="#FB923C" stroke="#7C2D12" stroke-width="2.8" stroke-linejoin="round"/>
+      <path d="M26 56 C16 64, 14 74, 24 78 L34 66 Z" fill="#DC2626" stroke="#7F1D1D" stroke-width="2.5" stroke-linejoin="round"/>
+      <ellipse cx="48" cy="58" rx="18" ry="18" fill="#EF4444" stroke="#7F1D1D" stroke-width="3"/>
+      <ellipse cx="50" cy="62" rx="10" ry="11" fill="#FDE047"/>
+      <polygon points="44,24 40,11 50,21" fill="#FACC15" stroke="#78350F" stroke-width="2"/>
+      <polygon points="56,22 60,10 64,23" fill="#FACC15" stroke="#78350F" stroke-width="2"/>
+      <path d="M36 36 C36 22, 52 18, 66 24 C76 28, 80 38, 72 44 C64 49, 44 48, 36 36 Z" fill="#DC2626" stroke="#7F1D1D" stroke-width="3"/>
+      <circle cx="56" cy="31" r="4.5" fill="#FEF08A" stroke="#7F1D1D" stroke-width="1.8"/>
+      <circle cx="57.5" cy="31" r="2.2" fill="#0F172A"/>
+      <path d="M76 38 C84 34, 89 39, 85 45 C81 47, 77 44, 76 38 Z" fill="#F97316"/>
+      <circle cx="84" cy="40" r="3" fill="#FEF08A"/>
     </svg>`,
   },
   {
@@ -190,6 +316,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     title: 'Робот-страж',
     description: 'Замечает героя издалека и стреляет импульсами',
     tier: 'elite',
+    canFly: false,
+    allowedBehaviors: ['ranged', 'guard', 'patrol', 'chase'],
+    allowedAttackTypes: ['ranged', 'melee', 'contact'],
     themes: ['cyber', 'space'],
     profile: {
       name: 'Робот-страж',
@@ -226,8 +355,11 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:drone',
     id: 'drone',
     title: 'Патрульный дрон',
-    description: 'Воздушный дрон с лазерным прицелом',
+    description: 'Воздушный дрон с турбинами и лазерным прицелом',
     tier: 'elite',
+    canFly: true,
+    allowedBehaviors: ['fly', 'ranged'],
+    allowedAttackTypes: ['ranged', 'contact'],
     themes: ['space', 'cyber'],
     profile: {
       name: 'Патрульный дрон',
@@ -247,14 +379,16 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       projectileColor: '#F43F5E',
     },
     svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-      <rect x="14" y="26" width="22" height="5" rx="2.5" fill="#94A3B8"/>
-      <rect x="60" y="26" width="22" height="5" rx="2.5" fill="#94A3B8"/>
-      <line x1="25" y1="31" x2="25" y2="42" stroke="#475569" stroke-width="4"/>
-      <line x1="71" y1="31" x2="71" y2="42" stroke="#475569" stroke-width="4"/>
-      <ellipse cx="48" cy="50" rx="28" ry="18" fill="#1E293B" stroke="#38BDF8" stroke-width="3"/>
-      <circle cx="48" cy="50" r="10" fill="#F43F5E" stroke="#FFFFFF" stroke-width="2.5"/>
-      <circle cx="45" cy="47" r="3" fill="#FFE4E6"/>
-      <path d="M35 68 L40 77 M61 68 L56 77" stroke="#64748B" stroke-width="4" stroke-linecap="round"/>
+      <ellipse cx="22" cy="28" rx="14" ry="5" fill="#38BDF8" opacity="0.45"/>
+      <ellipse cx="74" cy="28" rx="14" ry="5" fill="#38BDF8" opacity="0.45"/>
+      <rect x="10" y="25" width="24" height="5" rx="2.5" fill="#CBD5E1"/>
+      <rect x="62" y="25" width="24" height="5" rx="2.5" fill="#CBD5E1"/>
+      <line x1="22" y1="30" x2="26" y2="42" stroke="#475569" stroke-width="4"/>
+      <line x1="74" y1="30" x2="70" y2="42" stroke="#475569" stroke-width="4"/>
+      <path d="M18 52 L28 36 L68 36 L78 52 L66 68 L30 68 Z" fill="#1E293B" stroke="#38BDF8" stroke-width="3" stroke-linejoin="round"/>
+      <circle cx="48" cy="52" r="11" fill="#F43F5E" stroke="#FFFFFF" stroke-width="2.5"/>
+      <circle cx="45" cy="49" r="3.5" fill="#FFE4E6"/>
+      <path d="M35 68 L40 78 M61 68 L56 78" stroke="#64748B" stroke-width="4" stroke-linecap="round"/>
     </svg>`,
   },
   {
@@ -263,6 +397,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     title: 'Коралловый краб',
     description: 'Быстрый защитник рифа с клешнями',
     tier: 'elite',
+    canFly: false,
+    allowedBehaviors: ['chase', 'patrol', 'guard'],
+    allowedAttackTypes: ['melee', 'contact'],
     themes: ['underwater'],
     profile: {
       name: 'Коралловый краб',
@@ -298,6 +435,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     title: 'Ледяной дух',
     description: 'Парит над уступами и мечет ледяные сферы',
     tier: 'elite',
+    canFly: true,
+    allowedBehaviors: ['fly', 'ranged'],
+    allowedAttackTypes: ['ranged', 'contact'],
     themes: ['ice', 'clouds'],
     profile: {
       name: 'Ледяной дух',
@@ -330,8 +470,11 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:beetle',
     id: 'beetle',
     title: 'Рогатый жук',
-    description: 'Быстро бежит по песку и таранит преграды',
+    description: 'Бронированный золотистый скарабей с двойным рогом-тараном',
     tier: 'elite',
+    canFly: false,
+    allowedBehaviors: ['chase', 'patrol', 'guard'],
+    allowedAttackTypes: ['melee', 'contact'],
     themes: ['desert'],
     profile: {
       name: 'Рогатый жук',
@@ -350,12 +493,16 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       rewardPoints: 45,
     },
     svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-      <path d="M24 68 L14 80 M44 72 L40 84 M62 72 L66 84 M74 66 L84 78" stroke="#78350F" stroke-width="4.5" stroke-linecap="round"/>
-      <path d="M68 42 C78 36, 84 26, 86 20 C80 28, 72 30, 64 34 Z" fill="#F59E0B" stroke="#78350F" stroke-width="2.5"/>
-      <ellipse cx="46" cy="54" rx="28" ry="20" fill="#B45309" stroke="#451A03" stroke-width="3"/>
-      <path d="M22 49 C26 35, 58 32, 68 49" fill="#F59E0B" opacity="0.6"/>
-      <circle cx="63" cy="48" r="4.5" fill="#FEF08A" stroke="#451A03" stroke-width="2"/>
-      <circle cx="64" cy="48" r="2" fill="#0F172A"/>
+      <ellipse cx="46" cy="84" rx="34" ry="6" fill="rgba(15,23,42,0.28)"/>
+      <path d="M20 66 L10 78 M36 70 L28 82 M52 70 L50 82 M64 66 L72 78" stroke="#451A03" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M62 44 C78 36, 86 22, 90 14 C82 22, 72 26, 62 30 Z" fill="#FACC15" stroke="#78350F" stroke-width="2.6" stroke-linejoin="round"/>
+      <path d="M68 54 C80 54, 88 47, 92 40 C83 45, 76 47, 68 47 Z" fill="#F59E0B" stroke="#78350F" stroke-width="2.4" stroke-linejoin="round"/>
+      <path d="M12 58 C12 32, 34 24, 52 28 C66 32, 72 44, 70 60 C64 68, 22 70, 12 58 Z" fill="#0F766E" stroke="#134E4A" stroke-width="3.2"/>
+      <path d="M16 54 C18 35, 36 30, 50 33 L44 62 C28 62, 18 59, 16 54 Z" fill="#14B8A6"/>
+      <path d="M46 30 L56 62" stroke="#134E4A" stroke-width="2.8"/>
+      <ellipse cx="32" cy="43" rx="9" ry="4" transform="rotate(-18 32 43)" fill="#99F6E4" opacity="0.7"/>
+      <circle cx="62" cy="43" r="5" fill="#FEF08A" stroke="#78350F" stroke-width="2"/>
+      <circle cx="63.5" cy="43" r="2.2" fill="#DC2626"/>
     </svg>`,
   },
   // === BOSSES ===
@@ -365,6 +512,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     title: 'Король Шипов',
     description: 'Босс леса: рывки, удары по арене и вторая фаза ярости',
     tier: 'boss',
+    canFly: false,
+    allowedBehaviors: ['chase', 'guard', 'ranged'],
+    allowedAttackTypes: ['ranged', 'melee'],
     themes: ['forest', 'desert', 'underwater', 'clouds'],
     profile: {
       name: 'Король Шипов',
@@ -403,8 +553,11 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:boss-titan',
     id: 'boss-titan',
     title: 'Древний Титан',
-    description: 'Бронированный босс с мощным натиском и тяжёлой защитой',
+    description: 'Колоссальный рогатый владыка в золочёной броне с кристальным сердцем',
     tier: 'boss',
+    canFly: false,
+    allowedBehaviors: ['guard', 'chase', 'ranged'],
+    allowedAttackTypes: ['melee', 'ranged'],
     themes: ['forest', 'desert', 'ice', 'underwater'],
     profile: {
       name: 'Древний Титан',
@@ -426,25 +579,31 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       projectileColor: '#38BDF8',
     },
     svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
-      <ellipse cx="60" cy="110" rx="46" ry="8" fill="rgba(15,23,42,0.38)"/>
-      <rect x="30" y="78" width="22" height="28" rx="6" fill="#334155" stroke="#0F172A" stroke-width="3.5"/>
-      <rect x="68" y="78" width="22" height="28" rx="6" fill="#334155" stroke="#0F172A" stroke-width="3.5"/>
-      <rect x="8" y="34" width="22" height="46" rx="9" fill="#475569" stroke="#0F172A" stroke-width="3.5"/>
-      <rect x="90" y="34" width="22" height="46" rx="9" fill="#475569" stroke="#0F172A" stroke-width="3.5"/>
-      <path d="M26 28 L42 12 L78 12 L94 28 L88 82 L32 82 Z" fill="#475569" stroke="#0F172A" stroke-width="4" stroke-linejoin="round"/>
-      <polygon points="48,12 60,2 72,12" fill="#F59E0B" stroke="#0F172A" stroke-width="2.5"/>
-      <rect x="36" y="32" width="48" height="16" rx="6" fill="#0F172A"/>
-      <circle cx="48" cy="40" r="5" fill="#F43F5E"/>
-      <circle cx="72" cy="40" r="5" fill="#F43F5E"/>
-      <polygon points="60,54 74,66 60,78 46,66" fill="#38BDF8" stroke="#0F172A" stroke-width="2.5"/>
+      <ellipse cx="60" cy="112" rx="48" ry="7" fill="rgba(15,23,42,0.42)"/>
+      <path d="M22 30 L8 10 L36 22 Z" fill="#FACC15" stroke="#713F12" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M98 30 L112 10 L84 22 Z" fill="#FACC15" stroke="#713F12" stroke-width="3" stroke-linejoin="round"/>
+      <rect x="31" y="84" width="22" height="26" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="3"/>
+      <rect x="67" y="84" width="22" height="26" rx="5" fill="#1E293B" stroke="#0F172A" stroke-width="3"/>
+      <path d="M6 38 L28 28 L34 62 L12 68 Z" fill="#334155" stroke="#F59E0B" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M114 38 L92 28 L86 62 L108 68 Z" fill="#334155" stroke="#F59E0B" stroke-width="3" stroke-linejoin="round"/>
+      <polygon points="24,36 60,18 96,36 86,88 34,88" fill="#1E293B" stroke="#F59E0B" stroke-width="3.5" stroke-linejoin="round"/>
+      <rect x="42" y="16" width="36" height="26" rx="8" fill="#0F172A" stroke="#F59E0B" stroke-width="3"/>
+      <polygon points="60,4 67,16 53,16" fill="#38BDF8" stroke="#0F172A" stroke-width="2"/>
+      <path d="M46 29 L56 32 L56 26 Z" fill="#F43F5E"/>
+      <path d="M74 29 L64 32 L64 26 Z" fill="#F43F5E"/>
+      <polygon points="60,50 75,65 60,80 45,65" fill="#0EA5E9" stroke="#E0F2FE" stroke-width="2.5"/>
+      <polygon points="60,56 68,65 60,74 52,65" fill="#BAE6FD"/>
     </svg>`,
   },
   {
     ref: 'preset:enemy:boss-cyberlord',
     id: 'boss-cyberlord',
     title: 'Кибер-Повелитель',
-    description: 'Космический босс с лазерными залпами и фазой ускорения',
+    description: 'Космический кибер-владыка на плазменном плаще с орбитальными пушками',
     tier: 'boss',
+    canFly: false,
+    allowedBehaviors: ['ranged', 'chase', 'guard'],
+    allowedAttackTypes: ['ranged', 'melee'],
     themes: ['cyber', 'space', 'ice', 'clouds'],
     profile: {
       name: 'Кибер-Повелитель',
@@ -463,20 +622,24 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       rewardPoints: 200,
       rewardDrop: 'heart',
       bossPhaseThreshold: 0.5,
-      projectileColor: '#EC4899',
+      projectileColor: '#22D3EE',
     },
     svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
-      <ellipse cx="60" cy="106" rx="40" ry="7" fill="rgba(236,72,153,0.3)"/>
-      <polygon points="20,40 36,18 46,34" fill="#EC4899" stroke="#1E1B4B" stroke-width="3"/>
-      <polygon points="100,40 84,18 74,34" fill="#EC4899" stroke="#1E1B4B" stroke-width="3"/>
-      <rect x="28" y="24" width="64" height="44" rx="14" fill="#312E81" stroke="#0F172A" stroke-width="3.5"/>
-      <rect x="35" y="34" width="50" height="20" rx="8" fill="#0F172A"/>
-      <circle cx="48" cy="44" r="5.5" fill="#22D3EE"/>
-      <circle cx="72" cy="44" r="5.5" fill="#EC4899"/>
-      <rect x="34" y="68" width="52" height="30" rx="10" fill="#4338CA" stroke="#0F172A" stroke-width="3.5"/>
-      <rect x="14" y="66" width="22" height="12" rx="5" fill="#EC4899" stroke="#0F172A" stroke-width="2.5"/>
-      <rect x="84" y="66" width="22" height="12" rx="5" fill="#EC4899" stroke="#0F172A" stroke-width="2.5"/>
-      <circle cx="60" cy="83" r="8" fill="#FACC15" stroke="#0F172A" stroke-width="2.5"/>
+      <ellipse cx="60" cy="110" rx="40" ry="6" fill="rgba(34,211,238,0.34)"/>
+      <path d="M24 44 L10 96 L38 86 L60 100 L82 86 L110 96 L96 44 Z" fill="#312E81" stroke="#06B6D4" stroke-width="2.8" stroke-linejoin="round"/>
+      <circle cx="16" cy="36" r="8" fill="#0F172A" stroke="#22D3EE" stroke-width="2.5"/>
+      <circle cx="16" cy="36" r="3.5" fill="#F43F5E"/>
+      <circle cx="104" cy="36" r="8" fill="#0F172A" stroke="#22D3EE" stroke-width="2.5"/>
+      <circle cx="104" cy="36" r="3.5" fill="#F43F5E"/>
+      <polygon points="36,28 46,8 54,24 60,4 66,24 74,8 84,28" fill="#06B6D4" stroke="#0F172A" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M36 26 L84 26 L80 58 L60 66 L40 58 Z" fill="#0F172A" stroke="#A855F7" stroke-width="3"/>
+      <path d="M43 38 L77 38 L72 50 L48 50 Z" fill="#06B6D4"/>
+      <circle cx="52" cy="44" r="3.2" fill="#FFFFFF"/>
+      <circle cx="68" cy="44" r="3.2" fill="#FFFFFF"/>
+      <path d="M34 62 L86 62 L76 92 L44 92 Z" fill="#1E293B" stroke="#22D3EE" stroke-width="3"/>
+      <circle cx="60" cy="76" r="9" fill="#F43F5E" stroke="#FDE047" stroke-width="2.5"/>
+      <rect x="18" y="64" width="18" height="10" rx="4" fill="#A855F7" stroke="#0F172A" stroke-width="2"/>
+      <rect x="84" y="64" width="18" height="10" rx="4" fill="#A855F7" stroke="#0F172A" stroke-width="2"/>
     </svg>`,
   },
 ];
@@ -495,6 +658,30 @@ export function getBuiltinEnemySvgDataUrl(ref: string): string {
   const uri = svgToDataUri(def.svgMarkup);
   enemySvgDataUrlCache.set(ref, uri);
   return uri;
+}
+
+export function getEnemyCapabilities(
+  ref: string,
+  profile?: Partial<EnemyProfileConfig> | null,
+): EnemyCapabilities {
+  const def = getBuiltinEnemyByRef(ref);
+  if (def) {
+    return {
+      canFly: def.canFly,
+      supportsRanged: def.allowedBehaviors.includes('ranged') || def.allowedAttackTypes.includes('ranged'),
+      allowedBehaviors: def.allowedBehaviors,
+      allowedAttackTypes: def.allowedAttackTypes,
+    };
+  }
+  const canFly = profile?.behavior === 'fly';
+  return {
+    canFly,
+    supportsRanged: true,
+    allowedBehaviors: canFly
+      ? ['fly', 'chase', 'ranged']
+      : ['patrol', 'guard', 'chase', 'ranged'],
+    allowedAttackTypes: ['contact', 'melee', 'ranged'],
+  };
 }
 
 export function getDefaultEnemyProfile(ref: string): EnemyProfileConfig {
@@ -544,4 +731,3 @@ export function resolveConfiguredEnemyProfile(
           : 25;
   return merged;
 }
-

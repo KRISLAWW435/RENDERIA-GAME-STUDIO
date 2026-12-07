@@ -333,6 +333,15 @@ test('4. All 7 Mark quests validate real level state, physics & goal, and broken
   assert.equal(stepRes.coinsAwarded, 1);
   proj = stepRes.nextProject;
 
+  // Before all 7 quests complete, breaking an earlier completed quest marks it for recheck without losing coins
+  const savedDecorCells = proj.runnerGame.levels[0].tilemap!.cells.filter((c) => c.kind === 'decor');
+  proj.runnerGame.levels[0].tilemap!.cells = proj.runnerGame.levels[0].tilemap!.cells.filter(
+    (c) => c.kind !== 'decor',
+  );
+  assert.deepEqual(syncLesson2QuestIntegrity(proj).needsRecheckIds, ['q3_decor']);
+  assert.equal(getMission2CoinsEarned(proj.coins), 4);
+  proj.runnerGame.levels[0].tilemap!.cells.push(...savedDecorCells);
+
   // Quest 4: collectible reachable from route
   proj.runnerGame.levels[0].tilemap!.cells.push({
     col: 28,
@@ -391,12 +400,14 @@ test('4. All 7 Mark quests validate real level state, physics & goal, and broken
 
   assert.equal(getMission2CoinsEarned(proj.coins), 10);
 
-  // Break q3_decor after completion -> flagged for recheck, ReCoins NOT deducted
+  // Once all 7 quests complete (Free Build unlocked), editing/removing decor never reverts progress or flags recheck
   proj.runnerGame.levels[0].tilemap!.cells = proj.runnerGame.levels[0].tilemap!.cells.filter(
     (c) => c.kind !== 'decor',
   );
   const synced = syncLesson2QuestIntegrity(proj);
-  assert.deepEqual(synced.needsRecheckIds, ['q3_decor']);
+  assert.deepEqual(synced.needsRecheckIds, []);
+  assert.equal(synced.freeBuildUnlocked, true);
+  assert.equal(synced.completedIds.length, 7);
   assert.equal(getMission2CoinsEarned(proj.coins), 10);
 });
 

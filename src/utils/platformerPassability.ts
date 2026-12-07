@@ -1,9 +1,11 @@
 import type {
+  HeroGameplayConfig,
   PlatformerDifficultyPreset,
   RunnerLevelConfig,
   TilemapCell,
   TilemapLevelData,
 } from '../types/project';
+import { computeHeroWorldMetrics } from './heroConfig';
 
 export const PLATFORMER_ENGINE_GRAVITY = 1850;
 
@@ -91,7 +93,7 @@ function resolveCellKind(cell: TilemapCell): NonNullable<TilemapCell['kind']> {
   if (cell.ref.includes('spring')) return 'spring';
   if (cell.ref.includes('checkpoint')) return 'checkpoint';
   if (cell.ref.includes(':col:')) return 'collectible';
-  if (cell.ref.includes(':enm:')) return 'enemy';
+  if (cell.ref.includes(':enemy:') || cell.ref.includes(':enm:')) return 'enemy';
   if (cell.ref.includes(':obs:') || cell.ref.includes('thorns')) return 'hazard';
   return 'decor';
 }
@@ -99,6 +101,10 @@ function resolveCellKind(cell: TilemapCell): NonNullable<TilemapCell['kind']> {
 export function analyzePlatformerPassability(
   tilemap: TilemapLevelData,
   levelConfig?: Pick<RunnerLevelConfig, 'speedPreset' | 'jumpPreset'>,
+  heroOptions?: {
+    gameplay?: Partial<HeroGameplayConfig> | null;
+    scale?: number;
+  },
 ): PlatformerPassabilityReport {
   const cols = Math.max(16, tilemap.cols || 48);
   const rows = Math.max(8, tilemap.rows || 12);
@@ -120,6 +126,7 @@ export function analyzePlatformerPassability(
 
   const solidSet = new Set<string>();
   const hazardSet = new Set<string>();
+  const enemySet = new Set<string>();
   const springSet = new Set<string>();
   let collectibleCount = 0;
   let hazardCount = 0;
@@ -144,6 +151,7 @@ export function analyzePlatformerPassability(
     } else if (kind === 'collectible') {
       collectibleCount += 1;
     } else if (kind === 'enemy') {
+      enemySet.add(k);
       enemyCount += 1;
     } else if (kind === 'checkpoint') {
       checkpointCount += 1;
@@ -253,28 +261,125 @@ export function analyzePlatformerPassability(
   const hasStandRoom = (c: number, r: number) =>
     inBounds(c, r) && !solidSet.has(keyOf(c, r)) && (r === 0 || !solidSet.has(keyOf(c, r - 1)));
 
-  // Find actual landing spot under spawn if spawn hovers above a floor
+  // Hero physical collider footprint at spawn (centered on (sp.col + 0.5) * ts)
+  const heroMetrics = computeHeroWorldMetrics(ts, heroOptions?.gameplay, heroOptions?.scale ?? 1);
+  const spawnCenterX = (sp.col + 0.5) * ts;
+  const spawnFootLeft = spawnCenterX - heroMetrics.hitW * 0.5 + 3;
+  const spawnFootRight = spawnCenterX + heroMetrics.hitW * 0.5 - 3;
+  const footColMin = Math.max(0, Math.min(cols - 1, Math.floor(spawnFootLeft / ts)));
+  const footColMax = Math.max(0, Math.min(cols - 1, Math.floor(spawnFootRight / ts)));
+  const heroRowsHeight = Math.max(1, Math.ceil((heroMetrics.hitH - 4) / ts));
+
+  const collectSpawnColliderCols = () => {
+    const res: number[] = [];
+    for (let c = footColMin; c <= footColMax; c++) {
+      res.push(c);
+    }
+    return res.length > 0 ? res : [sp.col];
+  };
+
+  // Validate hero spawn position using actual collider dimensions, floor support & safe space
   let startNode: { col: number; row: number } | null = null;
   if (!inBounds(sp.col, sp.row)) {
     issues.push('Точка старта героя выходит за границы уровня.');
     addProblemCell(sp.col, sp.row, 'Старт за границами уровня');
-  } else if (solidSet.has(keyOf(sp.col, sp.row))) {
-    issues.push('Герой на старте застрял внутри твёрдого блока — перенеси точку старта выше.');
-    addProblemCell(sp.col, sp.row, 'Старт внутри блока');
-  } else if (hazardSet.has(keyOf(sp.col, sp.row))) {
-    issues.push('На клетке старта лежит опасное препятствие — убери шипы со старта.');
-    addProblemCell(sp.col, sp.row, 'Опасность на старте');
   } else {
-    for (let r = sp.row; r < rows - 1; r++) {
-      if (solidSet.has(keyOf(sp.col, r))) break;
-      if (solidSet.has(keyOf(sp.col, r + 1)) && hasStandRoom(sp.col, r)) {
-        startNode = { col: sp.col, row: r };
-        break;
+    const spanCols = collectSpawnColliderCols();
+    const initialBodyTopRow = Math.max(0, sp.row - heroRowsHeight + 1);
+
+    let solidInFootRow = false;
+    let solidAboveHead = false;
+    let hazardInSpawnBox: { col: number; row: number } | null = null;
+    let enemyInSpawnBox: { col: number; row: number } | null = null;
+
+    for (const c of spanCols) {
+      if (solidSet.has(keyOf(c, sp.row))) {
+        solidInFootRow = true;
+      }
+      for (let r = initialBodyTopRow; r < sp.row; r++) {
+        if (solidSet.has(keyOf(c, r))) {
+          solidAboveHead = true;
+        }
+      }
+      for (let r = initialBodyTopRow; r <= sp.row; r++) {
+        if (!hazardInSpawnBox && hazardSet.has(keyOf(c, r))) {
+          hazardInSpawnBox = { col: c, row: r };
+        }
+        if (!enemyInSpawnBox && enemySet.has(keyOf(c, r))) {
+          enemyInSpawnBox = { col: c, row: r };
+        }
       }
     }
-    if (!startNode) {
-      issues.push('Под точкой старта нет твёрдой опоры — герой сразу упадёт в пропасть.');
+
+    // Check drop path from spawn down to supporting solid platform across hero foot span
+    let landingRow: number | null = null;
+    if (!solidInFootRow) {
+      for (let r = sp.row; r < rows - 1; r++) {
+        let blockedAtRow = false;
+        let hasFloorBelow = false;
+        for (const c of spanCols) {
+          if (solidSet.has(keyOf(c, r))) {
+            blockedAtRow = true;
+            break;
+          }
+          if (solidSet.has(keyOf(c, r + 1))) {
+            hasFloorBelow = true;
+          }
+        }
+        if (blockedAtRow) break;
+        if (hasFloorBelow) {
+          landingRow = r;
+          // Also check landing spot body collider for hazards/enemies/low ceiling
+          const landTopRow = Math.max(0, r - heroRowsHeight + 1);
+          for (const c of spanCols) {
+            for (let br = landTopRow; br <= r; br++) {
+              if (br < r && solidSet.has(keyOf(c, br))) {
+                solidAboveHead = true;
+              }
+              if (!hazardInSpawnBox && hazardSet.has(keyOf(c, br))) {
+                hazardInSpawnBox = { col: c, row: br };
+              }
+              if (!enemyInSpawnBox && enemySet.has(keyOf(c, br))) {
+                enemyInSpawnBox = { col: c, row: br };
+              }
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    if (solidInFootRow) {
+      issues.push('Герой на старте застрял внутри твёрдого блока — убери блок со старта или перенеси старт выше.');
+      addProblemCell(sp.col, sp.row, 'Старт внутри твёрдого блока');
+    } else if (solidAboveHead) {
+      issues.push('Над точкой старта слишком низкий блок — герою не хватает места в полный рост.');
+      addProblemCell(sp.col, Math.max(0, sp.row - 1), 'Блок мешает герою на старте');
+    }
+
+    if (hazardInSpawnBox) {
+      issues.push('В зоне старта стоит опасная преграда — убери шипы или ловушку рядом со стартом.');
+      addProblemCell(hazardInSpawnBox.col, hazardInSpawnBox.row, 'Опасность в зоне старта');
+    }
+
+    if (enemyInSpawnBox) {
+      issues.push('На точке старта стоит враг — переставь врага дальше по маршруту.');
+      addProblemCell(enemyInSpawnBox.col, enemyInSpawnBox.row, 'Враг на клетке старта');
+    }
+
+    if (!solidInFootRow && landingRow === null) {
+      issues.push('Под точкой старта нет твёрдой опоры — поставь платформу прямо под ногами героя.');
       addProblemCell(sp.col, Math.min(rows - 1, sp.row + 1), 'Нет опоры под стартом');
+    }
+
+    if (
+      !solidInFootRow &&
+      !solidAboveHead &&
+      !hazardInSpawnBox &&
+      !enemyInSpawnBox &&
+      landingRow !== null
+    ) {
+      startNode = { col: sp.col, row: landingRow };
     }
   }
 

@@ -221,7 +221,7 @@ export interface HeroWorldRenderMetrics {
 
 export function computeHeroWorldMetrics(
   tileSize: number = DEFAULT_TILE_SIZE,
-  gameplay?: Pick<HeroGameplayConfig, 'widthCells' | 'heightCells'> | null,
+  gameplay?: Partial<Pick<HeroGameplayConfig, 'widthCells' | 'heightCells'>> | null,
   charScale: number = 1,
 ): HeroWorldRenderMetrics {
   const ts = Math.max(20, tileSize || DEFAULT_TILE_SIZE);

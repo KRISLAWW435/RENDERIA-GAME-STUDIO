@@ -422,6 +422,7 @@ export function TilemapEditor({
     typeof window !== 'undefined' && window.innerWidth >= 1280 ? 312 : 268,
   );
   const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
+  const [hoveredCatalogItem, setHoveredCatalogItem] = useState<LevelEditorCatalogItem | null>(null);
   const sidebarResizingRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
@@ -751,8 +752,12 @@ export function TilemapEditor({
   }, [gameplayCells]);
 
   const passability = useMemo(
-    () => analyzePlatformerPassability(tilemap, level),
-    [tilemap, level],
+    () =>
+      analyzePlatformerPassability(tilemap, level, {
+        gameplay: project.runnerGame?.character?.gameplay,
+        scale: project.runnerGame?.character?.scale,
+      }),
+    [tilemap, level, project.runnerGame?.character?.gameplay, project.runnerGame?.character?.scale],
   );
   const hasTestedCurrentLevel = Boolean(testedLevelIds[level.id]);
   const visibleProblemCells = useMemo(
@@ -840,12 +845,13 @@ export function TilemapEditor({
     [tilemap, onUpdateLevel],
   );
 
+  const maxLevelCols = levelIndex === 0 ? 64 : 120;
+
   const handleExpandMapWidth = useCallback(
     (deltaCols = 16) => {
-      const maxCols = 120;
-      const nextCols = Math.min(maxCols, tilemap.cols + deltaCols);
+      const nextCols = Math.min(maxLevelCols, tilemap.cols + deltaCols);
       if (nextCols <= tilemap.cols) {
-        showLimitNotice(`Достигнута максимальная длина уровня (${maxCols} клеток).`);
+        showLimitNotice(`Достигнута максимальная длина уровня (${maxLevelCols} клеток).`);
         return;
       }
       soundFx.playSuccess();
@@ -867,7 +873,7 @@ export function TilemapEditor({
         }
       });
     },
-    [tilemap, commitTilemapChange, levelIndex, showLimitNotice],
+    [tilemap, commitTilemapChange, levelIndex, maxLevelCols, showLimitNotice],
   );
 
   const handleUndo = useCallback(() => {
@@ -990,8 +996,8 @@ export function TilemapEditor({
         const cleanedCells = gameplayCells.filter((c) => !(c.col === destCol && c.row === destRow));
         const cleanedDecor = decorCells.filter((c) => !(c.col === destCol && c.row === destRow));
         const nextCols =
-          freeBuildUnlocked && destCol >= tilemap.cols - 2 && tilemap.cols < 120
-            ? Math.min(120, tilemap.cols + 16)
+          freeBuildUnlocked && destCol >= tilemap.cols - 2 && tilemap.cols < maxLevelCols
+            ? Math.min(maxLevelCols, tilemap.cols + 16)
             : tilemap.cols;
         commitTilemapChange(
           {
@@ -1101,6 +1107,7 @@ export function TilemapEditor({
       decorCellMap,
       commitTilemapChange,
       levelIndex,
+      maxLevelCols,
       simplifiedLesson2,
       freeBuildUnlocked,
       project.assets,
@@ -1337,8 +1344,8 @@ export function TilemapEditor({
         const cleanedCells = gameplayCells.filter((c) => !(c.col === col && c.row === row));
         const cleanedDecor = decorCells.filter((c) => !(c.col === col && c.row === row));
         const nextCols =
-          freeBuildUnlocked && col >= tilemap.cols - 2 && tilemap.cols < 120
-            ? Math.min(120, tilemap.cols + 16)
+          freeBuildUnlocked && col >= tilemap.cols - 2 && tilemap.cols < maxLevelCols
+            ? Math.min(maxLevelCols, tilemap.cols + 16)
             : tilemap.cols;
         commitTilemapChange(
           {
@@ -1479,6 +1486,7 @@ export function TilemapEditor({
       tilemap,
       activeTool,
       levelIndex,
+      maxLevelCols,
       gameplayCells,
       decorCells,
       foregroundCellMap,
@@ -2370,7 +2378,10 @@ export function TilemapEditor({
         top: canvasScrollRef.current.scrollTop,
       };
     }
-    const report = analyzePlatformerPassability(tilemap, level);
+    const report = analyzePlatformerPassability(tilemap, level, {
+      gameplay: project.runnerGame?.character?.gameplay,
+      scale: project.runnerGame?.character?.scale,
+    });
     setTestedLevelIds((prev) => ({ ...prev, [level.id]: true }));
     setShowPlaytestRouteDialog(report.status === 'unpassable' || report.issues.length > 0);
     setPlayTestNonce((n) => n + 1);
@@ -3287,11 +3298,11 @@ export function TilemapEditor({
                 type="button"
                 data-testid="expand-map-width-btn"
                 onClick={() => handleExpandMapWidth(16)}
-                disabled={tilemap.cols >= 120}
+                disabled={tilemap.cols >= maxLevelCols}
                 title={
-                  tilemap.cols >= 120
-                    ? 'Достигнута максимальная длина уровня (120 кл.)'
-                    : `Расширить длину уровня (+16 клеток, сейчас ${tilemap.cols})`
+                  tilemap.cols >= maxLevelCols
+                    ? `Достигнута максимальная длина уровня (${maxLevelCols} кл.)`
+                    : `Расширить длину уровня (+16 клеток, сейчас ${tilemap.cols}, макс. ${maxLevelCols})`
                 }
                 className="min-h-[34px] px-2 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
               >
@@ -3680,6 +3691,8 @@ export function TilemapEditor({
                   kind={selectedCellKind}
                   fallbackTitle={selectedCellTitle}
                   layer={selectedActiveLayer}
+                  objectSettings={project.runnerGame?.objectSettings}
+                  tileSize={tilemap.tileSize}
                   coexistingLayerLabel={
                     selectedCoexistingCell
                       ? selectedActiveLayer === 'decor'
@@ -4366,10 +4379,25 @@ export function TilemapEditor({
 
                     {currentTabItems.map((item) => {
                       const selected = activeTool === 'brush' && selectedBrush.ref === item.ref;
+                      const tooltipStr = item.tooltipText || item.description || item.roleLabel;
                       return (
                         <button
                           key={item.ref}
                           type="button"
+                          title={tooltipStr}
+                          aria-label={`${item.title}: ${tooltipStr}`}
+                          onMouseEnter={() => setHoveredCatalogItem(item)}
+                          onMouseLeave={() =>
+                            setHoveredCatalogItem((prev) =>
+                              prev?.ref === item.ref ? null : prev,
+                            )
+                          }
+                          onFocus={() => setHoveredCatalogItem(item)}
+                          onBlur={() =>
+                            setHoveredCatalogItem((prev) =>
+                              prev?.ref === item.ref ? null : prev,
+                            )
+                          }
                           onClick={() => handleSelectCatalogItem(item)}
                           className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer transition-all ${
                             selected
@@ -4397,6 +4425,37 @@ export function TilemapEditor({
                 </div>
               )}
             </div>
+
+            {activeTab !== 'hero' && activeTab !== 'goal' && (
+              <div
+                data-testid="catalog-item-tooltip"
+                className="px-3 py-2 border-t border-[#DFE9E7] bg-[#F8FBFA] text-[11px] text-[#263D45] leading-snug shrink-0 min-h-[60px] flex flex-col justify-center"
+              >
+                {(() => {
+                  const previewItem =
+                    hoveredCatalogItem ||
+                    currentTabItems.find((it) => it.ref === selectedBrush.ref) ||
+                    null;
+                  if (!previewItem) {
+                    return (
+                      <span className="text-[#667D82]">
+                        Наведи на любой объект выше — увидишь, зачем он нужен и как работает в игре.
+                      </span>
+                    );
+                  }
+                  return (
+                    <>
+                      <span className="font-extrabold text-[#116E67] truncate">
+                        {previewItem.title}
+                      </span>
+                      <span className="text-[#4C656C] line-clamp-3 mt-0.5">
+                        {previewItem.tooltipText || previewItem.description || previewItem.roleLabel}
+                      </span>
+                    </>
+                  );
+                })()}
+              </div>
+            )}
           </aside>
         </div>
 

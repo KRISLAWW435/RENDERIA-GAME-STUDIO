@@ -27,6 +27,41 @@ export interface CharacterPixelAnalysisOptions {
   referenceBoundsList?: Array<Pick<TechnicalImageCheckBounds, 'widthRatio' | 'heightRatio'>>;
 }
 
+function computeLaplacianSharpness(
+  data: Uint8ClampedArray,
+  sw: number,
+  sh: number,
+): number {
+  if (sw < 3 || sh < 3) return 0;
+  let sumAbs = 0;
+  let count = 0;
+  for (let y = 1; y < sh - 1; y++) {
+    for (let x = 1; x < sw - 1; x++) {
+      const idx = (y * sw + x) * 4;
+      if (data[idx + 3] < 200) continue;
+      const top = ((y - 1) * sw + x) * 4;
+      const bottom = ((y + 1) * sw + x) * 4;
+      const left = (y * sw + (x - 1)) * 4;
+      const right = (y * sw + (x + 1)) * 4;
+      if (
+        data[top + 3] < 160 ||
+        data[bottom + 3] < 160 ||
+        data[left + 3] < 160 ||
+        data[right + 3] < 160
+      ) {
+        continue;
+      }
+      const luma = (o: number) => 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+      const lap = Math.abs(
+        4 * luma(idx) - luma(top) - luma(bottom) - luma(left) - luma(right),
+      );
+      sumAbs += lap;
+      count += 1;
+    }
+  }
+  return count > 0 ? Number((sumAbs / count).toFixed(2)) : 0;
+}
+
 export function analyzeCharacterRasterPixels(
   data: Uint8ClampedArray,
   sw: number,
@@ -87,12 +122,16 @@ export function analyzeCharacterRasterPixels(
   const isEmpty = nonEmptyPixels < Math.max(16, Math.round(totalPixels * 0.002));
   const touchesEdgesHard = edgeOpaqueRatio > 0.35;
   const isClipped = !isEmpty && hasAlpha && touchesEdgesHard;
+  const sharpnessScore = !isEmpty ? computeLaplacianSharpness(data, sw, sh) : 0;
 
   const warnings: string[] = [];
+  let qualityWarning: string | undefined;
   if (naturalWidth < 120 || naturalHeight < 120) {
     warnings.push(
       `Файл слишком маленький (${naturalWidth}×${naturalHeight}) — скачай в большем качестве (минимум 120×120).`,
     );
+  } else if (naturalWidth < 180 || naturalHeight < 180) {
+    qualityWarning = `Разрешение ${naturalWidth}×${naturalHeight} невысокое — для чётких контуров лучше от 220×220.`;
   }
   if (isEmpty) {
     warnings.push('Изображение пустое — в файле не найден видимый герой.');
@@ -104,6 +143,9 @@ export function analyzeCharacterRasterPixels(
     warnings.push(
       'Герой обрезан у края кадра — создай изображение заново так, чтобы голова, руки и ноги помещались целиком.',
     );
+  } else if (sharpnessScore > 0 && sharpnessScore < 4.5 && Math.max(naturalWidth, naturalHeight) >= 120) {
+    qualityWarning =
+      'Изображение выглядит слегка размытым — используй более чёткий исходник PNG без растягивания.';
   }
 
   let scaleWarning: string | undefined;
@@ -147,6 +189,8 @@ export function analyzeCharacterRasterPixels(
     isClipped,
     nonEmptyPixels,
     scaleWarning,
+    sharpnessScore,
+    qualityWarning,
     warnings,
     checkedAt: new Date().toISOString(),
   };
@@ -226,6 +270,10 @@ export async function runTechnicalImageCheck(
     };
   }
 
+  ctx.imageSmoothingEnabled = scale < 1;
+  if (scale < 1) {
+    ctx.imageSmoothingQuality = 'high';
+  }
   ctx.clearRect(0, 0, sampleCanvas.width, sampleCanvas.height);
   ctx.drawImage(img, 0, 0, sampleCanvas.width, sampleCanvas.height);
   const data = ctx.getImageData(0, 0, sampleCanvas.width, sampleCanvas.height).data;

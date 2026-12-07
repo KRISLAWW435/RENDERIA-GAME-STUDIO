@@ -49,6 +49,7 @@ import {
 } from '../../storage/projectFactory';
 import type {
   AssetPurpose,
+  EnemyMovementType,
   HazardBehaviorConfig,
   HeroGameplayConfig,
   PlatformBehaviorConfig,
@@ -68,11 +69,18 @@ import {
   updateCellAtCoordinates,
 } from '../../utils/cellProperties';
 import {
+  ENEMY_MOVEMENT_BADGES,
+  ENEMY_MOVEMENT_LABELS,
+  getEnemyCapabilities,
+} from '../../utils/enemyCatalog';
+import { getBuiltinEnemyFrameRefs } from '../../utils/enemySprites';
+import {
   eraseTilemapCellByLayer,
   getTilemapDecorCells,
   getTilemapGameplayCells,
   placeDecorCellOnTilemap,
   placeGameplayCellsOnTilemap,
+  resolveCellLayerKind,
   validateDecorPlacement,
 } from '../../utils/tilemapLayers';
 import {
@@ -113,6 +121,7 @@ import {
   countTilemapEnemies,
   createDefaultLesson1Goal,
   describeLevelGoalForChild,
+  findSupportedGroundEnemyAbove,
   getLevel1MaxEnemies,
   getNormalizedLesson2QuestState,
   isLesson2FreeBuildUnlocked,
@@ -346,6 +355,8 @@ export function TilemapEditor({
     simplifiedLesson2 && lesson2Focus === 'items-hazards' ? 'bonuses' : 'blocks',
   );
   const [showAllWorlds, setShowAllWorlds] = useState(false);
+  const [enemyMovementFilter, setEnemyMovementFilter] = useState<'all' | EnemyMovementType>('all');
+  const [enemyAnimMovePhase, setEnemyAnimMovePhase] = useState(false);
 
   const catalog = useMemo(
     () =>
@@ -425,6 +436,14 @@ export function TilemapEditor({
   const [hoveredCatalogItem, setHoveredCatalogItem] = useState<LevelEditorCatalogItem | null>(null);
   const sidebarResizingRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (activeTab !== 'enemies' && hoveredCatalogItem?.kind !== 'enemy') return;
+    const id = window.setInterval(() => {
+      setEnemyAnimMovePhase((v) => !v);
+    }, 340);
+    return () => window.clearInterval(id);
+  }, [activeTab, hoveredCatalogItem?.kind]);
 
   const initialOnboardingDone = useMemo(() => {
     const qState = getNormalizedLesson2QuestState(project);
@@ -646,7 +665,13 @@ export function TilemapEditor({
     let active = true;
     const allCatalogRefs = Object.values(catalog)
       .flat()
-      .map((item) => item.ref);
+      .flatMap((item) => {
+        if (item.kind === 'enemy' && item.ref.startsWith('preset:enemy:')) {
+          const frames = getBuiltinEnemyFrameRefs(item.ref);
+          return [item.ref, ...(frames?.idle ?? []), ...(frames?.run ?? [])].filter(Boolean);
+        }
+        return [item.ref];
+      });
     const refs = Array.from(
       new Set([
         bgRef,
@@ -1064,6 +1089,17 @@ export function TilemapEditor({
         return;
       }
 
+      if (movingKind === 'solid') {
+        const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, origin.col, origin.row);
+        if (supportedEnemy) {
+          soundFx.playError();
+          showLimitNotice(
+            `Под наземным врагом нельзя убрать опору — сначала удали или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+          );
+          return;
+        }
+      }
+
       if (movingKind === 'enemy') {
         const moveCheck = canMoveEnemyToCell(
           tilemap,
@@ -1071,7 +1107,15 @@ export function TilemapEditor({
           origin.row,
           destCol,
           destRow,
-          { levelIndex, isLesson2: simplifiedLesson2, freeBuildUnlocked },
+          {
+            levelIndex,
+            isLesson2: simplifiedLesson2,
+            freeBuildUnlocked,
+            enemyRef: movingCell.ref,
+            enemyProfile:
+              movingCell.enemyConfig ??
+              project.runnerGame.objectSettings?.[movingCell.ref]?.enemyConfig,
+          },
         );
         if (!moveCheck.allowed) {
           soundFx.playError();
@@ -1231,6 +1275,20 @@ export function TilemapEditor({
 
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedPlaced?.type === 'cell') {
         e.preventDefault();
+        if (selectedPlaced.layer !== 'decor') {
+          const supportedEnemy = findSupportedGroundEnemyAbove(
+            tilemap,
+            selectedPlaced.col,
+            selectedPlaced.row,
+          );
+          if (supportedEnemy) {
+            soundFx.playError();
+            showLimitNotice(
+              `Под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+            );
+            return;
+          }
+        }
         const erased = eraseTilemapCellByLayer(
           tilemap,
           selectedPlaced.col,
@@ -1366,6 +1424,17 @@ export function TilemapEditor({
       strokeSnapshotPushedRef.current = true;
 
       if (effectiveTool === 'erase') {
+        const fgAtTarget = foregroundCellMap.get(`${col},${row}`);
+        if (fgAtTarget && resolveCellLayerKind(fgAtTarget) === 'solid') {
+          const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, col, row);
+          if (supportedEnemy) {
+            soundFx.playError();
+            showLimitNotice(
+              `Под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+            );
+            return;
+          }
+        }
         const erased = eraseTilemapCellByLayer(tilemap, col, row);
         if (!erased.erasedLayer) return;
         commitTilemapChange(erased.tilemap, pushHistoryOnce);
@@ -1450,6 +1519,8 @@ export function TilemapEditor({
           levelIndex,
           isLesson2: simplifiedLesson2,
           freeBuildUnlocked,
+          enemyRef: selectedBrush.ref,
+          enemyProfile: project.runnerGame.objectSettings?.[selectedBrush.ref]?.enemyConfig,
         });
         if (!enemyCheck.allowed) {
           soundFx.playError();
@@ -1700,6 +1771,16 @@ export function TilemapEditor({
       if (kind === 'collectible') {
         const pad = Math.round(cellPx * 0.2);
         drawSpriteFlush(c.ref, x + pad, y + pad, cellPx - pad * 2, cellPx - pad * 2, false);
+      } else if (kind === 'enemy') {
+        const isFlyer = getEnemyCapabilities(c.ref, c.enemyConfig).canFly;
+        drawSpriteFlush(
+          c.ref,
+          x + 2,
+          y + 2,
+          cellPx - 4,
+          cellPx - (isFlyer ? 4 : 2),
+          !isFlyer,
+        );
       } else {
         drawSpriteFlush(c.ref, x + 2, y + 2, cellPx - 4, cellPx - 2, true);
         if (kind === 'checkpoint') {
@@ -2324,7 +2405,12 @@ export function TilemapEditor({
     }
   };
 
-  const renderPaletteVisual = (ref: string, alt: string, className: string) => {
+  const renderPaletteVisual = (
+    ref: string,
+    alt: string,
+    className: string,
+    animateMove = false,
+  ) => {
     if (ref.startsWith('blob:')) {
       return (
         <AssetBlobImage
@@ -2336,9 +2422,17 @@ export function TilemapEditor({
       );
     }
     const modularThumb = isModularTileRef(ref) ? getModularTileThumbDataUrl(ref) : '';
+    let resolvedRef = ref;
+    if (animateMove && ref.startsWith('preset:enemy:')) {
+      const frames = getBuiltinEnemyFrameRefs(ref);
+      const moveRef = frames?.run?.[0];
+      if (moveRef) resolvedRef = moveRef;
+    }
     const src =
       modularThumb ||
+      presetThumbs[resolvedRef] ||
       presetThumbs[ref] ||
+      (resolvedRef.startsWith('preset:') ? resolvePresetAssetDataUrl(resolvedRef) : '') ||
       (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : '');
     return <img src={src} alt={alt} className={className} />;
   };
@@ -2461,7 +2555,13 @@ export function TilemapEditor({
   const effectiveCatalogTab: LevelEditorLibraryTab =
     activeTab === 'hero' || activeTab === 'goal' ? 'blocks' : activeTab;
   const currentTabMeta = visibleTabs.find((t) => t.id === effectiveCatalogTab) ?? visibleTabs[0];
-  const currentTabItems = catalog[effectiveCatalogTab] ?? [];
+  const allCurrentTabItems = catalog[effectiveCatalogTab] ?? [];
+  const currentTabItems = useMemo(() => {
+    if (effectiveCatalogTab !== 'enemies' || enemyMovementFilter === 'all') {
+      return allCurrentTabItems;
+    }
+    return allCurrentTabItems.filter((item) => item.enemyMovementType === enemyMovementFilter);
+  }, [allCurrentTabItems, effectiveCatalogTab, enemyMovementFilter]);
   const placedEnemyCount = countTilemapEnemies(tilemap);
   const isLevel1EnemyLimited = simplifiedLesson2 || levelIndex === 0;
   const currentLevelGoal: PrimaryGoalConfig = useMemo(
@@ -3722,6 +3822,16 @@ export function TilemapEditor({
                     commitTilemapChange(nextMap, true, 'Изменены свойства объекта');
                   }}
                   onDeleteCell={(col, row) => {
+                    if (selectedActiveLayer !== 'decor') {
+                      const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, col, row);
+                      if (supportedEnemy) {
+                        soundFx.playError();
+                        showLimitNotice(
+                          `Под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+                        );
+                        return;
+                      }
+                    }
                     const erased = eraseTilemapCellByLayer(
                       tilemap,
                       col,
@@ -4274,12 +4384,55 @@ export function TilemapEditor({
                     </button>
                   </div>
                 </div>
-              ) : currentTabItems.length === 0 && !onOpenCustomCreator ? (
+              ) : allCurrentTabItems.length === 0 && !onOpenCustomCreator ? (
                 <div className="p-4 rounded-xl bg-white border border-dashed border-[#C6D8D5] text-xs text-[#4C656C] text-center leading-relaxed">
                   {currentTabMeta.emptyHint}
                 </div>
               ) : (
                 <div className="space-y-2">
+                  {activeTab === 'enemies' && (
+                    <div
+                      data-testid="enemy-movement-filters"
+                      className="flex flex-wrap gap-1"
+                    >
+                      {(
+                        [
+                          { id: 'all', label: 'Все' },
+                          { id: 'ground', label: ENEMY_MOVEMENT_LABELS.ground },
+                          { id: 'air', label: ENEMY_MOVEMENT_LABELS.air },
+                          { id: 'boss', label: ENEMY_MOVEMENT_LABELS.boss },
+                        ] as const
+                      ).map((flt) => {
+                        const active = enemyMovementFilter === flt.id;
+                        const count =
+                          flt.id === 'all'
+                            ? allCurrentTabItems.length
+                            : allCurrentTabItems.filter((it) => it.enemyMovementType === flt.id)
+                                .length;
+                        return (
+                          <button
+                            key={flt.id}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              setEnemyMovementFilter(flt.id);
+                            }}
+                            className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer transition-colors ${
+                              active
+                                ? flt.id === 'air'
+                                  ? 'bg-[#0284C7] border-[#0284C7] text-white'
+                                  : flt.id === 'boss'
+                                    ? 'bg-[#C64528] border-[#C64528] text-white'
+                                    : 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                                : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]'
+                            }`}
+                          >
+                            {flt.label} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   {activeTab === 'enemies' && isLevel1EnemyLimited && (
                     <div
                       data-testid="level1-enemy-limit-banner"
@@ -4380,6 +4533,10 @@ export function TilemapEditor({
                     {currentTabItems.map((item) => {
                       const selected = activeTool === 'brush' && selectedBrush.ref === item.ref;
                       const tooltipStr = item.tooltipText || item.description || item.roleLabel;
+                      const isAnimatedEnemy =
+                        item.kind === 'enemy' &&
+                        (selected || hoveredCatalogItem?.ref === item.ref) &&
+                        enemyAnimMovePhase;
                       return (
                         <button
                           key={item.ref}
@@ -4408,15 +4565,30 @@ export function TilemapEditor({
                           {renderPaletteVisual(
                             item.ref,
                             item.title,
-                            'w-10 h-10 object-contain shrink-0 rounded-lg bg-[#F4F8F7] border border-[#EDF3F2] p-1',
+                            'w-10 h-10 object-contain shrink-0 rounded-lg bg-[#0F1822]/5 border border-[#EDF3F2] p-1',
+                            isAnimatedEnemy,
                           )}
                           <div className="min-w-0 flex-1">
                             <div className="text-[11px] font-extrabold text-[#263D45] leading-tight line-clamp-2">
                               {item.title}
                             </div>
-                            <div className="text-[10px] text-[#667D82] truncate mt-0.5">
-                              {item.roleLabel}
-                            </div>
+                            {item.kind === 'enemy' && item.enemyMovementType ? (
+                              <span
+                                className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9px] font-extrabold ${
+                                  item.enemyMovementType === 'air'
+                                    ? 'bg-[#E0F2FE] text-[#0369A1]'
+                                    : item.enemyMovementType === 'boss'
+                                      ? 'bg-[#FFF3EF] text-[#C64528]'
+                                      : 'bg-[#EAF8F6] text-[#116E67]'
+                                }`}
+                              >
+                                {ENEMY_MOVEMENT_BADGES[item.enemyMovementType]}
+                              </span>
+                            ) : (
+                              <div className="text-[10px] text-[#667D82] truncate mt-0.5">
+                                {item.roleLabel}
+                              </div>
+                            )}
                           </div>
                         </button>
                       );
@@ -4429,7 +4601,7 @@ export function TilemapEditor({
             {activeTab !== 'hero' && activeTab !== 'goal' && (
               <div
                 data-testid="catalog-item-tooltip"
-                className="px-3 py-2 border-t border-[#DFE9E7] bg-[#F8FBFA] text-[11px] text-[#263D45] leading-snug shrink-0 min-h-[60px] flex flex-col justify-center"
+                className="px-3 py-2 border-t border-[#DFE9E7] bg-[#F8FBFA] text-[11px] text-[#263D45] leading-snug shrink-0 min-h-[64px] flex items-center gap-2.5"
               >
                 {(() => {
                   const previewItem =
@@ -4443,14 +4615,42 @@ export function TilemapEditor({
                       </span>
                     );
                   }
+                  const animatePreview = previewItem.kind === 'enemy' && enemyAnimMovePhase;
                   return (
                     <>
-                      <span className="font-extrabold text-[#116E67] truncate">
-                        {previewItem.title}
-                      </span>
-                      <span className="text-[#4C656C] line-clamp-3 mt-0.5">
-                        {previewItem.tooltipText || previewItem.description || previewItem.roleLabel}
-                      </span>
+                      {previewItem.kind === 'enemy' && (
+                        <div className="w-11 h-11 rounded-xl bg-[#0F1822] border border-slate-700 flex items-center justify-center p-1 shrink-0">
+                          {renderPaletteVisual(
+                            previewItem.ref,
+                            previewItem.title,
+                            'w-full h-full object-contain',
+                            animatePreview,
+                          )}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 flex flex-col justify-center">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-extrabold text-[#116E67] truncate">
+                            {previewItem.title}
+                          </span>
+                          {previewItem.kind === 'enemy' && previewItem.enemyMovementType && (
+                            <span
+                              className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold shrink-0 ${
+                                previewItem.enemyMovementType === 'air'
+                                  ? 'bg-[#E0F2FE] text-[#0369A1]'
+                                  : previewItem.enemyMovementType === 'boss'
+                                    ? 'bg-[#FFF3EF] text-[#C64528]'
+                                    : 'bg-[#EAF8F6] text-[#116E67]'
+                              }`}
+                            >
+                              {ENEMY_MOVEMENT_BADGES[previewItem.enemyMovementType]}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[#4C656C] line-clamp-3 mt-0.5">
+                          {previewItem.tooltipText || previewItem.description || previewItem.roleLabel}
+                        </span>
+                      </div>
                     </>
                   );
                 })()}

@@ -1,5 +1,6 @@
 import type { EnemyBehavior, PoseKey, ThemeId, TileCategory } from '../types/project';
 import { getBuiltinEnemySvgDataUrl } from '../utils/enemyCatalog';
+import { resolveBuiltinEnemySpriteUrl } from '../utils/enemySprites';
 import {
   getDefaultPlatformSetForTheme,
   getPlatformSetPreviewDataUrl,
@@ -1510,7 +1511,7 @@ export const ALL_OBJECT_REFS = OBJECT_PRESETS.map((o) => o.ref);
 const rasterPreloadStarted = new Set<string>();
 
 function resolveSpriteKeyForRef(ref: string): string | null {
-  if (ref.startsWith('preset:enemy:')) return null;
+  if (ref.startsWith('preset:enemy:') || ref.startsWith('preset:enemy-frame:')) return null;
   if (ref.startsWith('preset:tile:set:')) return null;
   if (BG_SPRITE_LOOKUP[ref]) return BG_SPRITE_LOOKUP[ref];
   if (OBJECT_SPRITE_LOOKUP[ref]) return OBJECT_SPRITE_LOOKUP[ref];
@@ -1546,6 +1547,35 @@ export async function resolvePresetAssetDataUrlAsync(ref: string): Promise<strin
   const cached = presetDataUrlCache.get(ref);
   if (cached && cached.startsWith('data:')) return cached;
 
+  if (ref.startsWith('preset:enemy:') || ref.startsWith('preset:enemy-frame:')) {
+    const enemyUrl = resolveBuiltinEnemySpriteUrl(ref);
+    if (enemyUrl) {
+      if (enemyUrl.startsWith('data:')) {
+        presetDataUrlCache.set(ref, enemyUrl);
+        return enemyUrl;
+      }
+      if (!enemyUrl.startsWith('file://') && typeof fetch !== 'undefined' && typeof FileReader !== 'undefined') {
+        try {
+          const res = await fetch(enemyUrl);
+          if (res.ok) {
+            const blob = await res.blob();
+            const dataUrl = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(String(reader.result || enemyUrl));
+              reader.readAsDataURL(blob);
+            });
+            presetDataUrlCache.set(ref, dataUrl);
+            return dataUrl;
+          }
+        } catch {
+          // Fall back to direct URL if fetch is unavailable
+        }
+      }
+      presetDataUrlCache.set(ref, enemyUrl);
+      return enemyUrl;
+    }
+  }
+
   const spriteKey = resolveSpriteKeyForRef(ref);
   if (spriteKey) {
     try {
@@ -1577,6 +1607,14 @@ export function resolvePresetAssetDataUrl(ref: string): string {
   if (!ref || !ref.startsWith('preset:')) return ref;
   const cached = presetDataUrlCache.get(ref);
   if (cached) return cached;
+
+  if (ref.startsWith('preset:enemy:') || ref.startsWith('preset:enemy-frame:')) {
+    const enemyUrl = resolveBuiltinEnemySpriteUrl(ref);
+    if (enemyUrl) {
+      presetDataUrlCache.set(ref, enemyUrl);
+      return enemyUrl;
+    }
+  }
 
   const spriteKey = resolveSpriteKeyForRef(ref);
   if (spriteKey) {

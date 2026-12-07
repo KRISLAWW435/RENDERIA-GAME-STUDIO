@@ -1,11 +1,13 @@
 import type {
   EnemyAttackType,
   EnemyBehavior,
+  EnemyMovementType,
   EnemyProfileConfig,
   EnemyTier,
   ObjectItemSettings,
   ThemeId,
 } from '../types/project';
+import { resolveCanonicalEnemyRef } from './enemySprites';
 import { svgToDataUri } from './platformSets';
 
 export interface BuiltinEnemyDefinition {
@@ -14,6 +16,7 @@ export interface BuiltinEnemyDefinition {
   title: string;
   description: string;
   tier: EnemyTier;
+  movementType: EnemyMovementType;
   canFly: boolean;
   allowedBehaviors: EnemyBehavior[];
   allowedAttackTypes: EnemyAttackType[];
@@ -24,6 +27,7 @@ export interface BuiltinEnemyDefinition {
 
 export interface EnemyCapabilities {
   canFly: boolean;
+  movementType: EnemyMovementType;
   supportsRanged: boolean;
   allowedBehaviors: EnemyBehavior[];
   allowedAttackTypes: EnemyAttackType[];
@@ -33,6 +37,18 @@ export const ENEMY_TIER_LABELS: Record<EnemyTier, string> = {
   normal: 'Обычные',
   elite: 'Усиленные',
   boss: 'Боссы',
+};
+
+export const ENEMY_MOVEMENT_LABELS: Record<EnemyMovementType, string> = {
+  ground: 'Наземные',
+  air: 'Воздушные',
+  boss: 'Боссы',
+};
+
+export const ENEMY_MOVEMENT_BADGES: Record<EnemyMovementType, string> = {
+  ground: 'Наземный',
+  air: 'Воздушный',
+  boss: 'Босс',
 };
 
 export const ENEMY_BEHAVIOR_LABELS: Record<EnemyBehavior, string> = {
@@ -62,8 +78,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:slime',
     id: 'slime',
     title: 'Лесной слизень',
-    description: 'Прыгучий слизень, патрулирует тропу',
+    description: 'Живой изумрудный слизень с листком на макушке, патрулирует лесную тропу',
     tier: 'normal',
+    movementType: 'ground',
     canFly: false,
     allowedBehaviors: ['patrol', 'chase', 'guard'],
     allowedAttackTypes: ['contact', 'melee'],
@@ -72,6 +89,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Лесной слизень',
       description: 'Прыгучий слизень, патрулирует тропу',
       tier: 'normal',
+      movementType: 'ground',
       hp: 1,
       maxHp: 1,
       speed: 78,
@@ -101,8 +119,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:bat',
     id: 'bat',
     title: 'Летучая мышь',
-    description: 'Парит в воздухе, замечает героя и пикирует в атаку',
+    description: 'Размашистые перепончатые крылья и острые клыки: парит в воздухе и пикирует на героя',
     tier: 'normal',
+    movementType: 'air',
     canFly: true,
     allowedBehaviors: ['fly', 'chase'],
     allowedAttackTypes: ['melee', 'contact'],
@@ -111,6 +130,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Летучая мышь',
       description: 'Парит в воздухе и пикирует на героя',
       tier: 'normal',
+      movementType: 'air',
       hp: 1,
       maxHp: 1,
       speed: 118,
@@ -142,17 +162,19 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
   {
     ref: 'preset:enemy:guard-dog',
     id: 'guard-dog',
-    title: 'Сторожевой пёс',
-    description: 'Зоркий охранник: сторожит пост и стремительно бросается на нарушителя',
+    title: 'Злая механическая собака',
+    description: 'Зубастый робо-пёс в стальной броне с оранжевыми сенсорами: охраняет пост и бросается в рывок',
     tier: 'normal',
+    movementType: 'ground',
     canFly: false,
     allowedBehaviors: ['guard', 'chase', 'patrol'],
     allowedAttackTypes: ['melee', 'contact'],
     themes: ['forest', 'desert', 'clouds', 'cyber'],
     profile: {
-      name: 'Сторожевой пёс',
-      description: 'Сторожит участок и бросается в атаку, когда герой подходит близко',
+      name: 'Злая механическая собака',
+      description: 'Сторожит участок и стремительно бросается на героя вблизи',
       tier: 'normal',
+      movementType: 'ground',
       hp: 2,
       maxHp: 2,
       speed: 112,
@@ -190,8 +212,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:spark',
     id: 'spark',
     title: 'Кибер-искра',
-    description: 'Шустрый энерго-враг, бросается к герою',
+    description: 'Шустрый плазменный элемент с молниями и визором, быстро бежит за героем',
     tier: 'normal',
+    movementType: 'ground',
     canFly: false,
     allowedBehaviors: ['chase', 'patrol', 'guard'],
     allowedAttackTypes: ['contact', 'melee'],
@@ -200,6 +223,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Кибер-искра',
       description: 'Шустрый энерго-враг, бросается к герою',
       tier: 'normal',
+      movementType: 'ground',
       hp: 1,
       maxHp: 1,
       speed: 128,
@@ -228,8 +252,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:golem',
     id: 'golem',
     title: 'Каменный голем',
-    description: 'Мшистый земляной страж из тяжёлых валунов с рунами',
+    description: 'Коренастый валунный страж с зелёным мхом и светящимися оранжевыми рунами',
     tier: 'elite',
+    movementType: 'ground',
     canFly: false,
     allowedBehaviors: ['guard', 'patrol', 'chase'],
     allowedAttackTypes: ['melee', 'contact'],
@@ -238,6 +263,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Каменный голем',
       description: 'Бронированный мшистый страж с высокой прочностью',
       tier: 'elite',
+      movementType: 'ground',
       hp: 3,
       maxHp: 3,
       speed: 70,
@@ -269,11 +295,51 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     </svg>`,
   },
   {
+    ref: 'preset:enemy:forest-monster',
+    id: 'forest-monster',
+    title: 'Лесной монстр',
+    description: 'Древний страж чащи из коры, рогов и светящихся спор: охраняет лесные платформы',
+    tier: 'elite',
+    movementType: 'ground',
+    canFly: false,
+    allowedBehaviors: ['guard', 'chase', 'patrol'],
+    allowedAttackTypes: ['melee', 'contact'],
+    themes: ['forest', 'clouds'],
+    profile: {
+      name: 'Лесной монстр',
+      description: 'Сильный лесной дух из коры и мха, атакует когтями вблизи',
+      tier: 'elite',
+      movementType: 'ground',
+      hp: 3,
+      maxHp: 3,
+      speed: 86,
+      damage: 1,
+      detectRadius: 215,
+      attackRange: 56,
+      attackType: 'melee',
+      behavior: 'guard',
+      patrolSpan: 135,
+      attackCooldown: 1.35,
+      rewardPoints: 60,
+    },
+    svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+      <ellipse cx="48" cy="87" rx="30" ry="6" fill="rgba(20,83,45,0.3)"/>
+      <path d="M30 28 C22 14, 14 14, 16 26 C22 28, 26 32, 30 34 Z" fill="#78350F" stroke="#451A03" stroke-width="2.5"/>
+      <path d="M66 28 C74 14, 82 14, 80 26 C74 28, 70 32, 66 34 Z" fill="#78350F" stroke="#451A03" stroke-width="2.5"/>
+      <path d="M24 44 C22 24, 34 18, 48 18 C62 18, 74 24, 72 44 L70 76 C60 82, 36 82, 26 76 Z" fill="#5C3A21" stroke="#2D1A0E" stroke-width="3"/>
+      <path d="M26 34 Q48 22 70 34 Q62 42 48 39 Q34 42 26 34 Z" fill="#22C55E" stroke="#14532D" stroke-width="2"/>
+      <circle cx="38" cy="48" r="4.5" fill="#A3E635"/>
+      <circle cx="58" cy="48" r="4.5" fill="#A3E635"/>
+      <path d="M40 62 L44 58 L48 63 L52 58 L56 62" fill="none" stroke="#FEF08A" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>`,
+  },
+  {
     ref: 'preset:enemy:mini-dragon',
     id: 'mini-dragon',
     title: 'Маленький дракон',
-    description: 'Крылатый дракончик: парит, догоняет и выпускает огненные шары',
+    description: 'Крылатый дракончик с пламенным гребнем: парит в небе и дышит огнём',
     tier: 'elite',
+    movementType: 'air',
     canFly: true,
     allowedBehaviors: ['fly', 'chase', 'ranged'],
     allowedAttackTypes: ['ranged', 'melee', 'contact'],
@@ -282,6 +348,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Маленький дракон',
       description: 'Крылатый дракон: летает в небе, преследует героя и дышит огнём',
       tier: 'elite',
+      movementType: 'air',
       hp: 2,
       maxHp: 2,
       speed: 116,
@@ -311,11 +378,50 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     </svg>`,
   },
   {
+    ref: 'preset:enemy:sky-griffin',
+    id: 'sky-griffin',
+    title: 'Небесный грифон',
+    description: 'Крылатый лазурно-золотой хищник: парит высоко в небе и стремительно атакует с воздуха',
+    tier: 'elite',
+    movementType: 'air',
+    canFly: true,
+    allowedBehaviors: ['fly', 'chase', 'ranged'],
+    allowedAttackTypes: ['melee', 'ranged', 'contact'],
+    themes: ['clouds', 'forest', 'ice', 'desert'],
+    profile: {
+      name: 'Небесный грифон',
+      description: 'Воздушный страж небесных платформ с быстрым пикирующим ударом',
+      tier: 'elite',
+      movementType: 'air',
+      hp: 2,
+      maxHp: 2,
+      speed: 122,
+      damage: 1,
+      detectRadius: 270,
+      attackRange: 64,
+      attackType: 'melee',
+      behavior: 'fly',
+      patrolSpan: 200,
+      attackCooldown: 1.5,
+      rewardPoints: 55,
+      projectileColor: '#38BDF8',
+    },
+    svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+      <path d="M38 42 C18 16, 4 22, 8 42 C18 44, 26 48, 34 54 Z" fill="#38BDF8" stroke="#0C4A6E" stroke-width="2.8"/>
+      <path d="M58 40 C78 14, 92 20, 88 40 C78 42, 70 46, 62 52 Z" fill="#38BDF8" stroke="#0C4A6E" stroke-width="2.8"/>
+      <ellipse cx="48" cy="56" rx="18" ry="17" fill="#0284C7" stroke="#0C4A6E" stroke-width="3"/>
+      <circle cx="48" cy="34" r="14" fill="#FDE68A" stroke="#78350F" stroke-width="2.8"/>
+      <polygon points="56,34 72,38 56,43" fill="#F59E0B" stroke="#78350F" stroke-width="2"/>
+      <circle cx="52" cy="32" r="3.5" fill="#0F172A"/>
+    </svg>`,
+  },
+  {
     ref: 'preset:enemy:bot',
     id: 'bot',
     title: 'Робот-страж',
-    description: 'Замечает героя издалека и стреляет импульсами',
+    description: 'Боевой мех в титановом корпусе с плазменной пушкой и голо-визором',
     tier: 'elite',
+    movementType: 'ground',
     canFly: false,
     allowedBehaviors: ['ranged', 'guard', 'patrol', 'chase'],
     allowedAttackTypes: ['ranged', 'melee', 'contact'],
@@ -324,6 +430,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Робот-страж',
       description: 'Замечает героя издалека и стреляет импульсами',
       tier: 'elite',
+      movementType: 'ground',
       hp: 2,
       maxHp: 2,
       speed: 84,
@@ -355,8 +462,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:drone',
     id: 'drone',
     title: 'Патрульный дрон',
-    description: 'Воздушный дрон с турбинами и лазерным прицелом',
+    description: 'Аэродинамический реактивный дрон с неоновыми роторами и лазерным прицелом',
     tier: 'elite',
+    movementType: 'air',
     canFly: true,
     allowedBehaviors: ['fly', 'ranged'],
     allowedAttackTypes: ['ranged', 'contact'],
@@ -365,6 +473,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Патрульный дрон',
       description: 'Воздушный дрон с лазерным прицелом',
       tier: 'elite',
+      movementType: 'air',
       hp: 2,
       maxHp: 2,
       speed: 112,
@@ -395,8 +504,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:crab',
     id: 'crab',
     title: 'Коралловый краб',
-    description: 'Быстрый защитник рифа с клешнями',
+    description: 'Быстрый защитник рифа с коралловым панцирем и мощными клешнями',
     tier: 'elite',
+    movementType: 'ground',
     canFly: false,
     allowedBehaviors: ['chase', 'patrol', 'guard'],
     allowedAttackTypes: ['melee', 'contact'],
@@ -405,6 +515,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Коралловый краб',
       description: 'Быстрый защитник рифа с клешнями',
       tier: 'elite',
+      movementType: 'ground',
       hp: 2,
       maxHp: 2,
       speed: 96,
@@ -433,8 +544,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:ghost',
     id: 'ghost',
     title: 'Ледяной дух',
-    description: 'Парит над уступами и мечет ледяные сферы',
+    description: 'Полупрозрачный крио-дух со снежной короной: парит над уступами и мечет ледяные сферы',
     tier: 'elite',
+    movementType: 'air',
     canFly: true,
     allowedBehaviors: ['fly', 'ranged'],
     allowedAttackTypes: ['ranged', 'contact'],
@@ -443,6 +555,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Ледяной дух',
       description: 'Парит над уступами и мечет ледяные сферы',
       tier: 'elite',
+      movementType: 'air',
       hp: 2,
       maxHp: 2,
       speed: 95,
@@ -470,8 +583,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:beetle',
     id: 'beetle',
     title: 'Рогатый жук',
-    description: 'Бронированный золотистый скарабей с двойным рогом-тараном',
+    description: 'Изумрудно-золотой фантастический скарабей с ветвистым рогом и жвалами-тараном',
     tier: 'elite',
+    movementType: 'ground',
     canFly: false,
     allowedBehaviors: ['chase', 'patrol', 'guard'],
     allowedAttackTypes: ['melee', 'contact'],
@@ -480,6 +594,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Рогатый жук',
       description: 'Быстро бежит по песку и таранит преграды',
       tier: 'elite',
+      movementType: 'ground',
       hp: 2,
       maxHp: 2,
       speed: 108,
@@ -510,8 +625,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:boss-forest',
     id: 'boss-forest',
     title: 'Король Шипов',
-    description: 'Босс леса: рывки, удары по арене и вторая фаза ярости',
+    description: 'Шипастый древесный король в золотой короне: рывки, удары по арене и вторая фаза ярости',
     tier: 'boss',
+    movementType: 'boss',
     canFly: false,
     allowedBehaviors: ['chase', 'guard', 'ranged'],
     allowedAttackTypes: ['ranged', 'melee'],
@@ -520,6 +636,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Король Шипов',
       description: 'Лесной босс: чередует патруль, рывки и залпы шипов',
       tier: 'boss',
+      movementType: 'boss',
       hp: 8,
       maxHp: 8,
       speed: 96,
@@ -553,8 +670,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:boss-titan',
     id: 'boss-titan',
     title: 'Древний Титан',
-    description: 'Колоссальный рогатый владыка в золочёной броне с кристальным сердцем',
+    description: 'Колоссальный рогатый владыка в золочёной тёмной броне с кристальным сердцем (не похож на голема)',
     tier: 'boss',
+    movementType: 'boss',
     canFly: false,
     allowedBehaviors: ['guard', 'chase', 'ranged'],
     allowedAttackTypes: ['melee', 'ranged'],
@@ -563,6 +681,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Древний Титан',
       description: 'Гигантский страж: бросается в таран и швыряет кристаллы',
       tier: 'boss',
+      movementType: 'boss',
       hp: 10,
       maxHp: 10,
       speed: 86,
@@ -599,8 +718,9 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
     ref: 'preset:enemy:boss-cyberlord',
     id: 'boss-cyberlord',
     title: 'Кибер-Повелитель',
-    description: 'Космический кибер-владыка на плазменном плаще с орбитальными пушками',
+    description: 'Космический кибер-военачальник в энергетическом плаще с орбитальными турелями',
     tier: 'boss',
+    movementType: 'boss',
     canFly: false,
     allowedBehaviors: ['ranged', 'chase', 'guard'],
     allowedAttackTypes: ['ranged', 'melee'],
@@ -609,6 +729,7 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
       name: 'Кибер-Повелитель',
       description: 'Босс высоких технологий: прицельные залпы и быстрые манёвры',
       tier: 'boss',
+      movementType: 'boss',
       hp: 9,
       maxHp: 9,
       speed: 108,
@@ -647,17 +768,39 @@ export const BUILTIN_ENEMY_CATALOG: BuiltinEnemyDefinition[] = [
 const enemySvgDataUrlCache = new Map<string, string>();
 
 export function getBuiltinEnemyByRef(ref: string): BuiltinEnemyDefinition | null {
-  return BUILTIN_ENEMY_CATALOG.find((e) => e.ref === ref) ?? null;
+  const canonical = resolveCanonicalEnemyRef(ref);
+  return BUILTIN_ENEMY_CATALOG.find((e) => e.ref === canonical) ?? null;
 }
 
 export function getBuiltinEnemySvgDataUrl(ref: string): string {
-  const cached = enemySvgDataUrlCache.get(ref);
+  const canonical = resolveCanonicalEnemyRef(ref);
+  const cached = enemySvgDataUrlCache.get(canonical);
   if (cached) return cached;
-  const def = getBuiltinEnemyByRef(ref);
+  const def = getBuiltinEnemyByRef(canonical);
   if (!def) return '';
   const uri = svgToDataUri(def.svgMarkup);
-  enemySvgDataUrlCache.set(ref, uri);
+  enemySvgDataUrlCache.set(canonical, uri);
   return uri;
+}
+
+export function getEnemyMovementType(
+  ref: string,
+  profile?: Partial<EnemyProfileConfig> | null,
+): EnemyMovementType {
+  const def = getBuiltinEnemyByRef(ref);
+  if (profile?.tier === 'boss' || def?.tier === 'boss' || def?.movementType === 'boss') {
+    return 'boss';
+  }
+  if (def) {
+    return def.movementType;
+  }
+  if (profile?.movementType) {
+    return profile.movementType;
+  }
+  if (profile?.behavior === 'fly') {
+    return 'air';
+  }
+  return 'ground';
 }
 
 export function getEnemyCapabilities(
@@ -666,16 +809,22 @@ export function getEnemyCapabilities(
 ): EnemyCapabilities {
   const def = getBuiltinEnemyByRef(ref);
   if (def) {
+    const movementType =
+      profile?.tier === 'boss' ? 'boss' : def.movementType;
     return {
       canFly: def.canFly,
+      movementType,
       supportsRanged: def.allowedBehaviors.includes('ranged') || def.allowedAttackTypes.includes('ranged'),
       allowedBehaviors: def.allowedBehaviors,
       allowedAttackTypes: def.allowedAttackTypes,
     };
   }
-  const canFly = profile?.behavior === 'fly';
+  const canFly = profile?.movementType === 'air' || profile?.behavior === 'fly';
+  const movementType: EnemyMovementType =
+    profile?.tier === 'boss' ? 'boss' : canFly ? 'air' : 'ground';
   return {
     canFly,
+    movementType,
     supportsRanged: true,
     allowedBehaviors: canFly
       ? ['fly', 'chase', 'ranged']
@@ -691,6 +840,7 @@ export function getDefaultEnemyProfile(ref: string): EnemyProfileConfig {
     name: 'Игровой враг',
     description: 'Враг уровня',
     tier: 'normal',
+    movementType: 'ground',
     hp: 1,
     maxHp: 1,
     speed: 90,
@@ -710,8 +860,9 @@ export function resolveConfiguredEnemyProfile(
   objectSettings?: Record<string, ObjectItemSettings>,
   cellOverride?: Partial<EnemyProfileConfig>,
 ): EnemyProfileConfig {
-  const base = getDefaultEnemyProfile(ref);
-  const os = objectSettings?.[ref];
+  const canonical = resolveCanonicalEnemyRef(ref);
+  const base = getDefaultEnemyProfile(canonical);
+  const os = objectSettings?.[canonical] ?? objectSettings?.[ref];
   const cfg = os?.enemyConfig;
   const merged: EnemyProfileConfig = {
     ...base,
@@ -720,7 +871,8 @@ export function resolveConfiguredEnemyProfile(
     ...(cellOverride || {}),
   };
   merged.maxHp = Math.max(1, merged.hp || 1);
-  merged.tier = merged.tier || (ref.includes('boss') ? 'boss' : 'normal');
+  merged.tier = merged.tier || (canonical.includes('boss') ? 'boss' : 'normal');
+  merged.movementType = getEnemyMovementType(canonical, merged);
   merged.rewardPoints =
     typeof merged.rewardPoints === 'number'
       ? Math.max(0, merged.rewardPoints)

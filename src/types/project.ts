@@ -126,18 +126,21 @@ export interface BonusGoalConfig {
 export type EnemyBehavior = 'patrol' | 'fly' | 'guard' | 'chase' | 'ranged';
 export type EnemyAttackType = 'contact' | 'melee' | 'ranged';
 export type EnemyTier = 'normal' | 'elite' | 'boss';
+export type EnemyMovementType = 'ground' | 'air' | 'boss';
 
 export interface EnemyCustomFrames {
   idle?: string[];
   run?: string[];
   attack?: string[];
   hit?: string[];
+  death?: string[];
 }
 
 export interface EnemyProfileConfig {
   name: string;
   description?: string;
   tier?: EnemyTier;
+  movementType?: EnemyMovementType;
   hp: number;
   maxHp?: number;
   speed: number;
@@ -201,6 +204,8 @@ export interface TechnicalImageCheckResult {
   isClipped?: boolean;
   nonEmptyPixels?: number;
   scaleWarning?: string;
+  sharpnessScore?: number;
+  qualityWarning?: string;
   warnings: string[];
   checkedAt: string;
 }

@@ -2,6 +2,7 @@ import { LESSON2_MAX_COINS, STAGE_REWARDS } from '../data/rewardsConfig';
 import { awardCoinsIdempotent } from '../storage/projectFactory';
 import type {
   CoinWallet,
+  EnemyProfileConfig,
   GameRulesConfig,
   Lesson2QuestId,
   Lesson2QuestProgressState,
@@ -12,13 +13,14 @@ import type {
   TilemapCell,
   TilemapLevelData,
 } from '../types/project';
+import { getEnemyCapabilities } from './enemyCatalog';
 import type { LevelEditorLibraryTab } from './levelEditorLibrary';
 import {
   analyzePlatformerPassability,
   isGridCellAccessibleFromRoute,
   isHazardOnPlayableRoute,
 } from './platformerPassability';
-import { getTilemapDecorCells } from './tilemapLayers';
+import { getTilemapDecorCells, resolveCellLayerKind } from './tilemapLayers';
 
 export const LEVEL1_MAX_ENEMIES = 1;
 export const LEVEL1_FREE_BUILD_MAX_ENEMIES = 3;
@@ -216,6 +218,72 @@ export function countTilemapEnemies(tilemap?: TilemapLevelData | null): number {
   return tilemap.cells.filter((c) => resolveQuestCellKind(c) === 'enemy').length;
 }
 
+export function validateEnemyPlacementSupport(
+  tilemap: TilemapLevelData | undefined,
+  targetCols: number[],
+  targetRow: number,
+  enemyRef?: string,
+  enemyProfile?: Partial<EnemyProfileConfig> | null,
+): { allowed: boolean; reason?: string } {
+  if (!tilemap) return { allowed: true };
+  if (targetRow < 0 || targetRow >= tilemap.rows) {
+    return { allowed: false, reason: 'Врага можно ставить только в пределах сетки уровня.' };
+  }
+  const solidSet = new Set<string>();
+  for (const cell of tilemap.cells || []) {
+    if (resolveCellLayerKind(cell) === 'solid') {
+      solidSet.add(`${Math.floor(cell.col)},${Math.floor(cell.row)}`);
+    }
+  }
+  const overlapsSolid = targetCols.some((c) => solidSet.has(`${Math.floor(c)},${Math.floor(targetRow)}`));
+  if (overlapsSolid) {
+    return {
+      allowed: false,
+      reason: 'Нельзя поставить врага внутрь твёрдого блока — выбери свободную клетку над платформой или в воздухе.',
+    };
+  }
+  if (!enemyRef && !enemyProfile) {
+    return { allowed: true };
+  }
+  const canFly = getEnemyCapabilities(enemyRef || '', enemyProfile).canFly;
+  if (canFly) {
+    return { allowed: true };
+  }
+  const supportRow = Math.floor(targetRow) + 1;
+  const hasSolidBelow =
+    supportRow < tilemap.rows &&
+    targetCols.every((c) => solidSet.has(`${Math.floor(c)},${supportRow}`));
+  if (!hasSolidBelow) {
+    return {
+      allowed: false,
+      reason:
+        'Наземных врагов и боссов нельзя ставить в пустоту — поставь его на твёрдую платформу! В воздухе можно размещать только летающих врагов (Летучая мышь, Дрон, Маленький дракон, Ледяной дух, Небесный грифон).',
+    };
+  }
+  return { allowed: true };
+}
+
+export function findSupportedGroundEnemyAbove(
+  tilemap: TilemapLevelData | undefined,
+  col: number,
+  row: number,
+): TilemapCell | null {
+  if (!tilemap?.cells) return null;
+  const hasSolidHere = tilemap.cells.some(
+    (c) => Math.floor(c.col) === col && Math.floor(c.row) === row && resolveCellLayerKind(c) === 'solid',
+  );
+  if (!hasSolidHere) return null;
+  const enemyAbove = tilemap.cells.find(
+    (c) =>
+      Math.floor(c.col) === col &&
+      Math.floor(c.row) === row - 1 &&
+      resolveQuestCellKind(c) === 'enemy',
+  );
+  if (!enemyAbove) return null;
+  const caps = getEnemyCapabilities(enemyAbove.ref, enemyAbove.enemyConfig);
+  return caps.canFly ? null : enemyAbove;
+}
+
 export function canPlaceEnemyOnLevel(
   tilemap: TilemapLevelData | undefined,
   targetCols: number[],
@@ -225,8 +293,20 @@ export function canPlaceEnemyOnLevel(
     isLesson2: boolean;
     freeBuildUnlocked?: boolean;
     maxEnemiesOverride?: number;
+    enemyRef?: string;
+    enemyProfile?: Partial<EnemyProfileConfig> | null;
   },
 ): { allowed: boolean; reason?: string } {
+  const supportCheck = validateEnemyPlacementSupport(
+    tilemap,
+    targetCols,
+    targetRow,
+    options.enemyRef,
+    options.enemyProfile,
+  );
+  if (!supportCheck.allowed) {
+    return supportCheck;
+  }
   const restrictToLevelCap = options.isLesson2 || options.levelIndex === 0;
   if (!restrictToLevelCap || !tilemap) {
     return { allowed: true };
@@ -262,8 +342,26 @@ export function canMoveEnemyToCell(
     isLesson2: boolean;
     freeBuildUnlocked?: boolean;
     maxEnemiesOverride?: number;
+    enemyRef?: string;
+    enemyProfile?: Partial<EnemyProfileConfig> | null;
   },
 ): { allowed: boolean; reason?: string } {
+  const originCell = (tilemap?.cells || []).find(
+    (c) =>
+      Math.floor(c.col) === originCol &&
+      Math.floor(c.row) === originRow &&
+      resolveQuestCellKind(c) === 'enemy',
+  );
+  const supportCheck = validateEnemyPlacementSupport(
+    tilemap,
+    [destCol],
+    destRow,
+    options.enemyRef ?? originCell?.ref,
+    options.enemyProfile ?? originCell?.enemyConfig,
+  );
+  if (!supportCheck.allowed) {
+    return supportCheck;
+  }
   const restrictToLevelCap = options.isLesson2 || options.levelIndex === 0;
   if (!restrictToLevelCap || !tilemap) {
     return { allowed: true };

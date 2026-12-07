@@ -7,6 +7,7 @@ import {
 } from '../assets/starterLibrary';
 import type {
   AssetRecord,
+  EnemyMovementType,
   EnemyProfileConfig,
   HazardBehaviorConfig,
   PlatformBehaviorConfig,
@@ -19,9 +20,13 @@ import {
   ENEMY_ATTACK_TYPE_LABELS,
   ENEMY_BEHAVIOR_EXPLANATIONS,
   ENEMY_BEHAVIOR_LABELS,
+  ENEMY_MOVEMENT_BADGES,
   ENEMY_TIER_LABELS,
+  getEnemyCapabilities,
+  getEnemyMovementType,
   resolveConfiguredEnemyProfile,
 } from './enemyCatalog';
+import { resolveCanonicalEnemyRef } from './enemySprites';
 import {
   PLATFORM_SETS,
   getPlatformSetsForWorld,
@@ -89,6 +94,8 @@ export interface LevelEditorCatalogItem {
   defaultPlatformConfig?: PlatformBehaviorConfig;
   defaultHazardConfig?: HazardBehaviorConfig;
   enemyTier?: 'normal' | 'elite' | 'boss';
+  enemyMovementType?: EnemyMovementType;
+  enemyCanFly?: boolean;
   enemyStats?: EnemyProfileConfig;
   themeIds?: ThemeId[];
   brushSpanCols?: number;
@@ -264,7 +271,8 @@ export function resolvePaletteItemTitle(
     const setMeta = setId ? PLATFORM_SETS.find((s) => s.id === setId) : undefined;
     if (setMeta) return setMeta.title;
   }
-  const enemy = BUILTIN_ENEMY_CATALOG.find((e) => e.ref === ref);
+  const canonicalEnemyRef = resolveCanonicalEnemyRef(ref);
+  const enemy = BUILTIN_ENEMY_CATALOG.find((e) => e.ref === canonicalEnemyRef);
   if (enemy) return enemy.title;
   if (TILE_DISPLAY_TITLES[ref]) return TILE_DISPLAY_TITLES[ref];
   const tile = TILE_PRESETS.find((t) => t.ref === ref);
@@ -481,7 +489,7 @@ export function buildLevelEditorCatalog(params: {
     });
   }
 
-  // Unified built-in SVG enemies & bosses (deduplicated strictly by ref)
+  // Unified built-in PNG enemies & bosses (deduplicated strictly by ref)
   for (const enemyDef of BUILTIN_ENEMY_CATALOG) {
     const isBoss = enemyDef.tier === 'boss';
     const matchesEnemyWorld =
@@ -492,15 +500,18 @@ export function buildLevelEditorCatalog(params: {
     const resolved = resolveConfiguredEnemyProfile(enemyDef.ref, objectSettings);
     const atkLabel = ENEMY_ATTACK_TYPE_LABELS[resolved.attackType];
     const behLabel = ENEMY_BEHAVIOR_LABELS[resolved.behavior];
-    const tierLabel = ENEMY_TIER_LABELS[resolved.tier || enemyDef.tier];
+    const moveType = getEnemyMovementType(enemyDef.ref, resolved);
+    const moveBadge = ENEMY_MOVEMENT_BADGES[moveType];
     enemies.push({
       ref: enemyDef.ref,
       category: 'object',
       kind: 'enemy',
       title: resolved.name || enemyDef.title,
-      roleLabel: `${tierLabel} · ${atkLabel} · ${behLabel}`,
+      roleLabel: `${moveBadge} · ${atkLabel} · ${behLabel}`,
       description: resolved.description || enemyDef.description,
       enemyTier: resolved.tier || enemyDef.tier,
+      enemyMovementType: moveType,
+      enemyCanFly: enemyDef.canFly,
       enemyStats: resolved,
       themeIds: enemyDef.themes,
     });
@@ -526,22 +537,13 @@ export function buildLevelEditorCatalog(params: {
               : 'solid';
     const category: TileCategory =
       kind === 'solid' ? 'platform' : kind === 'decor' ? 'decor' : 'object';
-    const roleLabel =
-      kind === 'collectible'
-        ? 'Мой бонус'
-        : kind === 'enemy'
-          ? 'Мой враг'
-          : kind === 'hazard'
-            ? 'Моя опасность'
-            : kind === 'decor'
-              ? 'Моя декорация'
-              : 'Мой блок';
     const customEnemyProfile: EnemyProfileConfig | undefined =
       kind === 'enemy'
         ? resolveConfiguredEnemyProfile(ref, objectSettings, {
             name: asset.enemyProfile?.name || asset.label || 'Мой враг',
             description: asset.enemyProfile?.description || 'Собственный ИИ-враг',
             tier: asset.enemyProfile?.tier || 'normal',
+            movementType: asset.enemyProfile?.movementType,
             hp: asset.enemyProfile?.hp ?? 1,
             maxHp: asset.enemyProfile?.hp ?? 1,
             speed: asset.enemyProfile?.speed ?? 90,
@@ -560,6 +562,20 @@ export function buildLevelEditorCatalog(params: {
             customFrames: asset.enemyProfile?.customFrames,
           })
         : undefined;
+    const customEnemyCaps =
+      kind === 'enemy' && customEnemyProfile
+        ? getEnemyCapabilities(ref, customEnemyProfile)
+        : undefined;
+    const roleLabel =
+      kind === 'collectible'
+        ? 'Мой бонус'
+        : kind === 'enemy'
+          ? `${ENEMY_MOVEMENT_BADGES[customEnemyCaps?.movementType || 'ground']} · ${ENEMY_TIER_LABELS[customEnemyProfile?.tier || 'normal']}`
+          : kind === 'hazard'
+            ? 'Моя опасность'
+            : kind === 'decor'
+              ? 'Моя декорация'
+              : 'Мой блок';
     const catalogItem: LevelEditorCatalogItem = {
       ref,
       category,
@@ -568,6 +584,8 @@ export function buildLevelEditorCatalog(params: {
       roleLabel,
       description: asset.enemyProfile?.description,
       enemyTier: customEnemyProfile?.tier,
+      enemyMovementType: customEnemyCaps?.movementType,
+      enemyCanFly: customEnemyCaps?.canFly,
       enemyStats: customEnemyProfile,
     };
     myMaterials.push(catalogItem);
@@ -659,7 +677,12 @@ export function buildCatalogItemTooltip(item: LevelEditorCatalogItem): string {
     const statsSummary = st
       ? `${st.hp} HP, урон ${st.damage}, атака: ${ENEMY_ATTACK_TYPE_LABELS[st.attackType]}`
       : 'противник уровня';
-    return `${item.title} (${statsSummary}). ${behExplain} Коллизия: герой получает урон сбоку, но может победить врага прыжком сверху или атакой. Настройка на карте: выбери врага инструментом «Выбор» и настрой поведение, скорость, зону патруля, урон и HP.`;
+    const placementHint = item.enemyCanFly
+      ? 'Размещение: воздушный враг — можно ставить прямо в воздух или над платформой.'
+      : item.enemyMovementType === 'boss'
+        ? 'Размещение: босс — ставится на просторную твёрдую платформу или арену.'
+        : 'Размещение: наземный враг — ставится на клетку над твёрдой платформой.';
+    return `${item.title} (${statsSummary}). ${behExplain} ${placementHint} Коллизия: герой получает урон сбоку, но может победить врага прыжком сверху или атакой.`;
   }
 
   return `${item.title}. ${item.description || item.roleLabel}.`;

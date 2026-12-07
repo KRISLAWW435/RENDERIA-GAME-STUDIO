@@ -7,6 +7,7 @@ import {
   resolveButtonMetrics,
 } from '../engine/startScreenLayout';
 import type { Project } from '../types/project';
+import { getBuiltinEnemyFrameRefs } from '../utils/enemySprites';
 import { resolveEffectiveHeroConfig } from '../utils/heroConfig';
 import { getAllProjectBlobs } from './indexeddb';
 import { OFFLINE_EXPORT_FONT_CSS } from './offlineFonts';
@@ -49,12 +50,37 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   (cfg.character.runFrames || []).forEach((r) => refs.add(r));
   (cfg.character.jumpFrames || []).forEach((r) => refs.add(r));
   (cfg.character.fallFrames || []).forEach((r) => refs.add(r));
-  const addCustomEnemyFrames = (frames?: { idle?: string[]; run?: string[]; attack?: string[]; hit?: string[] }) => {
+  const addCustomEnemyFrames = (frames?: {
+    idle?: string[];
+    run?: string[];
+    attack?: string[];
+    hit?: string[];
+    death?: string[];
+  }) => {
     if (!frames) return;
-    [...(frames.idle || []), ...(frames.run || []), ...(frames.attack || []), ...(frames.hit || [])].forEach((r) => {
+    [
+      ...(frames.idle || []),
+      ...(frames.run || []),
+      ...(frames.attack || []),
+      ...(frames.hit || []),
+      ...(frames.death || []),
+    ].forEach((r) => {
       if (r) refs.add(r);
     });
   };
+  const addEnemyRefWithFrames = (enemyRef: string) => {
+    if (!enemyRef) return;
+    refs.add(enemyRef);
+    const frameRefs = getBuiltinEnemyFrameRefs(enemyRef);
+    if (frameRefs) {
+      addCustomEnemyFrames(frameRefs);
+    }
+  };
+  Object.keys(cfg.objectSettings || {}).forEach((objRef) => {
+    if (objRef.startsWith('preset:enemy:')) {
+      addEnemyRefWithFrames(objRef);
+    }
+  });
   Object.values(cfg.objectSettings || {}).forEach((os) => addCustomEnemyFrames(os?.enemyConfig?.customFrames));
   (project.assets || []).forEach((a) => addCustomEnemyFrames(a?.enemyProfile?.customFrames));
   cfg.levels.forEach((lvl) => {
@@ -63,9 +89,13 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     if (lvl.portalRef) refs.add(lvl.portalRef);
     lvl.obstacleRefs.forEach((r) => refs.add(r));
     lvl.collectibleRefs.forEach((r) => refs.add(r));
-    (lvl.enemyRefs || []).forEach((r) => refs.add(r));
+    (lvl.enemyRefs || []).forEach((r) => addEnemyRefWithFrames(r));
     (lvl.tilemap?.cells || []).forEach((cell) => {
-      refs.add(cell.ref);
+      if (cell.ref.startsWith('preset:enemy:')) {
+        addEnemyRefWithFrames(cell.ref);
+      } else {
+        refs.add(cell.ref);
+      }
       addCustomEnemyFrames(cell.enemyConfig?.customFrames);
     });
     (lvl.tilemap?.decorCells || []).forEach((cell) => {

@@ -14,6 +14,7 @@ import {
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../assets/starterLibrary';
+import { getBuiltinEnemyFrameRefs } from '../../utils/enemySprites';
 import {
   createRunnerEngineInstance,
   type RunnerAssetStatus,
@@ -230,27 +231,35 @@ export function PlayPreviewStage({
   useEffect(() => {
     let active = true;
     const cfg = project.runnerGame;
+    const rawRefs = [
+      cfg.startScreen.startScreenArtworkRef,
+      cfg.startScreen.backgroundRef,
+      ...Object.values(cfg.character.poses),
+      ...(cfg.character.idleFrames || []),
+      ...(cfg.character.runFrames || []),
+      ...(cfg.character.jumpFrames || []),
+      ...(cfg.character.fallFrames || []),
+      ...cfg.levels.flatMap((l) => [
+        l.backgroundRef,
+        l.groundRef,
+        l.portalRef,
+        ...l.obstacleRefs,
+        ...l.collectibleRefs,
+        ...(l.enemyRefs || []),
+        ...(l.tilemap?.cells?.map((c) => c.ref) || []),
+        ...(l.tilemap?.decorCells?.map((c) => c.ref) || []),
+      ]),
+    ];
+    const expandedEnemyRefs = rawRefs.flatMap((r) => {
+      if (!r || !r.startsWith('preset:enemy:')) return [];
+      const f = getBuiltinEnemyFrameRefs(r);
+      return f ? [...f.idle, ...f.run, ...f.attack, ...f.hit, ...f.death] : [];
+    });
     const presetRefs = Array.from(
       new Set(
-        [
-          cfg.startScreen.startScreenArtworkRef,
-          cfg.startScreen.backgroundRef,
-          ...Object.values(cfg.character.poses),
-          ...(cfg.character.idleFrames || []),
-          ...(cfg.character.runFrames || []),
-          ...(cfg.character.jumpFrames || []),
-          ...(cfg.character.fallFrames || []),
-          ...cfg.levels.flatMap((l) => [
-            l.backgroundRef,
-            l.groundRef,
-            l.portalRef,
-            ...l.obstacleRefs,
-            ...l.collectibleRefs,
-            ...(l.enemyRefs || []),
-            ...(l.tilemap?.cells?.map((c) => c.ref) || []),
-            ...(l.tilemap?.decorCells?.map((c) => c.ref) || []),
-          ]),
-        ].filter((r): r is string => Boolean(r && r.startsWith('preset:'))),
+        [...rawRefs, ...expandedEnemyRefs].filter((r): r is string =>
+          Boolean(r && r.startsWith('preset:')),
+        ),
       ),
     );
     if (presetRefs.length === 0) return;
@@ -281,7 +290,7 @@ export function PlayPreviewStage({
   const assetUrlMap = useMemo(() => {
     const map: Record<string, string> = { ...blobUrls };
     const cfg = project.runnerGame;
-    const refs = [
+    const rawRefs = [
       cfg.startScreen.startScreenArtworkRef,
       cfg.startScreen.backgroundRef,
       ...Object.values(cfg.character.poses),
@@ -299,6 +308,14 @@ export function PlayPreviewStage({
         ...(l.tilemap?.cells?.map((c) => c.ref) || []),
         ...(l.tilemap?.decorCells?.map((c) => c.ref) || []),
       ]),
+    ];
+    const refs = [
+      ...rawRefs,
+      ...rawRefs.flatMap((r) => {
+        if (!r || !r.startsWith('preset:enemy:')) return [];
+        const f = getBuiltinEnemyFrameRefs(r);
+        return f ? [...f.idle, ...f.run, ...f.attack, ...f.hit, ...f.death] : [];
+      }),
     ];
     for (const ref of refs) {
       if (ref && ref.startsWith('preset:')) {

@@ -1013,18 +1013,41 @@ export const STANDALONE_RUNNER_JS = `
           }
         }
 
+        var RUNTIME_ENEMY_ALIASES = {
+          'slime-patrol': 'slime',
+          'dog': 'guard-dog',
+          'dragon': 'mini-dragon',
+          'forest': 'forest-monster',
+          'griffin': 'sky-griffin'
+        };
+        function resolveRuntimeEnemyKey(ref) {
+          var raw = ref && ref.indexOf('preset:enemy:') === 0 ? ref.slice('preset:enemy:'.length) : '';
+          return RUNTIME_ENEMY_ALIASES[raw] || raw;
+        }
+        function buildBuiltinPresetFrames(enKey) {
+          if (!enKey) return null;
+          return {
+            idle: ['preset:enemy-frame:' + enKey + ':idle'],
+            run: ['preset:enemy-frame:' + enKey + ':move', 'preset:enemy-frame:' + enKey + ':idle'],
+            attack: ['preset:enemy-frame:' + enKey + ':attack'],
+            hit: ['preset:enemy-frame:' + enKey + ':hit'],
+            death: ['preset:enemy-frame:' + enKey + ':death']
+          };
+        }
         var BUILTIN_ENEMY_DEFAULTS = {
           slime: { name: 'Лесной слизень', tier: 'normal', canFly: false, hp: 1, speed: 78, damage: 1, detectRadius: 150, attackRange: 38, attackType: 'contact', behavior: 'patrol', patrolSpan: 130, attackCooldown: 1.0, rewardPoints: 25 },
           bat: { name: 'Летучая мышь', tier: 'normal', canFly: true, hp: 1, speed: 118, damage: 1, detectRadius: 245, attackRange: 54, attackType: 'melee', behavior: 'fly', patrolSpan: 180, attackCooldown: 1.2, rewardPoints: 30 },
-          'guard-dog': { name: 'Сторожевой пёс', tier: 'normal', canFly: false, hp: 2, speed: 112, damage: 1, detectRadius: 215, attackRange: 54, attackType: 'melee', behavior: 'guard', patrolSpan: 140, attackCooldown: 1.05, rewardPoints: 35 },
+          'guard-dog': { name: 'Злая механическая собака', tier: 'normal', canFly: false, hp: 2, speed: 112, damage: 1, detectRadius: 215, attackRange: 54, attackType: 'melee', behavior: 'guard', patrolSpan: 140, attackCooldown: 1.05, rewardPoints: 35 },
           spark: { name: 'Кибер-искра', tier: 'normal', canFly: false, hp: 1, speed: 128, damage: 1, detectRadius: 210, attackRange: 44, attackType: 'melee', behavior: 'chase', patrolSpan: 150, attackCooldown: 1.0, rewardPoints: 30 },
           golem: { name: 'Каменный голем', tier: 'elite', canFly: false, hp: 3, speed: 70, damage: 1, detectRadius: 200, attackRange: 58, attackType: 'melee', behavior: 'guard', patrolSpan: 110, attackCooldown: 1.4, rewardPoints: 60 },
+          'forest-monster': { name: 'Лесной монстр', tier: 'elite', canFly: false, hp: 3, speed: 84, damage: 1, detectRadius: 215, attackRange: 56, attackType: 'melee', behavior: 'guard', patrolSpan: 135, attackCooldown: 1.3, rewardPoints: 55 },
           bot: { name: 'Робот-страж', tier: 'elite', canFly: false, hp: 2, speed: 84, damage: 1, detectRadius: 310, attackRange: 270, attackType: 'ranged', behavior: 'ranged', patrolSpan: 145, attackCooldown: 1.85, rewardPoints: 50, projectileColor: '#38BDF8' },
-          drone: { name: 'Патрульный дрон', tier: 'elite', canFly: false, hp: 2, speed: 112, damage: 1, detectRadius: 280, attackRange: 230, attackType: 'ranged', behavior: 'ranged', patrolSpan: 170, attackCooldown: 2.0, rewardPoints: 50, projectileColor: '#F43F5E' },
+          drone: { name: 'Патрульный дрон', tier: 'elite', canFly: true, hp: 2, speed: 112, damage: 1, detectRadius: 280, attackRange: 230, attackType: 'ranged', behavior: 'ranged', patrolSpan: 170, attackCooldown: 2.0, rewardPoints: 50, projectileColor: '#F43F5E' },
           crab: { name: 'Коралловый краб', tier: 'elite', canFly: false, hp: 2, speed: 96, damage: 1, detectRadius: 190, attackRange: 50, attackType: 'melee', behavior: 'chase', patrolSpan: 140, attackCooldown: 1.15, rewardPoints: 45 },
           ghost: { name: 'Ледяной дух', tier: 'elite', canFly: true, hp: 2, speed: 95, damage: 1, detectRadius: 240, attackRange: 210, attackType: 'ranged', behavior: 'fly', patrolSpan: 170, attackCooldown: 2.1, rewardPoints: 50, projectileColor: '#67E8F9' },
           beetle: { name: 'Рогатый жук', tier: 'elite', canFly: false, hp: 2, speed: 108, damage: 1, detectRadius: 215, attackRange: 46, attackType: 'melee', behavior: 'chase', patrolSpan: 160, attackCooldown: 1.15, rewardPoints: 45 },
           'mini-dragon': { name: 'Маленький дракон', tier: 'elite', canFly: true, hp: 3, speed: 108, damage: 1, detectRadius: 270, attackRange: 225, attackType: 'ranged', behavior: 'fly', patrolSpan: 185, attackCooldown: 1.7, rewardPoints: 65, projectileColor: '#F97316' },
+          'sky-griffin': { name: 'Небесный грифон', tier: 'elite', canFly: true, hp: 2, speed: 122, damage: 1, detectRadius: 255, attackRange: 64, attackType: 'melee', behavior: 'fly', patrolSpan: 185, attackCooldown: 1.25, rewardPoints: 60 },
           'boss-forest': { name: 'Король Шипов', tier: 'boss', canFly: false, hp: 8, speed: 96, damage: 1, detectRadius: 340, attackRange: 260, attackType: 'ranged', behavior: 'chase', patrolSpan: 240, attackCooldown: 1.6, rewardPoints: 150, bossPhaseThreshold: 0.5, projectileColor: '#F97316' },
           'boss-titan': { name: 'Древний Титан', tier: 'boss', canFly: false, hp: 10, speed: 86, damage: 1, detectRadius: 360, attackRange: 250, attackType: 'melee', behavior: 'guard', patrolSpan: 220, attackCooldown: 1.5, rewardPoints: 200, bossPhaseThreshold: 0.5, projectileColor: '#38BDF8' },
           'boss-cyberlord': { name: 'Кибер-Повелитель', tier: 'boss', canFly: false, hp: 9, speed: 108, damage: 1, detectRadius: 380, attackRange: 330, attackType: 'ranged', behavior: 'ranged', patrolSpan: 250, attackCooldown: 1.4, rewardPoints: 200, bossPhaseThreshold: 0.5, projectileColor: '#22D3EE' }
@@ -1036,7 +1059,7 @@ export const STANDALONE_RUNNER_JS = `
           var es = objSettings[pe.ref] || {};
           var esCfg = es.enemyConfig || {};
           var cellCfg = pe.enemyConfig || {};
-          var enKey = pe.ref.indexOf('preset:enemy:') === 0 ? pe.ref.slice('preset:enemy:'.length) : '';
+          var enKey = resolveRuntimeEnemyKey(pe.ref);
           var baseDef = BUILTIN_ENEMY_DEFAULTS[enKey] || {
             name: es.title || 'Враг',
             tier: pe.ref.indexOf('boss') !== -1 ? 'boss' : 'normal',
@@ -1128,6 +1151,7 @@ export const STANDALONE_RUNNER_JS = `
             bossBurstTimer: 0,
             projectileColor: cellCfg.projectileColor || esCfg.projectileColor || baseDef.projectileColor || '#38BDF8',
             customFrames: cellCfg.customFrames || esCfg.customFrames || null,
+            presetFrames: isBuiltin ? buildBuiltinPresetFrames(enKey) : null,
             dir: (pei % 2 === 0 ? 1 : -1),
             facing: (pei % 2 === 0 ? 1 : -1),
             lastDx: 0,
@@ -1135,6 +1159,8 @@ export const STANDALONE_RUNNER_JS = `
             attackTimer: 0.4 + (pei % 3) * 0.25,
             windupTimer: 0,
             hitFlashTimer: 0,
+            dying: false,
+            deathTimer: 0,
             dead: false,
             effect: es.effect || 'lose_life'
           });
@@ -1226,6 +1252,8 @@ export const STANDALONE_RUNNER_JS = `
                 ? 'guard'
                 : 'patrol'
           );
+          var autoEnemyKey = eRef.indexOf('preset:enemy:') === 0 ? eRef.slice('preset:enemy:'.length) : '';
+          var autoCanFly = behavior === 'fly' || eRef.indexOf('drone') !== -1 || eRef.indexOf('ghost') !== -1 || eRef.indexOf('bat') !== -1 || eRef.indexOf('dragon') !== -1 || eRef.indexOf('griffin') !== -1;
           enemies.push({
             baseX: eX,
             x: eX,
@@ -1233,7 +1261,15 @@ export const STANDALONE_RUNNER_JS = `
             w: 60,
             h: 60,
             ref: eRef,
+            canFly: autoCanFly,
             behavior: behavior,
+            presetFrames: autoEnemyKey ? {
+              idle: ['preset:enemy-frame:' + autoEnemyKey + ':idle'],
+              run: ['preset:enemy-frame:' + autoEnemyKey + ':move', 'preset:enemy-frame:' + autoEnemyKey + ':idle'],
+              attack: ['preset:enemy-frame:' + autoEnemyKey + ':attack'],
+              hit: ['preset:enemy-frame:' + autoEnemyKey + ':hit'],
+              death: ['preset:enemy-frame:' + autoEnemyKey + ':death']
+            } : null,
             effect: es.effect || 'lose_life'
           });
         }
@@ -1257,7 +1293,7 @@ export const STANDALONE_RUNNER_JS = `
       var gp = getHeroGameplay();
       var aliveBoss = null;
       for (var bi = 0; bi < state.enemies.length; bi++) {
-        if (!state.enemies[bi].dead && state.enemies[bi].tier === 'boss') {
+        if (!state.enemies[bi].dead && !state.enemies[bi].dying && state.enemies[bi].tier === 'boss') {
           aliveBoss = state.enemies[bi];
           break;
         }
@@ -1377,11 +1413,18 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function getEnemyHitbox(en, ex) {
+      var ew = Math.max(24, en.w || 46);
+      var eh = Math.max(24, en.h || 46);
+      var isFlyer = Boolean(en.canFly || en.behavior === 'fly');
+      var isBoss = en.tier === 'boss';
+      var padX = isFlyer ? Math.round(ew * 0.16) : Math.round(ew * 0.14);
+      var padTop = isFlyer ? Math.round(eh * 0.18) : isBoss ? Math.round(eh * 0.12) : Math.round(eh * 0.16);
+      var padBot = isFlyer ? Math.round(eh * 0.14) : 4;
       return {
-        x: ex + 8,
-        y: en.y + 8,
-        w: en.w - 16,
-        h: en.h - 12
+        x: ex + padX,
+        y: en.y + padTop,
+        w: Math.max(16, ew - padX * 2),
+        h: Math.max(16, eh - padTop - padBot)
       };
     }
 
@@ -2380,12 +2423,14 @@ export const STANDALONE_RUNNER_JS = `
       }
 
       function damageEnemy(en, dmgAmount) {
-        if (!en || en.dead) return false;
+        if (!en || en.dead || en.dying) return false;
         var dmg = Math.max(1, Number(dmgAmount) || 1);
         en.hp = Math.max(0, (en.hp || 1) - dmg);
         en.hitFlashTimer = 0.28;
         if (en.hp <= 0) {
-          en.dead = true;
+          en.dying = true;
+          en.deathTimer = 0.42;
+          en.windupTimer = 0;
           audio.playSfx('enemy_defeat');
           spawnParticles(en.x + en.w * 0.5, en.y + en.h * 0.5, '#A855F7', 12, 160, 220);
           var pts = typeof en.rewardPoints === 'number' ? en.rewardPoints : 25;
@@ -2400,7 +2445,7 @@ export const STANDALONE_RUNNER_JS = `
           if (en.tier === 'boss') {
             var anyBossLeft = false;
             for (var bi = 0; bi < state.enemies.length; bi++) {
-              if (!state.enemies[bi].dead && state.enemies[bi].tier === 'boss') {
+              if (!state.enemies[bi].dead && !state.enemies[bi].dying && state.enemies[bi].tier === 'boss') {
                 anyBossLeft = true;
                 break;
               }
@@ -2443,7 +2488,7 @@ export const STANDALONE_RUNNER_JS = `
         }
         for (var hek = 0; hek < state.enemies.length; hek++) {
           var hTarget = state.enemies[hek];
-          if (hTarget.dead) continue;
+          if (hTarget.dead || hTarget.dying) continue;
           var hBox = getEnemyHitbox(hTarget, hTarget.x);
           if (
             hpj.x + hpj.r > hBox.x &&
@@ -2462,6 +2507,16 @@ export const STANDALONE_RUNNER_JS = `
       for (var ek = 0; ek < state.enemies.length; ek++) {
         var en = state.enemies[ek];
         if (en.dead) continue;
+        if (en.dying) {
+          en.deathTimer = Math.max(0, (en.deathTimer || 0) - dt);
+          en.hitFlashTimer = Math.max(0, (en.hitFlashTimer || 0) - dt);
+          en.lastDx = 0;
+          en.lastDy = 0;
+          if (en.deathTimer <= 0) {
+            en.dead = true;
+          }
+          continue;
+        }
         if (en.hitFlashTimer > 0) en.hitFlashTimer = Math.max(0, en.hitFlashTimer - dt);
         if (en.attackTimer > 0) en.attackTimer = Math.max(0, en.attackTimer - dt);
         if (en.windupTimer > 0) en.windupTimer = Math.max(0, en.windupTimer - dt);
@@ -2487,7 +2542,7 @@ export const STANDALONE_RUNNER_JS = `
           ) {
             sb.hitIds[ek] = true;
             if (damageEnemy(en, sb.damage || 1)) return;
-            if (en.dead) continue;
+            if (en.dead || en.dying) continue;
           }
         }
 
@@ -4851,31 +4906,39 @@ export const STANDALONE_RUNNER_JS = `
         ctx.restore();
       }
 
-      // Enemies (SVG + custom animation frames + directional flip + telegraph + HP bar + name)
+      // Enemies (crisp PNG multi-state frames: idle, move/run, attack, hit, death + custom frames + directional flip)
       for (var k = 0; k < state.enemies.length; k++) {
         var en = state.enemies[k];
         if (en.dead) continue;
         var ex = worldToScreenX(en.x);
         if (ex < -110 || ex > W + 110) continue;
 
+        var isMovingEn = !en.dying && (Math.abs(en.lastDx || 0) > 0.1 || Math.abs(en.lastDy || 0) > 0.1);
         var activeEnRef = en.ref;
-        if (en.customFrames) {
+        var activeFrames = en.customFrames || en.presetFrames;
+        if (activeFrames) {
           var frameList = null;
-          if (en.hitFlashTimer > 0 && en.customFrames.hit && en.customFrames.hit.length) {
-            frameList = en.customFrames.hit;
-          } else if (en.windupTimer > 0 && en.customFrames.attack && en.customFrames.attack.length) {
-            frameList = en.customFrames.attack;
-          } else if (en.customFrames.run && en.customFrames.run.length && (en.behavior === 'patrol' || en.behavior === 'fly' || en.behavior === 'chase')) {
-            frameList = en.customFrames.run;
-          } else if (en.customFrames.idle && en.customFrames.idle.length) {
-            frameList = en.customFrames.idle;
+          if (en.dying && activeFrames.death && activeFrames.death.length) {
+            frameList = activeFrames.death;
+          } else if (en.hitFlashTimer > 0 && activeFrames.hit && activeFrames.hit.length) {
+            frameList = activeFrames.hit;
+          } else if (en.windupTimer > 0 && activeFrames.attack && activeFrames.attack.length) {
+            frameList = activeFrames.attack;
+          } else if (
+            activeFrames.run &&
+            activeFrames.run.length &&
+            (isMovingEn || en.canFly || en.behavior === 'fly')
+          ) {
+            frameList = activeFrames.run;
+          } else if (activeFrames.idle && activeFrames.idle.length) {
+            frameList = activeFrames.idle;
           }
           if (frameList && frameList.length) {
-            activeEnRef = frameList[Math.floor(state.runTimer * 8) % frameList.length] || en.ref;
+            activeEnRef = frameList[Math.floor(state.runTimer * 6.5) % frameList.length] || en.ref;
           }
         }
 
-        if (en.windupTimer > 0) {
+        if (!en.dying && en.windupTimer > 0) {
           ctx.save();
           ctx.fillStyle = en.attackType === 'ranged' ? 'rgba(56, 189, 248, 0.35)' : 'rgba(244, 63, 94, 0.32)';
           ctx.beginPath();
@@ -4889,26 +4952,32 @@ export const STANDALONE_RUNNER_JS = `
         var animScaleX = 1;
         var animScaleY = 1;
         var animRot = 0;
-        var isMovingEn = Math.abs(en.lastDx || 0) > 0.1 || Math.abs(en.lastDy || 0) > 0.1;
-        if (en.canFly || en.behavior === 'fly') {
+        if (en.dying) {
+          var deathProgress = clampNum(1 - ((en.deathTimer || 0) / 0.42), 0, 1);
+          animScaleX = 1 - deathProgress * 0.25;
+          animScaleY = 1 - deathProgress * 0.25;
+          animOy = deathProgress * 6;
+        } else if (en.canFly || en.behavior === 'fly') {
           var flap = Math.sin(state.runTimer * 12 + k);
-          animScaleY = 1 + flap * 0.06;
-          animScaleX = 1 - flap * 0.04;
+          animScaleY = 1 + flap * 0.05;
+          animScaleX = 1 - flap * 0.03;
           animOy = Math.sin(state.runTimer * 5.2 + k) * 2.5;
-          animRot = (en.facing || 1) * (en.nearHero ? 0.11 : 0.04);
+          animRot = (en.facing || 1) * (en.nearHero ? 0.09 : 0.035);
         } else if (en.windupTimer > 0) {
-          animScaleX = 1.07;
-          animScaleY = 0.93;
-          animRot = (en.facing || 1) * 0.09;
+          animScaleX = 1.06;
+          animScaleY = 0.94;
+          animRot = (en.facing || 1) * 0.08;
         } else if (isMovingEn) {
-          animOy = -Math.abs(Math.sin(state.runTimer * 10 + k)) * 3.2;
-          animRot = Math.sin(state.runTimer * 10 + k) * 0.04;
+          animOy = -Math.abs(Math.sin(state.runTimer * 10 + k)) * 2.5;
+          animRot = Math.sin(state.runTimer * 10 + k) * 0.03;
         } else {
-          animScaleY = 1 + Math.sin(state.runTimer * 3.4 + k) * 0.03;
+          animScaleY = 1 + Math.sin(state.runTimer * 3.4 + k) * 0.025;
         }
         ctx.save();
-        if (en.hitFlashTimer > 0) {
-          ctx.globalAlpha = Math.floor(en.hitFlashTimer * 24) % 2 === 0 ? 0.55 : 0.92;
+        if (en.dying) {
+          ctx.globalAlpha = clampNum((en.deathTimer || 0) / 0.42, 0.12, 1);
+        } else if (en.hitFlashTimer > 0) {
+          ctx.globalAlpha = Math.floor(en.hitFlashTimer * 24) % 2 === 0 ? 0.65 : 0.95;
         }
         var ePivotX = ex + en.w * 0.5;
         var ePivotY = en.y + en.h * 0.5 + animOy;
@@ -4917,7 +4986,7 @@ export const STANDALONE_RUNNER_JS = `
         ctx.scale((en.facing === -1 ? -1 : 1) * animScaleX, animScaleY);
         ctx.translate(-(ex + en.w * 0.5), -(en.y + en.h * 0.5));
         if (eImg && eImg.complete && eImg.naturalWidth > 0) {
-          drawObjectContain(eImg, ex, en.y, en.w, en.h, true);
+          drawObjectContain(eImg, ex, en.y, en.w, en.h, !(en.canFly || en.behavior === 'fly'));
         } else {
           ctx.fillStyle = '#9679DD';
           ctx.beginPath();
@@ -4927,7 +4996,7 @@ export const STANDALONE_RUNNER_JS = `
         ctx.restore();
 
         // Compact HP bar above enemy when damaged or multi-HP or hero nearby
-        var showHpBar = (en.maxHp > 1 || en.hp < en.maxHp || en.nearHero) && (en.hp > 0);
+        var showHpBar = !en.dying && (en.maxHp > 1 || en.hp < en.maxHp || en.nearHero) && (en.hp > 0);
         if (showHpBar) {
           var barW = Math.max(34, Math.min(54, en.w));
           var barX = ex + (en.w - barW) * 0.5;
@@ -5307,7 +5376,7 @@ export const STANDALONE_RUNNER_JS = `
       // Boss HP Bar at top center when an alive boss is on the level
       var hudBoss = null;
       for (var hbIdx = 0; hbIdx < state.enemies.length; hbIdx++) {
-        if (!state.enemies[hbIdx].dead && state.enemies[hbIdx].tier === 'boss') {
+        if (!state.enemies[hbIdx].dead && !state.enemies[hbIdx].dying && state.enemies[hbIdx].tier === 'boss') {
           hudBoss = state.enemies[hbIdx];
           break;
         }

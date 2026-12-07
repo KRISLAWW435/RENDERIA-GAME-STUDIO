@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Crown,
+  Feather,
+  Footprints,
   Paintbrush,
   Plus,
   Shield,
@@ -15,6 +17,7 @@ import {
 import type {
   EnemyAttackType,
   EnemyBehavior,
+  EnemyMovementType,
   EnemyProfileConfig,
   EnemyTier,
   Project,
@@ -24,10 +27,13 @@ import {
   ENEMY_BEHAVIOR_EXPLANATIONS,
   ENEMY_BEHAVIOR_LABELS,
   BUILTIN_ENEMY_CATALOG,
+  ENEMY_MOVEMENT_BADGES,
+  ENEMY_MOVEMENT_LABELS,
   ENEMY_TIER_LABELS,
   getEnemyCapabilities,
   resolveConfiguredEnemyProfile,
 } from '../../../utils/enemyCatalog';
+import { getBuiltinEnemyFrameRefs } from '../../../utils/enemySprites';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage } from '../../common/SpriteImage';
 
@@ -38,10 +44,18 @@ interface EnemyStudioPanelProps {
   onOpenCreateEnemyModal: () => void;
 }
 
-const TIER_TABS: Array<{ id: EnemyTier; label: string; icon: typeof Shield }> = [
+const TIER_TABS: Array<{ id: 'all' | EnemyTier; label: string; icon: typeof Shield }> = [
+  { id: 'all', label: 'Все классы', icon: Sparkles },
   { id: 'normal', label: ENEMY_TIER_LABELS.normal, icon: Shield },
   { id: 'elite', label: ENEMY_TIER_LABELS.elite, icon: Swords },
   { id: 'boss', label: ENEMY_TIER_LABELS.boss, icon: Crown },
+];
+
+const MOVEMENT_FILTERS: Array<{ id: 'all' | EnemyMovementType; label: string; icon: typeof Footprints }> = [
+  { id: 'all', label: 'Все типы', icon: Sparkles },
+  { id: 'ground', label: ENEMY_MOVEMENT_LABELS.ground, icon: Footprints },
+  { id: 'air', label: ENEMY_MOVEMENT_LABELS.air, icon: Feather },
+  { id: 'boss', label: ENEMY_MOVEMENT_LABELS.boss, icon: Crown },
 ];
 
 export function EnemyStudioPanel({
@@ -50,14 +64,31 @@ export function EnemyStudioPanel({
   onPlaceEnemyOnLevel,
   onOpenCreateEnemyModal,
 }: EnemyStudioPanelProps) {
-  const [tierTab, setTierTab] = useState<EnemyTier>('normal');
+  const [tierTab, setTierTab] = useState<'all' | EnemyTier>('all');
+  const [movementFilter, setMovementFilter] = useState<'all' | EnemyMovementType>('all');
   const [selectedRef, setSelectedRef] = useState<string>(BUILTIN_ENEMY_CATALOG[0].ref);
   const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
+  const [animMoveFrame, setAnimMoveFrame] = useState(false);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setAnimMoveFrame((v) => !v);
+    }, 340);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     let active = true;
+    const refsToLoad = Array.from(
+      new Set(
+        BUILTIN_ENEMY_CATALOG.flatMap((e) => {
+          const frames = getBuiltinEnemyFrameRefs(e.ref);
+          return [e.ref, ...(frames?.idle ?? []), ...(frames?.run ?? [])].filter(Boolean);
+        }),
+      ),
+    );
     Promise.all(
-      BUILTIN_ENEMY_CATALOG.map(async (e) => [e.ref, await resolvePresetAssetDataUrlAsync(e.ref)] as const),
+      refsToLoad.map(async (r) => [r, await resolvePresetAssetDataUrlAsync(r)] as const),
     )
       .then((pairs) => {
         if (!active) return;
@@ -79,25 +110,32 @@ export function EnemyStudioPanel({
   );
 
   const allEntries = useMemo(() => {
-    const builtIn = BUILTIN_ENEMY_CATALOG.map((item) => ({
-      ref: item.ref,
-      profile: resolveConfiguredEnemyProfile(item.ref, project.runnerGame.objectSettings),
-      isCustom: false,
-      assetId: '',
-    }));
+    const builtIn = BUILTIN_ENEMY_CATALOG.map((item) => {
+      const profile = resolveConfiguredEnemyProfile(item.ref, project.runnerGame.objectSettings);
+      const caps = getEnemyCapabilities(item.ref, profile);
+      return {
+        ref: item.ref,
+        profile,
+        caps,
+        isCustom: false,
+        assetId: '',
+      };
+    });
     const userOnes = customEnemies.map((asset) => {
       const ref = `blob:${asset.assetId}`;
       const base = resolveConfiguredEnemyProfile(ref, project.runnerGame.objectSettings);
+      const profile: EnemyProfileConfig = {
+        ...base,
+        name:
+          project.runnerGame.objectSettings?.[ref]?.enemyConfig?.name ||
+          project.runnerGame.objectSettings?.[ref]?.title ||
+          asset.label ||
+          base.name,
+      };
       return {
         ref,
-        profile: {
-          ...base,
-          name:
-            project.runnerGame.objectSettings?.[ref]?.enemyConfig?.name ||
-            project.runnerGame.objectSettings?.[ref]?.title ||
-            asset.label ||
-            base.name,
-        },
+        profile,
+        caps: getEnemyCapabilities(ref, profile),
         isCustom: true,
         assetId: asset.assetId,
       };
@@ -106,8 +144,13 @@ export function EnemyStudioPanel({
   }, [customEnemies, project.runnerGame.objectSettings]);
 
   const filteredEntries = useMemo(
-    () => allEntries.filter((entry) => (entry.profile.tier || 'normal') === tierTab),
-    [allEntries, tierTab],
+    () =>
+      allEntries.filter((entry) => {
+        const tierOk = tierTab === 'all' || (entry.profile.tier || 'normal') === tierTab;
+        const moveOk = movementFilter === 'all' || entry.caps.movementType === movementFilter;
+        return tierOk && moveOk;
+      }),
+    [allEntries, tierTab, movementFilter],
   );
 
   const activeEntry =
@@ -116,7 +159,7 @@ export function EnemyStudioPanel({
     allEntries[0];
 
   const activeProfile = activeEntry.profile;
-  const activeCapabilities = getEnemyCapabilities(activeEntry.ref, activeProfile);
+  const activeCapabilities = activeEntry.caps;
 
   const updateEnemyProfile = (ref: string, patch: Partial<EnemyProfileConfig>) => {
     const merged: EnemyProfileConfig = {
@@ -145,7 +188,7 @@ export function EnemyStudioPanel({
     }));
   };
 
-  const renderSprite = (ref: string, name: string, className: string) => {
+  const renderSprite = (ref: string, name: string, className: string, animated = false) => {
     if (ref.startsWith('blob:')) {
       return (
         <AssetBlobImage
@@ -156,46 +199,105 @@ export function EnemyStudioPanel({
         />
       );
     }
-    const src = thumbUrls[ref] || resolvePresetAssetDataUrl(ref);
+    const frameRefs = getBuiltinEnemyFrameRefs(ref);
+    const moveFrameRef = frameRefs?.run?.[0];
+    const activeFrameRef = animated && animMoveFrame && moveFrameRef ? moveFrameRef : ref;
+    const src =
+      thumbUrls[activeFrameRef] ||
+      thumbUrls[ref] ||
+      resolvePresetAssetDataUrl(activeFrameRef) ||
+      resolvePresetAssetDataUrl(ref);
     return <img src={src} alt={name} className={className} />;
   };
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Классы противников">
-          {TIER_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = tierTab === tab.id;
-            const count = allEntries.filter((e) => (e.profile.tier || 'normal') === tab.id).length;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  soundFx.playClick();
-                  setTierTab(tab.id);
-                  const firstInTab = allEntries.find(
-                    (e) => (e.profile.tier || 'normal') === tab.id,
-                  );
-                  if (firstInTab) setSelectedRef(firstInTab.ref);
-                }}
-                className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  active
-                    ? tab.id === 'boss'
-                      ? 'bg-[#C64528] border-[#C64528] text-white'
-                      : 'bg-[#9679DD] border-[#9679DD] text-white'
-                    : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
-                <span className="text-[10px] opacity-80">({count})</span>
-              </button>
-            );
-          })}
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Классы противников">
+            {TIER_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = tierTab === tab.id;
+              const count =
+                tab.id === 'all'
+                  ? allEntries.length
+                  : allEntries.filter((e) => (e.profile.tier || 'normal') === tab.id).length;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    soundFx.playClick();
+                    setTierTab(tab.id);
+                    const firstInTab = allEntries.find(
+                      (e) =>
+                        (tab.id === 'all' || (e.profile.tier || 'normal') === tab.id) &&
+                        (movementFilter === 'all' || e.caps.movementType === movementFilter),
+                    );
+                    if (firstInTab) setSelectedRef(firstInTab.ref);
+                  }}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    active
+                      ? tab.id === 'boss'
+                        ? 'bg-[#C64528] border-[#C64528] text-white'
+                        : 'bg-[#9679DD] border-[#9679DD] text-white'
+                      : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                  <span className="text-[10px] opacity-80">({count})</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="flex flex-wrap gap-1.5"
+            role="group"
+            aria-label="Категории движения врагов"
+            data-testid="enemy-studio-movement-filters"
+          >
+            {MOVEMENT_FILTERS.map((mf) => {
+              const Icon = mf.icon;
+              const active = movementFilter === mf.id;
+              const count =
+                mf.id === 'all'
+                  ? allEntries.length
+                  : allEntries.filter((e) => e.caps.movementType === mf.id).length;
+              return (
+                <button
+                  key={mf.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setMovementFilter(mf.id);
+                    const firstInFilter = allEntries.find(
+                      (e) =>
+                        (tierTab === 'all' || (e.profile.tier || 'normal') === tierTab) &&
+                        (mf.id === 'all' || e.caps.movementType === mf.id),
+                    );
+                    if (firstInFilter) setSelectedRef(firstInFilter.ref);
+                  }}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                    active
+                      ? mf.id === 'air'
+                        ? 'bg-[#0284C7] border-[#0284C7] text-white'
+                        : mf.id === 'boss'
+                          ? 'bg-[#C64528] border-[#C64528] text-white'
+                          : 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{mf.label}</span>
+                  <span className="text-[10px] opacity-80">({count})</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <button
@@ -219,6 +321,7 @@ export function EnemyStudioPanel({
               const selected = activeEntry.ref === entry.ref;
               const p = entry.profile;
               const isBoss = p.tier === 'boss';
+              const moveType = entry.caps.movementType;
               return (
                 <button
                   key={entry.ref}
@@ -236,10 +339,10 @@ export function EnemyStudioPanel({
                   }`}
                 >
                   <div className="w-12 h-12 rounded-xl bg-[#0F1822] flex items-center justify-center p-1 shrink-0">
-                    {renderSprite(entry.ref, p.name, 'w-full h-full object-contain')}
+                    {renderSprite(entry.ref, p.name, 'w-full h-full object-contain', selected)}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-display font-extrabold text-xs text-[#263D45] truncate">
                         {p.name}
                       </span>
@@ -249,10 +352,23 @@ export function EnemyStudioPanel({
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-[#667D82] mt-0.5 tabular-nums">
-                      {p.hp} HP · Урон {p.damage} · +{p.rewardPoints ?? 25} очк.
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
+                          moveType === 'air'
+                            ? 'bg-[#E0F2FE] text-[#0369A1]'
+                            : moveType === 'boss'
+                              ? 'bg-[#FFF3EF] text-[#C64528]'
+                              : 'bg-[#EAF8F6] text-[#116E67]'
+                        }`}
+                      >
+                        {ENEMY_MOVEMENT_BADGES[moveType]}
+                      </span>
+                      <span className="text-[11px] text-[#667D82] tabular-nums">
+                        {p.hp} HP · +{p.rewardPoints ?? 25}
+                      </span>
                     </div>
-                    <div className="text-[10px] font-semibold text-[#6E52B8] truncate">
+                    <div className="text-[10px] font-semibold text-[#6E52B8] truncate mt-0.5">
                       {ENEMY_BEHAVIOR_LABELS[p.behavior]}
                     </div>
                   </div>
@@ -266,8 +382,16 @@ export function EnemyStudioPanel({
         <div className="xl:col-span-7 p-4 rounded-2xl border border-[#DFE9E7] bg-white space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#EDF3F2]">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-16 h-16 rounded-2xl bg-[#0F1822] border border-slate-700 flex items-center justify-center p-2 shrink-0">
-                {renderSprite(activeEntry.ref, activeProfile.name, 'w-full h-full object-contain')}
+              <div
+                className="w-16 h-16 rounded-2xl bg-[#0F1822] border border-slate-700 flex items-center justify-center p-2 shrink-0 relative"
+                title="Предпросмотр анимации Idle / Move"
+              >
+                {renderSprite(activeEntry.ref, activeProfile.name, 'w-full h-full object-contain', true)}
+                {!activeEntry.isCustom && (
+                  <span className="absolute -bottom-1.5 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-600 text-[8px] font-extrabold uppercase tracking-wider text-cyan-300">
+                    {animMoveFrame ? 'move' : 'idle'}
+                  </span>
+                )}
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -284,6 +408,17 @@ export function EnemyStudioPanel({
                     }`}
                   >
                     {ENEMY_TIER_LABELS[activeProfile.tier || 'normal']}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${
+                      activeCapabilities.canFly
+                        ? 'bg-[#E0F2FE] text-[#0369A1] border border-[#7DD3FC]'
+                        : activeCapabilities.movementType === 'boss'
+                          ? 'bg-[#FFF3EF] text-[#C64528] border border-[#F28C69]'
+                          : 'bg-[#EAF8F6] text-[#116E67] border border-[#20B5A7]/30'
+                    }`}
+                  >
+                    {ENEMY_MOVEMENT_BADGES[activeCapabilities.movementType]}
                   </span>
                 </div>
                 <p className="text-xs text-[#667D82] mt-0.5">
@@ -466,7 +601,7 @@ export function EnemyStudioPanel({
               <Skull className="w-4 h-4 shrink-0 mt-0.5 text-[#C64528]" />
               <div>
                 <div className="font-extrabold text-[#B54325]">
-                  Логика босса: 2 фазы боя + полоса здоровья в HUD
+                  Логика босса: 2 фазы боя + полоса здоровья в HUD (ставится на платформу/арену)
                 </div>
                 <p className="text-[11px] mt-0.5 leading-relaxed">
                   Босс патрулирует арену, предупреждает перед рывком или выстрелом, а при падении HP ниже 50% ускоряется и пускает веер из 3 снарядов. В разделе «Правила игры» можно выбрать цель уровня «Победить босса».
@@ -477,7 +612,9 @@ export function EnemyStudioPanel({
             <div className="p-3 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/35 text-xs text-[#168E86] flex items-start gap-2">
               <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
-                Чтобы поставить этого противника на карту, нажми «Выбрать кистью на уровень» и кликни по клетке над платформой.
+                {activeCapabilities.canFly
+                  ? 'Воздушный враг: выбери кистью и поставь в любую свободную клетку в воздухе или над платформой.'
+                  : 'Наземный враг: выбери кистью и поставь на клетку над твёрдой платформой (в пустоту ставить нельзя).'}
               </span>
             </div>
           )}

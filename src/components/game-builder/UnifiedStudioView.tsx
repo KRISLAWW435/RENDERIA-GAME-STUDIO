@@ -164,6 +164,9 @@ export function UnifiedStudioView({
       };
       if (!isLesson2) return nextProject;
       const syncedQuests = syncLesson2QuestIntegrity(nextProject);
+      const shouldFlagFreeBuildRetest = Boolean(
+        syncedQuests.freeBuildUnlocked && (patch.tilemap || patch.primaryGoal),
+      );
       const prevM2 = nextProject.missions['mission-02'] ?? {
         missionId: 'mission-02',
         status: 'in_progress' as const,
@@ -175,7 +178,9 @@ export function UnifiedStudioView({
           ...nextProject.missions,
           'mission-02': {
             ...prevM2,
-            lesson2Quests: syncedQuests,
+            lesson2Quests: shouldFlagFreeBuildRetest
+              ? { ...syncedQuests, freeBuildNeedsRetest: true }
+              : syncedQuests,
           },
         },
       };

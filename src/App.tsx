@@ -201,6 +201,15 @@ export default function App() {
   const handleUpdateProject = useCallback(
     (updater: (prev: Project) => Project) => {
       needsPersistRef.current = true;
+      if (latestProjectRef.current) {
+        const next = {
+          ...updater(latestProjectRef.current),
+          updatedAt: new Date().toISOString(),
+        };
+        latestProjectRef.current = next;
+        setProject(next);
+        return;
+      }
       setProject((prev) => {
         if (!prev) return prev;
         const next = {
@@ -226,14 +235,16 @@ export default function App() {
     try {
       await saveProjectRecord(target);
       setSaveStatus('saved');
-    } catch {
+    } catch (err) {
       setSaveStatus('error');
+      throw err;
     }
   }, []);
 
   const handleCreateProject = async (firstName: string, lastName: string) => {
     const fresh = createNewProject(firstName, lastName);
     await saveProjectRecord(fresh);
+    latestProjectRef.current = fresh;
     setProject(fresh);
     setExistingProjects((prev) => [fresh, ...prev]);
     setSection('studio');
@@ -245,6 +256,7 @@ export default function App() {
     if (!found) return;
     const normalized = await ensureProjectV3(found);
     await setActiveProjectId(normalized.projectId);
+    latestProjectRef.current = normalized;
     setProject(normalized);
     setSection('studio');
     setSaveStatus('saved');
@@ -294,6 +306,7 @@ export default function App() {
         lastZipExportAt: exportedAt,
         updatedAt: exportedAt,
       };
+      latestProjectRef.current = updated;
       setProject(updated);
       await saveProjectRecord(updated);
       soundFx.playSuccess();
@@ -445,6 +458,7 @@ export default function App() {
           currentProject={null}
           onClose={() => setZipModalOpen(false)}
           onImported={(restored) => {
+            latestProjectRef.current = restored;
             setProject(restored);
             setSection('studio');
           }}

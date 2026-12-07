@@ -39,6 +39,8 @@ interface PlayPreviewStageProps {
   neutralTestMode?: boolean;
   disableJump?: boolean;
   fullscreenOnly?: boolean;
+  editorPlaytestMinimal?: boolean;
+  onExitEditorPlaytest?: () => void;
   onCloseFullscreen?: () => void;
   onModeChange?: (isPlaying: boolean) => void;
   onPlayTested?: () => void;
@@ -70,6 +72,8 @@ export function PlayPreviewStage({
   neutralTestMode = false,
   disableJump = false,
   fullscreenOnly = false,
+  editorPlaytestMinimal = false,
+  onExitEditorPlaytest,
   onCloseFullscreen,
   onModeChange,
   onPlayTested,
@@ -244,6 +248,7 @@ export function PlayPreviewStage({
             ...l.collectibleRefs,
             ...(l.enemyRefs || []),
             ...(l.tilemap?.cells?.map((c) => c.ref) || []),
+            ...(l.tilemap?.decorCells?.map((c) => c.ref) || []),
           ]),
         ].filter((r): r is string => Boolean(r && r.startsWith('preset:'))),
       ),
@@ -292,6 +297,7 @@ export function PlayPreviewStage({
         ...l.collectibleRefs,
         ...(l.enemyRefs || []),
         ...(l.tilemap?.cells?.map((c) => c.ref) || []),
+        ...(l.tilemap?.decorCells?.map((c) => c.ref) || []),
       ]),
     ];
     for (const ref of refs) {
@@ -486,12 +492,14 @@ export function PlayPreviewStage({
     <div
       ref={containerRef}
       className={
-        isFullscreenPlay
-          ? 'fixed inset-0 z-50 bg-[#0E1B20] flex flex-col items-center justify-center p-2 sm:p-4 gap-2.5'
-          : 'space-y-3'
+        editorPlaytestMinimal
+          ? 'w-full h-full flex flex-col items-center justify-center'
+          : isFullscreenPlay
+            ? 'fixed inset-0 z-50 bg-[#0E1B20] flex flex-col items-center justify-center p-2 sm:p-4 gap-2.5'
+            : 'space-y-3'
       }
     >
-      {isFullscreenPlay && (
+      {isFullscreenPlay && !editorPlaytestMinimal && (
         <div className="w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] flex flex-wrap items-center justify-between gap-2 text-white">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-display font-extrabold text-sm sm:text-base truncate">
@@ -546,7 +554,8 @@ export function PlayPreviewStage({
         </div>
       )}
 
-      {/* Stage Controls */}
+      {/* Stage Controls (hidden in minimal editor playtest mode) */}
+      {!editorPlaytestMinimal && (
       <div
         className={
           isFullscreenPlay
@@ -627,16 +636,48 @@ export function PlayPreviewStage({
           </div>
         )}
       </div>
+      )}
 
       {/* 16:9 Canvas Stage */}
       <div
         ref={stageRef}
         className={
-          isFullscreenPlay
-            ? 'relative aspect-video w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] rounded-2xl overflow-hidden border-2 border-white/25 bg-[#1D2D34] shadow-2xl select-none'
-            : 'relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#1D2D34] shadow-md select-none'
+          editorPlaytestMinimal
+            ? 'relative aspect-video w-full max-w-[min(98vw,calc((100dvh-28px)*16/9))] rounded-2xl overflow-hidden border border-white/15 bg-[#1D2D34] shadow-2xl select-none'
+            : isFullscreenPlay
+              ? 'relative aspect-video w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] rounded-2xl overflow-hidden border-2 border-white/25 bg-[#1D2D34] shadow-2xl select-none'
+              : 'relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#1D2D34] shadow-md select-none'
         }
       >
+        {editorPlaytestMinimal && (snap.mode === 'playing' || snap.mode === 'paused') && (
+          <div className="absolute top-3 right-3 z-25 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                engineRef.current?.togglePause();
+                canvasRef.current?.focus({ preventScroll: true });
+              }}
+              aria-label={snap.mode === 'paused' ? 'Продолжить' : 'Пауза'}
+              title={snap.mode === 'paused' ? 'Продолжить (P)' : 'Пауза (P)'}
+              className="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-950/70 hover:bg-slate-900/90 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer backdrop-blur-xs"
+            >
+              <Pause className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{snap.mode === 'paused' ? 'Продолжить' : 'Пауза'}</span>
+            </button>
+            {onExitEditorPlaytest && (
+              <button
+                type="button"
+                data-testid="exit-playtest-btn"
+                onClick={onExitEditorPlaytest}
+                title="Выйти из теста (Esc)"
+                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-slate-950/75 hover:bg-slate-900/95 border border-white/25 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer backdrop-blur-xs"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Выйти из теста</span>
+              </button>
+            )}
+          </div>
+        )}
         <canvas
           ref={canvasRef}
           width={LOGICAL_STAGE_WIDTH}
@@ -835,26 +876,38 @@ export function PlayPreviewStage({
                 )}
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                if (snap.mode === 'paused') engineRef.current?.togglePause();
-                else if (snap.mode === 'levelComplete') engineRef.current?.nextLevel();
-                else engineRef.current?.startGame(0);
-              }}
-              className="min-h-[46px] px-7 py-2.5 rounded-full bg-[#F3C54A] hover:bg-[#F7D166] text-[#263D45] font-display font-extrabold text-sm shadow-lg cursor-pointer"
-            >
-              {snap.mode === 'paused'
-                ? 'Продолжить'
-                : snap.mode === 'levelComplete'
-                  ? 'Следующий уровень →'
-                  : 'Сыграть снова'}
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (snap.mode === 'paused') engineRef.current?.togglePause();
+                  else if (snap.mode === 'levelComplete') engineRef.current?.nextLevel();
+                  else engineRef.current?.startGame(previewTarget === 'level' ? activeLevelIndex : 0);
+                }}
+                className="min-h-[44px] px-6 py-2.5 rounded-full bg-[#F3C54A] hover:bg-[#F7D166] text-[#263D45] font-display font-extrabold text-sm shadow-lg cursor-pointer"
+              >
+                {snap.mode === 'paused'
+                  ? 'Продолжить'
+                  : snap.mode === 'levelComplete'
+                    ? 'Следующий уровень →'
+                    : 'Сыграть снова'}
+              </button>
+              {onExitEditorPlaytest && (
+                <button
+                  type="button"
+                  onClick={onExitEditorPlaytest}
+                  className="min-h-[44px] px-5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/30 text-white font-display font-extrabold text-sm cursor-pointer"
+                >
+                  Вернуться в редактор
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Touch & Keyboard Controls */}
+      {/* Touch & Keyboard Controls (hidden in minimal editor playtest mode) */}
+      {!editorPlaytestMinimal && (
       <div
         className={
           isFullscreenPlay
@@ -961,6 +1014,7 @@ export function PlayPreviewStage({
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 }

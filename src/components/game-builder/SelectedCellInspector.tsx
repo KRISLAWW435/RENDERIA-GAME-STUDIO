@@ -19,6 +19,9 @@ interface SelectedCellInspectorProps {
   cell: TilemapCell;
   kind: NonNullable<TilemapCell['kind']>;
   fallbackTitle: string;
+  layer?: 'foreground' | 'decor';
+  coexistingLayerLabel?: string;
+  onSwitchLayer?: () => void;
   onUpdateCell: (
     col: number,
     row: number,
@@ -32,6 +35,9 @@ export function SelectedCellInspector({
   cell,
   kind,
   fallbackTitle,
+  layer,
+  coexistingLayerLabel,
+  onSwitchLayer,
   onUpdateCell,
   onDeleteCell,
   onClose,
@@ -40,6 +46,8 @@ export function SelectedCellInspector({
 
   const isPlatform = kind === 'solid';
   const isHazard = kind === 'hazard';
+  const isDecor = kind === 'decor' || layer === 'decor';
+  const isCheckpoint = kind === 'checkpoint';
 
   const platformCfg = isPlatform ? resolveCellPlatformConfig(cell) : null;
   const hazardCfg = isHazard ? resolveCellHazardConfig(cell, fallbackTitle) : null;
@@ -97,7 +105,11 @@ export function SelectedCellInspector({
                 ? 'Свойства платформы'
                 : isHazard
                   ? 'Свойства опасности'
-                  : 'Выбранный объект'}
+                  : isDecor
+                    ? 'Слой декора (фон)'
+                    : isCheckpoint
+                      ? 'Чекпоинт'
+                      : 'Выбранный объект'}
             </span>
           </div>
           <div className="text-xs font-extrabold text-[#263D45] truncate mt-0.5">
@@ -106,6 +118,15 @@ export function SelectedCellInspector({
               ({cell.col + 1}, {cell.row + 1})
             </span>
           </div>
+          {coexistingLayerLabel && onSwitchLayer && (
+            <button
+              type="button"
+              onClick={onSwitchLayer}
+              className="mt-1 px-2 py-0.5 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/40 text-[10px] font-extrabold text-[#116E67] hover:bg-[#D8F2EE] cursor-pointer"
+            >
+              В этой клетке ещё: {coexistingLayerLabel} → выбрать
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -675,9 +696,21 @@ export function SelectedCellInspector({
       )}
 
       {!isPlatform && !isHazard && (
-        <p className="text-[11px] text-[#4C656C] leading-snug">
-          Перетащи объект на другую клетку или нажми корзину, чтобы удалить его с карты.
-        </p>
+        <div className="space-y-1.5 text-[11px] text-[#4C656C] leading-snug">
+          {isCheckpoint && (
+            <div className="p-2 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-[#116E67] font-semibold">
+              Точка сохранения: если герой потеряет жизнь, он вернётся к последнему активному чекпоинту с сохранённым счётом и собранными предметами.
+            </div>
+          )}
+          {isDecor && (
+            <div className="p-2 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] text-[#4C656C] font-semibold">
+              Декор находится на заднем слое: не мешает герою и врагам и не заменяет игровые объекты.
+            </div>
+          )}
+          <p>
+            Перетащи объект на другую клетку или нажми корзину, чтобы удалить только этот слой.
+          </p>
+        </div>
       )}
     </div>
   );

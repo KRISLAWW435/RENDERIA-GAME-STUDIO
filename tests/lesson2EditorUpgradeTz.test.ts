@@ -9,6 +9,7 @@ import {
 } from '../src/components/game-builder/LevelEditorOnboarding.tsx';
 import { STANDALONE_RUNNER_JS } from '../src/engine/runnerRuntimeScript.ts';
 import {
+  buildDefaultPlatformerTilemap,
   buildStarterManualPlatformerTilemap,
   createNewProject,
   normalizeLoadedProject,
@@ -151,23 +152,35 @@ test('TZ Stage 3: Distinct platform set silhouettes, 2-variant cloud library + l
   assert.equal(STANDALONE_RUNNER_JS.includes("'cloud-puff': 'cloud'"), true);
 });
 
-test('TZ Stage 4: Expanded 100-col Lesson 2 starter level is rich, multi-height, passable across all themes, and keeps legacy 30-col saves intact', () => {
+test('TZ Stage 4: Buildable Lesson 2 starter level (visible Start/Finish + open gap) & rich default platformer across all themes, plus legacy 30-col compatibility', () => {
   const themes: ThemeId[] = ['forest', 'space', 'desert', 'underwater', 'cyber', 'ice', 'clouds'];
   for (const theme of themes) {
     const map = buildStarterManualPlatformerTilemap(theme, 'easy');
-    assert.equal(map.cols, 100);
-    assert.ok(map.cols * map.tileSize >= 4200, `${theme} starter spans 4+ viewports`);
-
-    const solids = map.cells.filter((c) => c.kind === 'solid');
-    const uniqueRows = new Set(solids.map((s) => s.row));
-    assert.ok(uniqueRows.size >= 5, `${theme} has varied platform heights`);
+    assert.equal(map.cols, 48);
+    assert.ok(map.portal.col <= 16, `${theme} Finish visible on initial screen`);
     assert.equal(map.cells.some((c) => c.kind === 'enemy'), false, `${theme} starter has 0 enemies`);
-    assert.ok(map.cells.some((c) => c.kind === 'checkpoint'), `${theme} starter has checkpoint`);
-    assert.ok(map.cells.some((c) => c.ref.includes('cloud')), `${theme} starter includes clouds`);
+    assert.equal(map.cells.some((c) => c.kind === 'hazard'), false, `${theme} starter has 0 hazards`);
 
-    const report = analyzePlatformerPassability(map);
-    assert.equal(report.status, 'passable', `${theme} starter must be passable`);
-    assert.equal(report.portalReachable, true, `${theme} starter portal must be reachable`);
+    const initialReport = analyzePlatformerPassability(map);
+    assert.equal(initialReport.portalReachable, false, `${theme} starter must NOT pass Quest 1 before building`);
+
+    const bridged = structuredClone(map);
+    for (let col = 4; col <= 11; col++) {
+      bridged.cells.push({
+        col,
+        row: 10,
+        ref: 'preset:tile:set:grass-dirt',
+        category: 'surface',
+        kind: 'solid',
+      });
+    }
+    const bridgedReport = analyzePlatformerPassability(bridged);
+    assert.equal(bridgedReport.status, 'passable', `${theme} becomes passable once road built`);
+    assert.equal(bridgedReport.portalReachable, true);
+
+    const richDefault = buildDefaultPlatformerTilemap(theme, 'easy');
+    assert.ok(richDefault.cols >= 48);
+    assert.equal(analyzePlatformerPassability(richDefault).portalReachable, true);
   }
 
   // Backwards compatibility: saved legacy 30-col level loads unchanged

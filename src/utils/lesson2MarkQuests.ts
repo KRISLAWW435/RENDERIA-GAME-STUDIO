@@ -18,8 +18,10 @@ import {
   isGridCellAccessibleFromRoute,
   isHazardOnPlayableRoute,
 } from './platformerPassability';
+import { getTilemapDecorCells } from './tilemapLayers';
 
 export const LEVEL1_MAX_ENEMIES = 1;
+export const LEVEL1_FREE_BUILD_MAX_ENEMIES = 3;
 
 export type Lesson2QuestTargetTab = LevelEditorLibraryTab | 'goal' | 'hero';
 
@@ -184,6 +186,31 @@ export function resolveQuestCellKind(
   return 'decor';
 }
 
+export const LESSON2_FREE_BUILD_MESSAGE =
+  'Отличная работа! Ты выполнил все мои задания и собрал основу своей игры. Но приключение может быть гораздо интереснее! Теперь попробуй самостоятельно расширить свой уровень. Сделай маршрут длиннее, добавь новые платформы, препятствия и сокровища. Перенеси финиш туда, где ты хочешь завершить приключение!';
+
+export function isLesson2FreeBuildUnlocked(project?: Project | null): boolean {
+  const q = project?.missions?.['mission-02']?.lesson2Quests;
+  if (!q) return false;
+  if (q.freeBuildUnlocked) return true;
+  return (q.completedIds?.length ?? 0) >= LESSON2_MARK_QUESTS.length;
+}
+
+export function getLevel1MaxEnemies(options: {
+  levelIndex: number;
+  isLesson2: boolean;
+  freeBuildUnlocked?: boolean;
+  maxEnemiesOverride?: number;
+}): number {
+  if (typeof options.maxEnemiesOverride === 'number') {
+    return options.maxEnemiesOverride;
+  }
+  if (options.freeBuildUnlocked) {
+    return LEVEL1_FREE_BUILD_MAX_ENEMIES;
+  }
+  return LEVEL1_MAX_ENEMIES;
+}
+
 export function countTilemapEnemies(tilemap?: TilemapLevelData | null): number {
   if (!tilemap?.cells) return 0;
   return tilemap.cells.filter((c) => resolveQuestCellKind(c) === 'enemy').length;
@@ -193,12 +220,18 @@ export function canPlaceEnemyOnLevel(
   tilemap: TilemapLevelData | undefined,
   targetCols: number[],
   targetRow: number,
-  options: { levelIndex: number; isLesson2: boolean },
+  options: {
+    levelIndex: number;
+    isLesson2: boolean;
+    freeBuildUnlocked?: boolean;
+    maxEnemiesOverride?: number;
+  },
 ): { allowed: boolean; reason?: string } {
-  const restrictToOne = options.isLesson2 || options.levelIndex === 0;
-  if (!restrictToOne || !tilemap) {
+  const restrictToLevelCap = options.isLesson2 || options.levelIndex === 0;
+  if (!restrictToLevelCap || !tilemap) {
     return { allowed: true };
   }
+  const maxEnemies = getLevel1MaxEnemies(options);
   const existingEnemies = (tilemap.cells || []).filter(
     (c) => resolveQuestCellKind(c) === 'enemy',
   );
@@ -206,11 +239,13 @@ export function canPlaceEnemyOnLevel(
   const remainingOtherEnemies = existingEnemies.filter(
     (c) => !(c.row === targetRow && targetCols.includes(c.col)),
   );
-  if (remainingOtherEnemies.length >= LEVEL1_MAX_ENEMIES) {
+  if (remainingOtherEnemies.length >= maxEnemies) {
     return {
       allowed: false,
       reason:
-        'На первом уровне можно разместить только одного противника — этого достаточно для главного испытания! Чтобы выбрать другого врага, сначала сотри или замени текущего.',
+        maxEnemies > 1
+          ? `На расширенном первом уровне можно разместить до ${maxEnemies} противников — убери или замени одного из текущих, чтобы поставить нового.`
+          : 'На первом уровне можно разместить только одного противника — этого достаточно для главного испытания! Чтобы выбрать другого врага, сначала сотри или замени текущего.',
     };
   }
   return { allowed: true };
@@ -222,23 +257,31 @@ export function canMoveEnemyToCell(
   originRow: number,
   destCol: number,
   destRow: number,
-  options: { levelIndex: number; isLesson2: boolean },
+  options: {
+    levelIndex: number;
+    isLesson2: boolean;
+    freeBuildUnlocked?: boolean;
+    maxEnemiesOverride?: number;
+  },
 ): { allowed: boolean; reason?: string } {
-  const restrictToOne = options.isLesson2 || options.levelIndex === 0;
-  if (!restrictToOne || !tilemap) {
+  const restrictToLevelCap = options.isLesson2 || options.levelIndex === 0;
+  if (!restrictToLevelCap || !tilemap) {
     return { allowed: true };
   }
+  const maxEnemies = getLevel1MaxEnemies(options);
   const otherEnemies = (tilemap.cells || []).filter(
     (c) =>
       resolveQuestCellKind(c) === 'enemy' &&
       !(c.col === originCol && c.row === originRow) &&
       !(c.col === destCol && c.row === destRow),
   );
-  if (otherEnemies.length >= LEVEL1_MAX_ENEMIES) {
+  if (otherEnemies.length >= maxEnemies) {
     return {
       allowed: false,
       reason:
-        'На первом уровне можно разместить только одного противника. Сначала убери лишнего врага, чтобы оставить одного.',
+        maxEnemies > 1
+          ? `На расширенном первом уровне можно разместить до ${maxEnemies} противников.`
+          : 'На первом уровне можно разместить только одного противника. Сначала убери лишнего врага, чтобы оставить одного.',
     };
   }
   return { allowed: true };
@@ -350,25 +393,85 @@ export function evaluateLesson2QuestCondition(
   const cells = tm.cells;
 
   if (questId === 'q1_route') {
-    if (report.stats.solidCount < 5 || report.stats.maxConnectedSolidChain < 5) {
-      return {
-        questId,
-        ok: false,
-        markEmotion: 'thinking',
-        message:
-          'Построй тропинку минимум из 5 связанных блоков подряд во вкладке «Блоки», чтобы у героя была прочная поверхность!',
-      };
-    }
-    if (!report.portalReachable) {
+    if (!report.portalReachable || report.status === 'unpassable') {
       return {
         questId,
         ok: false,
         markEmotion: 'concerned',
         message:
           report.issues[0] ||
-          'Герой пока не может допрыгнуть от старта до финишного портала. Добавь промежуточные платформы или проверь опору под стартом и финишем!',
+          'Герой пока не может добраться от старта до финиша. Построй дорогу из блоков между зелёным стартом и жёлтым финишем!',
       };
     }
+
+    const solidKeySet = new Set<string>();
+    for (const c of cells) {
+      if (resolveQuestCellKind(c) === 'solid') {
+        solidKeySet.add(`${Math.floor(c.col)},${Math.floor(c.row)}`);
+      }
+    }
+    const reachableStandSet = new Set(
+      report.reachableCells.map((rc) => `${rc.col},${rc.row}`),
+    );
+    const corridorMin = Math.max(0, report.routeMinCol - 2);
+    const corridorMax = Math.min((tm.cols || 48) - 1, report.routeMaxCol + 2);
+
+    // Count connected solid chain strictly among solids that participate in the Start->Finish route
+    const routeSupportingSolids = new Set<string>();
+    for (const sk of solidKeySet) {
+      const [cStr, rStr] = sk.split(',');
+      const c = Number(cStr);
+      const r = Number(rStr);
+      if (c >= corridorMin && c <= corridorMax && reachableStandSet.has(`${c},${r - 1}`)) {
+        routeSupportingSolids.add(sk);
+      }
+    }
+
+    const visitedSolid = new Set<string>();
+    let maxRouteConnectedSolids = 0;
+    let maxRouteConnectedCols = 0;
+    for (const seed of routeSupportingSolids) {
+      if (visitedSolid.has(seed)) continue;
+      visitedSolid.add(seed);
+      const q = [seed];
+      let size = 0;
+      const colsCovered = new Set<number>();
+      while (q.length > 0) {
+        const cur = q.shift()!;
+        size += 1;
+        const [ccStr, rrStr] = cur.split(',');
+        const cc = Number(ccStr);
+        const rr = Number(rrStr);
+        colsCovered.add(cc);
+        for (let dc = -1; dc <= 1; dc++) {
+          for (let dr = -1; dr <= 1; dr++) {
+            if (dc === 0 && dr === 0) continue;
+            const nk = `${cc + dc},${rr + dr}`;
+            if (solidKeySet.has(nk) && !visitedSolid.has(nk)) {
+              visitedSolid.add(nk);
+              q.push(nk);
+            }
+          }
+        }
+      }
+      if (size > maxRouteConnectedSolids) maxRouteConnectedSolids = size;
+      if (colsCovered.size > maxRouteConnectedCols) maxRouteConnectedCols = colsCovered.size;
+    }
+
+    if (
+      report.stats.solidCount < 5 ||
+      maxRouteConnectedSolids < 5 ||
+      maxRouteConnectedCols < 5
+    ) {
+      return {
+        questId,
+        ok: false,
+        markEmotion: 'thinking',
+        message:
+          'Построй дорогу минимум из 5 связанных блоков от зелёного старта к жёлтому финишу во вкладке «Блоки»!',
+      };
+    }
+
     return {
       questId,
       ok: true,
@@ -407,7 +510,7 @@ export function evaluateLesson2QuestCondition(
   }
 
   if (questId === 'q3_decor') {
-    const decorCells = cells.filter((c) => resolveQuestCellKind(c) === 'decor');
+    const decorCells = getTilemapDecorCells(tm);
     if (decorCells.length === 0) {
       return {
         questId,
@@ -458,6 +561,13 @@ export function evaluateLesson2QuestCondition(
 
   if (questId === 'q5_enemy') {
     const enemyCells = cells.filter((c) => resolveQuestCellKind(c) === 'enemy');
+    const freeBuildUnlocked = Boolean(
+      questState.freeBuildUnlocked ||
+        questState.completedIds.length >= LESSON2_MARK_QUESTS.length,
+    );
+    const maxAllowedEnemies = freeBuildUnlocked
+      ? LEVEL1_FREE_BUILD_MAX_ENEMIES
+      : LEVEL1_MAX_ENEMIES;
     if (enemyCells.length === 0) {
       return {
         questId,
@@ -467,13 +577,15 @@ export function evaluateLesson2QuestCondition(
           'На уровне пока нет противника. Открой вкладку «Враги», выбери любого врага и поставь одного на платформу!',
       };
     }
-    if (enemyCells.length > LEVEL1_MAX_ENEMIES) {
+    if (enemyCells.length > maxAllowedEnemies) {
       return {
         questId,
         ok: false,
         markEmotion: 'concerned',
         message:
-          'На первом уровне должен быть ровно один противник, иначе будет слишком сложно. Убери лишних врагов, чтобы остался один!',
+          maxAllowedEnemies > 1
+            ? `В режиме свободного строительства на первом уровне можно поставить до ${maxAllowedEnemies} врагов. Убери лишних врагов!`
+            : 'На первом уровне должен быть ровно один противник, иначе будет слишком сложно. Убери лишних врагов, чтобы остался один!',
       };
     }
     return {
@@ -596,6 +708,9 @@ export function getNormalizedLesson2QuestState(project: Project): Lesson2QuestPr
     raw?.activeQuestId && !completedSet.has(raw.activeQuestId) && LESSON2_MARK_QUESTS.some((q) => q.id === raw.activeQuestId)
       ? raw.activeQuestId
       : firstPending;
+  const freeBuildUnlocked = Boolean(
+    raw?.freeBuildUnlocked || completedIds.length >= LESSON2_MARK_QUESTS.length,
+  );
   return {
     completedIds,
     needsRecheckIds: (raw?.needsRecheckIds ?? []).filter((id) => completedSet.has(id)),
@@ -608,6 +723,9 @@ export function getNormalizedLesson2QuestState(project: Project): Lesson2QuestPr
     playtestLaunched: Boolean(raw?.playtestLaunched),
     playtestMovedOrJumped: Boolean(raw?.playtestMovedOrJumped),
     playtestReachedFinish: Boolean(raw?.playtestReachedFinish),
+    freeBuildUnlocked,
+    freeBuildIntroShown: Boolean(raw?.freeBuildIntroShown),
+    freeBuildNeedsRetest: Boolean(raw?.freeBuildNeedsRetest),
     lastFeedback: raw?.lastFeedback,
   };
 }
@@ -615,13 +733,20 @@ export function getNormalizedLesson2QuestState(project: Project): Lesson2QuestPr
 export function canLaunchLesson2Playtest(project: Project): {
   allowed: boolean;
   reason?: string;
+  shortReason?: string;
 } {
   const state = getNormalizedLesson2QuestState(project);
   if (state.completedIds.includes('q6_goal') || state.completedIds.includes('q6_playtest')) {
     return { allowed: true };
   }
+  const current = getCurrentMarkQuest(state);
+  const shortReason =
+    current.id === 'q6_goal'
+      ? 'Выбери цель уровня'
+      : `Выполнено ${state.completedIds.length} из 6 заданий`;
   return {
     allowed: false,
+    shortReason,
     reason:
       'Сначала выполни задания 1–6 (включая выбор «Цели уровня»), и тогда откроется кнопка «Тест игры».',
   };
@@ -765,6 +890,7 @@ export function verifyAndAdvanceLesson2Quest(
   const nextPending = LESSON2_MARK_QUESTS.find((q) => !completedSet.has(q.id));
   const nextActiveId = nextPending?.id ?? targetQuest.id;
   const allCompleted = completedIds.length === LESSON2_MARK_QUESTS.length;
+  const freeBuildUnlocked = Boolean(state.freeBuildUnlocked || allCompleted);
 
   const nextQuestState: Lesson2QuestProgressState = {
     ...state,
@@ -772,6 +898,8 @@ export function verifyAndAdvanceLesson2Quest(
     needsRecheckIds: remainingRecheck,
     activeQuestId: nextActiveId,
     dismissedPopupQuestId: nextPending ? null : targetQuest.id,
+    freeBuildUnlocked,
+    ...(targetQuest.id === 'q6_playtest' ? { freeBuildNeedsRetest: false } : {}),
     lastFeedback: {
       questId: targetQuest.id,
       ok: true,

@@ -331,8 +331,14 @@ export const STANDALONE_RUNNER_JS = `
       spawnY: 450,
       checkpointX: 112,
       checkpointY: 450,
+      activeCheckpointId: null,
+      checkpointToastTimer: 0,
+      checkpointToastText: '',
+      checkpointSnapshot: null,
       portalBox: null,
       portalOpenedSfxPlayed: false,
+      portalHintText: '',
+      portalTransition: null,
       levelLength: 3600,
       jumpHeld: false,
       jumpBufferTimer: 0,
@@ -575,6 +581,10 @@ export const STANDALONE_RUNNER_JS = `
       state.decorTiles = [];
       state.springs = [];
       state.checkpoints = [];
+      state.activeCheckpointId = null;
+      state.checkpointToastTimer = 0;
+      state.checkpointToastText = '';
+      state.checkpointSnapshot = null;
       state.solidMap = {};
       state.projectiles = [];
       state.heroProjectiles = [];
@@ -585,6 +595,8 @@ export const STANDALONE_RUNNER_JS = `
       state.particles = [];
       state.portalBox = null;
       state.portalOpenedSfxPlayed = false;
+      state.portalHintText = '';
+      state.portalTransition = null;
       state.jumpBufferTimer = 0;
 
       var rules = getRules();
@@ -796,7 +808,8 @@ export const STANDALONE_RUNNER_JS = `
               w: ts,
               h: ts + 12,
               ref: cell.ref,
-              activated: false
+              activated: false,
+              activateAnimTimer: 0
             });
           } else if (cKind === 'collectible') {
             platItems.push(makeCollectible(c * ts + (ts - 34) / 2, r * ts + (ts - 34) / 2, cell.ref, 34));
@@ -807,6 +820,25 @@ export const STANDALONE_RUNNER_JS = `
             platObstacles.push(makeObstacle(c * ts + 2, hY, ts - 4, hH, cell.ref, cell.hazardConfig, c, r, ts));
           } else if (cKind === 'enemy') {
             pendingEnemies.push({ col: c, row: r, ref: cell.ref, enemyConfig: cell.enemyConfig || null });
+          }
+        }
+
+        if (Array.isArray(tm.decorCells)) {
+          for (var dci = 0; dci < tm.decorCells.length; dci++) {
+            var dCell = tm.decorCells[dci];
+            if (!dCell || !dCell.ref) continue;
+            var dc = Math.floor(Number(dCell.col));
+            var dr = Math.floor(Number(dCell.row));
+            if (dc < 0 || dc >= cols || dr < 0 || dr >= rows) continue;
+            state.decorTiles.push({
+              col: dc,
+              row: dr,
+              x: dc * ts,
+              y: dr * ts,
+              w: ts,
+              h: ts,
+              ref: dCell.ref
+            });
           }
         }
 
@@ -1225,7 +1257,11 @@ export const STANDALONE_RUNNER_JS = `
         timeUp: state.timeUp,
         levelCompleteReason: state.levelCompleteReason,
         heroMoved: Boolean(state.hasMoved),
-        heroJumped: Boolean(state.hasJumped)
+        heroJumped: Boolean(state.hasJumped),
+        checkpointActive: Boolean(state.activeCheckpointId),
+        checkpointToast: state.checkpointToastTimer > 0 ? state.checkpointToastText : '',
+        portalTransitionActive: Boolean(state.portalTransition && state.portalTransition.active),
+        checkpointSnapshot: state.checkpointSnapshot || null
       });
     }
 
@@ -1607,7 +1643,7 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function applyHeroDamage(dmgAmount, sfxEvent, effectType) {
-      if (state.invulnTimer > 0 || state.mode !== 'playing') return;
+      if (state.invulnTimer > 0 || state.mode !== 'playing' || (state.portalTransition && state.portalTransition.active)) return;
       var dmg = Math.max(1, Number(dmgAmount) || 1);
       state.damageTaken += dmg;
       state.invulnTimer = 1.1;
@@ -1621,6 +1657,8 @@ export const STANDALONE_RUNNER_JS = `
           state.mode = 'gameOver';
           audio.stopMusic();
           audio.playSfx('game_over');
+        } else if (state.gameplayMode === 'platformer' && state.activeCheckpointId) {
+          respawnAtCheckpoint();
         } else {
           state.playerVy = -300;
           state.isGrounded = false;
@@ -1914,6 +1952,9 @@ export const STANDALONE_RUNNER_JS = `
       // Checkpoints
       for (var cpi = 0; cpi < state.checkpoints.length; cpi++) {
         var cp = state.checkpoints[cpi];
+        if (cp.activateAnimTimer > 0) {
+          cp.activateAnimTimer = Math.max(0, cp.activateAnimTimer - dt);
+        }
         if (
           !cp.activated &&
           playerBox.x < cp.x + cp.w &&
@@ -1922,11 +1963,23 @@ export const STANDALONE_RUNNER_JS = `
           playerBox.y + playerBox.h > cp.y
         ) {
           cp.activated = true;
+          cp.activateAnimTimer = 0.85;
           state.activeCheckpointId = cp.id;
           state.checkpointX = cp.footX;
           state.checkpointY = cp.footY;
-          spawnParticles(cp.x + cp.w * 0.5, cp.y + cp.h * 0.35, '#20B5A7', 8, 120, 180);
+          state.checkpointToastTimer = 2.4;
+          state.checkpointToastText = 'Контрольная точка сохранена';
+          state.checkpointSnapshot = {
+            activeCheckpointId: cp.id,
+            collectedCount: state.collectedCount,
+            score: state.score,
+            checkpointX: cp.footX,
+            checkpointY: cp.footY
+          };
+          spawnParticles(cp.x + cp.w * 0.5, cp.y + cp.h * 0.35, '#20B5A7', 12, 135, 160);
+          spawnParticles(cp.x + cp.w * 0.5, cp.y + cp.h * 0.25, '#FACC15', 8, 110, 120);
           audio.playSfx('collect');
+          notifyState();
         }
       }
 
@@ -2492,8 +2545,8 @@ export const STANDALONE_RUNNER_JS = `
         if (pop.life <= 0) state.popups.splice(popIdx, 1);
       }
 
-      // Finish portal overlap check
-      if (state.mode === 'playing' && state.portalBox) {
+      // Finish portal overlap check -> smooth 6-step portal entry transition
+      if (state.mode === 'playing' && state.portalBox && !(state.portalTransition && state.portalTransition.active)) {
         var pb = state.portalBox;
         if (
           playerBox.x < pb.x + pb.w &&
@@ -2504,20 +2557,33 @@ export const STANDALONE_RUNNER_JS = `
           var portalTargetCount = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
           if (pg.type === 'collect_and_portal' && state.collectedCount < portalTargetCount) {
             state.portalHintTimer = 1.6;
+            state.portalHintText = 'Собери все предметы (' + state.collectedCount + '/' + portalTargetCount + ') для портала!';
           } else {
-            applyLevelCompleteRewards(
-              pg.type === 'collect_and_portal'
+            var pCenterX = pb.drawX + (state.tileSize || 45) * 0.5;
+            var pCenterY = pb.footY - 22;
+            state.portalTransition = {
+              active: true,
+              timer: 0,
+              duration: 0.85,
+              startX: state.playerX,
+              startY: state.playerY,
+              targetX: pCenterX,
+              targetY: pCenterY,
+              reasonText: pg.type === 'collect_and_portal'
                 ? 'Предметы собраны и портал достигнут!'
-                : 'Портал достигнут!'
-            );
-            if (state.levelIndex + 1 < projectConfig.levels.length) {
-              state.mode = 'levelComplete';
-              audio.playSfx('level_complete');
-            } else {
-              state.mode = 'victory';
-              audio.stopMusic();
-              audio.playSfx('victory');
-            }
+                : 'Портал достигнут!',
+              flashTriggered: false
+            };
+            state.playerVx = 0;
+            state.playerVy = 0;
+            state.heldLeft = false;
+            state.heldRight = false;
+            state.touchLeft = false;
+            state.touchRight = false;
+            state.invulnTimer = 2.0;
+            spawnParticles(pCenterX, pb.footY - 56, '#FACC15', 18, 210, 40);
+            spawnParticles(pCenterX, pb.footY - 56, '#20B5A7', 14, 175, 20);
+            audio.playSfx('portal_open');
             notifyState();
           }
         }
@@ -2530,6 +2596,38 @@ export const STANDALONE_RUNNER_JS = `
       var lvl = currentLevel();
       var rules = getRules();
       state.runTimer += dt;
+      if (state.checkpointToastTimer > 0) {
+        state.checkpointToastTimer = Math.max(0, state.checkpointToastTimer - dt);
+        if (state.checkpointToastTimer === 0) notifyState();
+      }
+      if (state.portalTransition && state.portalTransition.active) {
+        var ptr = state.portalTransition;
+        ptr.timer += dt;
+        updateParticles(dt);
+        var tp = clampNum(ptr.timer / Math.max(0.1, ptr.duration), 0, 1);
+        var ease = 1 - Math.pow(1 - tp, 2);
+        state.playerX = ptr.startX + (ptr.targetX - ptr.startX) * ease;
+        state.playerY = ptr.startY + (ptr.targetY - ptr.startY) * ease;
+        if (tp >= 0.45 && !ptr.flashTriggered) {
+          ptr.flashTriggered = true;
+          spawnParticles(ptr.targetX, ptr.targetY - 28, '#FEF08A', 20, 240, 20);
+        }
+        if (tp >= 1) {
+          var finalReason = ptr.reasonText || 'Портал достигнут!';
+          ptr.active = false;
+          applyLevelCompleteRewards(finalReason);
+          if (state.levelIndex + 1 < projectConfig.levels.length) {
+            state.mode = 'levelComplete';
+            audio.playSfx('level_complete');
+          } else {
+            state.mode = 'victory';
+            audio.stopMusic();
+            audio.playSfx('victory');
+          }
+          notifyState();
+        }
+        return;
+      }
       state.timeElapsed += dt;
       if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - dt);
       if (state.collectFlash > 0) state.collectFlash = Math.max(0, state.collectFlash - dt);
@@ -4095,13 +4193,23 @@ export const STANDALONE_RUNNER_JS = `
           if (cpx < -60 || cpx > W + 60) continue;
           if (cp.activated) {
             ctx.save();
-            var cg = ctx.createRadialGradient(cpx + cp.w / 2, cp.y + cp.h * 0.5, 4, cpx + cp.w / 2, cp.y + cp.h * 0.5, 34);
-            cg.addColorStop(0, 'rgba(32, 181, 167, 0.45)');
+            var cpPulse = 32 + Math.sin(state.runTimer * 4) * 5;
+            var cg = ctx.createRadialGradient(cpx + cp.w / 2, cp.y + cp.h * 0.5, 4, cpx + cp.w / 2, cp.y + cp.h * 0.5, cpPulse);
+            cg.addColorStop(0, 'rgba(32, 181, 167, 0.55)');
             cg.addColorStop(1, 'rgba(32, 181, 167, 0)');
             ctx.fillStyle = cg;
             ctx.beginPath();
-            ctx.arc(cpx + cp.w / 2, cp.y + cp.h * 0.5, 34, 0, Math.PI * 2);
+            ctx.arc(cpx + cp.w / 2, cp.y + cp.h * 0.5, cpPulse, 0, Math.PI * 2);
             ctx.fill();
+            if (cp.activateAnimTimer > 0) {
+              var ringProg = 1 - clampNum(cp.activateAnimTimer / 0.85, 0, 1);
+              ctx.globalAlpha = clampNum(1 - ringProg, 0, 1);
+              ctx.strokeStyle = '#FACC15';
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.arc(cpx + cp.w / 2, cp.y + cp.h * 0.45, 16 + ringProg * 36, 0, Math.PI * 2);
+              ctx.stroke();
+            }
             ctx.restore();
           }
           var cpImg = getImg(cp.ref);
@@ -4112,6 +4220,95 @@ export const STANDALONE_RUNNER_JS = `
             ctx.fillRect(cpx + cp.w * 0.4, cp.y + 8, 6, cp.h - 8);
             ctx.fillRect(cpx + cp.w * 0.4 + 6, cp.y + 8, 18, 14);
           }
+          if (cp.activated) {
+            ctx.save();
+            ctx.fillStyle = '#20B5A7';
+            ctx.beginPath();
+            ctx.arc(cpx + cp.w * 0.5, cp.y - 6, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        function drawExpressivePortal(centerX, centerY, portalW, portalH, imgObj) {
+          var isTrans = Boolean(state.portalTransition && state.portalTransition.active);
+          var transProg = isTrans
+            ? clampNum(state.portalTransition.timer / Math.max(0.1, state.portalTransition.duration), 0, 1)
+            : 0;
+          var breath = Math.sin(state.runTimer * 3.4);
+          var auraR = (isTrans ? 76 + transProg * 54 : 62 + breath * 7);
+          ctx.save();
+          var pAuraG = ctx.createRadialGradient(centerX, centerY, 8, centerX, centerY, auraR);
+          pAuraG.addColorStop(0, isTrans ? 'rgba(254, 240, 138, 0.92)' : 'rgba(253, 224, 71, 0.52)');
+          pAuraG.addColorStop(0.55, isTrans ? 'rgba(32, 181, 167, 0.58)' : 'rgba(32, 181, 167, 0.28)');
+          pAuraG.addColorStop(1, 'rgba(32, 181, 167, 0)');
+          ctx.fillStyle = pAuraG;
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, auraR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Shimmering rotating outer energy ring
+          ctx.save();
+          ctx.translate(centerX, centerY);
+          ctx.rotate(state.runTimer * (isTrans ? 4.2 : 1.15));
+          ctx.strokeStyle = isTrans ? 'rgba(254, 240, 138, 0.92)' : 'rgba(250, 204, 21, 0.72)';
+          ctx.lineWidth = isTrans ? 3.5 : 2.2;
+          if (typeof ctx.setLineDash === 'function') ctx.setLineDash([12, 10]);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, portalW * 0.44, portalH * 0.46, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
+          // Counter-rotating teal inner halo
+          ctx.save();
+          ctx.translate(centerX, centerY);
+          ctx.rotate(-state.runTimer * (isTrans ? 3.6 : 0.85));
+          ctx.strokeStyle = 'rgba(45, 212, 191, 0.65)';
+          ctx.lineWidth = 1.8;
+          if (typeof ctx.setLineDash === 'function') ctx.setLineDash([8, 14]);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, portalW * 0.36, portalH * 0.38, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
+          // Draw custom PNG or preset portal sprite cleanly inside animated frame
+          if (imgObj && imgObj.complete && imgObj.naturalWidth > 0) {
+            drawObjectContain(imgObj, centerX - portalW * 0.5, centerY - portalH * 0.5, portalW, portalH, true);
+          } else {
+            ctx.fillStyle = '#F3C54A';
+            ctx.beginPath();
+            ctx.ellipse(centerX, centerY, portalW * 0.3, portalH * 0.46, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#20B5A7';
+            ctx.beginPath();
+            ctx.ellipse(centerX, centerY, portalW * 0.18, portalH * 0.34, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Orbiting & rising portal sparks (always visible in idle & boosted in transition)
+          var sparkCount = isTrans ? 10 : 6;
+          for (var spk = 0; spk < sparkCount; spk++) {
+            var ang = state.runTimer * (isTrans ? 4.8 : 2.1) + (Math.PI * 2 * spk) / sparkCount;
+            var rx = portalW * 0.46 + Math.sin(state.runTimer * 3 + spk) * 5;
+            var ry = portalH * 0.46;
+            var sxPt = centerX + Math.cos(ang) * rx;
+            var syPt = centerY + Math.sin(ang) * ry - ((state.runTimer * 18 + spk * 7) % 14);
+            ctx.fillStyle = spk % 2 === 0 ? '#FEF08A' : '#5EEAD4';
+            ctx.globalAlpha = 0.6 + Math.sin(state.runTimer * 5 + spk) * 0.35;
+            ctx.beginPath();
+            ctx.arc(sxPt, syPt, isTrans ? 3.5 : 2.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          if (isTrans) {
+            ctx.globalAlpha = clampNum(0.85 - transProg * 0.5, 0.2, 0.9);
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, 22 + transProg * 72, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
         }
 
         // Platformer portal
@@ -4120,28 +4317,7 @@ export const STANDALONE_RUNNER_JS = `
           var pFootY = state.portalBox.footY;
           if (finishPx > -160 && finishPx < W + 160) {
             var platPortalImg = lvl.portalRef ? getImg(lvl.portalRef) : null;
-            ctx.save();
-            var pAuraR = 62 + Math.sin(state.runTimer * 4) * 6;
-            var pAuraG = ctx.createRadialGradient(finishPx + state.tileSize * 0.5, pFootY - 62, 10, finishPx + state.tileSize * 0.5, pFootY - 62, pAuraR);
-            pAuraG.addColorStop(0, 'rgba(253, 224, 71, 0.45)');
-            pAuraG.addColorStop(1, 'rgba(32, 181, 167, 0)');
-            ctx.fillStyle = pAuraG;
-            ctx.beginPath();
-            ctx.arc(finishPx + state.tileSize * 0.5, pFootY - 62, pAuraR, 0, Math.PI * 2);
-            ctx.fill();
-            if (platPortalImg && platPortalImg.complete && platPortalImg.naturalWidth > 0) {
-              drawObjectContain(platPortalImg, finishPx - 28, pFootY - 126, 102, 126, true);
-            } else {
-              ctx.fillStyle = '#F3C54A';
-              ctx.beginPath();
-              ctx.ellipse(finishPx + state.tileSize * 0.5, pFootY - 58, 30, 58, 0, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillStyle = '#20B5A7';
-              ctx.beginPath();
-              ctx.ellipse(finishPx + state.tileSize * 0.5, pFootY - 58, 18, 42, 0, 0, Math.PI * 2);
-              ctx.fill();
-            }
-            ctx.restore();
+            drawExpressivePortal(finishPx + state.tileSize * 0.5, pFootY - 63, 102, 126, platPortalImg);
           }
         }
       } else {
@@ -4170,20 +4346,18 @@ export const STANDALONE_RUNNER_JS = `
         var finishX = PLAYER_X + (state.levelLength - state.scrollX);
         if (finishX < W + 160) {
           var portalImg = lvl.portalRef ? getImg(lvl.portalRef) : null;
+          ctx.save();
+          var auraR = 72 + Math.sin(state.runTimer * 4) * 6;
+          var auraG = ctx.createRadialGradient(finishX + 40, GROUND_Y - 72, 10, finishX + 40, GROUND_Y - 72, auraR);
+          auraG.addColorStop(0, 'rgba(253, 224, 71, 0.45)');
+          auraG.addColorStop(1, 'rgba(32, 181, 167, 0)');
+          ctx.fillStyle = auraG;
+          ctx.beginPath();
+          ctx.arc(finishX + 40, GROUND_Y - 72, auraR, 0, Math.PI * 2);
+          ctx.fill();
           if (portalImg && portalImg.complete && portalImg.naturalWidth > 0) {
-            ctx.save();
-            var auraR = 72 + Math.sin(state.runTimer * 4) * 6;
-            var auraG = ctx.createRadialGradient(finishX + 40, GROUND_Y - 72, 10, finishX + 40, GROUND_Y - 72, auraR);
-            auraG.addColorStop(0, 'rgba(253, 224, 71, 0.45)');
-            auraG.addColorStop(1, 'rgba(32, 181, 167, 0)');
-            ctx.fillStyle = auraG;
-            ctx.beginPath();
-            ctx.arc(finishX + 40, GROUND_Y - 72, auraR, 0, Math.PI * 2);
-            ctx.fill();
             drawObjectContain(portalImg, finishX - 24, GROUND_Y - 148, 132, 148, true);
-            ctx.restore();
           } else {
-            ctx.save();
             ctx.fillStyle = '#F3C54A';
             ctx.beginPath();
             ctx.ellipse(finishX + 36, GROUND_Y - 76, 36, 76, 0, 0, Math.PI * 2);
@@ -4192,8 +4366,8 @@ export const STANDALONE_RUNNER_JS = `
             ctx.beginPath();
             ctx.ellipse(finishX + 36, GROUND_Y - 76, 22, 54, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.restore();
           }
+          ctx.restore();
         }
       }
 
@@ -4669,7 +4843,9 @@ export const STANDALONE_RUNNER_JS = `
       }
 
       var heroScreenX = isPlat ? worldToScreenX(state.playerX) : PLAYER_X;
-      var blinkSkip = state.invulnTimer > 0 && Math.floor(state.invulnTimer * 14) % 2 === 0;
+      var portalTrans = state.portalTransition && state.portalTransition.active ? state.portalTransition : null;
+      var portalTransProg = portalTrans ? clampNum(portalTrans.timer / Math.max(0.1, portalTrans.duration), 0, 1) : 0;
+      var blinkSkip = !portalTrans && state.invulnTimer > 0 && Math.floor(state.invulnTimer * 14) % 2 === 0;
       if (!blinkSkip) {
         ctx.save();
         var isSingleRunPose = animState === 'run' && !multiRunActive && charPoses.runA === charPoses.runB;
@@ -4687,6 +4863,14 @@ export const STANDALONE_RUNNER_JS = `
           tiltAngle = animState === 'jump' ? -0.09 : 0.08;
         }
         var landSquashY = animState === 'land' ? 0.94 : 1;
+
+        if (portalTrans) {
+          var shrinkScale = Math.max(0.06, 1 - portalTransProg * 0.9);
+          ctx.globalAlpha = clampNum(1 - portalTransProg * 1.12, 0, 1);
+          ctx.translate(heroScreenX, playerFootY - pTargetH * 0.45);
+          ctx.scale(shrinkScale, shrinkScale);
+          ctx.translate(-heroScreenX, -(playerFootY - pTargetH * 0.45));
+        }
 
         if (state.facing === -1) {
           ctx.translate(heroScreenX, 0);
@@ -4824,12 +5008,27 @@ export const STANDALONE_RUNNER_JS = `
 
       if (state.portalHintTimer > 0) {
         ctx.fillStyle = 'rgba(243, 197, 74, 0.95)';
-        ctx.fillRect(W / 2 - 155, 62, 310, 34);
+        ctx.fillRect(W / 2 - 185, 62, 370, 34);
         ctx.fillStyle = '#263D45';
         ctx.font = '800 13px Onest, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('Собери нужные предметы для портала!', W / 2, 84);
+        ctx.fillText(state.portalHintText || 'Собери нужные предметы для портала!', W / 2, 84);
         ctx.textAlign = 'left';
+      }
+
+      if (state.checkpointToastTimer > 0 && state.checkpointToastText) {
+        ctx.save();
+        ctx.globalAlpha = clampNum(Math.min(1, state.checkpointToastTimer * 1.8), 0, 1);
+        ctx.fillStyle = 'rgba(17, 110, 103, 0.94)';
+        ctx.fillRect(W / 2 - 150, 98, 300, 32);
+        ctx.strokeStyle = '#5EEAD4';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(W / 2 - 150, 98, 300, 32);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '800 13px Onest, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('✓ ' + state.checkpointToastText, W / 2, 119);
+        ctx.restore();
       }
 
       if (state.timeRemaining !== null) {
@@ -4854,6 +5053,15 @@ export const STANDALONE_RUNNER_JS = `
       ctx.fillStyle = '#263D45';
       ctx.font = '700 12px Onest, sans-serif';
       ctx.fillText(lvl.name + ' (' + (state.levelIndex + 1) + '/' + projectConfig.levels.length + ')', W - 240, 38);
+
+      // Final portal transition flash right before Victory screen
+      if (state.portalTransition && state.portalTransition.active) {
+        var fProg = clampNum(state.portalTransition.timer / Math.max(0.1, state.portalTransition.duration), 0, 1);
+        if (fProg > 0.5) {
+          ctx.fillStyle = 'rgba(254, 249, 195, ' + clampNum((fProg - 0.5) * 1.15, 0, 0.6) + ')';
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
       ctx.restore();
     }
 

@@ -11,8 +11,11 @@ import {
   Hand,
   HelpCircle,
   Layers,
+  Lock,
   Maximize2,
+  MoreHorizontal,
   MousePointer2,
+  MoveHorizontal,
   Paintbrush,
   PanelRightClose,
   PanelRightOpen,
@@ -65,6 +68,14 @@ import {
   updateCellAtCoordinates,
 } from '../../utils/cellProperties';
 import {
+  eraseTilemapCellByLayer,
+  getTilemapDecorCells,
+  getTilemapGameplayCells,
+  placeDecorCellOnTilemap,
+  placeGameplayCellsOnTilemap,
+  validateDecorPlacement,
+} from '../../utils/tilemapLayers';
+import {
   HERO_LIMITS,
   computeHeroWorldMetrics,
   computeJumpHeightCells,
@@ -102,7 +113,9 @@ import {
   countTilemapEnemies,
   createDefaultLesson1Goal,
   describeLevelGoalForChild,
+  getLevel1MaxEnemies,
   getNormalizedLesson2QuestState,
+  isLesson2FreeBuildUnlocked,
   resolveLevelPrimaryGoal,
   verifyAndAdvanceLesson2Quest,
   type Lesson2QuestTargetTab,
@@ -161,7 +174,7 @@ type EditorTool = 'select' | 'brush' | 'hand' | 'erase' | 'spawn' | 'portal';
 type EditorSidebarTab = LevelEditorLibraryTab | 'hero' | 'goal';
 
 type SelectedPlacedTarget =
-  | { type: 'cell'; col: number; row: number }
+  | { type: 'cell'; col: number; row: number; layer?: 'foreground' | 'decor' }
   | { type: 'spawn' }
   | { type: 'portal' };
 
@@ -297,16 +310,36 @@ export function TilemapEditor({
       setIsFullscreen(true);
     }
   }, [fullscreenRequestNonce]);
+  const [isPlayTesting, setIsPlayTesting] = useState(false);
+  const [checkpointTipDismissed, setCheckpointTipDismissed] = useState(false);
+  const enteredPlaytestFsRef = useRef(false);
+  const isPlayTestingRef = useRef(false);
+  useEffect(() => {
+    isPlayTestingRef.current = isPlayTesting;
+  }, [isPlayTesting]);
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onFsChange = () => {
       const fsEl = document.fullscreenElement;
       setBrowserFullscreen(Boolean(fsEl && (!editorRootRef.current || fsEl === editorRootRef.current)));
+      if (!fsEl && enteredPlaytestFsRef.current && isPlayTestingRef.current) {
+        enteredPlaytestFsRef.current = false;
+        setShowPlaytestRouteDialog(false);
+        setIsPlayTesting(false);
+        const saved = savedPlaytestScrollRef.current;
+        if (saved) {
+          requestAnimationFrame(() => {
+            if (canvasScrollRef.current) {
+              canvasScrollRef.current.scrollLeft = saved.left;
+              canvasScrollRef.current.scrollTop = saved.top;
+            }
+          });
+        }
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
-  const [isPlayTesting, setIsPlayTesting] = useState(false);
   const [playTestNonce, setPlayTestNonce] = useState(0);
   const [activeTool, setActiveTool] = useState<EditorTool>('brush');
   const [activeTab, setActiveTab] = useState<EditorSidebarTab>(() =>
@@ -382,8 +415,15 @@ export function TilemapEditor({
   const [testedLevelIds, setTestedLevelIds] = useState<Record<string, boolean>>({});
   const [showPlaytestRouteDialog, setShowPlaytestRouteDialog] = useState(false);
   const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [isDraggingStroke, setIsDraggingStroke] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
+    typeof window !== 'undefined' && window.innerWidth >= 1280 ? 312 : 268,
+  );
   const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
+  const sidebarResizingRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const initialOnboardingDone = useMemo(() => {
     const qState = getNormalizedLesson2QuestState(project);
@@ -560,14 +600,19 @@ export function TilemapEditor({
       title: externalBrushSelection.title,
     });
     setActiveTool('brush');
+    setSidebarCollapsed(false);
     if (externalBrushSelection.kind === 'enemy') {
       setActiveTab('enemies');
-    } else if (externalBrushSelection.ref.startsWith('blob:')) {
-      setActiveTab('my-materials');
     } else if (externalBrushSelection.kind === 'collectible') {
       setActiveTab('bonuses');
     } else if (externalBrushSelection.kind === 'hazard') {
       setActiveTab('hazards');
+    } else if (externalBrushSelection.kind === 'decor') {
+      setActiveTab('decor');
+    } else if (externalBrushSelection.kind === 'solid') {
+      setActiveTab('blocks');
+    } else if (externalBrushSelection.ref.startsWith('blob:')) {
+      setActiveTab('my-materials');
     }
   }, [externalBrushSelection]);
 
@@ -607,6 +652,7 @@ export function TilemapEditor({
         ...TILE_PRESETS.map((t) => t.ref),
         ...allCatalogRefs,
         ...tilemap.cells.map((c) => c.ref),
+        ...(tilemap.decorCells ?? []).map((c) => c.ref),
         project.runnerGame.character.poses.idle,
         level.portalRef || PORTAL_PRESETS[0].ref,
       ]),
@@ -630,7 +676,7 @@ export function TilemapEditor({
     return () => {
       active = false;
     };
-  }, [catalog, tilemap.cells, project.runnerGame.character.poses.idle, level.portalRef, bgRef]);
+  }, [catalog, tilemap.cells, tilemap.decorCells, project.runnerGame.character.poses.idle, level.portalRef, bgRef]);
 
   const resolveSrcForRef = useCallback(
     (ref: string): string => {
@@ -653,23 +699,56 @@ export function TilemapEditor({
     return img;
   }, []);
 
-  const cellMap = useMemo(() => {
+  const freeBuildUnlocked = useMemo(() => isLesson2FreeBuildUnlocked(project), [project]);
+  const maxLevel1Enemies = useMemo(
+    () =>
+      getLevel1MaxEnemies({
+        levelIndex,
+        isLesson2: simplifiedLesson2,
+        freeBuildUnlocked,
+      }),
+    [levelIndex, simplifiedLesson2, freeBuildUnlocked],
+  );
+
+  const decorCells = useMemo(() => getTilemapDecorCells(tilemap), [tilemap]);
+  const gameplayCells = useMemo(() => getTilemapGameplayCells(tilemap), [tilemap]);
+
+  const foregroundCellMap = useMemo(() => {
     const map = new Map<string, TilemapCell>();
-    for (const c of tilemap.cells) {
+    for (const c of gameplayCells) {
       map.set(`${c.col},${c.row}`, c);
     }
     return map;
-  }, [tilemap.cells]);
+  }, [gameplayCells]);
+
+  const decorCellMap = useMemo(() => {
+    const map = new Map<string, TilemapCell>();
+    for (const c of decorCells) {
+      map.set(`${c.col},${c.row}`, c);
+    }
+    return map;
+  }, [decorCells]);
+
+  const cellMap = useMemo(() => {
+    const map = new Map<string, TilemapCell>();
+    for (const c of decorCells) {
+      map.set(`${c.col},${c.row}`, c);
+    }
+    for (const c of gameplayCells) {
+      map.set(`${c.col},${c.row}`, c);
+    }
+    return map;
+  }, [decorCells, gameplayCells]);
 
   const solidCellMap = useMemo(() => {
     const map = new Map<string, TilemapCell>();
-    for (const c of tilemap.cells) {
+    for (const c of gameplayCells) {
       if (resolveTileKind(c) === 'solid') {
         map.set(`${c.col},${c.row}`, c);
       }
     }
     return map;
-  }, [tilemap.cells]);
+  }, [gameplayCells]);
 
   const passability = useMemo(
     () => analyzePlatformerPassability(tilemap, level),
@@ -684,13 +763,29 @@ export function TilemapEditor({
     () => buildPlaytestRouteFeedback(passability, simplifiedLesson2),
     [passability, simplifiedLesson2],
   );
-  const selectedCell = useMemo(
-    () =>
-      selectedPlaced?.type === 'cell'
-        ? cellMap.get(`${selectedPlaced.col},${selectedPlaced.row}`)
-        : undefined,
-    [selectedPlaced, cellMap],
-  );
+  const selectedActiveLayer: 'foreground' | 'decor' | undefined =
+    selectedPlaced?.type === 'cell'
+      ? selectedPlaced.layer ??
+        (foregroundCellMap.has(`${selectedPlaced.col},${selectedPlaced.row}`)
+          ? 'foreground'
+          : decorCellMap.has(`${selectedPlaced.col},${selectedPlaced.row}`)
+            ? 'decor'
+            : undefined)
+      : undefined;
+  const selectedCell = useMemo(() => {
+    if (selectedPlaced?.type !== 'cell') return undefined;
+    const key = `${selectedPlaced.col},${selectedPlaced.row}`;
+    if (selectedPlaced.layer === 'decor') {
+      return decorCellMap.get(key) ?? foregroundCellMap.get(key);
+    }
+    return foregroundCellMap.get(key) ?? decorCellMap.get(key);
+  }, [selectedPlaced, foregroundCellMap, decorCellMap]);
+  const selectedCoexistingCell = useMemo(() => {
+    if (selectedPlaced?.type !== 'cell') return undefined;
+    const key = `${selectedPlaced.col},${selectedPlaced.row}`;
+    if (!foregroundCellMap.has(key) || !decorCellMap.has(key)) return undefined;
+    return selectedActiveLayer === 'decor' ? foregroundCellMap.get(key) : decorCellMap.get(key);
+  }, [selectedPlaced, selectedActiveLayer, foregroundCellMap, decorCellMap]);
   const selectedCellKind = selectedCell ? resolveTileKind(selectedCell) : null;
   const selectedCellTitle = selectedCell
     ? resolvePaletteItemTitle(selectedCell.ref, project.assets)
@@ -707,23 +802,24 @@ export function TilemapEditor({
         setUndoStack((prev) => [...prev.slice(-29), tilemap]);
         setRedoStack([]);
       }
+      const nextGameplay = getTilemapGameplayCells(nextTilemap);
       const placedCols = Array.from(
         new Set(
-          nextTilemap.cells
+          nextGameplay
             .filter((c) => resolveTileKind(c) === 'collectible')
             .map((c) => c.ref),
         ),
       );
       const placedObs = Array.from(
         new Set(
-          nextTilemap.cells
+          nextGameplay
             .filter((c) => resolveTileKind(c) === 'hazard')
             .map((c) => c.ref),
         ),
       );
       const placedEnemies = Array.from(
         new Set(
-          nextTilemap.cells
+          nextGameplay
             .filter((c) => resolveTileKind(c) === 'enemy')
             .map((c) => c.ref),
         ),
@@ -742,6 +838,36 @@ export function TilemapEditor({
       );
     },
     [tilemap, onUpdateLevel],
+  );
+
+  const handleExpandMapWidth = useCallback(
+    (deltaCols = 16) => {
+      const maxCols = 120;
+      const nextCols = Math.min(maxCols, tilemap.cols + deltaCols);
+      if (nextCols <= tilemap.cols) {
+        showLimitNotice(`Достигнута максимальная длина уровня (${maxCols} клеток).`);
+        return;
+      }
+      soundFx.playSuccess();
+      commitTilemapChange(
+        {
+          ...tilemap,
+          cols: nextCols,
+        },
+        true,
+        'Расширена длина уровня',
+        `Уровень ${levelIndex + 1}: длина ${tilemap.cols} → ${nextCols} клеток.`,
+      );
+      requestAnimationFrame(() => {
+        if (canvasScrollRef.current) {
+          canvasScrollRef.current.scrollLeft = Math.max(
+            0,
+            canvasScrollRef.current.scrollWidth - canvasScrollRef.current.clientWidth,
+          );
+        }
+      });
+    },
+    [tilemap, commitTilemapChange, levelIndex, showLimitNotice],
   );
 
   const handleUndo = useCallback(() => {
@@ -842,9 +968,15 @@ export function TilemapEditor({
       if (origin.type === 'spawn') {
         if (tilemap.spawn.col === destCol && tilemap.spawn.row === destRow) return;
         soundFx.playClick();
-        const cleaned = tilemap.cells.filter((c) => !(c.col === destCol && c.row === destRow));
+        const cleanedCells = gameplayCells.filter((c) => !(c.col === destCol && c.row === destRow));
+        const cleanedDecor = decorCells.filter((c) => !(c.col === destCol && c.row === destRow));
         commitTilemapChange(
-          { ...tilemap, cells: cleaned, spawn: { col: destCol, row: destRow } },
+          {
+            ...tilemap,
+            cells: cleanedCells,
+            ...(cleanedDecor.length > 0 || tilemap.decorCells ? { decorCells: cleanedDecor } : {}),
+            spawn: { col: destCol, row: destRow },
+          },
           true,
           'Перенесён старт героя',
           `Старт: (${destCol + 1}, ${destRow + 1}).`,
@@ -855,12 +987,23 @@ export function TilemapEditor({
       if (origin.type === 'portal') {
         if (tilemap.portal.col === destCol && tilemap.portal.row === destRow) return;
         soundFx.playClick();
-        const cleaned = tilemap.cells.filter((c) => !(c.col === destCol && c.row === destRow));
+        const cleanedCells = gameplayCells.filter((c) => !(c.col === destCol && c.row === destRow));
+        const cleanedDecor = decorCells.filter((c) => !(c.col === destCol && c.row === destRow));
+        const nextCols =
+          freeBuildUnlocked && destCol >= tilemap.cols - 2 && tilemap.cols < 120
+            ? Math.min(120, tilemap.cols + 16)
+            : tilemap.cols;
         commitTilemapChange(
-          { ...tilemap, cells: cleaned, portal: { col: destCol, row: destRow } },
+          {
+            ...tilemap,
+            cols: nextCols,
+            cells: cleanedCells,
+            ...(cleanedDecor.length > 0 || tilemap.decorCells ? { decorCells: cleanedDecor } : {}),
+            portal: { col: destCol, row: destRow },
+          },
           true,
           'Перенесён портал финиша',
-          `Портал: (${destCol + 1}, ${destRow + 1}).`,
+          `Финиш: (${destCol + 1}, ${destRow + 1}).`,
         );
         setSelectedPlaced({ type: 'portal' });
         return;
@@ -872,16 +1015,57 @@ export function TilemapEditor({
       ) {
         return;
       }
-      const movingCell = cellMap.get(`${origin.col},${origin.row}`);
+      const movingKey = `${origin.col},${origin.row}`;
+      const movingCell =
+        origin.layer === 'decor'
+          ? decorCellMap.get(movingKey)
+          : foregroundCellMap.get(movingKey) ?? decorCellMap.get(movingKey);
       if (!movingCell) return;
-      if (resolveTileKind(movingCell) === 'enemy') {
+
+      const movingKind = resolveTileKind(movingCell);
+      if (movingKind === 'decor' || origin.layer === 'decor') {
+        const title = resolvePaletteItemTitle(movingCell.ref, project.assets);
+        const valid = validateDecorPlacement(tilemap, destCol, destRow, movingCell.ref, title);
+        if (!valid.ok) {
+          soundFx.playError();
+          if (valid.reason) showLimitNotice(valid.reason);
+          return;
+        }
+        soundFx.playClick();
+        const nextDecor = decorCells.filter(
+          (c) =>
+            !(c.col === origin.col && c.row === origin.row) &&
+            !(c.col === destCol && c.row === destRow),
+        );
+        nextDecor.push({
+          ...movingCell,
+          col: destCol,
+          row: destRow,
+          category: 'decor',
+          kind: 'decor',
+        });
+        commitTilemapChange(
+          {
+            ...tilemap,
+            cells: gameplayCells,
+            decorCells: nextDecor,
+          },
+          true,
+          'Декор перемещён',
+          `(${origin.col + 1}, ${origin.row + 1}) → (${destCol + 1}, ${destRow + 1}).`,
+        );
+        setSelectedPlaced({ type: 'cell', col: destCol, row: destRow, layer: 'decor' });
+        return;
+      }
+
+      if (movingKind === 'enemy') {
         const moveCheck = canMoveEnemyToCell(
           tilemap,
           origin.col,
           origin.row,
           destCol,
           destRow,
-          { levelIndex, isLesson2: simplifiedLesson2 },
+          { levelIndex, isLesson2: simplifiedLesson2, freeBuildUnlocked },
         );
         if (!moveCheck.allowed) {
           soundFx.playError();
@@ -890,30 +1074,49 @@ export function TilemapEditor({
         }
       }
       soundFx.playClick();
-      const nextCells = tilemap.cells.filter(
-        (c) =>
-          !(c.col === origin.col && c.row === origin.row) &&
-          !(c.col === destCol && c.row === destRow),
+      const withoutOrigin: TilemapLevelData = {
+        ...tilemap,
+        cells: gameplayCells.filter((c) => !(c.col === origin.col && c.row === origin.row)),
+        ...(decorCells.length > 0 || tilemap.decorCells ? { decorCells } : {}),
+      };
+      const movedMap = placeGameplayCellsOnTilemap(
+        withoutOrigin,
+        [{ ...movingCell, col: destCol, row: destRow }],
+        [destCol],
+        destRow,
       );
-      nextCells.push({
-        ...movingCell,
-        col: destCol,
-        row: destRow,
-      });
       commitTilemapChange(
-        { ...tilemap, cells: nextCells },
+        movedMap,
         true,
         'Объект перемещён',
         `(${origin.col + 1}, ${origin.row + 1}) → (${destCol + 1}, ${destRow + 1}).`,
       );
-      setSelectedPlaced({ type: 'cell', col: destCol, row: destRow });
+      setSelectedPlaced({ type: 'cell', col: destCol, row: destRow, layer: 'foreground' });
     },
-    [tilemap, cellMap, commitTilemapChange, levelIndex, simplifiedLesson2, showLimitNotice],
+    [
+      tilemap,
+      gameplayCells,
+      decorCells,
+      foregroundCellMap,
+      decorCellMap,
+      commitTilemapChange,
+      levelIndex,
+      simplifiedLesson2,
+      freeBuildUnlocked,
+      project.assets,
+      showLimitNotice,
+    ],
   );
 
-  // Global pointer up / pan / drag-move
+  // Global pointer up / pan / drag-move / sidebar resize
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
+      if (sidebarResizingRef.current) {
+        const deltaX = sidebarResizingRef.current.startX - e.clientX;
+        const nextW = Math.max(244, Math.min(440, sidebarResizingRef.current.startWidth + deltaX));
+        setSidebarWidth(nextW);
+        return;
+      }
       if (dragModeRef.current === 'pan' && panStartRef.current && canvasScrollRef.current) {
         const dx = e.clientX - panStartRef.current.clientX;
         const dy = e.clientY - panStartRef.current.clientY;
@@ -922,6 +1125,7 @@ export function TilemapEditor({
       }
     };
     const handleUp = () => {
+      sidebarResizingRef.current = null;
       if (
         dragModeRef.current === 'move' &&
         dragMoveOriginRef.current &&
@@ -934,6 +1138,7 @@ export function TilemapEditor({
         );
       }
       isDraggingRef.current = false;
+      setIsDraggingStroke(false);
       dragModeRef.current = null;
       dragMoveOriginRef.current = null;
       panStartRef.current = null;
@@ -952,6 +1157,18 @@ export function TilemapEditor({
     };
   }, [dragMoveTarget, commitMoveTarget]);
 
+  // Close secondary header menu on outside click
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onDocDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onDocDown);
+    return () => window.removeEventListener('pointerdown', onDocDown);
+  }, [moreMenuOpen]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const isTyping = (target: EventTarget | null) => {
@@ -962,7 +1179,7 @@ export function TilemapEditor({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isPlayTesting) {
-        if (e.key === 'Escape' && (typeof document === 'undefined' || !document.fullscreenElement)) {
+        if (e.key === 'Escape') {
           e.preventDefault();
           closePlayTest();
         }
@@ -1007,10 +1224,15 @@ export function TilemapEditor({
 
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedPlaced?.type === 'cell') {
         e.preventDefault();
-        const nextCells = tilemap.cells.filter(
-          (c) => !(c.col === selectedPlaced.col && c.row === selectedPlaced.row),
+        const erased = eraseTilemapCellByLayer(
+          tilemap,
+          selectedPlaced.col,
+          selectedPlaced.row,
+          selectedPlaced.layer,
         );
-        commitTilemapChange({ ...tilemap, cells: nextCells }, true, 'Удалён элемент с сетки');
+        if (erased.erasedLayer) {
+          commitTilemapChange(erased.tilemap, true, 'Удалён элемент с сетки');
+        }
         setSelectedPlaced(null);
         return;
       }
@@ -1093,9 +1315,15 @@ export function TilemapEditor({
       if (effectiveTool === 'spawn') {
         if (tilemap.spawn.col === col && tilemap.spawn.row === row) return;
         soundFx.playClick();
-        const cleaned = tilemap.cells.filter((c) => !(c.col === col && c.row === row));
+        const cleanedCells = gameplayCells.filter((c) => !(c.col === col && c.row === row));
+        const cleanedDecor = decorCells.filter((c) => !(c.col === col && c.row === row));
         commitTilemapChange(
-          { ...tilemap, cells: cleaned, spawn: { col, row } },
+          {
+            ...tilemap,
+            cells: cleanedCells,
+            ...(cleanedDecor.length > 0 || tilemap.decorCells ? { decorCells: cleanedDecor } : {}),
+            spawn: { col, row },
+          },
           true,
           'Перенесён старт героя',
           `Уровень ${levelIndex + 1}: старт (${col + 1}, ${row + 1}).`,
@@ -1106,9 +1334,20 @@ export function TilemapEditor({
       if (effectiveTool === 'portal') {
         if (tilemap.portal.col === col && tilemap.portal.row === row) return;
         soundFx.playClick();
-        const cleaned = tilemap.cells.filter((c) => !(c.col === col && c.row === row));
+        const cleanedCells = gameplayCells.filter((c) => !(c.col === col && c.row === row));
+        const cleanedDecor = decorCells.filter((c) => !(c.col === col && c.row === row));
+        const nextCols =
+          freeBuildUnlocked && col >= tilemap.cols - 2 && tilemap.cols < 120
+            ? Math.min(120, tilemap.cols + 16)
+            : tilemap.cols;
         commitTilemapChange(
-          { ...tilemap, cells: cleaned, portal: { col: col, row: row } },
+          {
+            ...tilemap,
+            cols: nextCols,
+            cells: cleanedCells,
+            ...(cleanedDecor.length > 0 || tilemap.decorCells ? { decorCells: cleanedDecor } : {}),
+            portal: { col, row },
+          },
           true,
           'Перенесён портал финиша',
           `Уровень ${levelIndex + 1}: финиш (${col + 1}, ${row + 1}).`,
@@ -1120,29 +1359,52 @@ export function TilemapEditor({
       strokeSnapshotPushedRef.current = true;
 
       if (effectiveTool === 'erase') {
-        if (!cellMap.has(`${col},${row}`)) return;
-        const nextCells = tilemap.cells.filter((c) => !(c.col === col && c.row === row));
-        commitTilemapChange({ ...tilemap, cells: nextCells }, pushHistoryOnce);
-        if (selectedPlaced?.type === 'cell' && selectedPlaced.col === col && selectedPlaced.row === row) {
+        const erased = eraseTilemapCellByLayer(tilemap, col, row);
+        if (!erased.erasedLayer) return;
+        commitTilemapChange(erased.tilemap, pushHistoryOnce);
+        if (
+          selectedPlaced?.type === 'cell' &&
+          selectedPlaced.col === col &&
+          selectedPlaced.row === row
+        ) {
           setSelectedPlaced(null);
         }
         return;
       }
 
-      // Brush
+      // Decor Brush (independent visual layer with support rules; never deletes gameplay objects)
+      if (selectedBrush.kind === 'decor') {
+        const res = placeDecorCellOnTilemap(
+          tilemap,
+          {
+            col,
+            row,
+            ref: selectedBrush.ref,
+            category: 'decor',
+            kind: 'decor',
+          },
+          selectedBrush.title,
+        );
+        if (!res.ok) {
+          soundFx.playError();
+          if (res.reason) showLimitNotice(res.reason);
+          return;
+        }
+        if (!res.changed) return;
+        setLimitNotice(null);
+        commitTilemapChange(res.tilemap, pushHistoryOnce);
+        return;
+      }
+
+      // Foreground Gameplay Brush (blocks, bonuses, hazards, enemies, springs, checkpoints)
       const span = isInitialDown && selectedBrush.brushSpanCols ? selectedBrush.brushSpanCols : 1;
       const targetCols: number[] = [];
       for (let s = 0; s < span; s++) {
         if (col + s < tilemap.cols) targetCols.push(col + s);
       }
 
+      const replacements: TilemapCell[] = [];
       let changed = false;
-      const nextCells = tilemap.cells.filter((c) => {
-        if (c.row === row && targetCols.includes(c.col)) {
-          return false;
-        }
-        return true;
-      });
 
       for (const tc of targetCols) {
         if (
@@ -1151,11 +1413,15 @@ export function TilemapEditor({
         ) {
           continue;
         }
-        const prev = cellMap.get(`${tc},${row}`);
-        if (!prev || prev.ref !== selectedBrush.ref || resolveTileKind(prev) !== selectedBrush.kind) {
+        const prev = foregroundCellMap.get(`${tc},${row}`);
+        if (
+          !prev ||
+          prev.ref !== selectedBrush.ref ||
+          resolveTileKind(prev) !== selectedBrush.kind
+        ) {
           changed = true;
         }
-        nextCells.push({
+        replacements.push({
           col: tc,
           row,
           ref: selectedBrush.ref,
@@ -1170,10 +1436,13 @@ export function TilemapEditor({
         });
       }
 
+      if (replacements.length === 0) return;
+
       if (selectedBrush.kind === 'enemy') {
         const enemyCheck = canPlaceEnemyOnLevel(tilemap, targetCols, row, {
           levelIndex,
           isLesson2: simplifiedLesson2,
+          freeBuildUnlocked,
         });
         if (!enemyCheck.allowed) {
           soundFx.playError();
@@ -1182,8 +1451,12 @@ export function TilemapEditor({
         }
       }
 
-      if (simplifiedLesson2 && selectedBrush.kind === 'hazard') {
-        const nextHazardCount = nextCells.filter((c) => resolveTileKind(c) === 'hazard').length;
+      const nextTilemap = placeGameplayCellsOnTilemap(tilemap, replacements, targetCols, row);
+
+      if (simplifiedLesson2 && !freeBuildUnlocked && selectedBrush.kind === 'hazard') {
+        const nextHazardCount = nextTilemap.cells.filter(
+          (c) => resolveTileKind(c) === 'hazard',
+        ).length;
         if (nextHazardCount > 3) {
           showLimitNotice(
             'В Уроке 2 можно поставить до 3 простых преград — так первый уровень останется лёгким!',
@@ -1192,19 +1465,28 @@ export function TilemapEditor({
         }
       }
 
-      if (!changed && nextCells.length === tilemap.cells.length) return;
+      if (
+        !changed &&
+        nextTilemap.cells.length === tilemap.cells.length &&
+        (nextTilemap.decorCells?.length ?? 0) === (tilemap.decorCells?.length ?? 0)
+      ) {
+        return;
+      }
       setLimitNotice(null);
-      commitTilemapChange({ ...tilemap, cells: nextCells }, pushHistoryOnce);
+      commitTilemapChange(nextTilemap, pushHistoryOnce);
     },
     [
       tilemap,
       activeTool,
       levelIndex,
-      cellMap,
+      gameplayCells,
+      decorCells,
+      foregroundCellMap,
       selectedPlaced,
       selectedBrush,
       commitTilemapChange,
       simplifiedLesson2,
+      freeBuildUnlocked,
       showLimitNotice,
     ],
   );
@@ -1298,9 +1580,8 @@ export function TilemapEditor({
       return true;
     };
 
-    // 2. Decor pass
-    for (const c of tilemap.cells) {
-      if (resolveTileKind(c) !== 'decor') continue;
+    // 2. Decor pass (independent visual background layer behind blocks & objects)
+    for (const c of decorCells) {
       drawSpriteFlush(c.ref, c.col * cellPx + 2, c.row * cellPx + 2, cellPx - 4, cellPx - 2, true);
     }
 
@@ -1329,7 +1610,7 @@ export function TilemapEditor({
       return true;
     };
 
-    for (const c of tilemap.cells) {
+    for (const c of gameplayCells) {
       if (resolveTileKind(c) !== 'solid') continue;
       const x = c.col * cellPx;
       const y = c.row * cellPx;
@@ -1403,7 +1684,7 @@ export function TilemapEditor({
     }
 
     // 4. Collectibles, Hazards, Enemies, Springs, Checkpoints
-    for (const c of tilemap.cells) {
+    for (const c of gameplayCells) {
       const kind = resolveTileKind(c);
       if (kind === 'solid' || kind === 'decor') continue;
       const x = c.col * cellPx;
@@ -1413,13 +1694,45 @@ export function TilemapEditor({
         drawSpriteFlush(c.ref, x + pad, y + pad, cellPx - pad * 2, cellPx - pad * 2, false);
       } else {
         drawSpriteFlush(c.ref, x + 2, y + 2, cellPx - 4, cellPx - 2, true);
+        if (kind === 'checkpoint') {
+          ctx.save();
+          ctx.fillStyle = '#0F766E';
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1;
+          ctx.fillRect(x + cellPx - 20, y + 1, 19, 11);
+          ctx.strokeRect(x + cellPx - 20, y + 1, 19, 11);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '800 7px Onest, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('ЧК', x + cellPx - 10.5, y + 9);
+          ctx.restore();
+        }
       }
     }
 
-    // 5. Spawn Hero (boots flush at (spawn.row + 1) * cellPx)
+    // 5. Spawn Hero (green Start marker + boots flush at (spawn.row + 1) * cellPx)
     {
       const sx = tilemap.spawn.col * cellPx;
       const sy = tilemap.spawn.row * cellPx;
+      ctx.save();
+      const sGrad = ctx.createRadialGradient(
+        sx + cellPx / 2,
+        sy + cellPx * 0.55,
+        4,
+        sx + cellPx / 2,
+        sy + cellPx * 0.55,
+        cellPx * 0.85,
+      );
+      sGrad.addColorStop(0, 'rgba(16, 185, 129, 0.32)');
+      sGrad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+      ctx.fillStyle = sGrad;
+      ctx.beginPath();
+      ctx.arc(sx + cellPx / 2, sy + cellPx * 0.55, cellPx * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.88)';
+      ctx.fillRect(sx + 4, sy + cellPx - 4, cellPx - 8, 4);
+      ctx.restore();
+
       const heroBoxW = cellPx * 1.35;
       const heroBoxH = cellPx * 1.65;
       const drewHero = drawSpriteFlush(
@@ -1431,25 +1744,28 @@ export function TilemapEditor({
         true,
       );
       if (!drewHero) {
-        ctx.fillStyle = '#20B5A7';
+        ctx.fillStyle = '#10B981';
         ctx.fillRect(sx + cellPx * 0.25, sy + 2, cellPx * 0.5, cellPx - 2);
       }
       ctx.save();
-      ctx.fillStyle = 'rgba(16, 185, 129, 0.92)';
-      ctx.fillRect(sx + 2, sy + 2, Math.max(30, cellPx - 4), 12);
+      ctx.fillStyle = '#059669';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(sx + 1, sy - 2, Math.max(34, cellPx - 2), 14);
+      ctx.strokeRect(sx + 1, sy - 2, Math.max(34, cellPx - 2), 14);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '800 8px Onest, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('СТАРТ', sx + Math.max(30, cellPx - 4) / 2 + 2, sy + 11);
+      ctx.fillText('СТАРТ', sx + Math.max(34, cellPx - 2) / 2 + 1, sy + 8);
       ctx.restore();
     }
 
-    // 6. Finish Portal (base flush at (portal.row + 1) * cellPx)
+    // 6. Yellow Finish Beacon (unmistakably distinct from decor, base flush at (portal.row + 1) * cellPx)
     {
       const px = tilemap.portal.col * cellPx;
       const py = tilemap.portal.row * cellPx;
-      const pBoxW = cellPx * 1.45;
-      const pBoxH = cellPx * 1.8;
+      const pBoxW = cellPx * 1.35;
+      const pBoxH = cellPx * 1.7;
       ctx.save();
       const grad = ctx.createRadialGradient(
         px + cellPx / 2,
@@ -1457,14 +1773,24 @@ export function TilemapEditor({
         4,
         px + cellPx / 2,
         py + cellPx * 0.35,
-        cellPx * 0.9,
+        cellPx * 1.1,
       );
-      grad.addColorStop(0, 'rgba(245, 158, 11, 0.45)');
+      grad.addColorStop(0, 'rgba(250, 204, 21, 0.72)');
+      grad.addColorStop(0.55, 'rgba(245, 158, 11, 0.32)');
       grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(px + cellPx / 2, py + cellPx * 0.35, cellPx * 0.9, 0, Math.PI * 2);
+      ctx.arc(px + cellPx / 2, py + cellPx * 0.35, cellPx * 1.1, 0, Math.PI * 2);
       ctx.fill();
+
+      // Golden beacon ring + pedestal line
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(px + cellPx / 2, py + cellPx * 0.42, cellPx * 0.42, cellPx * 0.56, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(px + 3, py + cellPx - 5, cellPx - 6, 5);
       ctx.restore();
 
       const drewPortal = drawSpriteFlush(
@@ -1476,18 +1802,21 @@ export function TilemapEditor({
         true,
       );
       if (!drewPortal) {
-        ctx.fillStyle = '#F59E0B';
+        ctx.fillStyle = '#FACC15';
         ctx.beginPath();
-        ctx.ellipse(px + cellPx / 2, py + cellPx * 0.4, cellPx * 0.35, cellPx * 0.55, 0, 0, Math.PI * 2);
+        ctx.ellipse(px + cellPx / 2, py + cellPx * 0.42, cellPx * 0.35, cellPx * 0.52, 0, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.save();
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.94)';
-      ctx.fillRect(px + 2, py + 2, Math.max(32, cellPx - 4), 12);
-      ctx.fillStyle = '#0F172A';
+      ctx.fillStyle = '#FACC15';
+      ctx.strokeStyle = '#78350F';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(px + 1, py - 2, Math.max(36, cellPx - 2), 14);
+      ctx.strokeRect(px + 1, py - 2, Math.max(36, cellPx - 2), 14);
+      ctx.fillStyle = '#1E293B';
       ctx.font = '800 8px Onest, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('ФИНИШ', px + Math.max(32, cellPx - 4) / 2 + 2, py + 11);
+      ctx.fillText('ФИНИШ', px + Math.max(36, cellPx - 2) / 2 + 1, py + 8);
       ctx.restore();
     }
 
@@ -1631,7 +1960,11 @@ export function TilemapEditor({
       } else if (origin.type === 'portal') {
         drawSpriteFlush(portalRef, dx + 2, dy + 2, cellPx - 4, cellPx - 2, true);
       } else {
-        const moving = cellMap.get(`${origin.col},${origin.row}`);
+        const movingKey = `${origin.col},${origin.row}`;
+        const moving =
+          origin.layer === 'decor'
+            ? decorCellMap.get(movingKey)
+            : foregroundCellMap.get(movingKey) ?? decorCellMap.get(movingKey);
         if (moving) {
           if (resolveTileKind(moving) === 'solid' && isModularTileRef(moving.ref)) {
             drawModularTileCell(ctx, dx, dy, cellPx, cellPx, moving.ref, {
@@ -1654,10 +1987,14 @@ export function TilemapEditor({
     }
   }, [
     tilemap,
+    decorCells,
+    gameplayCells,
     cellPx,
     showGrid,
     solidCellMap,
     cellMap,
+    foregroundCellMap,
+    decorCellMap,
     visibleProblemCells,
     heroIdleRef,
     portalRef,
@@ -1692,7 +2029,12 @@ export function TilemapEditor({
     ctx.fillStyle = 'rgba(255,255,255,0.05)';
     ctx.fillRect(0, 10 * ch, w, 2 * ch);
 
-    for (const c of tilemap.cells) {
+    for (const c of decorCells) {
+      ctx.fillStyle = '#64748B';
+      ctx.fillRect(c.col * cw, c.row * ch, Math.max(2, cw), Math.max(2, ch));
+    }
+
+    for (const c of gameplayCells) {
       const kind = resolveTileKind(c);
       ctx.fillStyle =
         kind === 'solid'
@@ -1792,6 +2134,7 @@ export function TilemapEditor({
     const rightBtn = e.button === 2;
     if (rightBtn) {
       isDraggingRef.current = true;
+      setIsDraggingStroke(true);
       dragModeRef.current = 'erase';
       strokeSnapshotPushedRef.current = false;
       lastPaintedKeyRef.current = `${col},${row}`;
@@ -1801,7 +2144,14 @@ export function TilemapEditor({
 
     const isSpawn = tilemap.spawn.col === col && tilemap.spawn.row === row;
     const isPortal = tilemap.portal.col === col && tilemap.portal.row === row;
-    const cell = cellMap.get(`${col},${row}`);
+    const fgCell = foregroundCellMap.get(`${col},${row}`);
+    const bgDecorCell = decorCellMap.get(`${col},${row}`);
+    const pickedLayer: 'foreground' | 'decor' | undefined = fgCell
+      ? 'foreground'
+      : bgDecorCell
+        ? 'decor'
+        : undefined;
+    const cell = fgCell ?? bgDecorCell;
 
     if (effectiveCursorMode === 'select') {
       if (isSpawn) {
@@ -1810,6 +2160,7 @@ export function TilemapEditor({
         dragMoveOriginRef.current = origin;
         dragModeRef.current = 'move';
         isDraggingRef.current = true;
+        setIsDraggingStroke(true);
         setDragMoveTarget({ col, row });
       } else if (isPortal) {
         const origin: SelectedPlacedTarget = { type: 'portal' };
@@ -1817,13 +2168,15 @@ export function TilemapEditor({
         dragMoveOriginRef.current = origin;
         dragModeRef.current = 'move';
         isDraggingRef.current = true;
+        setIsDraggingStroke(true);
         setDragMoveTarget({ col, row });
       } else if (cell) {
-        const origin: SelectedPlacedTarget = { type: 'cell', col, row };
+        const origin: SelectedPlacedTarget = { type: 'cell', col, row, layer: pickedLayer };
         setSelectedPlaced(origin);
         dragMoveOriginRef.current = origin;
         dragModeRef.current = 'move';
         isDraggingRef.current = true;
+        setIsDraggingStroke(true);
         setDragMoveTarget({ col, row });
       } else {
         setSelectedPlaced(null);
@@ -1838,6 +2191,7 @@ export function TilemapEditor({
 
     const mode = effectiveCursorMode === 'erase' ? 'erase' : 'paint';
     isDraggingRef.current = true;
+    setIsDraggingStroke(true);
     dragModeRef.current = mode;
     strokeSnapshotPushedRef.current = false;
     lastPaintedKeyRef.current = `${col},${row}`;
@@ -1944,7 +2298,17 @@ export function TilemapEditor({
           kind,
           title: cleanTitle,
         });
-        setActiveTab('my-materials');
+        setActiveTab(
+          kind === 'solid'
+            ? 'blocks'
+            : kind === 'decor'
+              ? 'decor'
+              : kind === 'collectible'
+                ? 'bonuses'
+                : kind === 'enemy'
+                  ? 'enemies'
+                  : 'hazards',
+        );
         setActiveTool('brush');
       }
     } finally {
@@ -2011,6 +2375,18 @@ export function TilemapEditor({
     setShowPlaytestRouteDialog(report.status === 'unpassable' || report.issues.length > 0);
     setPlayTestNonce((n) => n + 1);
     setIsPlayTesting(true);
+    const fsRoot = editorRootRef.current;
+    if (
+      fsRoot &&
+      typeof fsRoot.requestFullscreen === 'function' &&
+      typeof document !== 'undefined' &&
+      !document.fullscreenElement
+    ) {
+      enteredPlaytestFsRef.current = true;
+      void fsRoot.requestFullscreen().catch(() => {
+        enteredPlaytestFsRef.current = false;
+      });
+    }
     if (simplifiedLesson2 && onUpdateProject) {
       onUpdateProject((prev) => {
         const prevM2 = prev.missions['mission-02'] ?? {
@@ -2043,6 +2419,16 @@ export function TilemapEditor({
     soundFx.playClick();
     setShowPlaytestRouteDialog(false);
     setIsPlayTesting(false);
+    if (
+      enteredPlaytestFsRef.current &&
+      typeof document !== 'undefined' &&
+      document.fullscreenElement === editorRootRef.current
+    ) {
+      enteredPlaytestFsRef.current = false;
+      void document.exitFullscreen?.().catch(() => {});
+    } else {
+      enteredPlaytestFsRef.current = false;
+    }
     const saved = savedPlaytestScrollRef.current;
     if (saved) {
       requestAnimationFrame(() => {
@@ -2140,10 +2526,6 @@ export function TilemapEditor({
             },
           },
         };
-        const curQ = getNormalizedLesson2QuestState(prepared);
-        if (curQ.completedIds.includes('q5_enemy') && !curQ.completedIds.includes('q6_goal')) {
-          return verifyAndAdvanceLesson2Quest(prepared, 'q6_goal').nextProject;
-        }
         return prepared;
       });
     }
@@ -2389,7 +2771,7 @@ export function TilemapEditor({
     { id: 'hand', label: 'Рука', keyChar: 'H', shortHint: 'Двигать карту (H или Пробел)', icon: Hand },
     { id: 'erase', label: 'Ластик', keyChar: 'E', shortHint: 'Стирать элементы (E или ПКМ)', icon: Eraser },
     { id: 'spawn', label: 'Старт', keyChar: 'S', shortHint: 'Поставить старт героя (S)', icon: Compass },
-    { id: 'portal', label: 'Портал', keyChar: 'F', shortHint: 'Поставить финишный портал (F)', icon: Flag },
+    { id: 'portal', label: 'Финиш', keyChar: 'F', shortHint: 'Поставить финиш уровня (F)', icon: Flag },
   ];
 
   const renderSettingsContent = (dark: boolean) => (
@@ -2635,7 +3017,7 @@ export function TilemapEditor({
     effectiveCursorMode === 'select'
       ? hoverHasObject
         ? 'Нажми на объект или потяни, чтобы переместить · Del — удалить'
-        : 'Выбери блок, старт или портал на карте'
+        : 'Выбери блок, старт или финиш на карте'
       : effectiveCursorMode === 'hand'
         ? 'Зажми мышь и перетаскивай поле, чтобы осмотреть другие части уровня'
         : effectiveCursorMode === 'erase'
@@ -2643,61 +3025,94 @@ export function TilemapEditor({
           : effectiveCursorMode === 'spawn'
             ? 'Старт (S) | Нажми на клетку над платформой для старта героя'
             : effectiveCursorMode === 'portal'
-              ? 'Портал (F) | Нажми на клетку для финишного портала'
+              ? 'Финиш (F) | Нажми на клетку для жёлтой точки финиша'
               : `Кисть (B) | ЛКМ — ставить · ПКМ — удалить · Пробел+тянуть — обзор · G — сетка`;
+
+  const gameDisplayTitle = project.gameBrief.title?.trim() || level.name || `Уровень ${levelIndex + 1}`;
+  const saveStatusText =
+    saveStatus === 'saving'
+      ? 'Сохраняем…'
+      : saveStatus === 'error'
+        ? 'Ошибка сохранения — повторить'
+        : savedFeedback || 'Сохранено';
 
   return (
     <div className="space-y-3">
       {/* Inline Launcher Banner when exited from fullscreen */}
       {!isFullscreen && (
         <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] text-[#263D45] flex flex-wrap items-center justify-between gap-3 shadow-xs">
-          <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-display font-extrabold text-sm sm:text-base text-[#263D45]">
-                {level.name || `Уровень ${levelIndex + 1}`} · Студия 2D-уровня
+          <div className="space-y-1 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span
+                className="font-display font-extrabold text-sm sm:text-base text-[#263D45] truncate max-w-[260px]"
+                title={`${gameDisplayTitle} · ${level.name || `Уровень ${levelIndex + 1}`}`}
+              >
+                {gameDisplayTitle}
               </span>
-              <span className="text-xs font-bold text-[#168E86]">{currentWorldName}</span>
+              <span
+                className="text-xs font-bold text-[#168E86] truncate max-w-[180px]"
+                title={currentWorldName}
+              >
+                · {currentWorldName}
+              </span>
             </div>
             <p className="text-xs text-[#4C656C] tabular-nums">
-              Блоков: {tilemap.cells.filter((c) => resolveTileKind(c) === 'solid').length} ·
+              Блоков: {gameplayCells.filter((c) => resolveTileKind(c) === 'solid').length} ·
               Бонусов: {passability.stats.collectibleCount} ·
-              Опасностей: {passability.stats.hazardCount + passability.stats.enemyCount} ·{' '}
-              {!hasTestedCurrentLevel ? (
-                <strong className="text-[#263D45]">Маршрут ещё не проверен</strong>
-              ) : (
-                <strong
-                  className={
-                    passability.status === 'passable'
-                      ? 'text-[#168E86]'
-                      : passability.status === 'risky'
-                        ? 'text-[#B45309]'
-                        : 'text-[#C64528]'
-                  }
-                >
-                  {passability.label}
-                </strong>
-              )}
+              Опасностей: {passability.stats.hazardCount + passability.stats.enemyCount}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={launchPlayTest}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              data-testid="inline-save-btn"
+              onClick={() => void handleSaveNow()}
+              disabled={saveStatus === 'saving'}
+              className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                saveStatus === 'error'
+                  ? 'bg-[#FFF3EF] border-[#F28C69] text-[#B54325]'
+                  : 'bg-[#20B5A7] hover:bg-[#168E86] border-[#20B5A7] text-white'
+              }`}
             >
-              <Play className="w-4 h-4 fill-current" />
-              <span>Запустить тест игры</span>
+              <Save className="w-3.5 h-3.5 shrink-0" />
+              <span>{saveStatus === 'saving' ? 'Сохраняем…' : 'Сохранить'}</span>
             </button>
+            <span className="text-[11px] font-bold text-[#4C656C] whitespace-nowrap">
+              {saveStatusText}
+            </span>
+            <div className="flex flex-col items-end">
+              <button
+                type="button"
+                onClick={launchPlayTest}
+                disabled={!playtestGate.allowed}
+                aria-disabled={!playtestGate.allowed}
+                title={playtestGate.allowed ? 'Запустить тест игры' : playtestGate.reason}
+                className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  playtestGate.allowed
+                    ? 'bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] cursor-pointer'
+                    : 'bg-[#E5ECEB] border border-[#CFDCD9] text-[#6E858C] cursor-not-allowed'
+                }`}
+              >
+                {!playtestGate.allowed && <Lock className="w-3.5 h-3.5 shrink-0" />}
+                {playtestGate.allowed && <Play className="w-4 h-4 fill-current" />}
+                <span>Тест игры</span>
+              </button>
+              {!playtestGate.allowed && playtestGate.shortReason && (
+                <span className="text-[10px] font-semibold text-[#6E858C] mt-0.5">
+                  {playtestGate.shortReason}
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => {
                 soundFx.playClick();
                 setIsFullscreen(true);
               }}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/50 hover:bg-[#D8F2EE] text-[#116E67] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Maximize2 className="w-4 h-4" />
-              <span>Открыть полноэкранный редактор</span>
+              <span>Открыть редактор</span>
             </button>
           </div>
         </div>
@@ -2715,10 +3130,10 @@ export function TilemapEditor({
         data-testid="level-editor-root"
         data-fullscreen={isFullscreen || browserFullscreen ? 'true' : 'false'}
       >
-        {/* Single Unified Top Studio Toolbar (No duplicate action dock below) */}
-        <header className="relative z-30 px-2.5 sm:px-3.5 py-2 bg-white border-b border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2 shrink-0 shadow-2xs">
-          {/* Left: Back to Lesson + Level & World Identity + Route Check */}
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
+        {/* Single Compact Unified Top Studio Bar (Permanent Save & Playtest cluster) */}
+        <header className="relative z-30 px-2.5 sm:px-3 py-1.5 bg-white border-b border-[#DFE9E7] flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 shrink-0 shadow-2xs">
+          {/* Left: Back to Lesson + Compact Game & World Title */}
+          <div className="flex items-center gap-1.5 min-w-0 shrink">
             {isFullscreen && !hideBackButtonInFullscreen ? (
               <button
                 type="button"
@@ -2729,9 +3144,9 @@ export function TilemapEditor({
                   }
                   setIsFullscreen(false);
                 }}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F0EE] border border-[#DFE9E7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F0EE] border border-[#DFE9E7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                 <span>Вернуться в урок</span>
               </button>
             ) : !isFullscreen ? (
@@ -2742,114 +3157,93 @@ export function TilemapEditor({
                   setIsFullscreen(true);
                 }}
                 title="Открыть редактор на весь экран"
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
                 <span>На весь экран</span>
               </button>
             ) : null}
 
-            <div className="hidden sm:flex items-center gap-1.5 min-w-0">
-              <span className="font-display font-extrabold text-xs sm:text-sm text-[#263D45] truncate max-w-[150px]">
-                {level.name || `Уровень ${levelIndex + 1}`}
+            <div
+              className="hidden sm:flex flex-col min-w-0 max-w-[112px] xl:max-w-[168px]"
+              title={`${gameDisplayTitle} · ${currentWorldName}`}
+            >
+              <span className="font-display font-extrabold text-xs text-[#263D45] truncate leading-tight">
+                {gameDisplayTitle}
               </span>
-              <span className="text-[11px] font-bold text-[#168E86] truncate max-w-[140px]">
-                · {currentWorldName}
+              <span className="text-[10px] font-bold text-[#168E86] truncate leading-tight">
+                {currentWorldName}
               </span>
             </div>
-
-            <button
-              type="button"
-              onClick={() => setPassabilityModalOpen((v) => !v)}
-              className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                !hasTestedCurrentLevel
-                  ? 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C]'
-                  : passability.status === 'passable'
-                    ? 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#116E67]'
-                    : passability.status === 'risky'
-                      ? 'bg-[#FFFBF0] border-[#F3C54A] text-[#9A6300]'
-                      : 'bg-[#FFF4F2] border-[#F28C69] text-[#B54325]'
-              }`}
-              title="Проверка маршрута выполняется при запуске теста игры"
-            >
-              {!hasTestedCurrentLevel ? (
-                <Compass className="w-3.5 h-3.5 shrink-0" />
-              ) : passability.status === 'passable' ? (
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>
-                {!hasTestedCurrentLevel ? 'Маршрут не проверен' : passability.label}
-              </span>
-            </button>
           </div>
 
-          {/* Center: 6 Editing Tools + History + Zoom + Grid + Fit + Fullscreen */}
-          <div className="flex flex-wrap items-center gap-1">
-            {toolbarButtons.map((tool) => {
-              const Icon = tool.icon;
-              const active = effectiveCursorMode === tool.id;
-              return (
-                <button
-                  key={tool.id}
-                  type="button"
-                  data-tour-target={`tool-${tool.id}`}
-                  title={tool.shortHint}
-                  aria-label={tool.label}
-                  aria-pressed={active}
-                  onClick={() => {
-                    soundFx.playClick();
-                    setActiveTool(tool.id);
-                  }}
-                  className={`min-h-[38px] px-2.5 py-1 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all ${
-                    active
-                      ? tool.id === 'erase'
-                        ? 'bg-[#EF4444] border-[#DC2626] text-white shadow-xs ring-2 ring-[#EF4444]/25'
-                        : 'bg-[#20B5A7] border-[#168E86] text-white shadow-xs ring-2 ring-[#20B5A7]/25'
-                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7] hover:bg-[#EAF8F6]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden xl:inline">{tool.label}</span>
-                </button>
-              );
-            })}
+          {/* Center: Compact Core Tools + History + Zoom/Grid/Fit + More Menu */}
+          <div className="flex flex-wrap items-center gap-1 min-w-0">
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7]">
+              {toolbarButtons.map((tool) => {
+                const Icon = tool.icon;
+                const active = effectiveCursorMode === tool.id;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    data-tour-target={`tool-${tool.id}`}
+                    title={tool.shortHint}
+                    aria-label={tool.label}
+                    aria-pressed={active}
+                    onClick={() => {
+                      soundFx.playClick();
+                      setActiveTool(tool.id);
+                    }}
+                    className={`min-h-[32px] px-1.5 xl:px-2 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-all ${
+                      active
+                        ? tool.id === 'erase'
+                          ? 'bg-[#EF4444] text-white shadow-2xs'
+                          : 'bg-[#20B5A7] text-white shadow-2xs'
+                        : 'text-[#263D45] hover:bg-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden 2xl:inline">{tool.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-            <div className="h-5 w-px bg-[#DFE9E7] mx-0.5 hidden sm:block" />
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7]">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                title="Отменить (Ctrl+Z)"
+                aria-label="Отменить"
+                className="min-h-[32px] min-w-[30px] px-1.5 rounded-lg text-[#263D45] hover:bg-white cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                title="Повторить (Ctrl+Y)"
+                aria-label="Повторить"
+                className="min-h-[32px] min-w-[30px] px-1.5 rounded-lg text-[#263D45] hover:bg-white cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
-            <button
-              type="button"
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              title="Отменить (Ctrl+Z)"
-              aria-label="Отменить"
-              className="min-h-[38px] min-w-[38px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7] cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleRedo}
-              disabled={redoStack.length === 0}
-              title="Повторить (Ctrl+Y)"
-              aria-label="Повторить"
-              className="min-h-[38px] min-w-[38px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7] cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-            </button>
-
-            <div className="inline-flex items-center rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] overflow-hidden shrink-0">
+            <div className="inline-flex items-center rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] overflow-hidden shrink-0">
               <button
                 type="button"
                 onClick={() => handleZoomDelta(-1)}
                 title="Отдалить (-)"
                 aria-label="Отдалить"
-                className="min-h-[36px] px-2 inline-flex items-center justify-center hover:bg-[#E7F0EE] cursor-pointer text-[#263D45]"
+                className="min-h-[32px] px-1.5 inline-flex items-center justify-center hover:bg-white cursor-pointer text-[#263D45]"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
-              <span className="px-1.5 text-[11px] font-bold tabular-nums select-none text-[#263D45]">
+              <span className="px-1 text-[11px] font-bold tabular-nums select-none text-[#263D45]">
                 {zoomPercent}%
               </span>
               <button
@@ -2857,7 +3251,7 @@ export function TilemapEditor({
                 onClick={() => handleZoomDelta(1)}
                 title="Приблизить (+)"
                 aria-label="Приблизить"
-                className="min-h-[36px] px-2 inline-flex items-center justify-center hover:bg-[#E7F0EE] cursor-pointer text-[#263D45]"
+                className="min-h-[32px] px-1.5 inline-flex items-center justify-center hover:bg-white cursor-pointer text-[#263D45]"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
@@ -2869,14 +3263,13 @@ export function TilemapEditor({
               aria-pressed={showGrid}
               title="Показать или скрыть сетку (G)"
               aria-label="Сетка"
-              className={`min-h-[38px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`min-h-[34px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                 showGrid
                   ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
                   : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C]'
               }`}
             >
               <Grid3x3 className="w-3.5 h-3.5" />
-              <span className="hidden 2xl:inline">Сетка</span>
             </button>
 
             <button
@@ -2884,128 +3277,197 @@ export function TilemapEditor({
               onClick={handleFitToScreen}
               title="Вместить весь уровень на экран (0)"
               aria-label="Вместить"
-              className="min-h-[38px] px-2.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[34px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Scan className="w-3.5 h-3.5" />
-              <span className="hidden 2xl:inline">Вместить</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setSettingsModalOpen(true)}
-              title="Настройки скорости, прыжка и сброс карты"
-              aria-label="Настройки уровня"
-              className="min-h-[38px] px-2.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Настройки</span>
-            </button>
+            {(freeBuildUnlocked || !simplifiedLesson2) && (
+              <button
+                type="button"
+                data-testid="expand-map-width-btn"
+                onClick={() => handleExpandMapWidth(16)}
+                disabled={tilemap.cols >= 120}
+                title={
+                  tilemap.cols >= 120
+                    ? 'Достигнута максимальная длина уровня (120 кл.)'
+                    : `Расширить длину уровня (+16 клеток, сейчас ${tilemap.cols})`
+                }
+                className="min-h-[34px] px-2 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>+16 кл.</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={handleToggleBrowserFullscreen}
-              title={browserFullscreen ? 'Выйти из полноэкранного режима браузера' : 'Развернуть на весь экран браузера'}
-              aria-label="Во весь экран браузера"
-              className={`min-h-[38px] min-w-[38px] px-2 rounded-xl border inline-flex items-center justify-center cursor-pointer shrink-0 ${
-                browserFullscreen
-                  ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]'
-              }`}
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
+            {/* Secondary actions compact dropdown */}
+            <div className="relative" ref={moreMenuRef}>
+              <button
+                type="button"
+                data-testid="editor-more-btn"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-expanded={moreMenuOpen}
+                title="Дополнительные настройки и справка"
+                aria-label="Ещё"
+                className={`min-h-[34px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                  moreMenuOpen
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7] hover:text-[#263D45]'
+                }`}
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Ещё</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setHelpModalOpen(true)}
-              title="Подсказка по управлению"
-              aria-label="Помощь"
-              className="min-h-[38px] min-w-[38px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[#4C656C] hover:border-[#F59E0B] hover:text-[#263D45] inline-flex items-center justify-center cursor-pointer shrink-0"
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-            </button>
+              {moreMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-white border border-[#DFE9E7] shadow-xl p-1.5 z-50 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setSettingsModalOpen(true);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#168E86]" />
+                    <span>Настройки уровня и сброс</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleToggleBrowserFullscreen();
+                    }}
+                    className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5 text-[#168E86]" />
+                    <span>
+                      {browserFullscreen ? 'Выйти из полного экрана' : 'Во весь экран браузера'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setHelpModalOpen(true);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 text-[#168E86]" />
+                    <span>Справка и обучение</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Right: Collapse Toggle + Mobile Drawer + Real Save + Single Playtest */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Right: Permanent Non-Hiding Save + Status + Playtest Cluster */}
+          <div
+            data-testid="editor-persistent-actions"
+            className="flex items-center gap-1.5 shrink-0 ml-auto lg:ml-0"
+          >
             <button
               type="button"
               onClick={() => setSidebarCollapsed((v) => !v)}
               title={sidebarCollapsed ? 'Показать панель материалов' : 'Свернуть панель материалов'}
               aria-label={sidebarCollapsed ? 'Показать материалы' : 'Свернуть материалы'}
-              className="hidden lg:inline-flex min-h-[38px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden lg:inline-flex min-h-[34px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               {sidebarCollapsed ? (
                 <PanelRightOpen className="w-3.5 h-3.5 text-[#168E86]" />
               ) : (
                 <PanelRightClose className="w-3.5 h-3.5 text-[#4C656C]" />
               )}
-              <span className="hidden 2xl:inline">
-                {sidebarCollapsed ? 'Материалы' : 'Свернуть'}
-              </span>
             </button>
 
             <button
               type="button"
               onClick={() => setMobilePaletteOpen((v) => !v)}
-              className={`lg:hidden min-h-[38px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`lg:hidden min-h-[34px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                 mobilePaletteOpen
                   ? 'bg-[#F59E0B] border-[#F59E0B] text-[#263D45]'
                   : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
               }`}
             >
-              <Layers className="w-4 h-4" />
+              <Layers className="w-3.5 h-3.5" />
               <span>Материалы</span>
             </button>
 
-            <button
-              type="button"
-              data-testid="editor-save-btn"
-              onClick={() => void handleSaveNow()}
-              disabled={saveStatus === 'saving'}
-              title="Сохранить уровень (Ctrl+S)"
-              aria-label="Сохранить"
-              className={`min-h-[38px] px-2.5 sm:px-3 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                saveStatus === 'error'
-                  ? 'bg-[#FFF3EF] border-[#F28C69] text-[#B54325] hover:bg-[#FFE6DF]'
-                  : saveStatus === 'saving'
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] cursor-wait'
-                    : savedFeedback
-                      ? 'bg-[#168E86] border-[#168E86] text-white'
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="editor-save-btn"
+                onClick={() => void handleSaveNow()}
+                disabled={saveStatus === 'saving'}
+                title="Сохранить уровень (Ctrl+S)"
+                aria-label="Сохранить"
+                className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                  saveStatus === 'error'
+                    ? 'bg-[#FFF3EF] border-[#F28C69] text-[#B54325] hover:bg-[#FFE6DF]'
+                    : saveStatus === 'saving'
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] cursor-wait'
                       : 'bg-[#20B5A7] hover:bg-[#168E86] border-[#20B5A7] text-white'
-              }`}
-            >
-              <Save className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {saveStatus === 'saving'
-                  ? 'Сохраняем…'
-                  : saveStatus === 'error'
-                    ? 'Ошибка сохранения — повторить'
-                    : savedFeedback || (saveStatus === 'saved' ? 'Сохранено' : 'Сохранить')}
+                }`}
+              >
+                <Save className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {saveStatus === 'saving'
+                    ? 'Сохраняем…'
+                    : saveStatus === 'error'
+                      ? 'Ошибка сохранения — повторить'
+                      : 'Сохранить'}
+                </span>
+              </button>
+              <span
+                data-testid="editor-save-status"
+                className={`hidden md:inline text-[11px] font-bold whitespace-nowrap ${
+                  saveStatus === 'error'
+                    ? 'text-[#B54325]'
+                    : saveStatus === 'saving'
+                      ? 'text-[#116E67]'
+                      : 'text-[#4C656C]'
+                }`}
+              >
+                {saveStatusText}
               </span>
-            </button>
+            </div>
 
-            <button
-              type="button"
-              data-tour-target="playtest-btn"
-              data-testid="editor-playtest-btn"
-              onClick={launchPlayTest}
-              disabled={!playtestGate.allowed}
-              aria-disabled={!playtestGate.allowed}
-              title={
-                playtestGate.allowed
-                  ? 'Запустить тест уровня'
-                  : playtestGate.reason || 'Сначала выполни задания 1–6'
-              }
-              className={`min-h-[38px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
-                playtestGate.allowed
-                  ? 'bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] cursor-pointer'
-                  : 'bg-[#E5ECEB] border border-[#CFDCD9] text-[#6E858C] cursor-not-allowed'
-              }`}
-            >
-              <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-              <span>Тест игры</span>
-            </button>
+            <div className="flex flex-col items-end shrink-0">
+              <button
+                type="button"
+                data-tour-target="playtest-btn"
+                data-testid="editor-playtest-btn"
+                onClick={launchPlayTest}
+                disabled={!playtestGate.allowed}
+                aria-disabled={!playtestGate.allowed}
+                title={
+                  playtestGate.allowed
+                    ? 'Запустить тест уровня'
+                    : playtestGate.reason || 'Сначала выполни задания 1–6'
+                }
+                className={`min-h-[34px] px-2.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
+                  playtestGate.allowed
+                    ? 'bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] cursor-pointer'
+                    : 'bg-[#E5ECEB] border border-[#CFDCD9] text-[#6E858C] cursor-not-allowed'
+                }`}
+              >
+                {!playtestGate.allowed ? (
+                  <Lock className="w-3 h-3 shrink-0" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                )}
+                <span>Тест игры</span>
+              </button>
+              {!playtestGate.allowed && playtestGate.shortReason && (
+                <span
+                  data-testid="playtest-lock-reason"
+                  className="hidden sm:inline-block max-w-[165px] truncate text-[10px] font-semibold text-[#6E858C] leading-tight mt-0.5"
+                  title={playtestGate.reason}
+                >
+                  {playtestGate.shortReason}
+                </span>
+              )}
+            </div>
           </div>
         </header>
 
@@ -3018,10 +3480,13 @@ export function TilemapEditor({
             openQuestAfterTourNonce={openQuestAfterTourNonce}
             insideFullscreenContainer={isFullscreen || browserFullscreen}
             suppressAutoPopup={tourOpen || isPlayTesting}
+            suppressAutoVerify={tourOpen || isPlayTesting || isDraggingStroke}
             onNavigateEditorTarget={(targetTab: Lesson2QuestTargetTab, targetTool) => {
               setSidebarCollapsed(false);
               setActiveTab(targetTab);
-              setMobilePaletteOpen(true);
+              if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                setMobilePaletteOpen(true);
+              }
               if (targetTool === 'brush' || targetTool === 'select') {
                 setActiveTool(targetTool);
               }
@@ -3096,6 +3561,45 @@ export function TilemapEditor({
               </div>
             )}
 
+            {!simplifiedLesson2 &&
+              levelIndex >= 1 &&
+              !checkpointTipDismissed &&
+              !gameplayCells.some((c) => resolveTileKind(c) === 'checkpoint') && (
+                <div
+                  data-testid="lesson3-checkpoint-tip"
+                  className="px-3 py-1.5 bg-[#EAF8F6] border-b border-[#20B5A7]/40 text-xs font-bold text-[#116E67] flex flex-wrap items-center justify-between gap-2 shrink-0"
+                >
+                  <span>
+                    Совет Марка: этот уровень длинный — поставь «Чекпоинт» из вкладки «Бонусы», чтобы игроки не начинали сначала!
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setSidebarCollapsed(false);
+                        setActiveTab('bonuses');
+                        const cp = catalog.bonuses.find((item) => item.kind === 'checkpoint');
+                        if (cp) {
+                          handleSelectCatalogItem(cp);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#20B5A7] hover:bg-[#168E86] text-white text-[11px] font-extrabold cursor-pointer"
+                    >
+                      Выбрать Чекпоинт
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCheckpointTipDismissed(true)}
+                      aria-label="Скрыть совет"
+                      className="p-1 rounded-lg hover:bg-white text-[#4C656C] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
             {/* Interactive Canvas Viewport */}
             <div
               ref={canvasScrollRef}
@@ -3154,7 +3658,7 @@ export function TilemapEditor({
                           ? 'Ластик (E)'
                           : effectiveCursorMode === 'spawn'
                             ? 'Старт (S)'
-                            : 'Портал (F)'}
+                            : 'Финиш (F)'}
                 </span>
                 <span className="hidden md:inline text-[#C2D4D1]">|</span>
                 <span className="hidden md:inline text-[#4C656C] truncate">{activeHintBarText}</span>
@@ -3163,7 +3667,7 @@ export function TilemapEditor({
               {selectedPlaced && selectedPlaced.type !== 'cell' && (
                 <div className="pointer-events-auto px-2.5 py-1 rounded-xl bg-white/95 border border-[#20B5A7] text-xs font-bold text-[#116E67] flex items-center gap-2 shadow-md">
                   <span>
-                    {selectedPlaced.type === 'spawn' ? 'Выбран Старт' : 'Выбран Портал'}
+                    {selectedPlaced.type === 'spawn' ? 'Выбран Старт' : 'Выбран Финиш'}
                   </span>
                 </div>
               )}
@@ -3175,15 +3679,45 @@ export function TilemapEditor({
                   cell={selectedCell}
                   kind={selectedCellKind}
                   fallbackTitle={selectedCellTitle}
+                  layer={selectedActiveLayer}
+                  coexistingLayerLabel={
+                    selectedCoexistingCell
+                      ? selectedActiveLayer === 'decor'
+                        ? 'Игровой объект'
+                        : 'Декор (фон)'
+                      : undefined
+                  }
+                  onSwitchLayer={
+                    selectedCoexistingCell && selectedPlaced?.type === 'cell'
+                      ? () =>
+                          setSelectedPlaced({
+                            type: 'cell',
+                            col: selectedPlaced.col,
+                            row: selectedPlaced.row,
+                            layer: selectedActiveLayer === 'decor' ? 'foreground' : 'decor',
+                          })
+                      : undefined
+                  }
                   onUpdateCell={(col, row, updater) => {
-                    const nextMap = updateCellAtCoordinates(tilemap, col, row, updater);
+                    const nextMap = updateCellAtCoordinates(
+                      tilemap,
+                      col,
+                      row,
+                      updater,
+                      selectedActiveLayer,
+                    );
                     commitTilemapChange(nextMap, true, 'Изменены свойства объекта');
                   }}
                   onDeleteCell={(col, row) => {
-                    const nextCells = tilemap.cells.filter(
-                      (c) => !(c.col === col && c.row === row),
+                    const erased = eraseTilemapCellByLayer(
+                      tilemap,
+                      col,
+                      row,
+                      selectedActiveLayer,
                     );
-                    commitTilemapChange({ ...tilemap, cells: nextCells }, true, 'Удалён объект');
+                    if (erased.erasedLayer) {
+                      commitTilemapChange(erased.tilemap, true, 'Удалён объект');
+                    }
                     setSelectedPlaced(null);
                   }}
                   onClose={() => setSelectedPlaced(null)}
@@ -3223,37 +3757,56 @@ export function TilemapEditor({
                   X: {hoverCell ? hoverCell.col : '-'} Y: {hoverCell ? hoverCell.row : '-'}
                 </span>
                 <span className="text-[#C2D4D1]">|</span>
-                <span>Блоков: {tilemap.cells.filter((c) => resolveTileKind(c) === 'solid').length}</span>
+                <span>Блоков: {gameplayCells.filter((c) => resolveTileKind(c) === 'solid').length}</span>
                 <span>Бонусов: {passability.stats.collectibleCount}</span>
                 <span>Опасн.: {passability.stats.hazardCount + passability.stats.enemyCount}</span>
               </div>
             </div>
           </div>
 
-          {/* Right Sidebar: Collapsible Material Library (Fits cleanly on 1024px+ laptops) */}
+          {/* Right Sidebar: Collapsible & Resizable Material Library */}
           <aside
             data-tour-target="library"
+            style={{ '--sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
             className={`${
-              mobilePaletteOpen
-                ? 'flex fixed inset-y-0 right-0 top-[54px] z-30 shadow-2xl'
-                : sidebarCollapsed
-                  ? 'hidden'
-                  : 'hidden lg:flex'
-            } flex-col w-full sm:w-[316px] lg:w-[276px] xl:w-[324px] 2xl:w-[356px] shrink-0 bg-[#F9FCFB] border-l border-[#DFE9E7]`}
+              sidebarCollapsed
+                ? mobilePaletteOpen
+                  ? 'flex fixed inset-y-0 right-0 top-[50px] z-30 shadow-2xl w-full sm:w-[316px] lg:hidden'
+                  : 'hidden'
+                : mobilePaletteOpen
+                  ? 'flex fixed inset-y-0 right-0 top-[50px] z-30 shadow-2xl w-full sm:w-[316px] lg:static lg:inset-auto lg:z-auto lg:shadow-none lg:w-[var(--sidebar-w)]'
+                  : 'hidden lg:flex lg:w-[var(--sidebar-w)]'
+            } flex-col relative shrink-0 min-h-0 bg-[#F9FCFB] border-l border-[#DFE9E7]`}
           >
-            {/* World Header + All Worlds Filter */}
+            {/* Desktop Drag-to-Resize Handle */}
+            <div
+              role="separator"
+              data-testid="sidebar-resize-handle"
+              aria-orientation="vertical"
+              aria-label="Изменить ширину панели материалов"
+              title="Потяни, чтобы изменить ширину панели"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                sidebarResizingRef.current = {
+                  startX: e.clientX,
+                  startWidth: sidebarWidth,
+                };
+              }}
+              className="hidden lg:flex absolute left-0 inset-y-0 w-1.5 -ml-0.5 cursor-col-resize hover:bg-[#20B5A7]/40 active:bg-[#20B5A7] z-20 transition-colors"
+            />
+            {/* World Header + All Worlds Filter + Resize Toggle */}
             <div className="p-2.5 xl:p-3 bg-white border-b border-[#DFE9E7] space-y-2 shrink-0">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
                     Материалы уровня
                   </div>
-                  <div className="text-xs font-bold text-[#263D45] truncate">
+                  <div className="text-xs font-bold text-[#263D45] truncate" title={currentWorldName}>
                     Мир: «{currentWorldName}»
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#4C656C] cursor-pointer select-none">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4C656C] cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={showAllWorlds}
@@ -3262,6 +3815,16 @@ export function TilemapEditor({
                     />
                     <span>Все миры</span>
                   </label>
+                  <button
+                    type="button"
+                    data-testid="sidebar-width-toggle"
+                    onClick={() => setSidebarWidth((w) => (w >= 330 ? 260 : 356))}
+                    className="hidden lg:inline-flex p-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] text-[#4C656C] hover:text-[#263D45] hover:border-[#20B5A7] cursor-pointer"
+                    title={sidebarWidth >= 330 ? 'Сделать панель компактнее' : 'Сделать панель шире'}
+                    aria-label="Переключить ширину панели"
+                  >
+                    <MoveHorizontal className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => setMobilePaletteOpen(false)}
@@ -3698,7 +4261,7 @@ export function TilemapEditor({
                     </button>
                   </div>
                 </div>
-              ) : currentTabItems.length === 0 && !(activeTab === 'my-materials' && onOpenCustomCreator) ? (
+              ) : currentTabItems.length === 0 && !onOpenCustomCreator ? (
                 <div className="p-4 rounded-xl bg-white border border-dashed border-[#C6D8D5] text-xs text-[#4C656C] text-center leading-relaxed">
                   {currentTabMeta.emptyHint}
                 </div>
@@ -3710,40 +4273,96 @@ export function TilemapEditor({
                       className="p-2.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/40 text-[11px] text-[#116E67] space-y-0.5"
                     >
                       <div className="font-extrabold">
-                        Враги на Уровне 1: {placedEnemyCount} / {LEVEL1_MAX_ENEMIES}
+                        Враги на Уровне 1: {placedEnemyCount} / {maxLevel1Enemies}
                       </div>
                       <div>
-                        Выбери любого противника и поставь одного на карту. На этом уровне можно разместить только одного врага.
+                        {maxLevel1Enemies > LEVEL1_MAX_ENEMIES
+                          ? `Свободное строительство открыто! На расширенном Уровне 1 можно разместить до ${maxLevel1Enemies} противников.`
+                          : 'Выбери любого противника и поставь одного на карту. На этом уровне можно разместить только одного врага.'}
                       </div>
                     </div>
                   )}
                   <div className="grid grid-cols-2 gap-2">
-                    {activeTab === 'my-materials' && onOpenCustomCreator && (
-                      <button
-                        type="button"
-                        data-testid="my-materials-create-card"
-                        onClick={() => {
-                          soundFx.playClick();
-                          if (typeof document !== 'undefined' && document.fullscreenElement) {
-                            void document.exitFullscreen?.().catch(() => {});
+                    {onOpenCustomCreator &&
+                      (() => {
+                        const categoryButtonMeta: Record<
+                          LevelEditorLibraryTab,
+                          {
+                            category: 'block' | 'decor' | 'collectible' | 'hazard' | 'enemy';
+                            label: string;
+                            hint: string;
+                            testId: string;
                           }
-                          onOpenCustomCreator('collectible');
-                        }}
-                        className="col-span-2 p-3.5 rounded-2xl border-2 border-dashed border-[#20B5A7] bg-[#EAF8F6]/70 hover:bg-[#EAF8F6] text-left flex items-center gap-3 cursor-pointer transition-colors shadow-2xs"
-                      >
-                        <div className="w-11 h-11 rounded-xl bg-[#20B5A7] text-white flex items-center justify-center shrink-0">
-                          <Plus className="w-6 h-6" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-extrabold text-[#116E67]">
-                            + Создать свой объект
-                          </div>
-                          <div className="text-[11px] text-[#4C656C] leading-snug mt-0.5">
-                            Опиши идею, скопируй промпт для ИИ и загрузи готовый PNG
-                          </div>
-                        </div>
-                      </button>
-                    )}
+                        > = {
+                          blocks: {
+                            category: 'block',
+                            label: '+ Добавить платформу',
+                            hint: 'Создай или загрузи свою платформу с прозрачным фоном',
+                            testId: 'add-custom-block-btn',
+                          },
+                          decor: {
+                            category: 'decor',
+                            label: '+ Добавить декор',
+                            hint: 'Создай или загрузи своё украшение для уровня',
+                            testId: 'add-custom-decor-btn',
+                          },
+                          bonuses: {
+                            category: 'collectible',
+                            label: '+ Добавить бонус',
+                            hint: 'Создай свою монету, кристалл или награду',
+                            testId: 'add-custom-collectible-btn',
+                          },
+                          hazards: {
+                            category: 'hazard',
+                            label: '+ Добавить опасность',
+                            hint: 'Создай своё препятствие или ловушку',
+                            testId: 'add-custom-hazard-btn',
+                          },
+                          enemies: {
+                            category: 'enemy',
+                            label: '+ Добавить врага',
+                            hint: 'Создай собственного противника с поведением ИИ',
+                            testId: 'add-custom-enemy-btn',
+                          },
+                          'my-materials': {
+                            category: 'collectible',
+                            label: '+ Создать свой объект',
+                            hint: 'Опиши идею, скопируй промпт для ИИ и загрузи готовый PNG',
+                            testId: 'my-materials-create-card',
+                          },
+                        };
+                        const cfg = categoryButtonMeta[effectiveCatalogTab];
+                        return (
+                          <button
+                            type="button"
+                            data-testid={
+                              effectiveCatalogTab === 'my-materials'
+                                ? 'my-materials-create-card'
+                                : cfg.testId
+                            }
+                            onClick={() => {
+                              soundFx.playClick();
+                              if (typeof document !== 'undefined' && document.fullscreenElement) {
+                                void document.exitFullscreen?.().catch(() => {});
+                              }
+                              onOpenCustomCreator(cfg.category);
+                            }}
+                            className="col-span-2 p-2.5 rounded-2xl border-2 border-dashed border-[#20B5A7] bg-[#EAF8F6]/70 hover:bg-[#EAF8F6] text-left flex items-center gap-2.5 cursor-pointer transition-colors shadow-2xs"
+                          >
+                            <div className="w-9 h-9 rounded-xl bg-[#20B5A7] text-white flex items-center justify-center shrink-0">
+                              <Plus className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-extrabold text-[#116E67] leading-snug">
+                                {cfg.label}
+                              </div>
+                              <div className="text-[10px] text-[#4C656C] leading-snug mt-0.5">
+                                {cfg.hint}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })()}
 
                     {currentTabItems.map((item) => {
                       const selected = activeTool === 'brush' && selectedBrush.ref === item.ref;
@@ -3782,7 +4401,7 @@ export function TilemapEditor({
         </div>
 
         {/* Fullscreen Popover Modals & Live Play Test inside editorRootRef so native requestFullscreen keeps them interactive */}
-        {isFullscreen && settingsModalOpen && (
+        {settingsModalOpen && (isFullscreen || !simplifiedLesson2) && (
           <div className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[55] bg-[#14282E]/45 backdrop-blur-xs flex items-center justify-center p-4`}>
             <div className="w-full max-w-lg rounded-2xl bg-white border border-[#DFE9E7] text-[#263D45] p-5 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between">
@@ -3895,82 +4514,68 @@ export function TilemapEditor({
 
         {isPlayTesting && (
           <div
-            className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[60] bg-[#0B1218] text-white flex flex-col overflow-auto p-3 sm:p-5 gap-3`}
+            className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[60] bg-[#0B1218] text-white flex items-center justify-center p-2 sm:p-3 overflow-hidden`}
             data-testid="level-editor-playtest"
           >
-            <div className="w-full max-w-[1040px] mx-auto flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <button
-                  type="button"
-                  onClick={closePlayTest}
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>Вернуться к редактированию</span>
-                </button>
-                <span className="font-display font-extrabold text-sm sm:text-base text-white truncate">
-                  Тест уровня: {level.name || `Уровень ${levelIndex + 1}`}
-                </span>
-              </div>
-              <span className="text-xs text-slate-300 font-semibold">
-                ←/→ или A/D — идти · Пробел или ↑ — прыжок · P — пауза
-              </span>
-            </div>
-
-            <div className="w-full max-w-[1040px] mx-auto flex-1 flex items-center justify-center relative">
-              <div className="w-full rounded-2xl bg-white p-2 sm:p-3 text-[#263D45] shadow-2xl">
-                <PlayPreviewStage
-                  key={`editor-playtest-${levelIndex}-${playTestNonce}`}
-                  project={project}
-                  activeLevelIndex={levelIndex}
-                  previewTarget="level"
-                  autoStartLevel
-                  allowDebugToggles={project.experienceMode === 'pro'}
-                  defaultShowSafeZones={false}
-                  onPlayTested={() => {
-                    onPlayTested?.();
-                    onPlayTestRequest?.();
-                  }}
-                  onPlayProgress={({ moved, jumped, completed }) => {
-                    if (!simplifiedLesson2 || !onUpdateProject) return;
-                    if (!moved && !jumped && !completed) return;
-                    onUpdateProject((prev) => {
-                      const prevM2 = prev.missions['mission-02'] ?? {
-                        missionId: 'mission-02',
-                        status: 'in_progress' as const,
-                        steps: {},
-                      };
-                      const prevQ = prevM2.lesson2Quests ?? { completedIds: [] };
-                      const nextMovedOrJumped = Boolean(prevQ.playtestMovedOrJumped || moved || jumped);
-                      const nextReached = Boolean(prevQ.playtestReachedFinish || completed);
-                      const nextLaunched = Boolean(prevQ.playtestLaunched || true);
-                      if (
-                        prevQ.playtestLaunched === nextLaunched &&
-                        prevQ.playtestMovedOrJumped === nextMovedOrJumped &&
-                        prevQ.playtestReachedFinish === nextReached
-                      ) {
-                        return prev;
-                      }
-                      return {
-                        ...prev,
-                        missions: {
-                          ...prev.missions,
-                          'mission-02': {
-                            ...prevM2,
-                            lesson2Quests: {
-                              ...prevQ,
-                              playtestLaunched: nextLaunched,
-                              playtestMovedOrJumped: nextMovedOrJumped,
-                              playtestReachedFinish: nextReached,
-                            },
+            <div className="w-full h-full flex items-center justify-center relative">
+              <PlayPreviewStage
+                key={`editor-playtest-${levelIndex}-${playTestNonce}`}
+                project={project}
+                activeLevelIndex={levelIndex}
+                previewTarget="level"
+                autoStartLevel
+                editorPlaytestMinimal
+                onExitEditorPlaytest={closePlayTest}
+                allowDebugToggles={project.experienceMode === 'pro'}
+                defaultShowSafeZones={false}
+                onPlayTested={() => {
+                  onPlayTested?.();
+                  onPlayTestRequest?.();
+                }}
+                onPlayProgress={({ moved, jumped, completed }) => {
+                  if (!simplifiedLesson2 || !onUpdateProject) return;
+                  if (!moved && !jumped && !completed) return;
+                  onUpdateProject((prev) => {
+                    const prevM2 = prev.missions['mission-02'] ?? {
+                      missionId: 'mission-02',
+                      status: 'in_progress' as const,
+                      steps: {},
+                    };
+                    const prevQ = prevM2.lesson2Quests ?? { completedIds: [] };
+                    const nextMovedOrJumped = Boolean(prevQ.playtestMovedOrJumped || moved || jumped);
+                    const nextReached = Boolean(prevQ.playtestReachedFinish || completed);
+                    const nextLaunched = Boolean(prevQ.playtestLaunched || true);
+                    const shouldClearFreeBuildRetest = Boolean(
+                      prevQ.freeBuildUnlocked && prevQ.freeBuildNeedsRetest,
+                    );
+                    if (
+                      prevQ.playtestLaunched === nextLaunched &&
+                      prevQ.playtestMovedOrJumped === nextMovedOrJumped &&
+                      prevQ.playtestReachedFinish === nextReached &&
+                      !shouldClearFreeBuildRetest
+                    ) {
+                      return prev;
+                    }
+                    return {
+                      ...prev,
+                      missions: {
+                        ...prev.missions,
+                        'mission-02': {
+                          ...prevM2,
+                          lesson2Quests: {
+                            ...prevQ,
+                            playtestLaunched: nextLaunched,
+                            playtestMovedOrJumped: nextMovedOrJumped,
+                            playtestReachedFinish: nextReached,
+                            ...(shouldClearFreeBuildRetest ? { freeBuildNeedsRetest: false } : {}),
                           },
                         },
-                      };
-                    });
-                  }}
-                  onLevelCompleted={onLevelCompleted}
-                />
-              </div>
+                      },
+                    };
+                  });
+                }}
+                onLevelCompleted={onLevelCompleted}
+              />
 
               {showPlaytestRouteDialog && playtestFeedback.hasProblem && (
                 <div
@@ -4121,45 +4726,68 @@ export function TilemapEditor({
       {/* Integrated Live Play Test Overlay fallback when compact inline Lesson 2 card is used */}
       {!(isFullscreen || !simplifiedLesson2) && isPlayTesting && (
         <div
-          className="fixed inset-0 z-[60] bg-[#0B1218] text-white flex flex-col overflow-auto p-3 sm:p-5 gap-3"
+          className="fixed inset-0 z-[60] bg-[#0B1218] text-white flex items-center justify-center p-2 sm:p-3 overflow-hidden"
           data-testid="level-editor-playtest"
         >
-          <div className="w-full max-w-[1040px] mx-auto flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={closePlayTest}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Вернуться к редактированию</span>
-              </button>
-              <span className="font-display font-extrabold text-sm sm:text-base text-white truncate">
-                Тест уровня: {level.name || `Уровень ${levelIndex + 1}`}
-              </span>
-            </div>
-            <span className="text-xs text-slate-300 font-semibold">
-              ←/→ или A/D — идти · Пробел или ↑ — прыжок · P — пауза
-            </span>
-          </div>
-
-          <div className="w-full max-w-[1040px] mx-auto flex-1 flex items-center justify-center relative">
-            <div className="w-full rounded-2xl bg-white p-2 sm:p-3 text-[#263D45] shadow-2xl">
-              <PlayPreviewStage
-                key={`editor-playtest-${levelIndex}-${playTestNonce}`}
-                project={project}
-                activeLevelIndex={levelIndex}
-                previewTarget="level"
-                autoStartLevel
-                allowDebugToggles={project.experienceMode === 'pro'}
-                defaultShowSafeZones={false}
-                onPlayTested={() => {
-                  onPlayTested?.();
-                  onPlayTestRequest?.();
-                }}
-                onLevelCompleted={onLevelCompleted}
-              />
-            </div>
+          <div className="w-full h-full flex items-center justify-center relative">
+            <PlayPreviewStage
+              key={`editor-playtest-${levelIndex}-${playTestNonce}`}
+              project={project}
+              activeLevelIndex={levelIndex}
+              previewTarget="level"
+              autoStartLevel
+              editorPlaytestMinimal
+              onExitEditorPlaytest={closePlayTest}
+              allowDebugToggles={project.experienceMode === 'pro'}
+              defaultShowSafeZones={false}
+              onPlayTested={() => {
+                onPlayTested?.();
+                onPlayTestRequest?.();
+              }}
+              onPlayProgress={({ moved, jumped, completed }) => {
+                if (!simplifiedLesson2 || !onUpdateProject) return;
+                if (!moved && !jumped && !completed) return;
+                onUpdateProject((prev) => {
+                  const prevM2 = prev.missions['mission-02'] ?? {
+                    missionId: 'mission-02',
+                    status: 'in_progress' as const,
+                    steps: {},
+                  };
+                  const prevQ = prevM2.lesson2Quests ?? { completedIds: [] };
+                  const nextMovedOrJumped = Boolean(prevQ.playtestMovedOrJumped || moved || jumped);
+                  const nextReached = Boolean(prevQ.playtestReachedFinish || completed);
+                  const nextLaunched = Boolean(prevQ.playtestLaunched || true);
+                  const shouldClearFreeBuildRetest = Boolean(
+                    prevQ.freeBuildUnlocked && prevQ.freeBuildNeedsRetest,
+                  );
+                  if (
+                    prevQ.playtestLaunched === nextLaunched &&
+                    prevQ.playtestMovedOrJumped === nextMovedOrJumped &&
+                    prevQ.playtestReachedFinish === nextReached &&
+                    !shouldClearFreeBuildRetest
+                  ) {
+                    return prev;
+                  }
+                  return {
+                    ...prev,
+                    missions: {
+                      ...prev.missions,
+                      'mission-02': {
+                        ...prevM2,
+                        lesson2Quests: {
+                          ...prevQ,
+                          playtestLaunched: nextLaunched,
+                          playtestMovedOrJumped: nextMovedOrJumped,
+                          playtestReachedFinish: nextReached,
+                          ...(shouldClearFreeBuildRetest ? { freeBuildNeedsRetest: false } : {}),
+                        },
+                      },
+                    },
+                  };
+                });
+              }}
+              onLevelCompleted={onLevelCompleted}
+            />
 
             {showPlaytestRouteDialog && playtestFeedback.hasProblem && (
               <div

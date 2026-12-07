@@ -442,6 +442,7 @@ test('Lesson 2 Platformer Runtime Physics: movement, flip, runFrames/idle/jump/f
           checkpointY: number;
           spawnX: number;
           spawnY: number;
+          portalTransition?: { active: boolean; timer: number; duration: number } | null;
         };
         destroy: () => void;
       };
@@ -600,10 +601,12 @@ test('Lesson 2 Platformer Runtime Physics: movement, flip, runFrames/idle/jump/f
     assert.equal(afterRespawn.playerX, savedCpX, 'Respawns at last activated checkpoint');
     assert.equal(afterRespawn.mode, 'playing');
 
-    // 7. Reaching finish portal completes level -> victory
+    // 7. Reaching finish portal triggers expressive 6-step portal transition then completes level -> victory
     engine.getState().playerX = 18 * 45 + 20;
     engine.getState().playerY = 450;
     stepFrames(2, 20);
+    assert.equal(engine.getState().portalTransition?.active, true, 'Portal entry sequence starts on contact');
+    stepFrames(50, 20);
     assert.equal(engine.getState().mode, 'victory');
 
     engine.destroy();

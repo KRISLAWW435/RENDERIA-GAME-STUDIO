@@ -586,6 +586,7 @@ export interface TilemapLevelData {
   rows: number;
   tileSize: number;
   cells: TilemapCell[];
+  decorCells?: TilemapCell[];
   spawn: { col: number; row: number };
   portal: { col: number; row: number };
   moveSpeedPxSec?: number;
@@ -724,6 +725,9 @@ export interface Lesson2QuestProgressState {
   playtestLaunched?: boolean;
   playtestMovedOrJumped?: boolean;
   playtestReachedFinish?: boolean;
+  freeBuildUnlocked?: boolean;
+  freeBuildIntroShown?: boolean;
+  freeBuildNeedsRetest?: boolean;
   lastFeedback?: {
     questId: Lesson2QuestId;
     ok: boolean;

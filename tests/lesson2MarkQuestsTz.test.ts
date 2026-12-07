@@ -229,7 +229,38 @@ test('2. Route passability check (q1_route): requires >= 5 connected blocks and 
   const brokenCheck = evaluateLesson2QuestCondition(brokenProj, 'q1_route');
   assert.equal(brokenCheck.ok, false);
 
-  const validProj = makeLesson2TestProject(buildStarterManualPlatformerTilemap('forest', 'easy'));
+  // Starter map starts unbridged (Start & Finish visible with open gap) -> q1_route must NOT pass automatically
+  const starterProj = makeLesson2TestProject(buildStarterManualPlatformerTilemap('forest', 'easy'));
+  assert.equal(evaluateLesson2QuestCondition(starterProj, 'q1_route').ok, false);
+
+  // Detached 5 blocks in a far corner cannot cheat q1_route even if Finish is moved onto Start pad
+  const cheatedProj = structuredClone(starterProj);
+  cheatedProj.runnerGame.levels[0].tilemap!.portal = { col: 3, row: 9 };
+  for (let col = 35; col < 40; col++) {
+    cheatedProj.runnerGame.levels[0].tilemap!.cells.push({
+      col,
+      row: 10,
+      ref: 'preset:tile:set:grass-dirt',
+      category: 'surface',
+      kind: 'solid',
+    });
+  }
+  assert.equal(evaluateLesson2QuestCondition(cheatedProj, 'q1_route').ok, false);
+
+  // Bridging the open gap on starter map with >= 5 connected route blocks passes q1_route
+  const bridgedProj = structuredClone(starterProj);
+  for (let col = 4; col <= 11; col++) {
+    bridgedProj.runnerGame.levels[0].tilemap!.cells.push({
+      col,
+      row: 10,
+      ref: 'preset:tile:set:grass-dirt',
+      category: 'surface',
+      kind: 'solid',
+    });
+  }
+  assert.equal(evaluateLesson2QuestCondition(bridgedProj, 'q1_route').ok, true);
+
+  const validProj = makeLesson2TestProject(makeMinimalPlayableTilemap());
   const validCheck = evaluateLesson2QuestCondition(validProj, 'q1_route');
   assert.equal(validCheck.ok, true);
 });
@@ -560,7 +591,11 @@ test('11. Onboarding runs before Quest 1, compact quest bar omits inline strip, 
   assert.equal(editorSrc.includes('Сохраняем…'), true);
   assert.equal(editorSrc.includes('Ошибка сохранения — повторить'), true);
   assert.equal(editorSrc.includes('canLaunchLesson2Playtest(project)'), true);
-  assert.equal(editorSrc.includes('data-testid="my-materials-create-card"'), true);
+  assert.equal(
+    editorSrc.includes("'my-materials-create-card'") ||
+      editorSrc.includes('data-testid="my-materials-create-card"'),
+    true,
+  );
   assert.equal(editorSrc.includes('+ Создать свой объект'), true);
   assert.equal(editorSrc.includes('setSidebarCollapsed'), true);
   assert.equal(editorSrc.includes('confirm-level-goal-btn'), true);
@@ -579,3 +614,129 @@ test('11. Onboarding runs before Quest 1, compact quest bar omits inline strip, 
   assert.equal(migrated.missions['mission-02']?.lesson2Quests?.completedIds.includes('q6_goal'), true);
   assert.equal(canLaunchLesson2Playtest(migrated).allowed, true);
 });
+
+test('12. Manual-testing workflow fixes: Finish rename, permanent Save/Playtest, sidebar resize, reactive quest check & in-category custom materials', () => {
+  const editorSrc = readSrc('src/components/game-builder/TilemapEditor.tsx');
+  const questWidgetSrc = readSrc('src/components/game-builder/Lesson2MarkQuestWidget.tsx');
+
+  // Top bar compacted + Finish rename + no "Маршрут не проверен" badge + More menu
+  assert.equal(editorSrc.includes('editor-more-btn'), true);
+  assert.equal(editorSrc.includes('Финиш (F)'), true);
+  assert.equal(editorSrc.includes('Маршрут не проверен'), false);
+
+  // Permanent Save + Playtest always mounted in non-hiding header cluster + lock reason
+  assert.equal(editorSrc.includes('data-testid="editor-persistent-actions"'), true);
+  assert.equal(editorSrc.includes('data-testid="editor-save-btn"'), true);
+  assert.equal(editorSrc.includes('data-testid="editor-playtest-btn"'), true);
+  assert.equal(editorSrc.includes('data-testid="playtest-lock-reason"'), true);
+
+  // Resizable + collapsible sidebar & Mark dialog strictly above sidebar (z-[70]) + wrapping compact text
+  assert.equal(editorSrc.includes('data-testid="sidebar-resize-handle"'), true);
+  assert.equal(editorSrc.includes('data-testid="sidebar-width-toggle"'), true);
+  assert.equal(questWidgetSrc.includes('z-[70]'), true);
+  assert.equal(questWidgetSrc.includes('applyQuestCompletion'), true);
+  assert.equal(questWidgetSrc.includes('whitespace-normal break-words'), true);
+
+  // Contextual in-category add buttons
+  for (const id of [
+    'add-custom-block-btn',
+    'add-custom-decor-btn',
+    'add-custom-collectible-btn',
+    'add-custom-hazard-btn',
+    'add-custom-enemy-btn',
+  ]) {
+    assert.equal(editorSrc.includes(id), true, `Missing contextual create button ${id}`);
+  }
+
+  // Custom user materials appear in both their matching category tab AND my-materials without duplicates
+  const now = new Date().toISOString();
+  const customCatalog = buildLevelEditorCatalog({
+    themeId: 'forest',
+    showAllWorlds: false,
+    assets: [
+      {
+        assetId: 'c-block',
+        fileName: 'b.png',
+        mimeType: 'image/png',
+        size: 100,
+        width: 64,
+        height: 64,
+        hasAlpha: true,
+        alphaRatio: 0.3,
+        purpose: 'other',
+        materialRole: 'block',
+        userLevelMaterial: true,
+        label: 'Мой камень',
+        createdAt: now,
+      },
+      {
+        assetId: 'c-decor',
+        fileName: 'd.png',
+        mimeType: 'image/png',
+        size: 100,
+        width: 64,
+        height: 64,
+        hasAlpha: true,
+        alphaRatio: 0.3,
+        purpose: 'other',
+        materialRole: 'decor',
+        userLevelMaterial: true,
+        label: 'Мой фонарь',
+        createdAt: now,
+      },
+      {
+        assetId: 'c-bonus',
+        fileName: 'bon.png',
+        mimeType: 'image/png',
+        size: 100,
+        width: 64,
+        height: 64,
+        hasAlpha: true,
+        alphaRatio: 0.3,
+        purpose: 'collectible',
+        materialRole: 'collectible',
+        userLevelMaterial: true,
+        label: 'Мой рубин',
+        createdAt: now,
+      },
+      {
+        assetId: 'c-haz',
+        fileName: 'h.png',
+        mimeType: 'image/png',
+        size: 100,
+        width: 64,
+        height: 64,
+        hasAlpha: true,
+        alphaRatio: 0.3,
+        purpose: 'hazard',
+        materialRole: 'hazard',
+        userLevelMaterial: true,
+        label: 'Мои пики',
+        createdAt: now,
+      },
+      {
+        assetId: 'c-enemy',
+        fileName: 'e.png',
+        mimeType: 'image/png',
+        size: 100,
+        width: 64,
+        height: 64,
+        hasAlpha: true,
+        alphaRatio: 0.3,
+        purpose: 'enemy',
+        materialRole: 'enemy',
+        userLevelMaterial: true,
+        label: 'Мой робот',
+        createdAt: now,
+      },
+    ],
+  });
+
+  assert.ok(customCatalog.blocks.some((i) => i.ref === 'blob:c-block'));
+  assert.ok(customCatalog.decor.some((i) => i.ref === 'blob:c-decor'));
+  assert.ok(customCatalog.bonuses.some((i) => i.ref === 'blob:c-bonus'));
+  assert.ok(customCatalog.hazards.some((i) => i.ref === 'blob:c-haz'));
+  assert.ok(customCatalog.enemies.some((i) => i.ref === 'blob:c-enemy'));
+  assert.equal(customCatalog['my-materials'].length, 5);
+});
+

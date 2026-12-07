@@ -117,12 +117,12 @@ test('Stage 1 Enemy & Boss Catalog: 3 tiers, boss presets, and objectSettings me
   assert.ok(catalog.enemies.some((e) => e.enemyTier === 'boss'));
 });
 
-test('Stage 2 & 3 Campaign Factory: Lesson 2 expanded 100-col starter + Lesson 3 3-level campaign with Boss Arena & backwards compatibility', () => {
+test('Stage 2 & 3 Campaign Factory: Lesson 2 buildable 48-col starter + Lesson 3 3-level campaign with Boss Arena & backwards compatibility', () => {
   const starter = buildStarterManualPlatformerTilemap('forest', 'easy');
-  assert.equal(starter.cols, 100);
+  assert.equal(starter.cols, 48);
   assert.deepEqual(starter.spawn, { col: 2, row: 9 });
-  assert.deepEqual(starter.portal, { col: 95, row: 7 });
-  assert.ok(starter.cells.filter((c) => c.kind === 'solid').length >= 80);
+  assert.deepEqual(starter.portal, { col: 14, row: 9 });
+  assert.ok(starter.cells.filter((c) => c.kind === 'solid').length >= 16);
 
   const proj = createNewProject('Алиса', 'Демо');
   proj.runnerGame.levels = [

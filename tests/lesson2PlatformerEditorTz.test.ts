@@ -160,7 +160,7 @@ test('Level Editor Library: 6 tabs including Декор, strict ref deduplicatio
   assert.ok(allWorlds.hazards.length > forestOnly.hazards.length);
 });
 
-test('Lesson 2 Starter Map: buildStarterManualPlatformerTilemap creates rich multi-screen starter route with varied platforms and zero enemies', () => {
+test('Lesson 2 Starter Map: buildStarterManualPlatformerTilemap creates visible Start & Finish with open buildable road gap and zero enemies', () => {
   const starter = buildStarterManualPlatformerTilemap('forest', 'easy');
 
   const starterCollectibles = starter.cells.filter((c) => c.kind === 'collectible').length;
@@ -168,13 +168,13 @@ test('Lesson 2 Starter Map: buildStarterManualPlatformerTilemap creates rich mul
   const starterHazards = starter.cells.filter((c) => c.kind === 'hazard').length;
   const starterSolids = starter.cells.filter((c) => c.kind === 'solid').length;
 
-  assert.equal(starter.cols, 100);
+  assert.equal(starter.cols, 48);
   assert.equal(starterEnemies, 0);
-  assert.ok(starterHazards >= 1 && starterHazards <= 2);
-  assert.ok(starterCollectibles >= 6);
-  assert.ok(starterSolids >= 80);
+  assert.equal(starterHazards, 0);
+  assert.equal(starterCollectibles, 0);
+  assert.ok(starterSolids >= 16);
   assert.deepEqual(starter.spawn, { col: 2, row: 9 });
-  assert.deepEqual(starter.portal, { col: 95, row: 7 });
+  assert.deepEqual(starter.portal, { col: 14, row: 9 });
 });
 
 test('Lesson 2 UI & Runtime Guards: No Auto-Runner toggle in Lesson 2, 12 editor tools present, and ground/tile flush bounds', () => {

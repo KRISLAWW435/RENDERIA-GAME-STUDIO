@@ -198,14 +198,33 @@ export function updateCellAtCoordinates(
   col: number,
   row: number,
   updater: (cell: TilemapCell) => TilemapCell,
+  layer?: 'foreground' | 'decor',
 ): TilemapLevelData {
   let changed = false;
-  const nextCells = tilemap.cells.map((cell) => {
-    if (cell.col !== col || cell.row !== row) return cell;
-    changed = true;
-    return updater(cell);
-  });
-  return changed ? { ...tilemap, cells: nextCells } : tilemap;
+  const nextCells =
+    layer === 'decor'
+      ? tilemap.cells
+      : tilemap.cells.map((cell) => {
+          if (cell.col !== col || cell.row !== row) return cell;
+          if (layer === 'foreground' && cell.kind === 'decor') return cell;
+          changed = true;
+          return updater(cell);
+        });
+  const nextDecorCells =
+    layer === 'foreground' || !Array.isArray(tilemap.decorCells)
+      ? tilemap.decorCells
+      : tilemap.decorCells.map((cell) => {
+          if (cell.col !== col || cell.row !== row) return cell;
+          changed = true;
+          return updater(cell);
+        });
+  return changed
+    ? {
+        ...tilemap,
+        cells: nextCells,
+        ...(nextDecorCells !== undefined ? { decorCells: nextDecorCells } : {}),
+      }
+    : tilemap;
 }
 
 export interface PlaytestRouteDialogContent {

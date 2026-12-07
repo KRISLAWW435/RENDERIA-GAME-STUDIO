@@ -200,23 +200,39 @@ test('Starter Manual Platformer Tilemap and Finish Hazard Passability Check', ()
   const starter = buildStarterManualPlatformerTilemap('forest', 'easy');
   assert.ok(starter.spawn);
   assert.ok(starter.portal);
-  assert.ok(starter.cols >= 90, 'Starter level covers 4-5 viewports');
+  assert.equal(starter.cols, 48);
+  assert.ok(starter.portal.col <= 16, 'Finish is visible near initial viewport');
   assert.ok(starter.cells.some((c) => c.kind === 'solid'));
   assert.equal(
     starter.cells.some((c) => c.kind === 'enemy'),
     false,
     'Starter Lesson 2 template has 0 enemies for friendly onboarding',
   );
-  assert.ok(
-    starter.cells.filter((c) => c.kind === 'hazard').length <= 2,
-    'Starter Lesson 2 template has at most 2 simple avoidable hazards',
+  assert.equal(
+    starter.cells.filter((c) => c.kind === 'hazard').length,
+    0,
+    'Starter Lesson 2 template has 0 pre-placed hazards so child builds them in Quest 2',
   );
 
-  const starterReport = analyzePlatformerPassability(starter);
+  const initialReport = analyzePlatformerPassability(starter);
+  assert.equal(initialReport.status, 'unpassable');
+  assert.equal(initialReport.portalReachable, false);
+
+  const bridged = structuredClone(starter);
+  for (let col = 4; col <= 11; col++) {
+    bridged.cells.push({
+      col,
+      row: 10,
+      ref: 'preset:tile:set:grass-dirt',
+      category: 'surface',
+      kind: 'solid',
+    });
+  }
+  const starterReport = analyzePlatformerPassability(bridged);
   assert.equal(starterReport.status, 'passable');
   assert.equal(starterReport.portalReachable, true);
 
-  const hazardOnPortal = structuredClone(starter);
+  const hazardOnPortal = structuredClone(bridged);
   hazardOnPortal.cells.push({
     col: hazardOnPortal.portal.col,
     row: hazardOnPortal.portal.row,

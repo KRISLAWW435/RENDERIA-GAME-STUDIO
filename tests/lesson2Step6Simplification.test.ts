@@ -57,8 +57,9 @@ test('Stage 2 Step 6 Start Screen & No Pre-Test Unpassable / Jump Math UI', () =
 test('Stage 2 Playtest Route Check: Lesson 2 solution hints vs Lesson 3 neutral notification', () => {
   const starterMap = buildStarterManualPlatformerTilemap('forest', 'easy');
   const starterReport = analyzePlatformerPassability(starterMap);
-  assert.equal(starterReport.status, 'passable');
-  assert.equal(buildPlaytestRouteFeedback(starterReport, true).hasProblem, false);
+  assert.equal(starterReport.status, 'unpassable');
+  assert.equal(starterReport.portalReachable, false);
+  assert.equal(buildPlaytestRouteFeedback(starterReport, true).hasProblem, true);
 
   const unpassableMap = {
     cols: 30,

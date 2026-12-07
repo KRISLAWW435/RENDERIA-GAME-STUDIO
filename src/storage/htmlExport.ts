@@ -68,6 +68,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       refs.add(cell.ref);
       addCustomEnemyFrames(cell.enemyConfig?.customFrames);
     });
+    (lvl.tilemap?.decorCells || []).forEach((cell) => {
+      refs.add(cell.ref);
+    });
   });
 
   const hasPlatformerLevel =

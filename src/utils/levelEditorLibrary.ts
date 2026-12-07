@@ -376,7 +376,8 @@ export function buildLevelEditorCatalog(params: {
         category: 'decor',
         kind: 'decor',
         title: tile.title,
-        roleLabel: 'Декор уровня',
+        roleLabel:
+          tile.ref.includes('decor-crystals') ? 'Воздушный декор' : 'Наземный декор',
         themeIds: tile.themeId ? [tile.themeId] : undefined,
       });
     } else if (
@@ -394,12 +395,12 @@ export function buildLevelEditorCatalog(params: {
         ref: tile.ref,
         category: 'object',
         kind: tile.kind,
-        title: tile.title,
+        title: tile.kind === 'checkpoint' ? 'Чекпоинт' : tile.title,
         roleLabel:
           tile.kind === 'spring'
             ? 'Пружина-батут'
             : tile.kind === 'checkpoint'
-              ? 'Контрольная точка'
+              ? 'Точка сохранения'
               : tile.effect === 'life'
                 ? '+1 жизнь'
                 : tile.effect === 'bonus'
@@ -557,7 +558,7 @@ export function buildLevelEditorCatalog(params: {
             customFrames: asset.enemyProfile?.customFrames,
           })
         : undefined;
-    myMaterials.push({
+    const catalogItem: LevelEditorCatalogItem = {
       ref,
       category,
       kind,
@@ -566,7 +567,25 @@ export function buildLevelEditorCatalog(params: {
       description: asset.enemyProfile?.description,
       enemyTier: customEnemyProfile?.tier,
       enemyStats: customEnemyProfile,
-    });
+    };
+    myMaterials.push(catalogItem);
+
+    if (kind === 'solid' && !seenBlocks.has(ref)) {
+      seenBlocks.add(ref);
+      blocks.push(catalogItem);
+    } else if (kind === 'decor' && !seenDecor.has(ref)) {
+      seenDecor.add(ref);
+      decor.push(catalogItem);
+    } else if (kind === 'collectible' && !seenBonuses.has(ref)) {
+      seenBonuses.add(ref);
+      bonuses.push(catalogItem);
+    } else if (kind === 'hazard' && !seenHazards.has(ref)) {
+      seenHazards.add(ref);
+      hazards.push(catalogItem);
+    } else if (kind === 'enemy' && !seenEnemies.has(ref)) {
+      seenEnemies.add(ref);
+      enemies.push(catalogItem);
+    }
   }
 
   return {

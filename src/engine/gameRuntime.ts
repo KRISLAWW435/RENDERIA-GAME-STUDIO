@@ -36,6 +36,16 @@ export interface RunnerEngineSnapshot {
   levelCompleteReason?: string;
   heroMoved?: boolean;
   heroJumped?: boolean;
+  checkpointActive?: boolean;
+  checkpointToast?: string;
+  portalTransitionActive?: boolean;
+  checkpointSnapshot?: {
+    activeCheckpointId: string;
+    collectedCount: number;
+    score: number;
+    checkpointX: number;
+    checkpointY: number;
+  } | null;
 }
 
 export type StartArtworkLoadStatus = 'none' | 'unresolved' | 'loading' | 'loaded' | 'error';

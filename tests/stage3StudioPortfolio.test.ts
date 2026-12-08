@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { LESSON2_MAX_COINS } from '../src/data/rewardsConfig';
+import { STANDALONE_RUNNER_JS } from '../src/engine/runnerRuntimeScript';
 import {
   buildStarterManualPlatformerTilemap,
   createNewProject,
+  isMissionUnlocked,
   normalizeLoadedProject,
 } from '../src/storage/projectFactory';
 import type { Project, TilemapLevelData } from '../src/types/project';
@@ -341,4 +343,234 @@ test('Stage 3 UI Contracts: Completion Screen, Studio Hub, Standalone Player, Po
   assert.equal(appSrc.includes('handlePlayProject'), true);
   assert.equal(appSrc.includes('handleEditProject'), true);
   assert.equal(appSrc.includes('isLesson2Completed'), true);
+});
+
+test('Stage 3D: Lesson 2 stays in Free Build on completion, Lesson 3 needs Mentor unlock, Standalone Play is edge-to-edge full-viewport', () => {
+  // 1. Completing Lesson 2 does NOT unlock Lesson 3 without mentor access
+  const completedM2 = completeAllMandatoryLesson2Quests(makeLesson2Project());
+  assert.equal(completedM2.missions['mission-02']?.status, 'completed');
+  assert.equal(isMissionUnlocked(completedM2, 'mission-03'), false);
+
+  // Unlocking Lesson 3 via mentor sets startedWithStarterKit: true
+  const mentorUnlockedM3: Project = {
+    ...completedM2,
+    missions: {
+      ...completedM2.missions,
+      'mission-03': {
+        missionId: 'mission-03',
+        status: 'in_progress',
+        startedWithStarterKit: true,
+        steps: {},
+      },
+    },
+  };
+  assert.equal(isMissionUnlocked(mentorUnlockedM3, 'mission-03'), true);
+
+  // 2. Lesson 2 completion keeps student inside Lesson 2 Free Build editor (never kicks out to GameBuilderView)
+  const tilemapSrc = readSrc('src/components/game-builder/TilemapEditor.tsx');
+  const continueCreatingBlockMatch = tilemapSrc.match(
+    /onContinueCreating=\{\(\) => \{[\s\S]*?\}\}/,
+  );
+  assert.ok(continueCreatingBlockMatch, 'Expected Lesson2MarkQuestWidget onContinueCreating handler');
+  assert.equal(continueCreatingBlockMatch[0].includes('onContinueCreating?.()'), false);
+  assert.equal(continueCreatingBlockMatch[0].includes('exitFullscreen'), false);
+
+  const appSrc = readSrc('src/App.tsx');
+  assert.equal(appSrc.includes('if (current && !isMissionUnlocked(current, missionId)) return;'), true);
+  const appContinueIdx = appSrc.indexOf('const handleContinueCreating = () => {');
+  assert.notEqual(appContinueIdx, -1);
+  const appContinueEndIdx = appSrc.indexOf('const handleEditProject', appContinueIdx);
+  const appContinueSlice = appSrc.slice(
+    appContinueIdx,
+    appContinueEndIdx > appContinueIdx ? appContinueEndIdx : appContinueIdx + 1400,
+  );
+  assert.equal(appContinueSlice.includes("current.activeMissionId === 'mission-02'"), true);
+  assert.equal(appContinueSlice.includes("activeStepId: 'm2-s6-level-build'"), true);
+  assert.equal(appContinueSlice.includes("setSection('mission')"), true);
+
+  // 3. Studio Play Mode fills the full viewport edge-to-edge with no window-in-window or extra text
+  const playerSrc = readSrc('src/components/studio/StandaloneGamePlayer.tsx');
+  assert.equal(playerSrc.includes('fixed inset-0 z-50 w-screen h-[100dvh]'), true);
+  assert.equal(playerSrc.includes('standaloneFullscreen'), true);
+  assert.equal(playerSrc.includes('max-w-[1100px]'), false);
+  assert.equal(playerSrc.includes('Автор:'), false);
+
+  const stageSrc = readSrc('src/components/game-builder/PlayPreviewStage.tsx');
+  assert.equal(stageSrc.includes('standaloneFullscreen?: boolean'), true);
+  assert.equal(stageSrc.includes('w-[min(100vw,calc(100dvh*16/9))] h-[min(100dvh,calc(100vw*9/16))]'), true);
+  assert.equal(stageSrc.includes('!editorPlaytestMinimal && !standaloneFullscreen'), true);
+});
+
+test('Stage 3E: Hero runtime prewarms frames and never flashes #20B5A7 rectangle while hero assets decode or switch frames', () => {
+  const prevWin = (globalThis as Record<string, unknown>).window;
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const prevImg = (globalThis as Record<string, unknown>).Image;
+  const prevPerf = globalThis.performance;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+  const tealHeroRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const drawnHeroSrcs: string[] = [];
+  let currentFill = '';
+  let nowMs = 1000;
+  let rafCb: ((t: number) => void) | null = null;
+  const readyUrls = new Set<string>();
+
+  const mockCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    globalAlpha: 1,
+    font: '',
+    textAlign: 'left',
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: 'high',
+    shadowColor: '',
+    shadowBlur: 0,
+    shadowOffsetY: 0,
+    set fillStyleValue(v: string) {
+      currentFill = v;
+    },
+    clearRect() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    ellipse() {},
+    arc() {},
+    rect() {},
+    roundRect() {},
+    fill() {},
+    stroke() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    fillRect(x: number, y: number, w: number, h: number) {
+      if (String(this.fillStyle || currentFill).toUpperCase() === '#20B5A7' && w > 25 && h > 50 && w < 120) {
+        tealHeroRects.push({ x, y, w, h });
+      }
+    },
+    strokeRect() {},
+    drawImage(img: { src?: string }) {
+      if (img?.src?.startsWith('blob:http://hero')) {
+        drawnHeroSrcs.push(img.src);
+      }
+    },
+    getImageData(_x: number, _y: number, w: number, h: number) {
+      return { data: new Uint8ClampedArray(w * h * 4) };
+    },
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    measureText: (t: string) => ({ width: String(t || '').length * 10 }),
+    fillText() {},
+    strokeText() {},
+  };
+
+  try {
+    const mockWin: Record<string, unknown> = {
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    (globalThis as Record<string, unknown>).window = mockWin;
+    (globalThis as Record<string, unknown>).document = {
+      createElement: () => ({ width: 64, height: 64, getContext: () => mockCtx }),
+    };
+    (globalThis as Record<string, unknown>).Image = class {
+      private _src = '';
+      complete = false;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(val: string) {
+        this._src = val;
+        if (readyUrls.has(val)) {
+          this.complete = true;
+          this.naturalWidth = 96;
+          this.naturalHeight = 96;
+        }
+      }
+      get src() {
+        return this._src;
+      }
+      decode() {
+        return Promise.resolve();
+      }
+    };
+    globalThis.performance = { now: () => nowMs } as Performance;
+    globalThis.requestAnimationFrame = ((cb: (t: number) => void) => {
+      rafCb = cb;
+      return 1;
+    }) as unknown as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = () => {};
+
+    const evalEngine = new Function(
+      'window',
+      `${STANDALONE_RUNNER_JS}; return window.RenderiaRunnerEngine;`,
+    );
+    const engineNs = evalEngine(mockWin) as {
+      createRunnerEngine: (opts: unknown) => {
+        updateConfig: (cfg: unknown, urls: Record<string, string>) => void;
+        startGame: () => void;
+        destroy: () => void;
+      };
+    };
+
+    const proj = makeLesson2Project();
+    proj.runnerGame.character.poses = {
+      idle: 'blob:hero-idle',
+      runA: 'blob:hero-run-0',
+      runB: 'blob:hero-run-1',
+      jump: 'blob:hero-jump',
+      fall: 'blob:hero-fall',
+    };
+    proj.runnerGame.character.idleFrames = ['blob:hero-idle-0', 'blob:hero-idle-1'];
+    proj.runnerGame.character.runFrames = ['blob:hero-run-0', 'blob:hero-run-1'];
+
+    // Start before IndexedDB blobs finish loading -> must NOT flash #20B5A7 box
+    const engine = engineNs.createRunnerEngine({
+      canvas: { getContext: () => mockCtx, addEventListener() {}, removeEventListener() {} },
+      config: proj.runnerGame,
+      assetUrls: {},
+      initialState: 'playing',
+    });
+
+    try {
+      if (rafCb) (rafCb as (t: number) => void)((nowMs += 16));
+      if (rafCb) (rafCb as (t: number) => void)((nowMs += 16));
+      assert.equal(tealHeroRects.length, 0, 'Must not draw #20B5A7 hero box while blobs resolve');
+
+      // Now blobs resolve, but ONLY idle-0 and run-0 are decoded initially (idle-1 / run-1 still decoding)
+      readyUrls.add('blob:http://hero/idle');
+      readyUrls.add('blob:http://hero/idle-0');
+      readyUrls.add('blob:http://hero/run-0');
+      engine.updateConfig(proj.runnerGame, {
+        'blob:hero-idle': 'blob:http://hero/idle',
+        'blob:hero-idle-0': 'blob:http://hero/idle-0',
+        'blob:hero-idle-1': 'blob:http://hero/idle-1',
+        'blob:hero-run-0': 'blob:http://hero/run-0',
+        'blob:hero-run-1': 'blob:http://hero/run-1',
+        'blob:hero-jump': 'blob:http://hero/jump',
+        'blob:hero-fall': 'blob:http://hero/fall',
+      });
+
+      // Step across multiple animation ticks where clock lands on index 1 (still decoding!)
+      for (let step = 0; step < 12; step++) {
+        if (rafCb) (rafCb as (t: number) => void)((nowMs += 180));
+      }
+
+      assert.equal(tealHeroRects.length, 0, 'Must use nearest ready frame instead of blinking #20B5A7 box');
+      assert.ok(drawnHeroSrcs.length > 0, 'Expected loaded hero sprite frames to draw cleanly');
+    } finally {
+      engine.destroy();
+    }
+  } finally {
+    (globalThis as Record<string, unknown>).window = prevWin;
+    (globalThis as Record<string, unknown>).document = prevDoc;
+    (globalThis as Record<string, unknown>).Image = prevImg;
+    globalThis.performance = prevPerf;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
 });

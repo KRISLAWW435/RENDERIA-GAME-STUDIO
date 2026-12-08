@@ -1178,6 +1178,8 @@ export function isMissionUnlocked(project: Project, missionId: string): boolean 
   const progress = project.missions[missionId];
   if (progress?.startedWithStarterKit) return true;
   if (progress?.status === 'in_progress' || progress?.status === 'completed') return true;
+  // Урок 3 пока закрыт и открывается только по доступу от наставника.
+  if (missionId === 'mission-03') return false;
   const idx = MISSION_ORDER.indexOf(missionId as (typeof MISSION_ORDER)[number]);
   if (idx <= 0) return true;
   const prevMissionId = MISSION_ORDER[idx - 1];

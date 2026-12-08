@@ -3743,12 +3743,8 @@ export function TilemapEditor({
             onUpdateProject={onUpdateProject}
             onReplayOnboarding={handleReplayOnboarding}
             onContinueCreating={() => {
-              if (document.fullscreenElement) {
-                void document.exitFullscreen().catch(() => {});
-              }
-              setBrowserFullscreen(false);
-              setIsFullscreen(false);
-              onContinueCreating?.();
+              // После завершения Урока 2 оставляем ребёнка прямо в этом же редакторе
+              // в режиме свободного строительства, не выкидывая в другой редактор.
             }}
             onGoToStudio={() => {
               if (document.fullscreenElement) {

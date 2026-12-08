@@ -42,6 +42,7 @@ interface PlayPreviewStageProps {
   disableJump?: boolean;
   fullscreenOnly?: boolean;
   editorPlaytestMinimal?: boolean;
+  standaloneFullscreen?: boolean;
   onExitEditorPlaytest?: () => void;
   onCloseFullscreen?: () => void;
   onModeChange?: (isPlaying: boolean) => void;
@@ -75,6 +76,7 @@ export function PlayPreviewStage({
   disableJump = false,
   fullscreenOnly = false,
   editorPlaytestMinimal = false,
+  standaloneFullscreen = false,
   onExitEditorPlaytest,
   onCloseFullscreen,
   onModeChange,
@@ -511,14 +513,16 @@ export function PlayPreviewStage({
     <div
       ref={containerRef}
       className={
-        editorPlaytestMinimal
-          ? 'w-full h-full flex flex-col items-center justify-center'
-          : isFullscreenPlay
-            ? 'fixed inset-0 z-50 bg-[#0E1B20] flex flex-col items-center justify-center p-2 sm:p-4 gap-2.5'
-            : 'space-y-3'
+        standaloneFullscreen
+          ? 'w-full h-full flex items-center justify-center bg-[#091318] overflow-hidden'
+          : editorPlaytestMinimal
+            ? 'w-full h-full flex flex-col items-center justify-center'
+            : isFullscreenPlay
+              ? 'fixed inset-0 z-50 bg-[#0E1B20] flex flex-col items-center justify-center p-2 sm:p-4 gap-2.5'
+              : 'space-y-3'
       }
     >
-      {isFullscreenPlay && !editorPlaytestMinimal && (
+      {isFullscreenPlay && !editorPlaytestMinimal && !standaloneFullscreen && (
         <div className="w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] flex flex-wrap items-center justify-between gap-2 text-white">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-display font-extrabold text-sm sm:text-base truncate">
@@ -539,7 +543,7 @@ export function PlayPreviewStage({
         </div>
       )}
 
-      {!isFullscreenPlay && hasArtworkError && (
+      {!isFullscreenPlay && !standaloneFullscreen && hasArtworkError && (
         <div className="p-3.5 rounded-2xl bg-[#FFF3EF] border border-[#F28C69] text-xs text-[#8E351B] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-start gap-2 min-w-[200px] flex-1">
             <AlertTriangle className="w-4 h-4 shrink-0 text-[#C64528] mt-0.5" />
@@ -573,8 +577,8 @@ export function PlayPreviewStage({
         </div>
       )}
 
-      {/* Stage Controls (hidden in minimal editor playtest mode) */}
-      {!editorPlaytestMinimal && (
+      {/* Stage Controls (hidden in minimal editor playtest or standalone fullscreen mode) */}
+      {!editorPlaytestMinimal && !standaloneFullscreen && (
       <div
         className={
           isFullscreenPlay
@@ -661,11 +665,13 @@ export function PlayPreviewStage({
       <div
         ref={stageRef}
         className={
-          editorPlaytestMinimal
-            ? 'relative aspect-video w-full max-w-[min(98vw,calc((100dvh-28px)*16/9))] rounded-2xl overflow-hidden border border-white/15 bg-[#1D2D34] shadow-2xl select-none'
-            : isFullscreenPlay
-              ? 'relative aspect-video w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] rounded-2xl overflow-hidden border-2 border-white/25 bg-[#1D2D34] shadow-2xl select-none'
-              : 'relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#1D2D34] shadow-md select-none'
+          standaloneFullscreen
+            ? 'relative aspect-video w-[min(100vw,calc(100dvh*16/9))] h-[min(100dvh,calc(100vw*9/16))] max-w-full max-h-full overflow-hidden bg-[#091318] select-none'
+            : editorPlaytestMinimal
+              ? 'relative aspect-video w-full max-w-[min(98vw,calc((100dvh-28px)*16/9))] rounded-2xl overflow-hidden border border-white/15 bg-[#1D2D34] shadow-2xl select-none'
+              : isFullscreenPlay
+                ? 'relative aspect-video w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] rounded-2xl overflow-hidden border-2 border-white/25 bg-[#1D2D34] shadow-2xl select-none'
+                : 'relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#1D2D34] shadow-md select-none'
         }
       >
         {editorPlaytestMinimal && onExitEditorPlaytest && (snap.mode === 'playing' || snap.mode === 'paused') && (
@@ -855,8 +861,8 @@ export function PlayPreviewStage({
         )}
       </div>
 
-      {/* Touch & Keyboard Controls (hidden in minimal editor playtest mode) */}
-      {!editorPlaytestMinimal && (
+      {/* Touch & Keyboard Controls (hidden in minimal editor playtest or standalone fullscreen mode) */}
+      {!editorPlaytestMinimal && !standaloneFullscreen && (
       <div
         className={
           isFullscreenPlay

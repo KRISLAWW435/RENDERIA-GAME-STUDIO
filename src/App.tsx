@@ -53,9 +53,11 @@ import {
   CURRENT_SCHEMA_VERSION,
   createNewProject,
   createStudentProfile,
+  isMissionUnlocked,
   migrateProjectV2ToV3,
   normalizeLoadedProject,
 } from './storage/projectFactory';
+import { getNormalizedLesson2QuestState } from './utils/lesson2MarkQuests';
 import { buildProjectZipBlob, triggerBlobDownload } from './storage/zipExport';
 import {
   UNASSIGNED_PROFILE_ID,
@@ -620,6 +622,8 @@ export default function App() {
   };
 
   const handleOpenMission = (missionId: string) => {
+    const current = latestProjectRef.current ?? project;
+    if (current && !isMissionUnlocked(current, missionId)) return;
     const mission = getMissionById(missionId);
     if (mission.steps.length === 0) return;
 
@@ -688,6 +692,37 @@ export default function App() {
   const handleContinueCreating = () => {
     const current = latestProjectRef.current ?? project;
     if (!current) return;
+    if (current.activeMissionId === 'mission-02') {
+      handleUpdateProject((prev) => {
+        const prevM2 = prev.missions['mission-02'] ?? {
+          missionId: 'mission-02',
+          status: 'completed' as const,
+          steps: {},
+        };
+        const prevQ = getNormalizedLesson2QuestState(prev);
+        return {
+          ...prev,
+          activeMissionId: 'mission-02',
+          activeStepId: 'm2-s6-level-build',
+          missions: {
+            ...prev.missions,
+            'mission-02': {
+              ...prevM2,
+              status: 'completed',
+              completedAt: prevM2.completedAt || new Date().toISOString(),
+              lesson2Quests: {
+                ...prevQ,
+                freeBuildUnlocked: true,
+                freeBuildIntroShown: true,
+              },
+            },
+          },
+        };
+      });
+      setNavDrawerOpen(false);
+      setSection('mission');
+      return;
+    }
     setBuilderSection(hasPlatformerWorkspace(current) ? 'levels' : 'start-screen');
     setBuilderReturnContext(null);
     setNavDrawerOpen(false);
@@ -736,6 +771,9 @@ export default function App() {
     if (!profile) return;
     studioAudio.stopMusic();
     setNavDrawerOpen(false);
+    if (typeof document !== 'undefined' && !document.fullscreenElement) {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
     const current = latestProjectRef.current ?? project;
     if (current && current.projectId === projectId && current.ownerProfileId === profile.profileId) {
       setStandalonePlay({
@@ -875,6 +913,9 @@ export default function App() {
         onExit={() => {
           const targetSection = standalonePlay.returnSection;
           const targetWorkId = standalonePlay.returnWorkId ?? null;
+          if (typeof document !== 'undefined' && document.fullscreenElement) {
+            void document.exitFullscreen?.().catch(() => {});
+          }
           setStandalonePlay(null);
           setSection(targetSection);
           if (targetSection === 'portfolio') {

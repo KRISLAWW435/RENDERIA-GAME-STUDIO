@@ -1,6 +1,6 @@
-import { ArrowLeft, Gamepad2 } from 'lucide-react';
+import { useEffect } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import type { Project } from '../../types/project';
-import { getProjectDisplayTitle } from '../../utils/projectStatus';
 import { soundFx } from '../../utils/soundFx';
 import { PlayPreviewStage } from '../game-builder/PlayPreviewStage';
 
@@ -11,7 +11,7 @@ interface StandaloneGamePlayerProps {
 }
 
 /**
- * Clean standalone Play Mode without editor panels, Mark quests, or debug toggles.
+ * Clean full-viewport standalone Play Mode without headers, frames, editor panels, or control hints.
  * Never mutates the passed Project record.
  */
 export function StandaloneGamePlayer({
@@ -19,55 +19,47 @@ export function StandaloneGamePlayer({
   onExit,
   exitLabel = 'Выйти из игры',
 }: StandaloneGamePlayerProps) {
-  const title = getProjectDisplayTitle(project);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.fullscreenElement) {
+        onExit();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onExit]);
+
+  const handleExitClick = () => {
+    soundFx.playClick();
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    }
+    onExit();
+  };
 
   return (
     <div
       data-testid="standalone-game-player"
-      className="min-h-screen bg-[#0F2127] text-white flex flex-col"
+      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-[#091318] text-white overflow-hidden flex items-center justify-center"
     >
-      <header className="border-b border-white/15 bg-[#152B32]/95 px-4 sm:px-6 py-3">
-        <div className="max-w-[1280px] mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#20B5A7] text-white flex items-center justify-center shrink-0 shadow-sm">
-              <Gamepad2 className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="font-display font-extrabold text-base sm:text-xl text-white truncate">
-                {title}
-              </h1>
-              <div className="text-xs text-[#9CD7D0] truncate">
-                Автор: {project.studentDisplayName} · {project.badgeId}
-              </div>
-            </div>
-          </div>
+      <PlayPreviewStage
+        project={project}
+        activeLevelIndex={0}
+        previewTarget="menu"
+        standaloneFullscreen
+        allowDebugToggles={false}
+        defaultShowSafeZones={false}
+      />
 
-          <button
-            type="button"
-            data-testid="standalone-exit-play-btn"
-            onClick={() => {
-              soundFx.playClick();
-              onExit();
-            }}
-            className="min-h-[44px] px-4 sm:px-5 py-2 rounded-xl bg-white text-[#1B333B] hover:bg-[#EAF8F6] font-display font-extrabold text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer shadow-sm shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4 text-[#168E86]" />
-            <span>{exitLabel}</span>
-          </button>
-        </div>
-      </header>
-
-      <main className="flex-1 flex items-center justify-center p-3 sm:p-6">
-        <div className="w-full max-w-[1100px] bg-[#162C33] rounded-3xl border border-white/15 p-3 sm:p-5 shadow-2xl">
-          <PlayPreviewStage
-            project={project}
-            activeLevelIndex={0}
-            previewTarget="menu"
-            allowDebugToggles={false}
-            defaultShowSafeZones={false}
-          />
-        </div>
-      </main>
+      <button
+        type="button"
+        data-testid="standalone-exit-play-btn"
+        onClick={handleExitClick}
+        className="fixed bottom-3 right-3 z-30 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-950/70 hover:bg-slate-900/95 border border-white/25 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer backdrop-blur-xs shadow-lg"
+      >
+        <ArrowLeft className="w-3.5 h-3.5 text-[#7AE4D9]" />
+        <span>{exitLabel}</span>
+      </button>
     </div>
   );
 }

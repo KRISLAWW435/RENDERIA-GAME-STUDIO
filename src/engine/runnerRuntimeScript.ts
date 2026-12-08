@@ -270,6 +270,72 @@ export const STANDALONE_RUNNER_JS = `
       return entry && entry.status !== 'error' ? entry.img : null;
     }
 
+    function isImgReady(img) {
+      return Boolean(img && img.complete && img.naturalWidth > 0);
+    }
+
+    var lastValidHeroSprite = null;
+
+    function collectHeroAssetRefs() {
+      var charCfg = (projectConfig && projectConfig.character) || {};
+      var charPoses = charCfg.poses || {};
+      var singles = [
+        charPoses.idle,
+        charPoses.runA,
+        charPoses.runB,
+        charPoses.jump,
+        charPoses.fall,
+        charPoses.attack,
+        charPoses.hurt
+      ];
+      var seqs = [
+        charCfg.idleFrames,
+        charCfg.runFrames,
+        charCfg.jumpFrames,
+        charCfg.fallFrames,
+        charCfg.attackFrames,
+        charCfg.hurtFrames
+      ];
+      var seen = {};
+      var out = [];
+      function pushRef(r) {
+        if (r && typeof r === 'string' && !seen[r]) {
+          seen[r] = true;
+          out.push(r);
+        }
+      }
+      for (var i = 0; i < singles.length; i++) pushRef(singles[i]);
+      for (var s = 0; s < seqs.length; s++) {
+        var arr = seqs[s];
+        if (Array.isArray(arr)) {
+          for (var j = 0; j < arr.length; j++) pushRef(arr[j]);
+        }
+      }
+      return out;
+    }
+
+    function prewarmHeroAssets() {
+      var refs = collectHeroAssetRefs();
+      for (var i = 0; i < refs.length; i++) {
+        var img = getImg(refs[i]);
+        if (img && !img.complete && typeof img.decode === 'function') {
+          try { img.decode().catch(function(){}); } catch (e) {}
+        }
+      }
+    }
+
+    function hasPendingHeroAsset() {
+      var refs = collectHeroAssetRefs();
+      if (!refs.length) return false;
+      for (var i = 0; i < refs.length; i++) {
+        var r = refs[i];
+        if (!resolveImgSrc(r)) return true;
+        var ent = getImgEntry(r);
+        if (ent && ent.status === 'loading') return true;
+      }
+      return false;
+    }
+
     function clampNum(v, min, max) {
       return Math.max(min, Math.min(max, v));
     }
@@ -368,7 +434,8 @@ export const STANDALONE_RUNNER_JS = `
       timeUp: false,
       levelCompleteReason: '',
       hasMoved: false,
-      hasJumped: false
+      hasJumped: false,
+      heroAssetWaitSec: 0
     };
 
     function spawnParticles(px, py, color, count, speed, grav) {
@@ -588,6 +655,7 @@ export const STANDALONE_RUNNER_JS = `
       state.levelCompleteReason = '';
       state.hasMoved = false;
       state.hasJumped = false;
+      state.heroAssetWaitSec = 0;
       state.solidTiles = [];
       state.movingPlatforms = [];
       state.ridingPlatformId = null;
@@ -1577,6 +1645,7 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function startGame(fromLevelIdx) {
+      prewarmHeroAssets();
       var gp = getHeroGameplay();
       state.levelIndex = typeof fromLevelIdx === 'number' ? fromLevelIdx : 0;
       state.score = 0;
@@ -1593,6 +1662,7 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function restartCurrentLevel() {
+      prewarmHeroAssets();
       var gp = getHeroGameplay();
       state.score = state.levelStartScore || 0;
       state.totalCoinsCount = state.levelStartCoins || 0;
@@ -2982,6 +3052,7 @@ export const STANDALONE_RUNNER_JS = `
         return;
       }
       state.timeElapsed += dt;
+      state.heroAssetWaitSec = (state.heroAssetWaitSec || 0) + dt;
       if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - dt);
       if (state.collectFlash > 0) state.collectFlash = Math.max(0, state.collectFlash - dt);
       if (state.portalHintTimer > 0) {
@@ -5271,13 +5342,35 @@ export const STANDALONE_RUNNER_JS = `
         var idx = clampToEnd ? Math.min(frames.length - 1, rawIdx) : (rawIdx % frames.length);
         var ref = frames[idx];
         var img = getImg(ref);
-        if (img && img.complete && img.naturalWidth > 0) {
+        if (isImgReady(img)) {
           return { ref: ref, img: img, sequence: frames.length >= 2 ? frames : null };
         }
+        var nearestReady = null;
+        var bestDist = 999999;
         for (var pf = 0; pf < frames.length; pf++) {
-          getImg(frames[pf]);
+          var fRef = frames[pf];
+          var fImg = getImg(fRef);
+          if (isImgReady(fImg)) {
+            var dist = Math.abs(pf - idx);
+            if (!nearestReady || dist < bestDist) {
+              bestDist = dist;
+              nearestReady = { ref: fRef, img: fImg, sequence: frames.length >= 2 ? frames : null };
+            }
+          }
         }
-        return { ref: '', img: null, sequence: null };
+        return nearestReady || { ref: '', img: null, sequence: null };
+      }
+
+      function pickFirstReadyPose(candidateRefs) {
+        for (var ci = 0; ci < candidateRefs.length; ci++) {
+          var cRef = candidateRefs[ci];
+          if (!cRef) continue;
+          var cImg = getImg(cRef);
+          if (isImgReady(cImg)) {
+            return { ref: cRef, img: cImg };
+          }
+        }
+        return null;
       }
 
       var poseKey = 'idle';
@@ -5296,8 +5389,11 @@ export const STANDALONE_RUNNER_JS = `
           pImg = jumpPick.img;
           activeSequence = jumpPick.sequence;
         } else {
-          poseRef = charPoses.jump || charPoses.idle;
-          pImg = getImg(poseRef);
+          var jumpFallback = pickFirstReadyPose([charPoses.jump, charPoses.idle, charPoses.runA, charPoses.runB]);
+          if (jumpFallback) {
+            poseRef = jumpFallback.ref;
+            pImg = jumpFallback.img;
+          }
         }
       } else if (animState === 'fall') {
         poseKey = 'fall';
@@ -5307,18 +5403,24 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = fallPick.ref;
           pImg = fallPick.img;
           activeSequence = fallPick.sequence;
-        } else if (charPoses.fall) {
-          poseRef = charPoses.fall;
-          pImg = getImg(poseRef);
         } else {
-          var fallbackJumpPick = pickLoadedSequenceFrame(jumpFrames, airClock, 8, Boolean(jumpFrames && jumpFrames.length > 2));
-          if (fallbackJumpPick.img) {
-            poseRef = fallbackJumpPick.ref;
-            pImg = fallbackJumpPick.img;
-            activeSequence = fallbackJumpPick.sequence;
+          var fallPoseReady = pickFirstReadyPose([charPoses.fall]);
+          if (fallPoseReady) {
+            poseRef = fallPoseReady.ref;
+            pImg = fallPoseReady.img;
           } else {
-            poseRef = charPoses.jump || charPoses.idle;
-            pImg = getImg(poseRef);
+            var fallbackJumpPick = pickLoadedSequenceFrame(jumpFrames, airClock, 8, Boolean(jumpFrames && jumpFrames.length > 2));
+            if (fallbackJumpPick.img) {
+              poseRef = fallbackJumpPick.ref;
+              pImg = fallbackJumpPick.img;
+              activeSequence = fallbackJumpPick.sequence;
+            } else {
+              var fallFallback = pickFirstReadyPose([charPoses.jump, charPoses.idle, charPoses.runA, charPoses.runB]);
+              if (fallFallback) {
+                poseRef = fallFallback.ref;
+                pImg = fallFallback.img;
+              }
+            }
           }
         }
       } else if (animState === 'land') {
@@ -5326,7 +5428,7 @@ export const STANDALONE_RUNNER_JS = `
         if (fallFrames && fallFrames.length) {
           var lastFallRef = fallFrames[fallFrames.length - 1];
           var lastFallImg = getImg(lastFallRef);
-          if (lastFallImg && lastFallImg.complete && lastFallImg.naturalWidth > 0) {
+          if (isImgReady(lastFallImg)) {
             poseRef = lastFallRef;
             pImg = lastFallImg;
             activeSequence = fallFrames.length >= 2 ? fallFrames : null;
@@ -5339,8 +5441,11 @@ export const STANDALONE_RUNNER_JS = `
             pImg = idleLandPick.img;
             activeSequence = idleLandPick.sequence;
           } else {
-            poseRef = charPoses.fall || charPoses.idle;
-            pImg = getImg(poseRef);
+            var landFallback = pickFirstReadyPose([charPoses.fall, charPoses.idle, charPoses.runA, charPoses.runB]);
+            if (landFallback) {
+              poseRef = landFallback.ref;
+              pImg = landFallback.img;
+            }
           }
         }
       } else if (animState === 'idle') {
@@ -5352,8 +5457,11 @@ export const STANDALONE_RUNNER_JS = `
           pImg = idlePick.img;
           activeSequence = idlePick.sequence;
         } else {
-          poseRef = charPoses.idle;
-          pImg = getImg(poseRef);
+          var idleFallback = pickFirstReadyPose([charPoses.idle, charPoses.runA, charPoses.runB, charPoses.jump, charPoses.fall]);
+          if (idleFallback) {
+            poseRef = idleFallback.ref;
+            pImg = idleFallback.img;
+          }
         }
       } else {
         poseKey = 'run';
@@ -5369,9 +5477,55 @@ export const STANDALONE_RUNNER_JS = `
           multiRunActive = runFrames.length >= 2;
         } else {
           poseKey = Math.floor(animClock * 7) % 2 === 0 ? 'runA' : 'runB';
-          poseRef = charPoses[poseKey] || charPoses.idle;
-          pImg = getImg(poseRef);
+          var altRunKey = poseKey === 'runA' ? 'runB' : 'runA';
+          var runFallback = pickFirstReadyPose([
+            charPoses[poseKey],
+            charPoses[altRunKey],
+            charPoses.idle,
+            charPoses.jump,
+            charPoses.fall
+          ]);
+          if (runFallback) {
+            poseRef = runFallback.ref;
+            pImg = runFallback.img;
+          }
         }
+      }
+
+      if (!isImgReady(pImg)) {
+        var anyHeroSeq = pickLoadedSequenceFrame(
+          (idleFrames && idleFrames.length ? idleFrames : null) ||
+          (runFrames && runFrames.length ? runFrames : null) ||
+          (jumpFrames && jumpFrames.length ? jumpFrames : null) ||
+          fallFrames,
+          animClock,
+          8,
+          false
+        );
+        if (isImgReady(anyHeroSeq.img)) {
+          poseRef = anyHeroSeq.ref;
+          pImg = anyHeroSeq.img;
+          activeSequence = anyHeroSeq.sequence;
+        } else if (
+          lastValidHeroSprite &&
+          isImgReady(lastValidHeroSprite.img) &&
+          collectHeroAssetRefs().indexOf(lastValidHeroSprite.ref) !== -1 &&
+          resolveImgSrc(lastValidHeroSprite.ref) === lastValidHeroSprite.src
+        ) {
+          poseRef = lastValidHeroSprite.ref;
+          pImg = lastValidHeroSprite.img;
+          activeSequence = lastValidHeroSprite.sequence;
+        }
+      }
+
+      if (isImgReady(pImg)) {
+        state.heroAssetWaitSec = 0;
+        lastValidHeroSprite = {
+          ref: poseRef,
+          src: resolveImgSrc(poseRef),
+          img: pImg,
+          sequence: activeSequence
+        };
       }
 
       var heroScreenX = isPlat ? worldToScreenX(state.playerX) : PLAYER_X;
@@ -5410,7 +5564,7 @@ export const STANDALONE_RUNNER_JS = `
           ctx.translate(-heroScreenX, 0);
         }
 
-        if (pImg && pImg.complete && pImg.naturalWidth > 0) {
+        if (isImgReady(pImg)) {
           var pBounds = activeSequence
             ? (getRunFramesUnifiedBounds(activeSequence, pImg.naturalWidth, pImg.naturalHeight) || getSpriteContentBounds(pImg))
             : getSpriteContentBounds(pImg);
@@ -5439,6 +5593,13 @@ export const STANDALONE_RUNNER_JS = `
           }
           applySpriteSmoothing(pImg);
           ctx.drawImage(pImg, pRect.x, pRect.y, pRect.w, pRect.h);
+        } else if (hasPendingHeroAsset() && (state.heroAssetWaitSec || 0) < 2.5) {
+          // Configured hero sprite is still resolving/decoding: render only a soft ground shadow
+          // instead of flashing a solid #20B5A7 rectangle on the opening frames.
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+          ctx.beginPath();
+          ctx.ellipse(heroScreenX, playerFootY - 4, 20 * charScale, 6 * charScale, 0, 0, Math.PI * 2);
+          ctx.fill();
         } else {
           var drawY = playerFootY - pTargetH;
           var pW = 92 * charScale;
@@ -5625,6 +5786,7 @@ export const STANDALONE_RUNNER_JS = `
       rafId = requestAnimationFrame(render);
     }
 
+    prewarmHeroAssets();
     notifyState();
     notifyAssetStatus();
     rafId = requestAnimationFrame(render);
@@ -5656,6 +5818,8 @@ export const STANDALONE_RUNNER_JS = `
             delete imageCache[key];
           }
         }
+        state.heroAssetWaitSec = 0;
+        prewarmHeroAssets();
         audio.setConfig(nextCfg.audio, nextCustomAudio);
         if (state.levelIndex >= projectConfig.levels.length) {
           state.levelIndex = Math.max(0, projectConfig.levels.length - 1);
@@ -5668,7 +5832,10 @@ export const STANDALONE_RUNNER_JS = `
       },
       reloadAssets: function() {
         imageCache = {};
+        lastValidHeroSprite = null;
+        state.heroAssetWaitSec = 0;
         lastAssetStatusJson = '';
+        prewarmHeroAssets();
         notifyAssetStatus();
       },
       getAssetStatus: function() {

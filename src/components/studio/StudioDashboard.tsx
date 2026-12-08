@@ -1048,14 +1048,18 @@ export function StudioDashboard({
                     <p className="text-xs text-[#667D82] leading-relaxed">
                       {isUnlocked
                         ? mission.subtitle
-                        : `Откроется после завершения Урока ${idx} и приёмки.`}
+                        : mission.id === 'mission-03'
+                          ? 'Урок 3 пока закрыт — его может открыть только наставник в режиме доступа наставника.'
+                          : `Откроется после завершения Урока ${idx} и приёмки.`}
                     </p>
                   </div>
 
                   <div className="pt-3 border-t border-[#EDF3F2] flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[#667D82] tabular-nums">
                       {!isUnlocked
-                        ? 'Ожидает открытия'
+                        ? mission.id === 'mission-03'
+                          ? 'Доступ наставника'
+                          : 'Ожидает открытия'
                         : isCompleted
                           ? 'Урок завершён'
                           : `${doneCount} / ${mission.steps.length} шагов`}
@@ -1227,13 +1231,17 @@ export function StudioDashboard({
                   {lockedModalMission.childTitle}
                 </h3>
                 <p className="text-sm text-[#667D82] mt-1 leading-relaxed">
-                  Этот урок откроется автоматически, когда ты закончишь предыдущий урок и пройдёшь приёмку.
+                  {lockedModalMission.id === 'mission-03'
+                    ? 'Урок 3 пока закрыт. Открыть этот урок может только наставник через доступ наставника.'
+                    : 'Этот урок откроется автоматически, когда ты закончишь предыдущий урок и пройдёшь приёмку.'}
                 </p>
               </div>
             </div>
 
             <div className="rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 p-4 text-xs text-[#168E86] leading-relaxed">
-              Заверши все шаги активного урока, проверь игру в предпросмотре и передай её наставнику — следующий урок сразу станет доступен.
+              {lockedModalMission.id === 'mission-03'
+                ? 'После завершения Урока 2 ты можешь продолжать развивать свою игру в свободном строительстве внутри Урока 2 или играть в неё на весь экран из студии.'
+                : 'Заверши все шаги активного урока, проверь игру в предпросмотре и передай её наставнику — следующий урок сразу станет доступен.'}
             </div>
           </div>
         </div>

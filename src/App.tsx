@@ -23,6 +23,7 @@ import { ZipImportModal } from './components/project-transfer/ZipImportModal';
 import { RegistrationScreen } from './components/registration/RegistrationScreen';
 import { AchievementWallView } from './components/rewards/AchievementWallView';
 import { PortfolioView } from './components/studio/PortfolioView';
+import { StandaloneGamePlayer } from './components/studio/StandaloneGamePlayer';
 import { StudioDashboard } from './components/studio/StudioDashboard';
 import { getMissionById } from './data/missionsCatalog';
 import { getStartScreenStageMeta, resolveDefaultActiveStage } from './data/startScreenStages';
@@ -49,6 +50,12 @@ import type {
   SaveStatus,
 } from './types/project';
 import { buildLevel1AssetPlan } from './utils/levelAssetPlan';
+import {
+  dedupeAndSortProjects,
+  hasPlatformerWorkspace,
+  isLesson2Completed,
+  upsertProjectRecordInList,
+} from './utils/projectStatus';
 import { soundFx } from './utils/soundFx';
 import {
   evaluateCharacterPosesReadiness,
@@ -89,6 +96,12 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pendingExitSection, setPendingExitSection] = useState<AppSection | null>(null);
   const [switchProfileConfirmOpen, setSwitchProfileConfirmOpen] = useState(false);
+  const [portfolioSelectedWorkId, setPortfolioSelectedWorkId] = useState<string | null>(null);
+  const [standalonePlay, setStandalonePlay] = useState<{
+    project: Project;
+    returnSection: AppSection;
+    returnWorkId?: string | null;
+  } | null>(null);
 
   const saveTimerRef = useRef<number | null>(null);
   const needsPersistRef = useRef(false);
@@ -121,12 +134,16 @@ export default function App() {
           listProjectRecords(),
         ]);
         if (!active) return;
-        setExistingProjects(all);
+        const sorted = dedupeAndSortProjects(all);
+        setExistingProjects(sorted);
         if (activeId) {
           const found = await getProjectRecord(activeId);
           if (found && active) {
             const normalized = await ensureProjectV3(found);
-            if (active) setProject(normalized);
+            if (active) {
+              setProject(normalized);
+              setExistingProjects((prev) => upsertProjectRecordInList(prev, normalized));
+            }
           }
         }
       } catch {
@@ -185,6 +202,7 @@ export default function App() {
     saveTimerRef.current = window.setTimeout(async () => {
       try {
         await saveProjectRecord(nextProject);
+        setExistingProjects((prev) => upsertProjectRecordInList(prev, nextProject));
         setSaveStatus('saved');
       } catch {
         setSaveStatus('error');
@@ -234,6 +252,7 @@ export default function App() {
     setSaveStatus('saving');
     try {
       await saveProjectRecord(target);
+      setExistingProjects((prev) => upsertProjectRecordInList(prev, target));
       setSaveStatus('saved');
     } catch (err) {
       setSaveStatus('error');
@@ -241,23 +260,59 @@ export default function App() {
     }
   }, []);
 
-  const handleCreateProject = async (firstName: string, lastName: string) => {
-    const fresh = createNewProject(firstName, lastName);
+  const handleCreateProject = async (
+    firstName: string,
+    lastName: string,
+    gameTitle?: string,
+  ) => {
+    if (latestProjectRef.current) {
+      await handleSaveProjectNow().catch(() => {});
+    }
+    const baseFresh = createNewProject(firstName, lastName);
+    const cleanTitle = gameTitle?.trim();
+    const fresh: Project = cleanTitle
+      ? {
+          ...baseFresh,
+          gameBrief: {
+            ...baseFresh.gameBrief,
+            title: cleanTitle,
+          },
+          runnerGame: {
+            ...baseFresh.runnerGame,
+            startScreen: {
+              ...baseFresh.runnerGame.startScreen,
+              title: cleanTitle,
+            },
+            poster: {
+              ...baseFresh.runnerGame.poster,
+              title: cleanTitle,
+            },
+          },
+        }
+      : baseFresh;
     await saveProjectRecord(fresh);
     latestProjectRef.current = fresh;
     setProject(fresh);
-    setExistingProjects((prev) => [fresh, ...prev]);
+    setExistingProjects((prev) => upsertProjectRecordInList(prev, fresh));
+    setPortfolioSelectedWorkId(null);
+    setBuilderReturnContext(null);
     setSection('studio');
     setSaveStatus('saved');
   };
 
   const handleSelectExisting = async (projectId: string) => {
+    if (latestProjectRef.current && latestProjectRef.current.projectId !== projectId) {
+      await handleSaveProjectNow().catch(() => {});
+    }
     const found = await getProjectRecord(projectId);
     if (!found) return;
     const normalized = await ensureProjectV3(found);
     await setActiveProjectId(normalized.projectId);
     latestProjectRef.current = normalized;
     setProject(normalized);
+    setExistingProjects((prev) => upsertProjectRecordInList(prev, normalized));
+    setPortfolioSelectedWorkId(null);
+    setBuilderReturnContext(null);
     setSection('studio');
     setSaveStatus('saved');
   };
@@ -267,8 +322,10 @@ export default function App() {
     soundFx.playClick();
     studioAudio.stopMusic();
     await setActiveProjectId(null);
-    const all = await listProjectRecords();
+    const all = dedupeAndSortProjects(await listProjectRecords());
     setExistingProjects(all);
+    setStandalonePlay(null);
+    setPortfolioSelectedWorkId(null);
     setProject(null);
   };
 
@@ -291,9 +348,9 @@ export default function App() {
     await executeSwitchProfile();
   };
 
-  const handleStartNewProjectSameStudent = async () => {
+  const handleStartNewProjectSameStudent = async (gameTitle?: string) => {
     if (!project) return;
-    await handleCreateProject(project.studentFirstName, project.studentLastName);
+    await handleCreateProject(project.studentFirstName, project.studentLastName, gameTitle);
   };
 
   const handleExportZip = async () => {
@@ -309,6 +366,7 @@ export default function App() {
       latestProjectRef.current = updated;
       setProject(updated);
       await saveProjectRecord(updated);
+      setExistingProjects((prev) => upsertProjectRecordInList(prev, updated));
       soundFx.playSuccess();
       setExportToast(`Архив ${fileName} скачан!`);
       setTimeout(() => setExportToast(null), 3500);
@@ -335,17 +393,42 @@ export default function App() {
 
     handleUpdateProject((prev) => {
       const existingProgress = prev.missions[missionId];
+      const completedMission =
+        existingProgress?.status === 'completed' ||
+        (missionId === 'mission-02' && isLesson2Completed(prev));
+
       const firstUnfinished =
         mission.steps.find((s) => {
           const st = existingProgress?.steps?.[s.id]?.status;
           return st !== 'approved' && st !== 'self_checked';
         }) ?? mission.steps[0];
 
-      const targetStepId =
-        prev.activeMissionId === missionId &&
-        mission.steps.some((s) => s.id === prev.activeStepId)
-          ? prev.activeStepId
-          : firstUnfinished.id;
+      let targetStepId: string;
+      if (completedMission) {
+        if (missionId === 'mission-02') {
+          const keepCurrent =
+            prev.activeMissionId === missionId &&
+            mission.steps.some((s) => s.id === prev.activeStepId) &&
+            prev.activeStepId !== 'm2-s1-intro';
+          targetStepId = keepCurrent
+            ? prev.activeStepId
+            : (mission.steps.find((s) => s.id === 'm2-s6-level-build')?.id ??
+              mission.steps[mission.steps.length - 1].id);
+        } else {
+          const keepCurrent =
+            prev.activeMissionId === missionId &&
+            mission.steps.some((s) => s.id === prev.activeStepId);
+          targetStepId = keepCurrent
+            ? prev.activeStepId
+            : mission.steps[mission.steps.length - 1].id;
+        }
+      } else {
+        targetStepId =
+          prev.activeMissionId === missionId &&
+          mission.steps.some((s) => s.id === prev.activeStepId)
+            ? prev.activeStepId
+            : firstUnfinished.id;
+      }
 
       return {
         ...prev,
@@ -353,16 +436,78 @@ export default function App() {
         activeStepId: targetStepId,
         missions: {
           ...prev.missions,
-          [missionId]: existingProgress ?? {
-            missionId,
-            status: 'in_progress',
-            steps: {},
-          },
+          [missionId]: existingProgress
+            ? {
+                ...existingProgress,
+                status: completedMission ? 'completed' : existingProgress.status,
+              }
+            : {
+                missionId,
+                status: 'in_progress',
+                steps: {},
+              },
         },
       };
     });
     setSection('mission');
     setNavDrawerOpen(false);
+  };
+
+  const handleContinueCreating = () => {
+    const current = latestProjectRef.current ?? project;
+    if (!current) return;
+    setBuilderSection(hasPlatformerWorkspace(current) ? 'levels' : 'start-screen');
+    setBuilderReturnContext(null);
+    setNavDrawerOpen(false);
+    setSection('builder');
+  };
+
+  const handleEditProject = async (projectId: string) => {
+    let target = latestProjectRef.current ?? project;
+    if (!target || target.projectId !== projectId) {
+      if (target) {
+        await handleSaveProjectNow().catch(() => {});
+      }
+      const found = await getProjectRecord(projectId);
+      if (!found) return;
+      target = await ensureProjectV3(found);
+      await setActiveProjectId(target.projectId);
+      latestProjectRef.current = target;
+      setProject(target);
+      setExistingProjects((prev) => upsertProjectRecordInList(prev, target!));
+    }
+    setBuilderSection(hasPlatformerWorkspace(target) ? 'levels' : 'start-screen');
+    setBuilderReturnContext(null);
+    setNavDrawerOpen(false);
+    setSection('builder');
+  };
+
+  const handlePlayProject = async (
+    projectId: string,
+    returnSection: AppSection,
+    returnWorkId?: string | null,
+  ) => {
+    studioAudio.stopMusic();
+    setNavDrawerOpen(false);
+    const current = latestProjectRef.current ?? project;
+    if (current && current.projectId === projectId) {
+      setStandalonePlay({
+        project: normalizeLoadedProject(current),
+        returnSection,
+        returnWorkId: returnWorkId ?? null,
+      });
+      return;
+    }
+    const found = await getProjectRecord(projectId);
+    const fallback = existingProjects.find((p) => p.projectId === projectId);
+    const source = found ?? fallback;
+    if (!source) return;
+    const normalized = normalizeLoadedProject(source);
+    setStandalonePlay({
+      project: normalized,
+      returnSection,
+      returnWorkId: returnWorkId ?? null,
+    });
   };
 
   const handleOpenBuilderSection = (
@@ -458,12 +603,31 @@ export default function App() {
           currentProject={null}
           onClose={() => setZipModalOpen(false)}
           onImported={(restored) => {
-            latestProjectRef.current = restored;
-            setProject(restored);
+            const normalized = normalizeLoadedProject(restored);
+            latestProjectRef.current = normalized;
+            setProject(normalized);
+            setExistingProjects((prev) => upsertProjectRecordInList(prev, normalized));
             setSection('studio');
           }}
         />
       </>
+    );
+  }
+
+  if (standalonePlay) {
+    return (
+      <StandaloneGamePlayer
+        project={standalonePlay.project}
+        onExit={() => {
+          const targetSection = standalonePlay.returnSection;
+          const targetWorkId = standalonePlay.returnWorkId ?? null;
+          setStandalonePlay(null);
+          setSection(targetSection);
+          if (targetSection === 'portfolio') {
+            setPortfolioSelectedWorkId(targetWorkId);
+          }
+        }}
+      />
     );
   }
 
@@ -658,10 +822,18 @@ export default function App() {
     if (target === 'builder') {
       setBuilderReturnContext(null);
     }
+    if (target === 'portfolio') {
+      setPortfolioSelectedWorkId(null);
+    }
+    const activeMissionCompleted =
+      project.missions[activeMission.id]?.status === 'completed' ||
+      (activeMission.id === 'mission-02' && isLesson2Completed(project));
+
     const leavingUnfinishedStep =
       section === 'mission' &&
       target !== 'mission' &&
       target !== 'builder' &&
+      !activeMissionCompleted &&
       activeStep &&
       activeStep.interactionType !== 'intro' &&
       !activeStepDone;
@@ -680,6 +852,7 @@ export default function App() {
     try {
       setSaveStatus('saving');
       await saveProjectRecord(project);
+      setExistingProjects((prev) => upsertProjectRecordInList(prev, project));
       setSaveStatus('saved');
     } catch {
       setSaveStatus('error');
@@ -885,6 +1058,7 @@ export default function App() {
           {section === 'studio' && (
             <StudioDashboard
               project={project}
+              projects={existingProjects}
               saveStatus={saveStatus}
               onOpenMission={handleOpenMission}
               onUnlockMissionEarly={handleUnlockMissionEarly}
@@ -894,6 +1068,9 @@ export default function App() {
                   stepId: project.activeStepId,
                 })
               }
+              onPlayProject={(projectId) => void handlePlayProject(projectId, 'studio')}
+              onEditProject={(projectId) => void handleEditProject(projectId)}
+              onCreateNewProject={(title) => handleStartNewProjectSameStudent(title)}
               onExportZip={() => void handleExportZip()}
               onOpenZipImport={() => setZipModalOpen(true)}
               onOpenAchievements={() => requestNavigateSection('achievements')}
@@ -907,6 +1084,7 @@ export default function App() {
               onSaveProjectNow={handleSaveProjectNow}
               onUpdateProject={handleUpdateProject}
               onExportZip={() => void handleExportZip()}
+              onContinueCreating={handleContinueCreating}
               onBackToDashboard={() => requestNavigateSection('studio')}
             />
           )}
@@ -922,6 +1100,7 @@ export default function App() {
               onReturnToLesson={
                 builderReturnContext ? handleReturnFromBuilderToLesson : undefined
               }
+              onGoToStudio={() => requestNavigateSection('studio')}
             />
           )}
 
@@ -935,7 +1114,14 @@ export default function App() {
           {section === 'portfolio' && (
             <PortfolioView
               project={project}
+              projects={existingProjects}
               saveStatus={saveStatus}
+              selectedWorkId={portfolioSelectedWorkId}
+              onSelectWorkId={setPortfolioSelectedWorkId}
+              onPlayProject={(projectId) =>
+                void handlePlayProject(projectId, 'portfolio', projectId)
+              }
+              onEditProject={(projectId) => void handleEditProject(projectId)}
               onUpdateProject={handleUpdateProject}
               onReturnToLessons={() => requestNavigateSection('mission')}
               onExportZip={() => void handleExportZip()}
@@ -1051,7 +1237,11 @@ export default function App() {
         currentProject={project}
         onClose={() => setZipModalOpen(false)}
         onImported={(restored) => {
-          setProject(normalizeLoadedProject(restored));
+          const normalized = normalizeLoadedProject(restored);
+          latestProjectRef.current = normalized;
+          setProject(normalized);
+          setExistingProjects((prev) => upsertProjectRecordInList(prev, normalized));
+          setPortfolioSelectedWorkId(null);
           setSection('studio');
         }}
       />

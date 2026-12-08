@@ -96,6 +96,8 @@ interface LevelWorkspacePanelProps {
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
   onOpenSpriteCutter?: () => void;
+  onContinueCreating?: () => void;
+  onGoToStudio?: () => void;
 }
 
 function toggleMultiRef(list: string[], ref: string, allowEmpty = true): string[] {
@@ -123,6 +125,8 @@ export function LevelWorkspacePanel({
   onPlayTested,
   onLevelCompleted,
   onOpenSpriteCutter,
+  onContinueCreating,
+  onGoToStudio,
 }: LevelWorkspacePanelProps) {
   const cfg = project.runnerGame;
   const safeLevelIdx = Math.min(Math.max(0, activeLevelIdx), Math.max(0, cfg.levels.length - 1));
@@ -2325,6 +2329,8 @@ export function LevelWorkspacePanel({
               onPlayTested={onPlayTested}
               onLevelCompleted={onLevelCompleted}
               onOpenSpriteCutter={onOpenSpriteCutter}
+              onContinueCreating={onContinueCreating}
+              onGoToStudio={onGoToStudio}
             />
           ) : (
             <div className="space-y-4">

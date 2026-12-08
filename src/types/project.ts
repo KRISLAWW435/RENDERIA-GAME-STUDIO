@@ -785,6 +785,7 @@ export interface Lesson2QuestProgressState {
 export interface MissionProgress {
   missionId: string;
   status: 'locked' | 'available' | 'in_progress' | 'completed';
+  completedAt?: string;
   startedWithStarterKit?: boolean;
   steps: Record<string, StepState>;
   lesson2Quests?: Lesson2QuestProgressState;

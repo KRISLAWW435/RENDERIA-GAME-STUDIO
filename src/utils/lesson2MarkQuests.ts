@@ -1029,9 +1029,31 @@ export function verifyAndAdvanceLesson2Quest(
     },
   };
 
-  // Sync step m2-s7 / m2-s6 telemetry cleanly when all relevant items are verified
+  // Sync step m2-s6 / m2-s7 telemetry cleanly when route playtest & mandatory quests complete
   const nextSteps = { ...prevM2.steps };
-  if (targetQuest.id === 'q6_playtest') {
+  if (targetQuest.id === 'q6_playtest' || allCompleted) {
+    const prevS6 = nextSteps['m2-s6-level-build'] ?? {
+      stepId: 'm2-s6-level-build',
+      status: 'in_progress' as const,
+      completedChecklist: [],
+      updatedAt: now,
+    };
+    nextSteps['m2-s6-level-build'] = {
+      ...prevS6,
+      status:
+        prevS6.status === 'approved'
+          ? 'approved'
+          : allCompleted
+            ? 'self_checked'
+            : prevS6.status,
+      interactionData: {
+        ...(prevS6.interactionData ?? {}),
+        level1Built: true,
+        level1Tested: true,
+      },
+      updatedAt: now,
+    };
+
     const prevS7 = nextSteps['m2-s7-items-hazards'] ?? {
       stepId: 'm2-s7-items-hazards',
       status: 'in_progress' as const,
@@ -1040,6 +1062,12 @@ export function verifyAndAdvanceLesson2Quest(
     };
     nextSteps['m2-s7-items-hazards'] = {
       ...prevS7,
+      status:
+        prevS7.status === 'approved'
+          ? 'approved'
+          : allCompleted
+            ? 'self_checked'
+            : prevS7.status,
       interactionData: {
         ...(prevS7.interactionData ?? {}),
         level1Tested: true,
@@ -1048,6 +1076,7 @@ export function verifyAndAdvanceLesson2Quest(
     };
   }
 
+  const nextCompleted = prevM2.status === 'completed' || allCompleted;
   const nextProject: Project = {
     ...project,
     coins: rewardOutcome.wallet,
@@ -1055,7 +1084,10 @@ export function verifyAndAdvanceLesson2Quest(
       ...project.missions,
       'mission-02': {
         ...prevM2,
-        status: prevM2.status === 'completed' ? 'completed' : 'in_progress',
+        status: nextCompleted ? 'completed' : 'in_progress',
+        ...(nextCompleted
+          ? { completedAt: prevM2.completedAt || now }
+          : {}),
         steps: nextSteps,
         lesson2Quests: nextQuestState,
       },

@@ -864,16 +864,18 @@ test('TZ Тест 8: 9-этапная последовательность Ур�
     }
   }
 
-  // 2. Промпты этапа 2 (Idle) и этапа 8 (Fall) — статичный PNG в профиль вправо на чистом #FFFFFF
+  // 2. Промпты этапа 2 (Idle) и этапа 8 (Fall) — статичный PNG в профиль вправо без данных о внешности
   const brief = createNewProject('Тимур', 'Лебедев').gameBrief;
   brief.hero = 'Лисичка-путешественница в зелёном плаще';
   const app = createDefaultHeroAppearance();
   const idlePrompt = buildStage2IdlePngPrompt(brief, app, true);
   const fallPrompt = buildStage8FallPngPrompt(brief, app, true);
-  assert.ok(idlePrompt.includes('#FFFFFF'));
+  assert.ok(idlePrompt.includes('#1E78FF'));
   assert.ok(idlePrompt.includes('боковой ракурс') || idlePrompt.includes('профиль вправо'));
+  assert.equal(idlePrompt.includes('лисичк'), false);
   assert.ok(fallPrompt.includes('#FFFFFF'));
   assert.ok(fallPrompt.includes('паден') || fallPrompt.includes('приземлен'));
+  assert.equal(fallPrompt.includes('лисичк'), false);
 
   // 3. Одиночный кадр Fall PNG честно засчитывается как готовый (4/4), при этом не заменяет не подтверждённый Idle
   const proj = createNewProject('Милана', 'Соколова');

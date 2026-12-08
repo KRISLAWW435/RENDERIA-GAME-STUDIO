@@ -1055,7 +1055,7 @@ export function VideoRunAnimationPanel({
           <div className="rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-extrabold text-[#263D45]">
-                Готовый промпт для видео (собран автоматически из паспорта «{passport.summary}»)
+                Готовый базовый промпт для видео «бег на месте»
               </div>
               {cfg.character.poses.idle.startsWith('blob:') && (
                 <button

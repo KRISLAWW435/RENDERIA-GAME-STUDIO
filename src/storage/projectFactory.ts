@@ -1445,6 +1445,10 @@ function migrateLegacyMission2Steps(
 ): Project['missions'][string] | undefined {
   if (!rawMission) return undefined;
   const normalizedQuests = normalizeLegacyLesson2Quests(rawMission.lesson2Quests);
+  const resolvedCompleted = Boolean(
+    rawMission.status === 'completed' || normalizedQuests?.freeBuildUnlocked,
+  );
+  const resolvedStatus = resolvedCompleted ? 'completed' : rawMission.status;
   const oldSteps = rawMission.steps || {};
   const hasLegacyKeys = Object.keys(oldSteps).some(
     (k) =>
@@ -1456,9 +1460,20 @@ function migrateLegacyMission2Steps(
       k === 'm2-s6-mentor',
   );
   if (!hasLegacyKeys) {
-    return normalizedQuests !== rawMission.lesson2Quests
-      ? { ...rawMission, lesson2Quests: normalizedQuests }
-      : rawMission;
+    if (
+      normalizedQuests !== rawMission.lesson2Quests ||
+      resolvedStatus !== rawMission.status
+    ) {
+      return {
+        ...rawMission,
+        status: resolvedStatus,
+        ...(resolvedCompleted && !rawMission.completedAt
+          ? { completedAt: new Date().toISOString() }
+          : {}),
+        ...(normalizedQuests ? { lesson2Quests: normalizedQuests } : {}),
+      };
+    }
+    return rawMission;
   }
 
   const nextSteps: Project['missions'][string]['steps'] = {};
@@ -1493,6 +1508,10 @@ function migrateLegacyMission2Steps(
 
   return {
     ...rawMission,
+    status: resolvedStatus,
+    ...(resolvedCompleted && !rawMission.completedAt
+      ? { completedAt: new Date().toISOString() }
+      : {}),
     steps: nextSteps,
     ...(normalizedQuests ? { lesson2Quests: normalizedQuests } : {}),
   };

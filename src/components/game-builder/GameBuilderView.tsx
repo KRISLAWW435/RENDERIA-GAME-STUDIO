@@ -10,6 +10,7 @@ import {
   Download,
   FileCode2,
   Gamepad2,
+  Home,
   Image as ImageIcon,
   Layers,
   Layout,
@@ -63,6 +64,7 @@ interface GameBuilderViewProps {
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   onExportZip: () => void;
   onReturnToLesson?: () => void;
+  onGoToStudio?: () => void;
 }
 
 type GuidedStepId = 'layout' | 'title' | 'button' | 'hero' | 'world' | 'items' | 'obstacles';
@@ -159,20 +161,12 @@ export function GameBuilderView({
   onUpdateProject,
   onExportZip,
   onReturnToLesson,
+  onGoToStudio,
 }: GameBuilderViewProps) {
-  const resolveBuilderMode = (sec: BuilderSection): 'studio' | 'guided' | 'ui-theme' | 'advanced' => {
+  const resolveBuilderMode = (sec: BuilderSection): 'studio' | 'guided' | 'ui-theme' => {
     if (sec === 'ui-theme') return 'ui-theme';
-    if (sec === 'sound-lab' || sec === 'poster') return 'advanced';
-    if (
-      sec === 'character' ||
-      sec === 'backgrounds' ||
-      sec === 'collectibles' ||
-      sec === 'obstacles' ||
-      sec === 'levels'
-    ) {
-      return 'studio';
-    }
-    return 'guided';
+    if (sec === 'start-screen') return 'guided';
+    return 'studio';
   };
 
   const [builderMode, setBuilderMode] = useState<'studio' | 'guided' | 'ui-theme' | 'advanced'>(() =>
@@ -759,7 +753,7 @@ export function GameBuilderView({
       {/* Top Builder Bar */}
       <div className="bg-white rounded-3xl border border-[#DFE9E7] px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          {onReturnToLesson && (
+          {onReturnToLesson ? (
             <button
               type="button"
               onClick={() => {
@@ -771,7 +765,20 @@ export function GameBuilderView({
               <ArrowLeft className="w-4 h-4 text-[#168E86]" />
               <span>Вернуться к уроку</span>
             </button>
-          )}
+          ) : onGoToStudio ? (
+            <button
+              type="button"
+              data-testid="builder-to-studio-btn"
+              onClick={() => {
+                soundFx.playClick();
+                onGoToStudio();
+              }}
+              className="btn-game btn-game-ghost min-h-[40px] px-3.5 py-1.5 text-xs"
+            >
+              <Home className="w-4 h-4 text-[#168E86]" />
+              <span>В мою студию</span>
+            </button>
+          ) : null}
 
           <div className="w-9 h-9 rounded-xl bg-[#EAF8F6] text-[#168E86] flex items-center justify-center shrink-0">
             <Gamepad2 className="w-5 h-5" />
@@ -845,23 +852,6 @@ export function GameBuilderView({
               <Palette className="w-3.5 h-3.5" />
               <span>Интерфейс игры</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                setBuilderMode('advanced');
-                if (section === 'start-screen') {
-                  setSection('sound-lab');
-                }
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                builderMode === 'advanced'
-                  ? 'bg-[#263D45] text-white shadow-xs'
-                  : 'text-[#667D82] hover:text-[#263D45]'
-              }`}
-            >
-              Все инструменты
-            </button>
           </div>
 
           <span className="text-xs font-semibold text-[#168E86] hidden md:inline">
@@ -870,21 +860,6 @@ export function GameBuilderView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {builderMode === 'advanced' && (
-            <select
-              aria-label="Выбор активного уровня"
-              value={activeLevelIdx}
-              onChange={(e) => setActiveLevelIdx(Number(e.target.value))}
-              className="min-h-[38px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs font-bold text-[#263D45]"
-            >
-              {cfg.levels.map((lvl, i) => (
-                <option key={lvl.id} value={i}>
-                  {i + 1}. {lvl.name}
-                </option>
-              ))}
-            </select>
-          )}
-
           {builderMode !== 'studio' && builderMode !== 'ui-theme' && (
             <button
               type="button"
@@ -902,7 +877,7 @@ export function GameBuilderView({
             </button>
           )}
 
-          {(builderMode === 'advanced' || builderMode === 'studio' || builderMode === 'ui-theme') && (
+          {(builderMode === 'studio' || builderMode === 'ui-theme') && (
             <>
               <button
                 type="button"
@@ -916,17 +891,20 @@ export function GameBuilderView({
                 <span>Под капотом</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  setPosterOpen(true);
-                }}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#FFFDF4] hover:border-[#F3C54A] text-[#8E620C] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <ImageIcon className="w-4 h-4" />
-                <span>Афиша</span>
-              </button>
+              {Boolean(cfg.poster.savedAssetId) && (
+                <button
+                  type="button"
+                  data-testid="builder-poster-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setPosterOpen(true);
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#FFFDF4] hover:border-[#F3C54A] text-[#8E620C] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ImageIcon className="w-4 h-4" />
+                  <span>Афиша</span>
+                </button>
+              )}
             </>
           )}
 
@@ -1539,11 +1517,12 @@ export function GameBuilderView({
                       type="button"
                       onClick={() => {
                         soundFx.playClick();
-                        setBuilderMode('advanced');
+                        setBuilderMode('studio');
+                        setFocusPlay(false);
                       }}
                       className="btn-game btn-game-accent min-h-[42px] px-4 py-1.5 text-xs"
                     >
-                      <span>Открыть все инструменты</span>
+                      <span>Перейти в Студию 2D</span>
                     </button>
                   )}
                 </div>

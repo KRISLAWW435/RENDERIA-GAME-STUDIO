@@ -180,6 +180,8 @@ interface TilemapEditorProps {
   onSaveRequest?: () => Promise<void> | void;
   onUpdateProject?: (updater: (prev: Project) => Project) => void;
   onOpenUiTheme?: () => void;
+  onContinueCreating?: () => void;
+  onGoToStudio?: () => void;
 }
 
 type EditorTool = 'select' | 'brush' | 'hand' | 'erase' | 'spawn' | 'portal';
@@ -290,6 +292,8 @@ export function TilemapEditor({
   onSaveRequest,
   onUpdateProject,
   onOpenUiTheme,
+  onContinueCreating,
+  onGoToStudio,
 }: TilemapEditorProps) {
   const activeThemeId: ThemeId = useMemo(
     () => level.themeId || inferThemeIdFromWorld(project.gameBrief.world, 'forest'),
@@ -3635,6 +3639,22 @@ export function TilemapEditor({
             project={project}
             onUpdateProject={onUpdateProject}
             onReplayOnboarding={handleReplayOnboarding}
+            onContinueCreating={() => {
+              if (document.fullscreenElement) {
+                void document.exitFullscreen().catch(() => {});
+              }
+              setBrowserFullscreen(false);
+              setIsFullscreen(false);
+              onContinueCreating?.();
+            }}
+            onGoToStudio={() => {
+              if (document.fullscreenElement) {
+                void document.exitFullscreen().catch(() => {});
+              }
+              setBrowserFullscreen(false);
+              setIsFullscreen(false);
+              onGoToStudio?.();
+            }}
             openQuestAfterTourNonce={openQuestAfterTourNonce}
             insideFullscreenContainer={isFullscreen || browserFullscreen}
             suppressAutoPopup={tourOpen || isPlayTesting}

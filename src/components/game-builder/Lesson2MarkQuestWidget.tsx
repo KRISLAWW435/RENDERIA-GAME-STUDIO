@@ -25,6 +25,7 @@ import {
 import { soundFx } from '../../utils/soundFx';
 import { getMarkSpriteKey } from '../../utils/spriteAssets';
 import { SpriteImage } from '../common/SpriteImage';
+import { LessonCompletionScreen } from '../mission-runner/steps/LessonCompletionScreen';
 
 interface Lesson2MarkQuestWidgetProps {
   project: Project;
@@ -34,6 +35,8 @@ interface Lesson2MarkQuestWidgetProps {
     targetTool?: 'brush' | 'select' | 'playtest',
   ) => void;
   onReplayOnboarding?: () => void;
+  onContinueCreating?: () => void;
+  onGoToStudio?: () => void;
   openQuestAfterTourNonce?: number;
   insideFullscreenContainer?: boolean;
   suppressAutoPopup?: boolean;
@@ -64,6 +67,8 @@ export function Lesson2MarkQuestWidget({
   onUpdateProject,
   onNavigateEditorTarget,
   onReplayOnboarding,
+  onContinueCreating,
+  onGoToStudio,
   openQuestAfterTourNonce = 0,
   insideFullscreenContainer = false,
   suppressAutoPopup = false,
@@ -174,7 +179,7 @@ export function Lesson2MarkQuestWidget({
     onUpdateProject((prev) => {
       const prevM2 = prev.missions['mission-02'] ?? {
         missionId: 'mission-02',
-        status: 'in_progress' as const,
+        status: 'completed' as const,
         steps: {},
       };
       const prevQ = getNormalizedLesson2QuestState(prev);
@@ -184,6 +189,8 @@ export function Lesson2MarkQuestWidget({
           ...prev.missions,
           'mission-02': {
             ...prevM2,
+            status: 'completed',
+            completedAt: prevM2.completedAt || new Date().toISOString(),
             lesson2Quests: {
               ...prevQ,
               freeBuildUnlocked: true,
@@ -319,11 +326,11 @@ export function Lesson2MarkQuestWidget({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="text-[11px] font-extrabold text-[#168E86] whitespace-nowrap tabular-nums">
                 {allCompleted
-                  ? `${totalQuests}/${totalQuests}`
+                  ? `Урок завершён (${totalQuests}/${totalQuests})`
                   : `Задание ${currentQuest.order} из ${totalQuests}`}
               </span>
               <span className="text-xs font-extrabold text-[#263D45] leading-snug break-words">
-                {allCompleted ? 'Все задания выполнены!' : currentQuest.shortTitle}
+                {allCompleted ? 'Свободное строительство' : currentQuest.shortTitle}
               </span>
               {allCompleted && questState.freeBuildNeedsRetest && (
                 <span
@@ -344,8 +351,8 @@ export function Lesson2MarkQuestWidget({
             <p className="text-[11px] text-[#4C656C] font-medium leading-snug whitespace-normal break-words">
               {allCompleted
                 ? questState.freeBuildNeedsRetest
-                  ? 'Свободное строительство открыто! Ты обновил карту — проверь новый маршрут в «Тесте игры».'
-                  : 'Свободное строительство открыто! Расширяй маршрут, двигай финиш и экспериментируй с объектами.'
+                  ? 'Урок завершён! Ты в режиме свободного строительства и обновил карту — проверь новый маршрут в «Тесте игры».'
+                  : 'Урок завершён · Режим свободного строительства: расширяй маршрут, улучшай испытания и экспериментируй с объектами.'
                 : COMPACT_ACTION_BY_QUEST[currentQuest.id]}
             </p>
           </div>
@@ -641,67 +648,37 @@ export function Lesson2MarkQuestWidget({
         </div>
       )}
 
-      {/* Mark's Lesson 2 Post-Quest Free Build Unlock Modal */}
+      {/* Mark's Lesson 2 Completion Screen & Free Build Unlock Modal */}
       {freeBuildModalOpen && (
         <div
           data-testid="lesson2-free-build-modal"
           role="dialog"
           aria-modal="true"
-          className={`${overlayPosClass} inset-0 z-[72] bg-[#14282E]/55 backdrop-blur-xs flex items-center justify-center p-4`}
+          className={`${overlayPosClass} inset-0 z-[72] bg-[#14282E]/60 backdrop-blur-xs flex items-center justify-center p-4`}
         >
-          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-3xl bg-white border-2 border-[#20B5A7]/55 text-[#263D45] p-5 space-y-4 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3 min-w-0">
-                <div className="w-16 h-16 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-center justify-center">
-                  <SpriteImage
-                    spriteKey={getMarkSpriteKey('celebrating')}
-                    alt="Марк"
-                    className="w-full h-full object-contain animate-mark-pose"
-                  />
-                </div>
-                <div className="min-w-0 space-y-1">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
-                    Марк · Режим свободного строительства
-                  </div>
-                  <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45] leading-snug">
-                    Свободное строительство открыто!
-                  </h3>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={dismissFreeBuildModal}
-                aria-label="Закрыть окно Марка"
-                className="p-1.5 rounded-xl bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+          <div className="w-full max-w-xl max-h-[92dvh] overflow-y-auto rounded-3xl bg-white border-2 border-[#20B5A7]/55 text-[#263D45] p-5 sm:p-6 relative shadow-2xl">
+            <button
+              type="button"
+              onClick={dismissFreeBuildModal}
+              aria-label="Закрыть окно завершения урока"
+              className="absolute top-4 right-4 p-1.5 rounded-xl bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
 
-            <div className="p-4 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 text-sm leading-relaxed font-medium text-[#116E67]">
-              {LESSON2_FREE_BUILD_MESSAGE}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <div className="p-2.5 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] text-[#263D45]">
-                <strong className="text-[#168E86]">Новые возможности:</strong> расширение длины уровня («+16 кл.»), перенос финиша и до 3 врагов на уровне.
-              </div>
-              <div className="p-2.5 rounded-xl bg-[#FFFDF4] border border-[#F3C54A] text-[#7D5700]">
-                <strong>Награда Урока 2:</strong> {earnedM2Coins} / {LESSON2_MAX_COINS} ReCoins получены (дополнительные правки награду не увеличивают).
-              </div>
-            </div>
-
-            <div className="flex justify-end">
-              <button
-                type="button"
-                data-testid="free-build-start-btn"
-                onClick={dismissFreeBuildModal}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>Начать свободное строительство</span>
-              </button>
-            </div>
+            <LessonCompletionScreen
+              project={project}
+              missionId="mission-02"
+              variant="modal"
+              onContinueCreating={() => {
+                dismissFreeBuildModal();
+                onContinueCreating?.();
+              }}
+              onGoToStudio={() => {
+                dismissFreeBuildModal();
+                onGoToStudio?.();
+              }}
+            />
           </div>
         </div>
       )}

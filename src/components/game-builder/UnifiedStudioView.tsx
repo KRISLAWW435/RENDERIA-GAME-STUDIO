@@ -24,6 +24,7 @@ import type {
 import { BUILTIN_ENEMY_CATALOG, resolveConfiguredEnemyProfile } from '../../utils/enemyCatalog';
 import { clampHeroGameplayConfig } from '../../utils/heroConfig';
 import { syncLesson2QuestIntegrity } from '../../utils/lesson2MarkQuests';
+import { isLesson2Completed } from '../../utils/projectStatus';
 import { getWorldTitle, inferThemeIdFromWorld } from '../../utils/levelEditorLibrary';
 import { soundFx } from '../../utils/soundFx';
 import { GameRulesStep } from '../mission-runner/steps/GameRulesStep';
@@ -65,6 +66,8 @@ interface UnifiedStudioViewProps {
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
   onOpenSpriteCutter?: () => void;
+  onContinueCreating?: () => void;
+  onGoToStudio?: () => void;
 }
 
 const STUDIO_TABS: Array<{
@@ -100,8 +103,11 @@ export function UnifiedStudioView({
   onPlayTested,
   onLevelCompleted,
   onOpenSpriteCutter,
+  onContinueCreating,
+  onGoToStudio,
 }: UnifiedStudioViewProps) {
   const isLesson2 = mode === 'lesson2-basic';
+  const lesson2Done = isLesson2 && isLesson2Completed(project);
   const [activeTab, setActiveTab] = useState<StudioSectionTab>(() =>
     isLesson2 && initialTab === 'enemies' ? 'level' : initialTab,
   );
@@ -220,14 +226,18 @@ export function UnifiedStudioView({
               <Sparkles className="w-5 h-5 text-[#168E86] shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <h3 className="font-display font-extrabold text-sm sm:text-base text-[#1B3A40] leading-snug">
-                  {lesson2Stage === 'items-hazards'
-                    ? 'Добавь сокровища и простые преграды!'
-                    : 'Построй свой первый игровой маршрут!'}
+                  {lesson2Done
+                    ? 'Урок завершён · Режим свободного строительства'
+                    : lesson2Stage === 'items-hazards'
+                      ? 'Добавь сокровища и простые преграды!'
+                      : 'Построй свой первый игровой маршрут!'}
                 </h3>
                 <p className="text-xs sm:text-sm font-medium text-[#264D53] leading-relaxed">
-                  {lesson2Stage === 'items-hazards'
-                    ? 'Размести на маршруте монетки и до 3 простых препятствий, а затем нажми «Тест игры», чтобы проверить весь путь.'
-                    : 'Создай путь от старта до финиша. Размести платформы, добавь несколько препятствий и проверь, сможет ли твой герой пройти весь маршрут.'}
+                  {lesson2Done
+                    ? 'Обязательные задания урока уже выполнены! Теперь можно свободно развивать игру, добавлять новые испытания и придумывать уровни.'
+                    : lesson2Stage === 'items-hazards'
+                      ? 'Размести на маршруте монетки и до 3 простых препятствий, а затем нажми «Тест игры», чтобы проверить весь путь.'
+                      : 'Создай путь от старта до финиша. Размести платформы, добавь несколько препятствий и проверь, сможет ли твой герой пройти весь маршрут.'}
                 </p>
               </div>
             </div>
@@ -416,6 +426,8 @@ export function UnifiedStudioView({
           }}
           onUpdateProject={onUpdateProject}
           onOpenUiTheme={() => setActiveTab('ui-theme')}
+          onContinueCreating={onContinueCreating}
+          onGoToStudio={onGoToStudio}
         />
 
         {alphaWarningBanner}

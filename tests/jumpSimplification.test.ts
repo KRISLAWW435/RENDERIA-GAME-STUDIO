@@ -327,7 +327,8 @@ test('Jump Simplification 1: Prompt builder describes a single static PNG jump p
 
   const whitePrompt = buildStageJumpPosePngPrompt(proj.gameBrief, app, true);
   assert.ok(whitePrompt.includes('Используй загруженного персонажа'));
-  assert.ok(whitePrompt.includes('синий') && whitePrompt.includes('жёлтый'));
+  assert.equal(whitePrompt.includes('синий жилет'), false);
+  assert.equal(whitePrompt.includes('Рыжий кот'), false);
   assert.ok(whitePrompt.includes('боковой вид, профиль вправо'));
   assert.ok(whitePrompt.includes('в воздухе в верхней точке прыжка'));
   assert.ok(whitePrompt.includes('Обе ноги согнуты в коленях и немного подняты'));

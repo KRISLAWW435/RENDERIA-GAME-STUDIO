@@ -11,30 +11,70 @@ import {
   KeyRound,
   LayoutTemplate,
   Lock,
+  Pencil,
   Play,
+  Plus,
   ShieldCheck,
+  User,
   X,
 } from 'lucide-react';
 import { ACHIEVEMENTS } from '../../data/achievements';
 import { ALL_MISSIONS } from '../../data/missionsCatalog';
 import { isMissionUnlocked } from '../../storage/projectFactory';
-import type { MissionConfig, Project, SaveStatus } from '../../types/project';
+import type { MissionConfig, PoseKey, Project, SaveStatus } from '../../types/project';
+import {
+  buildProjectSummaryHighlights,
+  dedupeAndSortProjects,
+  getProjectDisplayTitle,
+  getProjectUpdatedLabel,
+  getStudioProjectStatus,
+  getStudioProjectStatusLabel,
+  hasPlatformerWorkspace,
+  upsertProjectRecordInList,
+} from '../../utils/projectStatus';
 import { soundFx } from '../../utils/soundFx';
 import {
   setStoredMentorPin,
   verifyMentorPinAttempt,
 } from '../../utils/mentorAccess';
+import { ProjectPreviewThumb, ResolvedRefImage } from '../common/ProjectPreviewThumb';
 import { SpriteImage } from '../common/SpriteImage';
 import { StudioBadgeCard } from '../common/StudioBadgeCard';
 import { AchievementMedalIcon } from '../rewards/AchievementMedalIcon';
 import { MoodboardModal } from './MoodboardPanel';
 
+const HERO_POSE_SLOTS: Array<{ key: PoseKey; label: string }> = [
+  { key: 'idle', label: 'Стойка' },
+  { key: 'runA', label: 'Бег 1' },
+  { key: 'runB', label: 'Бег 2' },
+  { key: 'jump', label: 'Прыжок' },
+  { key: 'fall', label: 'Падение' },
+];
+
+function getProjectHeroSummary(item: Project) {
+  const poses = item.runnerGame?.character?.poses;
+  const heroRef = poses?.idle || item.runnerGame?.character?.lesson1HeroRef || '';
+  const readyPoseCount = HERO_POSE_SLOTS.filter((slot) =>
+    Boolean(poses?.[slot.key]?.trim()),
+  ).length;
+  return {
+    poses,
+    heroRef,
+    hasHero: Boolean(heroRef.trim()),
+    readyPoseCount,
+  };
+}
+
 interface StudioDashboardProps {
   project: Project;
+  projects?: Project[];
   saveStatus: SaveStatus;
   onOpenMission: (missionId: string) => void;
   onUnlockMissionEarly: (missionId: string) => void;
   onOpenMentorBuilder?: () => void;
+  onPlayProject?: (projectId: string) => void;
+  onEditProject?: (projectId: string) => void;
+  onCreateNewProject?: (gameTitle?: string) => void | Promise<void>;
   onExportZip: () => void;
   onOpenZipImport: () => void;
   onOpenAchievements: () => void;
@@ -49,10 +89,14 @@ const LESSON_THUMBNAIL_SPRITE: Record<string, string> = {
 
 export function StudioDashboard({
   project,
+  projects,
   saveStatus,
   onOpenMission,
   onUnlockMissionEarly,
   onOpenMentorBuilder,
+  onPlayProject,
+  onEditProject,
+  onCreateNewProject,
   onExportZip,
   onOpenZipImport,
   onOpenAchievements,
@@ -60,12 +104,19 @@ export function StudioDashboard({
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
   const [moodboardOpen, setMoodboardOpen] = useState(false);
   const [lockedModalMission, setLockedModalMission] = useState<MissionConfig | null>(null);
+  const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
+  const [newProjectTitle, setNewProjectTitle] = useState('');
+  const [creatingProject, setCreatingProject] = useState(false);
   const [mentorModalOpen, setMentorModalOpen] = useState(false);
   const [mentorCodeInput, setMentorCodeInput] = useState('');
   const [mentorCodeError, setMentorCodeError] = useState('');
   const [mentorModeVerified, setMentorModeVerified] = useState(false);
   const [newPinDraft, setNewPinDraft] = useState('');
   const [pinUpdateMsg, setPinUpdateMsg] = useState('');
+
+  const allStudioProjects = dedupeAndSortProjects(
+    upsertProjectRecordInList(projects ?? [], project),
+  );
 
   const activeMission =
     ALL_MISSIONS.find((m) => m.id === project.activeMissionId) ?? ALL_MISSIONS[0];
@@ -96,6 +147,20 @@ export function StudioDashboard({
     setMentorModeVerified(true);
     setMentorCodeInput('');
     setMentorCodeError('');
+  };
+
+  const handleConfirmNewProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCreateNewProject || creatingProject) return;
+    setCreatingProject(true);
+    try {
+      soundFx.playSuccess();
+      await onCreateNewProject(newProjectTitle.trim() || undefined);
+      setNewProjectTitle('');
+      setNewProjectModalOpen(false);
+    } finally {
+      setCreatingProject(false);
+    }
   };
 
   return (
@@ -191,7 +256,467 @@ export function StudioDashboard({
         </div>
       </section>
 
-      {/* Single Compact "Текущий заказ" Status Bar (Zero duplicate Mark visual) */}
+      {/* Stage 3B: My Projects Hub («Мои проекты») + Created Characters & Readiness */}
+      <section className="space-y-3" data-testid="studio-my-projects-section">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h2 className="font-display font-extrabold text-xl text-[#263D45]">
+              Мои проекты
+            </h2>
+            <span className="px-2.5 py-0.5 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/30 text-xs font-extrabold text-[#168E86] tabular-nums">
+              {allStudioProjects.length}
+            </span>
+          </div>
+          {onCreateNewProject && (
+            <button
+              type="button"
+              data-testid="studio-new-project-btn"
+              onClick={() => {
+                soundFx.playClick();
+                setNewProjectTitle('');
+                setNewProjectModalOpen(true);
+              }}
+              className="btn-game btn-game-primary min-h-[42px] px-4 py-2 text-xs whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>+ Новый проект</span>
+            </button>
+          )}
+        </div>
+
+        {allStudioProjects.length === 1 ? (() => {
+          const onlyProject = allStudioProjects[0];
+          const studioStatus = getStudioProjectStatus(onlyProject);
+          const statusLabel = getStudioProjectStatusLabel(onlyProject);
+          const highlights = buildProjectSummaryHighlights(onlyProject);
+          const displayTitle = getProjectDisplayTitle(onlyProject);
+          const updatedLabel = getProjectUpdatedLabel(onlyProject.updatedAt);
+          const heroSummary = getProjectHeroSummary(onlyProject);
+          const hasWorldBrief = Boolean(onlyProject.gameBrief?.world?.trim());
+          const hasLevelBuilt =
+            hasPlatformerWorkspace(onlyProject) &&
+            (highlights.platformsCount > 0 || highlights.collectiblesCount > 0);
+          const hasPoster = Boolean(onlyProject.runnerGame?.poster?.savedAssetId);
+
+          const readinessItems = [
+            {
+              label: 'Идея и игровой мир',
+              done: hasWorldBrief,
+              detail: hasWorldBrief ? highlights.worldName : 'Пока не выбран',
+            },
+            {
+              label: 'Герой и 5 поз',
+              done: heroSummary.hasHero && heroSummary.readyPoseCount > 0,
+              detail: `${heroSummary.readyPoseCount} из 5 поз`,
+            },
+            {
+              label: 'Уровень и предметы',
+              done: hasLevelBuilt,
+              detail: `${highlights.platformsCount} платф. · ${highlights.collectiblesCount} предм.`,
+            },
+            {
+              label: 'Финальная проверка игры',
+              done: studioStatus === 'ready',
+              detail: studioStatus === 'ready' ? 'Готова к игре' : 'В работе',
+            },
+            ...(hasPoster
+              ? [{ label: 'Афиша игры', done: true, detail: 'Сохранена' }]
+              : []),
+          ];
+
+          return (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+              {/* Featured Single Project Card */}
+              <div
+                data-testid={`studio-project-card-${onlyProject.projectId}`}
+                className="xl:col-span-7 rounded-3xl border border-[#20B5A7] bg-white overflow-hidden flex flex-col justify-between shadow-[0_10px_28px_rgba(32,181,167,0.12)]"
+              >
+                <div className="relative">
+                  <ProjectPreviewThumb
+                    project={onlyProject}
+                    className="aspect-video w-full border-b border-[#EDF3F2]"
+                  />
+                  <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border shadow-sm ${
+                        studioStatus === 'ready'
+                          ? 'bg-[#EAF8F6] text-[#168E86] border-[#20B5A7]/50'
+                          : 'bg-[#FFF9E8] text-[#7A590C] border-[#F3C54A]/65'
+                      }`}
+                    >
+                      {statusLabel}
+                    </span>
+                    <span className="px-2 py-1 rounded-lg text-[10px] font-extrabold bg-[#263D45]/85 text-white">
+                      Текущий
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+                  <div className="space-y-3 min-w-0">
+                    <div>
+                      <h3 className="font-display font-extrabold text-xl text-[#263D45] leading-snug truncate">
+                        {displayTitle}
+                      </h3>
+                      <div className="text-xs text-[#667D82] mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+                        <span>{highlights.worldName}</span>
+                        <span>·</span>
+                        <span>Уровней: {highlights.levelCount}</span>
+                        <span>·</span>
+                        <span>Изменён: {updatedLabel}</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="rounded-xl bg-[#F8FBFA] border border-[#EDF3F2] px-3 py-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-[#667D82]">
+                          Платформы
+                        </div>
+                        <div className="font-display font-extrabold text-base text-[#263D45] tabular-nums">
+                          {highlights.platformsCount}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#F8FBFA] border border-[#EDF3F2] px-3 py-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-[#667D82]">
+                          Предметы
+                        </div>
+                        <div className="font-display font-extrabold text-base text-[#263D45] tabular-nums">
+                          {highlights.collectiblesCount}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#F8FBFA] border border-[#EDF3F2] px-3 py-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-[#667D82]">
+                          Ловушки
+                        </div>
+                        <div className="font-display font-extrabold text-base text-[#263D45] tabular-nums">
+                          {highlights.hazardsCount}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#F8FBFA] border border-[#EDF3F2] px-3 py-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-[#667D82]">
+                          Враги
+                        </div>
+                        <div className="font-display font-extrabold text-base text-[#263D45] tabular-nums">
+                          {highlights.enemiesCount}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 pt-2 border-t border-[#EDF3F2]">
+                    {onPlayProject && (
+                      <button
+                        type="button"
+                        data-testid={`studio-play-btn-${onlyProject.projectId}`}
+                        onClick={() => {
+                          soundFx.playClick();
+                          onPlayProject(onlyProject.projectId);
+                        }}
+                        className="btn-game btn-game-primary flex-1 min-h-[44px] px-4 py-2 text-xs whitespace-nowrap"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Играть</span>
+                      </button>
+                    )}
+                    {onEditProject && (
+                      <button
+                        type="button"
+                        data-testid={`studio-edit-btn-${onlyProject.projectId}`}
+                        onClick={() => {
+                          soundFx.playClick();
+                          onEditProject(onlyProject.projectId);
+                        }}
+                        className="btn-game btn-game-ghost flex-1 min-h-[44px] px-4 py-2 text-xs whitespace-nowrap"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-[#168E86]" />
+                        <span>Редактировать</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Companion Card: Created Character & Studio Readiness */}
+              <div className="xl:col-span-5 rounded-3xl border border-[#DFE9E7] bg-white p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display font-extrabold text-base text-[#263D45]">
+                      Персонаж и готовность
+                    </h3>
+                    <span className="text-xs font-extrabold text-[#168E86] tabular-nums">
+                      {heroSummary.readyPoseCount} / 5 поз
+                    </span>
+                  </div>
+
+                  {/* Created Hero Identity */}
+                  <div className="flex items-center gap-3.5 p-3 rounded-2xl bg-[#F8FBFA] border border-[#EDF3F2]">
+                    <div className="w-16 h-16 rounded-2xl bg-white border border-[#DFE9E7] flex items-center justify-center overflow-hidden shrink-0">
+                      {heroSummary.hasHero ? (
+                        <ResolvedRefImage
+                          projectId={onlyProject.projectId}
+                          assetRef={heroSummary.heroRef}
+                          alt={highlights.heroName}
+                          className="w-full h-full object-contain p-1"
+                        />
+                      ) : (
+                        <User className="w-7 h-7 text-[#8DA2A6]" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-[#667D82]">
+                        Созданный герой
+                      </div>
+                      <div className="font-display font-extrabold text-base text-[#263D45] truncate">
+                        {highlights.heroName}
+                      </div>
+                      <div className="text-xs text-[#667D82] truncate">
+                        Мир: {highlights.worldName}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 5-Pose Thumbnail Strip */}
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {HERO_POSE_SLOTS.map((slot) => {
+                      const poseRef = heroSummary.poses?.[slot.key];
+                      const hasPose = Boolean(poseRef?.trim());
+                      return (
+                        <div
+                          key={slot.key}
+                          className={`rounded-xl border p-1.5 flex flex-col items-center gap-1 text-center ${
+                            hasPose
+                              ? 'bg-[#EAF8F6]/60 border-[#20B5A7]/40'
+                              : 'bg-[#F8FBFA] border-[#EDF3F2]'
+                          }`}
+                        >
+                          <div className="w-9 h-9 rounded-lg bg-white border border-[#EDF3F2] flex items-center justify-center overflow-hidden">
+                            {hasPose ? (
+                              <ResolvedRefImage
+                                projectId={onlyProject.projectId}
+                                assetRef={poseRef}
+                                alt={slot.label}
+                                className="w-full h-full object-contain p-0.5"
+                              />
+                            ) : (
+                              <span className="text-[10px] font-bold text-[#B6C5C7]">—</span>
+                            )}
+                          </div>
+                          <span className="text-[10px] font-bold text-[#263D45] leading-tight">
+                            {slot.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* What's Ready Checklist */}
+                <div className="rounded-2xl bg-[#F8FBFA] border border-[#EDF3F2] p-3.5 space-y-2">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#667D82]">
+                    Что уже готово
+                  </div>
+                  <div className="space-y-1.5">
+                    {readinessItems.map((row) => (
+                      <div
+                        key={row.label}
+                        className="flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {row.done ? (
+                            <CheckCircle2 className="w-4 h-4 text-[#168E86] shrink-0" />
+                          ) : (
+                            <Clock className="w-4 h-4 text-[#C58A10] shrink-0" />
+                          )}
+                          <span className="font-semibold text-[#263D45] truncate">
+                            {row.label}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-[#667D82] tabular-nums shrink-0">
+                          {row.detail}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })() : (
+          <div className="space-y-4">
+            <div
+              className={`grid grid-cols-1 gap-4 ${
+                allStudioProjects.length === 2
+                  ? 'md:grid-cols-2'
+                  : 'md:grid-cols-2 xl:grid-cols-3'
+              }`}
+            >
+              {allStudioProjects.map((item) => {
+                const isCurrent = item.projectId === project.projectId;
+                const studioStatus = getStudioProjectStatus(item);
+                const statusLabel = getStudioProjectStatusLabel(item);
+                const highlights = buildProjectSummaryHighlights(item);
+                const displayTitle = getProjectDisplayTitle(item);
+                const updatedLabel = getProjectUpdatedLabel(item.updatedAt);
+                const heroSummary = getProjectHeroSummary(item);
+
+                return (
+                  <div
+                    key={item.projectId}
+                    data-testid={`studio-project-card-${item.projectId}`}
+                    className={`rounded-3xl border bg-white overflow-hidden flex flex-col justify-between transition-all ${
+                      isCurrent
+                        ? 'border-[#20B5A7] shadow-[0_10px_28px_rgba(32,181,167,0.12)]'
+                        : 'border-[#DFE9E7] shadow-sm hover:border-[#20B5A7]/60'
+                    }`}
+                  >
+                    <div className="relative">
+                      <ProjectPreviewThumb
+                        project={item}
+                        className="aspect-video w-full border-b border-[#EDF3F2]"
+                      />
+                      <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border shadow-sm ${
+                            studioStatus === 'ready'
+                              ? 'bg-[#EAF8F6] text-[#168E86] border-[#20B5A7]/50'
+                              : 'bg-[#FFF9E8] text-[#7A590C] border-[#F3C54A]/65'
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                        {isCurrent && (
+                          <span className="px-2 py-1 rounded-lg text-[10px] font-extrabold bg-[#263D45]/85 text-white">
+                            Текущий
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-4">
+                      <div className="space-y-2.5 min-w-0">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-10 h-10 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] flex items-center justify-center overflow-hidden shrink-0">
+                            {heroSummary.hasHero ? (
+                              <ResolvedRefImage
+                                projectId={item.projectId}
+                                assetRef={heroSummary.heroRef}
+                                alt={highlights.heroName}
+                                className="w-full h-full object-contain p-0.5"
+                              />
+                            ) : (
+                              <User className="w-4 h-4 text-[#8DA2A6]" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="font-display font-extrabold text-base text-[#263D45] leading-snug truncate">
+                              {displayTitle}
+                            </h3>
+                            <div className="text-[11px] text-[#667D82] truncate">
+                              Герой: {highlights.heroName}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-xs text-[#667D82] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+                          <span>{highlights.worldName}</span>
+                          <span>·</span>
+                          <span>Уровней: {highlights.levelCount}</span>
+                          <span>·</span>
+                          <span>Поз: {heroSummary.readyPoseCount}/5</span>
+                        </div>
+                        <div className="text-[11px] text-[#8DA2A6] tabular-nums">
+                          Предметы: {highlights.collectiblesCount} · Изменён: {updatedLabel}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-2 border-t border-[#EDF3F2]">
+                        {onPlayProject && (
+                          <button
+                            type="button"
+                            data-testid={`studio-play-btn-${item.projectId}`}
+                            onClick={() => {
+                              soundFx.playClick();
+                              onPlayProject(item.projectId);
+                            }}
+                            className="btn-game btn-game-primary flex-1 min-h-[42px] px-3.5 py-2 text-xs whitespace-nowrap"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            <span>Играть</span>
+                          </button>
+                        )}
+                        {onEditProject && (
+                          <button
+                            type="button"
+                            data-testid={`studio-edit-btn-${item.projectId}`}
+                            onClick={() => {
+                              soundFx.playClick();
+                              onEditProject(item.projectId);
+                            }}
+                            className="btn-game btn-game-ghost flex-1 min-h-[42px] px-3.5 py-2 text-xs whitespace-nowrap"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[#168E86]" />
+                            <span>Редактировать</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Created Heroes Gallery Strip across multi-project studio */}
+            <div className="rounded-3xl border border-[#DFE9E7] bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display font-extrabold text-sm text-[#263D45]">
+                  Созданные персонажи в твоих играх
+                </h3>
+                <span className="text-xs text-[#667D82] tabular-nums">
+                  {allStudioProjects.length} проектов в студии
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {allStudioProjects.map((item) => {
+                  const highlights = buildProjectSummaryHighlights(item);
+                  const heroSummary = getProjectHeroSummary(item);
+                  return (
+                    <div
+                      key={`hero-${item.projectId}`}
+                      className="rounded-2xl bg-[#F8FBFA] border border-[#EDF3F2] p-2.5 flex items-center gap-3"
+                    >
+                      <div className="w-11 h-11 rounded-xl bg-white border border-[#DFE9E7] flex items-center justify-center overflow-hidden shrink-0">
+                        {heroSummary.hasHero ? (
+                          <ResolvedRefImage
+                            projectId={item.projectId}
+                            assetRef={heroSummary.heroRef}
+                            alt={highlights.heroName}
+                            className="w-full h-full object-contain p-0.5"
+                          />
+                        ) : (
+                          <User className="w-5 h-5 text-[#8DA2A6]" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold text-[#263D45] truncate">
+                          {highlights.heroName}
+                        </div>
+                        <div className="text-[11px] text-[#667D82] truncate">
+                          {getProjectDisplayTitle(item)}
+                        </div>
+                        <div className="text-[10px] font-bold text-[#168E86] tabular-nums mt-0.5">
+                          Позы: {heroSummary.readyPoseCount} / 5
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Balanced Middle Row: "Текущий заказ" (7 cols) + "Сохранение проекта" (5 cols) */}
       {(() => {
         const mentorStep = activeMission.steps.find((s) => s.requiresMentorApproval);
         const mentorStepStatus = mentorStep
@@ -212,52 +737,167 @@ export function StudioDashboard({
                 : 'Продолжить';
 
         return (
-          <section className="rounded-3xl border-2 border-[#20B5A7]/35 bg-white shadow-[0_8px_24px_rgba(38,61,69,0.05)] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="space-y-2.5 flex-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-xl bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/30">
-                  Текущий заказ · {activeMission.numberLabel}
-                </span>
-                <span className="text-xs font-bold text-[#667D82] tabular-nums">
-                  {completedSteps} из {totalSteps} шагов ({progressPercent}%)
-                </span>
+          <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+            <div className="xl:col-span-7 rounded-3xl border border-[#20B5A7]/45 bg-white shadow-[0_8px_24px_rgba(38,61,69,0.05)] p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-xl bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/30">
+                    Текущий заказ · {activeMission.numberLabel}
+                  </span>
+                  <span className="text-xs font-bold text-[#667D82] tabular-nums">
+                    {completedSteps} из {totalSteps} шагов ({progressPercent}%)
+                  </span>
+                </div>
+
+                <div>
+                  <h1 className="font-display font-extrabold text-xl text-[#263D45] leading-tight">
+                    {activeMission.childTitle}
+                  </h1>
+                  <p className="text-xs sm:text-sm text-[#667D82] mt-1 leading-relaxed">
+                    {activeMission.subtitle}
+                  </p>
+                </div>
+
+                <div className="w-full h-2.5 rounded-full bg-[#EDF3F2] overflow-hidden">
+                  <div
+                    className="h-full bg-[#20B5A7] transition-all duration-300 rounded-full"
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+
+                {/* Compact Active Mission Step Roadmap */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  {activeMission.steps.map((step, sIdx) => {
+                    const st = activeMissionProgress?.steps?.[step.id]?.status;
+                    const done = st === 'approved' || st === 'self_checked';
+                    const isCurrentStep = project.activeStepId === step.id && !done;
+                    return (
+                      <div
+                        key={step.id}
+                        className={`rounded-xl px-3 py-2 border flex items-center gap-2 text-xs ${
+                          done
+                            ? 'bg-[#EAF8F6]/65 border-[#20B5A7]/35 text-[#168E86]'
+                            : isCurrentStep
+                              ? 'bg-[#FFFDF4] border-[#F3C54A]/70 text-[#263D45]'
+                              : 'bg-[#F8FBFA] border-[#EDF3F2] text-[#667D82]'
+                        }`}
+                      >
+                        {done ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#168E86] shrink-0" />
+                        ) : (
+                          <span className="w-4 h-4 rounded-full bg-white border border-[#DFE9E7] text-[10px] font-extrabold text-[#263D45] flex items-center justify-center shrink-0 tabular-nums">
+                            {sIdx + 1}
+                          </span>
+                        )}
+                        <span className="font-bold truncate">{step.title}</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div>
-                <h1 className="font-display font-extrabold text-xl sm:text-2xl text-[#263D45] leading-tight">
-                  {activeMission.childTitle}
-                </h1>
-                <p className="text-xs sm:text-sm text-[#667D82] mt-1 leading-relaxed">
-                  {activeMission.subtitle}
-                </p>
-              </div>
-
-              <div className="w-full max-w-xl h-2.5 rounded-full bg-[#EDF3F2] overflow-hidden">
-                <div
-                  className="h-full bg-[#20B5A7] transition-all duration-300 rounded-full"
-                  style={{ width: `${progressPercent}%` }}
-                />
+              <div className="pt-2 border-t border-[#EDF3F2] flex items-center justify-between gap-3">
+                <span className="text-xs text-[#667D82] hidden sm:inline">
+                  {activeMissionProgress?.status === 'completed'
+                    ? 'Все обязательные шаги пройдены'
+                    : waitingMentor
+                      ? 'Работа ждёт приёмки наставника'
+                      : 'Продолжи с последнего шага'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onOpenMission(activeMission.id);
+                  }}
+                  className={`btn-game w-full sm:w-auto min-h-[48px] px-6 py-2.5 text-sm whitespace-nowrap ${
+                    waitingMentor
+                      ? 'btn-game-lavender'
+                      : activeMissionProgress?.status === 'completed'
+                        ? 'btn-game-ghost'
+                        : 'btn-game-primary'
+                  }`}
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>{ctaLabel}</span>
+                </button>
               </div>
             </div>
 
-            <div className="shrink-0 flex justify-start lg:justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  onOpenMission(activeMission.id);
-                }}
-                className={`btn-game w-full sm:w-auto min-h-[54px] px-7 py-3 text-base whitespace-nowrap ${
-                  waitingMentor
-                    ? 'btn-game-lavender'
-                    : activeMissionProgress?.status === 'completed'
-                      ? 'btn-game-ghost'
-                      : 'btn-game-primary'
-                }`}
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>{ctaLabel}</span>
-              </button>
+            {/* Save & Transfer Card paired side-by-side */}
+            <div className="xl:col-span-5 bg-white rounded-3xl border border-[#DFE9E7] p-5 flex flex-col justify-between gap-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display font-extrabold text-lg text-[#263D45]">
+                    Сохранение проекта
+                  </h2>
+                  <p className="text-xs text-[#667D82] mt-0.5">
+                    Автосохранение здесь и переносимый ZIP для другого компьютера.
+                  </p>
+                </div>
+                <SpriteImage
+                  spriteKey="save-chest"
+                  alt="Сундук сохранения проекта"
+                  className="w-14 h-14 object-contain shrink-0"
+                />
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] p-3 flex items-start gap-3">
+                  <HardDrive className="w-4 h-4 text-[#168E86] shrink-0 mt-0.5" />
+                  <div className="text-xs space-y-0.5">
+                    <div className="font-bold text-[#263D45]">
+                      Локальное автосохранение
+                    </div>
+                    <div className="text-[#667D82] tabular-nums">
+                      {saveStatus === 'saving'
+                        ? 'Сохраняем изменения прямо сейчас…'
+                        : saveStatus === 'error'
+                          ? 'Сбой автосохранения — обязательно скачай ZIP!'
+                          : `Сохранено в браузере · ${new Date(project.updatedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-[#FFFDF6] border border-[#F3C54A]/50 p-3 flex items-start gap-3">
+                  <Download className="w-4 h-4 text-[#C58A10] shrink-0 mt-0.5" />
+                  <div className="text-xs space-y-0.5">
+                    <div className="font-bold text-[#263D45]">
+                      Переносимая копия ZIP
+                    </div>
+                    <div className="text-[#667D82]">
+                      {project.lastZipExportAt
+                        ? `Последний ZIP: ${new Date(project.lastZipExportAt).toLocaleString('ru-RU')}`
+                        : 'ZIP ещё не скачивался — скачай перед уходом домой!'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onExportZip();
+                  }}
+                  className="btn-game btn-game-primary flex-1 min-h-[46px] px-4 py-2 text-xs whitespace-nowrap"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Скачать ZIP</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    onOpenZipImport();
+                  }}
+                  className="btn-game btn-game-ghost min-h-[46px] px-4 py-2 text-xs whitespace-nowrap"
+                >
+                  <FolderUp className="w-4 h-4 text-[#168E86]" />
+                  <span>Загрузить ZIP</span>
+                </button>
+              </div>
             </div>
           </section>
         );
@@ -341,7 +981,7 @@ export function StudioDashboard({
                       {!isUnlocked
                         ? 'Ожидает открытия'
                         : isCompleted
-                          ? 'Принят'
+                          ? 'Урок завершён'
                           : `${doneCount} / ${mission.steps.length} шагов`}
                     </span>
 
@@ -380,129 +1020,49 @@ export function StudioDashboard({
         </div>
       </section>
 
-      {/* Bottom Strip: 10 Illustrated Achievements + Clear Local vs Portable ZIP */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        <div className="xl:col-span-7 bg-white rounded-3xl border border-[#DFE9E7] p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display font-extrabold text-lg text-[#263D45]">
-                Твои достижения
-              </h2>
-              <p className="text-xs text-[#667D82] tabular-nums">
-                Собрано: <strong className="text-[#263D45]">{project.achievements.length} из {ACHIEVEMENTS.length}</strong> значков
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                onOpenAchievements();
-              }}
-              className="btn-game btn-game-ghost min-h-[40px] px-3.5 py-1.5 text-xs"
-            >
-              <span>Стена наград</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+      {/* Full-Width 10 Illustrated Achievements (Exact 5x2 Grid, Zero Empty Void) */}
+      <section className="bg-white rounded-3xl border border-[#DFE9E7] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-extrabold text-lg text-[#263D45]">
+              Твои достижения
+            </h2>
+            <p className="text-xs text-[#667D82] tabular-nums">
+              Собрано: <strong className="text-[#263D45]">{project.achievements.length} из {ACHIEVEMENTS.length}</strong> значков
+            </p>
           </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-            {ACHIEVEMENTS.map((ach) => {
-              const unlocked = unlockedSet.has(ach.id);
-              return (
-                <div
-                  key={ach.id}
-                  className={`rounded-2xl p-2.5 border text-center flex flex-col items-center gap-2 transition-opacity ${
-                    unlocked
-                      ? 'bg-[#FFFDF6] border-[#F3C54A]/65 shadow-sm'
-                      : 'bg-[#F7FAF9] border-[#DFE9E7] opacity-70'
-                  }`}
-                >
-                  <AchievementMedalIcon achievement={ach} unlocked={unlocked} size="sm" />
-                  <div className="text-[11px] font-bold text-[#263D45] leading-tight">
-                    {ach.title}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              onOpenAchievements();
+            }}
+            className="btn-game btn-game-ghost min-h-[40px] px-3.5 py-1.5 text-xs"
+          >
+            <span>Стена наград</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
 
-        {/* Save & Transfer Card: Explicit Local Autosave vs Portable ZIP */}
-        <div className="xl:col-span-5 bg-white rounded-3xl border border-[#DFE9E7] p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="font-display font-extrabold text-lg text-[#263D45]">
-                Сохранение проекта
-              </h2>
-              <p className="text-xs text-[#667D82] mt-0.5">
-                Разделяй автосохранение здесь и переносимый ZIP для другого компьютера.
-              </p>
-            </div>
-            <SpriteImage
-              spriteKey="save-chest"
-              alt="Сундук сохранения проекта"
-              className="w-16 h-16 object-contain shrink-0"
-            />
-          </div>
-
-          <div className="space-y-2.5">
-            {/* Local Autosave */}
-            <div className="rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] p-3 flex items-start gap-3">
-              <HardDrive className="w-4 h-4 text-[#168E86] shrink-0 mt-0.5" />
-              <div className="text-xs space-y-0.5">
-                <div className="font-bold text-[#263D45]">
-                  Локальное автосохранение (этот компьютер)
-                </div>
-                <div className="text-[#667D82]">
-                  {saveStatus === 'saving'
-                    ? 'Сохраняем изменения прямо сейчас…'
-                    : saveStatus === 'error'
-                      ? 'Сбой автосохранения — обязательно скачай ZIP!'
-                      : `Сохранено в этом браузере · ${new Date(project.updatedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          {ACHIEVEMENTS.map((ach) => {
+            const unlocked = unlockedSet.has(ach.id);
+            return (
+              <div
+                key={ach.id}
+                className={`rounded-2xl p-3 border text-center flex flex-col items-center gap-2 transition-opacity ${
+                  unlocked
+                    ? 'bg-[#FFFDF6] border-[#F3C54A]/65 shadow-sm'
+                    : 'bg-[#F7FAF9] border-[#DFE9E7] opacity-75'
+                }`}
+              >
+                <AchievementMedalIcon achievement={ach} unlocked={unlocked} size="sm" />
+                <div className="text-[11px] font-bold text-[#263D45] leading-tight">
+                  {ach.title}
                 </div>
               </div>
-            </div>
-
-            {/* Portable ZIP */}
-            <div className="rounded-2xl bg-[#FFFDF6] border border-[#F3C54A]/50 p-3 flex items-start gap-3">
-              <Download className="w-4 h-4 text-[#C58A10] shrink-0 mt-0.5" />
-              <div className="text-xs space-y-0.5">
-                <div className="font-bold text-[#263D45]">
-                  Переносимая копия ZIP (для другого компьютера)
-                </div>
-                <div className="text-[#667D82]">
-                  {project.lastZipExportAt
-                    ? `Последний ZIP скачан: ${new Date(project.lastZipExportAt).toLocaleString('ru-RU')}`
-                    : 'ZIP ещё не скачивался — скачай перед уходом домой!'}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                onExportZip();
-              }}
-              className="btn-game btn-game-primary flex-1 min-h-[46px] px-4 py-2 text-sm whitespace-nowrap"
-            >
-              <Download className="w-4 h-4" />
-              <span>Скачать ZIP</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                onOpenZipImport();
-              }}
-              className="btn-game btn-game-ghost min-h-[46px] px-4 py-2 text-sm whitespace-nowrap"
-            >
-              <FolderUp className="w-4 h-4 text-[#168E86]" />
-              <span>Загрузить ZIP</span>
-            </button>
-          </div>
+            );
+          })}
         </div>
       </section>
 
@@ -766,6 +1326,78 @@ export function StudioDashboard({
 
       {moodboardOpen && (
         <MoodboardModal project={project} onClose={() => setMoodboardOpen(false)} />
+      )}
+
+      {/* Modal: Create New Project (preserves all previous saved projects) */}
+      {newProjectModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#182E34]/65 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setNewProjectModalOpen(false)}
+        >
+          <form
+            onSubmit={handleConfirmNewProject}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl border border-[#DFE9E7] max-w-md w-full p-6 space-y-4 relative shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setNewProjectModalOpen(false)}
+              aria-label="Закрыть окно создания проекта"
+              className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F3F1] flex items-center justify-center text-[#263D45] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div>
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
+                Новый игровой проект
+              </div>
+              <h3 className="font-display font-extrabold text-xl text-[#263D45] mt-0.5">
+                Создать ещё одну игру
+              </h3>
+              <p className="text-xs text-[#667D82] mt-1 leading-relaxed">
+                Все твои прошлые игры останутся в «Моей студии» и «Портфолио». Новый проект не перезапишет старые.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="studio-new-project-title"
+                className="block text-xs font-bold text-[#263D45]"
+              >
+                Название новой игры (можно поменять потом)
+              </label>
+              <input
+                id="studio-new-project-title"
+                type="text"
+                value={newProjectTitle}
+                onChange={(e) => setNewProjectTitle(e.target.value)}
+                placeholder="Например: Космический рывок"
+                autoFocus
+                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setNewProjectModalOpen(false)}
+                className="btn-game btn-game-ghost min-h-[42px] px-4 py-2 text-xs"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                disabled={creatingProject}
+                data-testid="confirm-new-project-btn"
+                className="btn-game btn-game-primary min-h-[42px] px-5 py-2 text-xs"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{creatingProject ? 'Создаём…' : 'Создать проект'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

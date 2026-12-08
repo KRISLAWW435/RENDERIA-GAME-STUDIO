@@ -101,6 +101,7 @@ interface MissionRunnerProps {
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   onExportZip: () => void;
   onBackToDashboard: () => void;
+  onContinueCreating?: () => void;
 }
 
 export function MissionRunner({
@@ -110,6 +111,7 @@ export function MissionRunner({
   onUpdateProject,
   onExportZip,
   onBackToDashboard,
+  onContinueCreating,
 }: MissionRunnerProps) {
   const mission = getMissionById(project.activeMissionId);
   const steps = mission.steps;
@@ -968,8 +970,18 @@ export function MissionRunner({
               <span>К студии</span>
             </button>
             <div>
-              <div className="text-xs font-bold text-[#168E86]">
-                {mission.numberLabel} · {mission.childTitle}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-[#168E86]">
+                  {mission.numberLabel} · {mission.childTitle}
+                </span>
+                {missionProgress?.status === 'completed' && (
+                  <span
+                    data-testid="mission-completed-badge"
+                    className="px-2 py-0.5 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/40 text-[11px] font-extrabold text-[#168E86]"
+                  >
+                    Урок завершён · Свободное строительство
+                  </span>
+                )}
               </div>
               <div className="text-xs text-[#667D82] tabular-nums">
                 Шаг {activeIndex + 1} из {steps.length} ·{' '}
@@ -1983,6 +1995,8 @@ export function MissionRunner({
                 activeLevelIdx={previewLevelIdx}
                 onActiveLevelChange={setActiveLevelIdx}
                 onOpenSpriteCutter={() => setCutterOpen(true)}
+                onContinueCreating={onContinueCreating}
+                onGoToStudio={onBackToDashboard}
                 onLevelEdited={() =>
                   markStepData(
                     isLesson3Levels
@@ -2421,6 +2435,8 @@ export function MissionRunner({
               step={currentStep}
               onUpdateProject={onUpdateProject}
               onExportZip={onExportZip}
+              onContinueCreating={onContinueCreating}
+              onGoToStudio={onBackToDashboard}
             />
           </div>
         )}

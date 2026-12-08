@@ -201,14 +201,11 @@ test('Smart background recommendation avoids hero colors and prompt reflects Gam
   proj.gameBrief.heroAppearance = greenHero;
 
   const prompt = buildHeroRunVideoPrompt(proj.gameBrief, greenHero, recForGreen, true);
-  assert.match(prompt, /бежит на месте/i);
-  assert.match(prompt, /в профиль/i);
-  assert.match(prompt, /side view/i);
-  assert.match(prompt, /не поворачивается/i);
-  assert.match(prompt, /руки и ноги/i);
-  assert.match(prompt, /целиком/i);
+  assert.match(prompt, /бег на месте/i);
+  assert.match(prompt, /строго боком бежит/i);
   assert.match(prompt, /прикреплённом изображении/i);
   assert.match(prompt, /водяны[хе] знак|логотип/i);
+  assert.doesNotMatch(prompt, /лисёнок|куртке|стилизованная 3d-графика/i, 'Character details must be omitted from run video prompt');
   assert.doesNotMatch(prompt, /хромакей/i, 'Kid-facing prompt avoids technical jargon');
 });
 
@@ -987,10 +984,16 @@ test('Scenario J: 4-motion workshop white-bg prompts, interior white preservatio
 
   for (const p of [runPrompt, jumpPrompt, fallPrompt]) {
     assert.ok(p.includes('#FFFFFF'), 'Prompt must specify #FFFFFF pure white background');
-    assert.ok(p.includes('неподвижная') || p.includes('Неподвижная'), 'Prompt must lock camera');
     assert.ok(!/хромакей/i.test(p), 'No chroma key jargon allowed');
   }
-  assert.ok(runPrompt.includes('бежит на месте') && runPrompt.includes('в профиль вправо'));
+  for (const p of [jumpPrompt, fallPrompt]) {
+    assert.ok(p.includes('неподвижная') || p.includes('Неподвижная'), 'Prompt must lock camera');
+  }
+  assert.equal(
+    runPrompt,
+    'Используй загруженного героя на прикреплённом изображении как главный визуальный референс: создай короткое видео «бег на месте» с тем же игровым персонажем, полностью сохраняя его внешность, одежду, цвета, пропорции и отличительные детали. строго боком бежит. Фон: однотонный чистый белый фон #FFFFFF без теней, пола, узоров, градиентов, декораций и посторонних объектов. Строго без текста, логотипов, надписей и водяных знаков.',
+  );
+  assert.equal(runPrompt.includes('робот'), false, 'Run prompt must omit character traits');
   assert.ok(jumpPrompt.includes('отталкивается от земли') && jumpPrompt.includes('сгибает ноги'));
   assert.ok(fallPrompt.includes('находится в воздухе и опускается вниз'));
   assert.ok(AI_GENERATOR_MOTION_DISCLAIMER.includes('генератор видео иногда может менять детали позы'));

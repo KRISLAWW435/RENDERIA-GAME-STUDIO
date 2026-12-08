@@ -28,6 +28,7 @@ import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
 import { PlayPreviewStage } from '../game-builder/PlayPreviewStage';
 import { StartScreenStaticPreview } from '../game-builder/StartScreenStaticPreview';
 import { LessonCompletionCelebration } from '../mission-runner/steps/LessonCompletionCelebration';
+import { LessonCompletionScreen } from '../mission-runner/steps/LessonCompletionScreen';
 
 interface MentorApprovalPanelProps {
   project: Project;
@@ -35,6 +36,8 @@ interface MentorApprovalPanelProps {
   onUpdateProject: (updater: (prev: Project) => Project) => void;
   onExportZip: () => void;
   onMissionCompleted?: () => void;
+  onContinueCreating?: () => void;
+  onGoToStudio?: () => void;
 }
 
 const LESSON_LABELS: Record<string, string> = {
@@ -84,6 +87,8 @@ export function MentorApprovalPanel({
   onUpdateProject,
   onExportZip,
   onMissionCompleted,
+  onContinueCreating,
+  onGoToStudio,
 }: MentorApprovalPanelProps) {
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
@@ -415,6 +420,16 @@ export function MentorApprovalPanel({
             </div>
           </div>
         </div>
+
+        {(onContinueCreating || onGoToStudio) && (
+          <LessonCompletionScreen
+            project={project}
+            missionId={step.missionId}
+            onContinueCreating={() => onContinueCreating?.()}
+            onGoToStudio={() => onGoToStudio?.()}
+            onExportZip={onExportZip}
+          />
+        )}
 
         {step.missionId === 'mission-01' && (
           <LessonCompletionCelebration

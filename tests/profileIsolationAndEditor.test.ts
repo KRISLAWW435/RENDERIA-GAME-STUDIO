@@ -30,6 +30,7 @@ import {
 } from '../src/storage/profileMigration.ts';
 import {
   createAutosaveCoordinator,
+  deleteOwnedProjectInProfile,
   filterProjectsOwnedByProfile,
 } from '../src/storage/profileSession.ts';
 import { createNewProject, createStudentProfile } from '../src/storage/projectFactory.ts';
@@ -483,3 +484,114 @@ test('Test 6: Level Editor responsive layout, persisted palette & non-plaintext 
   assert.ok(rawStored.includes('"v":2'));
   assert.equal(rawStored.includes('8391'), false);
 });
+
+test('Test 7: Deleting unwanted projects from Studio removes only owned data and keeps active session consistent', async () => {
+  const dbSnapshot = createMemoryStoreSnapshotForTests();
+  setMemoryStoreForTests(dbSnapshot);
+
+  try {
+    const studentA = createStudentProfile('Влад', 'Соколов', { badgeId: 'V-11' });
+    const studentB = createStudentProfile('Маша', 'Орлова', { badgeId: 'M-22' });
+    await saveProfileRecord(studentA);
+    await saveProfileRecord(studentB);
+
+    const projA1 = createNewProject('Влад', 'Соколов', {
+      ownerProfileId: studentA.profileId,
+      badgeId: studentA.badgeId,
+    });
+    projA1.gameBrief.title = 'Догони меня кирпич';
+    projA1.updatedAt = '2026-04-02T10:00:00.000Z';
+
+    const projA2 = createNewProject('Влад', 'Соколов', {
+      ownerProfileId: studentA.profileId,
+      badgeId: studentA.badgeId,
+    });
+    projA2.gameBrief.title = 'Черновик 2';
+    projA2.updatedAt = '2026-04-03T10:00:00.000Z';
+
+    const projB1 = createNewProject('Маша', 'Орлова', {
+      ownerProfileId: studentB.profileId,
+      badgeId: studentB.badgeId,
+    });
+    projB1.gameBrief.title = 'Гремучий лес';
+    projB1.updatedAt = '2026-04-04T10:00:00.000Z';
+
+    await saveProjectRecord(projA1, { updateActivePointer: false });
+    await saveProjectRecord(projA2, { updateActivePointer: false });
+    await saveProjectRecord(projB1, { updateActivePointer: false });
+    await saveAssetBlob(
+      projA2.projectId,
+      'hero',
+      new Blob(['a2-hero'], { type: 'text/plain' }),
+      'a2-hero.txt',
+    );
+    await saveAssetBlob(
+      projB1.projectId,
+      'hero',
+      new Blob(['b1-hero'], { type: 'text/plain' }),
+      'b1-hero.txt',
+    );
+    await saveFigmaBackup(
+      projA2.projectId,
+      new Blob(['{"title":"A2"}'], { type: 'application/json' }),
+      'backup.fig',
+    );
+
+    const profileAWithPointer = { ...studentA, activeProjectId: projA1.projectId };
+    await saveProfileRecord(profileAWithPointer);
+
+    // 1. Cross-profile protection: Student A cannot delete Student B's project
+    await assert.rejects(
+      () => deleteOwnedProjectInProfile(profileAWithPointer, projB1.projectId, projA1.projectId),
+      /Нельзя удалить проект другого ученика/,
+    );
+    assert.ok(await getProjectRecord(projB1.projectId));
+    assert.equal((await getAllProjectBlobs(projB1.projectId)).length, 1);
+
+    // 2. Delete non-active extra project (projA2) -> keeps projA1 active, cleans projA2 blobs/backups
+    const res1 = await deleteOwnedProjectInProfile(profileAWithPointer, projA2.projectId, projA1.projectId);
+    assert.equal(res1.createdFallbackStarter, false);
+    assert.equal(res1.nextActiveProject.projectId, projA1.projectId);
+    assert.equal(res1.remainingProjects.length, 1);
+    assert.equal(await getProjectRecord(projA2.projectId), undefined);
+    assert.equal((await getAllProjectBlobs(projA2.projectId)).length, 0);
+    assert.equal(await getFigmaBackup(projA2.projectId), undefined);
+    assert.ok(await getProjectRecord(projB1.projectId));
+
+    // 3. Add another project (projA3), make projA1 active, and delete the currently active project (projA1)
+    const projA3 = createNewProject('Влад', 'Соколов', {
+      ownerProfileId: studentA.profileId,
+      badgeId: studentA.badgeId,
+    });
+    projA3.gameBrief.title = 'Запасной уровень';
+    await saveProjectRecord(projA3, { updateActivePointer: false });
+
+    const res2 = await deleteOwnedProjectInProfile(res1.updatedProfile, projA1.projectId, projA1.projectId);
+    assert.equal(res2.createdFallbackStarter, false);
+    assert.equal(res2.nextActiveProject.projectId, projA3.projectId);
+    assert.equal(res2.updatedProfile.activeProjectId, projA3.projectId);
+    assert.equal((await listProjectsByProfile(studentA.profileId)).length, 1);
+
+    // 4. Delete the last remaining project -> provisions fresh blank starter owned by studentA
+    const res3 = await deleteOwnedProjectInProfile(res2.updatedProfile, projA3.projectId, projA3.projectId);
+    assert.equal(res3.createdFallbackStarter, true);
+    assert.equal(res3.remainingProjects.length, 1);
+    assert.notEqual(res3.nextActiveProject.projectId, projA3.projectId);
+    assert.equal(res3.nextActiveProject.ownerProfileId, studentA.profileId);
+    assert.equal(res3.updatedProfile.activeProjectId, res3.nextActiveProject.projectId);
+    assert.ok(await getProjectRecord(projB1.projectId));
+
+    // 5. Studio UI & App handler contracts
+    const root = process.cwd();
+    const studioSrc = fs.readFileSync(path.join(root, 'src/components/studio/StudioDashboard.tsx'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+    assert.equal(studioSrc.includes('studio-delete-btn-'), true);
+    assert.equal(studioSrc.includes('delete-studio-project-modal'), true);
+    assert.equal(studioSrc.includes('confirm-delete-studio-project-btn'), true);
+    assert.equal(appSrc.includes('handleDeleteStudioProject'), true);
+    assert.equal(appSrc.includes('onDeleteProject='), true);
+  } finally {
+    setMemoryStoreForTests(null);
+  }
+});
+

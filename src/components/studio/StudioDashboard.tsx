@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   BadgeCheck,
   CheckCircle2,
@@ -15,12 +16,14 @@ import {
   Play,
   Plus,
   ShieldCheck,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
 import { ACHIEVEMENTS } from '../../data/achievements';
 import { ALL_MISSIONS } from '../../data/missionsCatalog';
 import { isMissionUnlocked } from '../../storage/projectFactory';
+import { buildProjectZipBlob, triggerBlobDownload } from '../../storage/zipExport';
 import type { MissionConfig, PoseKey, Project, SaveStatus } from '../../types/project';
 import {
   buildProjectSummaryHighlights,
@@ -75,6 +78,7 @@ interface StudioDashboardProps {
   onPlayProject?: (projectId: string) => void;
   onEditProject?: (projectId: string) => void;
   onCreateNewProject?: (gameTitle?: string) => void | Promise<void>;
+  onDeleteProject?: (projectId: string) => void | Promise<void>;
   onExportZip: () => void;
   onOpenZipImport: () => void;
   onOpenAchievements: () => void;
@@ -97,6 +101,7 @@ export function StudioDashboard({
   onPlayProject,
   onEditProject,
   onCreateNewProject,
+  onDeleteProject,
   onExportZip,
   onOpenZipImport,
   onOpenAchievements,
@@ -107,6 +112,10 @@ export function StudioDashboard({
   const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
   const [newProjectTitle, setNewProjectTitle] = useState('');
   const [creatingProject, setCreatingProject] = useState(false);
+  const [deleteTargetProject, setDeleteTargetProject] = useState<Project | null>(null);
+  const [deletingProject, setDeletingProject] = useState(false);
+  const [deleteProjectError, setDeleteProjectError] = useState('');
+  const [downloadingDeleteBackup, setDownloadingDeleteBackup] = useState(false);
   const [mentorModalOpen, setMentorModalOpen] = useState(false);
   const [mentorCodeInput, setMentorCodeInput] = useState('');
   const [mentorCodeError, setMentorCodeError] = useState('');
@@ -150,6 +159,38 @@ export function StudioDashboard({
     setMentorModeVerified(true);
     setMentorCodeInput('');
     setMentorCodeError('');
+  };
+
+  const handleConfirmDeleteProject = async () => {
+    if (!onDeleteProject || !deleteTargetProject || deletingProject) return;
+    setDeletingProject(true);
+    setDeleteProjectError('');
+    try {
+      await onDeleteProject(deleteTargetProject.projectId);
+      setDeleteTargetProject(null);
+    } catch (err) {
+      soundFx.playError();
+      setDeleteProjectError(
+        err instanceof Error ? err.message : 'Не удалось удалить проект. Попробуй ещё раз.',
+      );
+    } finally {
+      setDeletingProject(false);
+    }
+  };
+
+  const handleDownloadBackupBeforeDelete = async (target: Project) => {
+    if (downloadingDeleteBackup) return;
+    setDownloadingDeleteBackup(true);
+    try {
+      const { blob, fileName } = await buildProjectZipBlob(target);
+      triggerBlobDownload(blob, fileName);
+      soundFx.playSuccess();
+    } catch {
+      soundFx.playError();
+      setDeleteProjectError('Не удалось скачать резервную копию ZIP.');
+    } finally {
+      setDownloadingDeleteBackup(false);
+    }
   };
 
   const handleConfirmNewProject = async (e: React.FormEvent) => {
@@ -435,6 +476,22 @@ export function StudioDashboard({
                         <span>Редактировать</span>
                       </button>
                     )}
+                    {onDeleteProject && (
+                      <button
+                        type="button"
+                        data-testid={`studio-delete-btn-${onlyProject.projectId}`}
+                        title="Удалить проект из студии"
+                        aria-label={`Удалить проект ${displayTitle}`}
+                        onClick={() => {
+                          soundFx.playClick();
+                          setDeleteProjectError('');
+                          setDeleteTargetProject(onlyProject);
+                        }}
+                        className="min-h-[44px] w-[44px] rounded-xl border border-[#DFE9E7] bg-white hover:border-[#F28C69] hover:bg-[#FFF3EF] text-[#B54325] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -655,10 +712,26 @@ export function StudioDashboard({
                               soundFx.playClick();
                               onEditProject(item.projectId);
                             }}
-                            className="btn-game btn-game-ghost flex-1 min-h-[42px] px-3.5 py-2 text-xs whitespace-nowrap"
+                            className="btn-game btn-game-ghost flex-1 min-h-[42px] px-3 py-2 text-xs whitespace-nowrap"
                           >
                             <Pencil className="w-3.5 h-3.5 text-[#168E86]" />
                             <span>Редактировать</span>
+                          </button>
+                        )}
+                        {onDeleteProject && (
+                          <button
+                            type="button"
+                            data-testid={`studio-delete-btn-${item.projectId}`}
+                            title="Удалить проект из студии"
+                            aria-label={`Удалить проект ${displayTitle}`}
+                            onClick={() => {
+                              soundFx.playClick();
+                              setDeleteProjectError('');
+                              setDeleteTargetProject(item);
+                            }}
+                            className="min-h-[42px] w-[42px] rounded-xl border border-[#DFE9E7] bg-white hover:border-[#F28C69] hover:bg-[#FFF3EF] text-[#B54325] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         )}
                       </div>
@@ -1400,6 +1473,94 @@ export function StudioDashboard({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Modal: Confirm Delete Project from Studio */}
+      {deleteTargetProject && (
+        <div
+          className="fixed inset-0 z-50 bg-[#182E34]/65 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !deletingProject && setDeleteTargetProject(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Удаление проекта из студии"
+          data-testid="delete-studio-project-modal"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl border border-[#F28C69]/70 max-w-md w-full p-6 space-y-4 relative shadow-2xl"
+          >
+            <button
+              type="button"
+              disabled={deletingProject}
+              onClick={() => setDeleteTargetProject(null)}
+              aria-label="Закрыть окно удаления проекта"
+              className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F3F1] flex items-center justify-center text-[#263D45] cursor-pointer disabled:opacity-50"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-start gap-3 pr-8">
+              <div className="w-10 h-10 rounded-xl bg-[#FFF3EF] border border-[#F28C69]/60 text-[#C64528] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#C64528]">
+                  Удаление проекта
+                </div>
+                <h3 className="font-display font-extrabold text-lg text-[#263D45] leading-snug mt-0.5">
+                  Удалить «{getProjectDisplayTitle(deleteTargetProject)}»?
+                </h3>
+              </div>
+            </div>
+
+            <p className="text-xs text-[#4C656C] leading-relaxed">
+              {allStudioProjects.length <= 1
+                ? 'Это единственный проект в твоём профиле: он и все его материалы будут удалены без возможности восстановления, а вместо него откроется новый чистый проект.'
+                : 'Этот лишний проект и все его уровни, персонажи и загруженные картинки будут удалены без возможности восстановления. Остальные твои проекты сохранятся.'}
+            </p>
+
+            <div className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-[#667D82]">
+                На всякий случай можно сохранить копию:
+              </span>
+              <button
+                type="button"
+                disabled={downloadingDeleteBackup || deletingProject}
+                onClick={() => void handleDownloadBackupBeforeDelete(deleteTargetProject)}
+                className="min-h-[34px] px-3 py-1 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#168E86] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>
+                  {downloadingDeleteBackup ? 'Собираем ZIP…' : 'Скачать ZIP'}
+                </span>
+              </button>
+            </div>
+
+            {deleteProjectError && (
+              <p className="text-xs font-bold text-[#C64528]">{deleteProjectError}</p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingProject}
+                onClick={() => setDeleteTargetProject(null)}
+                className="btn-game btn-game-ghost min-h-[42px] px-4 py-2 text-xs"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={deletingProject}
+                data-testid="confirm-delete-studio-project-btn"
+                onClick={() => void handleConfirmDeleteProject()}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-[#C64528] hover:bg-[#A6351C] text-white font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{deletingProject ? 'Удаляем…' : 'Удалить проект'}</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

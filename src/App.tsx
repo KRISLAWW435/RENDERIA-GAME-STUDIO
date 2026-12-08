@@ -46,6 +46,7 @@ import {
 } from './storage/profileMigration';
 import {
   createAutosaveCoordinator,
+  deleteOwnedProjectInProfile,
   filterProjectsOwnedByProfile,
 } from './storage/profileSession';
 import {
@@ -524,6 +525,59 @@ export default function App() {
         }
       : baseFresh;
     await openProjectInProfile(profile, fresh, profileProjects);
+  };
+
+  const handleDeleteStudioProject = async (targetProjectId: string) => {
+    const profile = activeProfileRef.current;
+    if (!profile) return;
+    const current = latestProjectRef.current ?? project;
+    const deletingCurrent = Boolean(current && current.projectId === targetProjectId);
+
+    if (deletingCurrent) {
+      autosaveRef.current.cancelPending();
+      needsPersistRef.current = false;
+    }
+
+    const res = await deleteOwnedProjectInProfile(
+      profile,
+      targetProjectId,
+      current?.projectId ?? null,
+    );
+
+    if (portfolioSelectedWorkId === targetProjectId) {
+      setPortfolioSelectedWorkId(null);
+    }
+
+    if (deletingCurrent || !current) {
+      const normalizedNext = await ensureProjectV3({
+        ...res.nextActiveProject,
+        ownerProfileId: profile.profileId,
+      });
+      setActiveProfile(res.updatedProfile);
+      latestProjectRef.current = normalizedNext;
+      setProject(normalizedNext);
+      setProfileProjects(
+        filterProjectsOwnedByProfile(
+          upsertProjectRecordInList(res.remainingProjects, normalizedNext),
+          profile.profileId,
+        ),
+      );
+      setSaveStatus('saved');
+    } else {
+      setActiveProfile(res.updatedProfile);
+      setProfileProjects(
+        filterProjectsOwnedByProfile(res.remainingProjects, profile.profileId),
+      );
+    }
+
+    await refreshHubState();
+    soundFx.playClick();
+    setExportToast(
+      res.createdFallbackStarter
+        ? 'Проект удалён. Создан чистый стартовый проект.'
+        : 'Лишний проект удалён из студии.',
+    );
+    setTimeout(() => setExportToast(null), 3500);
   };
 
   const handleExportZip = async () => {
@@ -1285,6 +1339,7 @@ export default function App() {
               onPlayProject={(projectId) => void handlePlayProject(projectId, 'studio')}
               onEditProject={(projectId) => void handleEditProject(projectId)}
               onCreateNewProject={(title) => handleStartNewProjectSameStudent(title)}
+              onDeleteProject={(projectId) => handleDeleteStudioProject(projectId)}
               onExportZip={() => void handleExportZip()}
               onOpenZipImport={() => setZipModalOpen(true)}
               onOpenAchievements={() => requestNavigateSection('achievements')}

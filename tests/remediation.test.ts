@@ -73,7 +73,7 @@ import {
   DEFAULT_MENTOR_PIN,
   MAX_PIN_ATTEMPTS,
   PIN_LOCKOUT_MS,
-  getStoredMentorPin,
+  hasCustomMentorPin,
   setStoredMentorPin,
   verifyMentorPinAttempt,
 } from '../src/utils/mentorAccess.ts';
@@ -453,13 +453,19 @@ test('BUG-09: neutral 3D hero presets keep unified character identity across all
 
 test('BUG-10: mentor PIN supports custom local code and 5-attempt lockout with cooldown expiry', () => {
   const storage = createMemoryStorage();
-  assert.equal(getStoredMentorPin(storage), DEFAULT_MENTOR_PIN);
+  assert.equal(hasCustomMentorPin(storage), false);
+  assert.equal(verifyMentorPinAttempt(DEFAULT_MENTOR_PIN, 500_000, storage).ok, true);
 
   const setShort = setStoredMentorPin('1', storage);
   assert.equal(setShort.ok, false);
   const setOk = setStoredMentorPin('4242', storage);
   assert.equal(setOk.ok, true);
-  assert.equal(getStoredMentorPin(storage), '4242');
+  assert.equal(hasCustomMentorPin(storage), true);
+  // Ensure plaintext PIN is never stored directly in localStorage
+  assert.equal(storage.getItem('renderia_mentor_pin_v1'), null);
+  const storedHashRaw = storage.getItem('renderia_mentor_pin_hash_v2') || '';
+  assert.equal(storedHashRaw.includes('4242'), false);
+  assert.equal(verifyMentorPinAttempt('4242', 500_100, storage).ok, true);
 
   const t0 = 1_000_000;
   for (let i = 1; i < MAX_PIN_ATTEMPTS; i++) {

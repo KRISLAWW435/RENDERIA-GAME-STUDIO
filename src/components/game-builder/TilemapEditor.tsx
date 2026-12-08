@@ -193,6 +193,32 @@ type SelectedPlacedTarget =
   | { type: 'portal' };
 
 const ZOOM_STEPS = [20, 26, 32, 38, 44, 52, 60] as const;
+const EDITOR_PALETTE_WIDTH_KEY = 'renderia_editor_palette_width_v1';
+const EDITOR_PALETTE_COLLAPSED_KEY = 'renderia_editor_palette_collapsed_v1';
+
+function readStoredPaletteWidth(): number {
+  const fallback = typeof window !== 'undefined' && window.innerWidth >= 1280 ? 320 : 284;
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(EDITOR_PALETTE_WIDTH_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= 256 && parsed <= 420) {
+      return Math.round(parsed);
+    }
+  } catch {
+    // Ignore storage access failure
+  }
+  return fallback;
+}
+
+function readStoredPaletteCollapsed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(EDITOR_PALETTE_COLLAPSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 const WORLD_CANVAS_BACKGROUNDS: Record<ThemeId, string> = {
   forest: 'linear-gradient(180deg, #98DFD6 0%, #CFF0E7 62%, #B5DEC9 100%)',
@@ -414,10 +440,11 @@ export function TilemapEditor({
 
   const [cellPx, setCellPx] = useState<number>(() => {
     if (typeof window !== 'undefined' && window.innerWidth <= 1380) {
-      return defaultFullscreen ? 36 : 32;
+      return defaultFullscreen ? 38 : 34;
     }
-    return defaultFullscreen ? 44 : 36;
+    return defaultFullscreen ? 46 : 38;
   });
+  const fitModeRef = useRef<'auto-height' | 'fit-all' | 'manual'>('auto-height');
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [undoStack, setUndoStack] = useState<TilemapLevelData[]>([]);
   const [redoStack, setRedoStack] = useState<TilemapLevelData[]>([]);
@@ -437,14 +464,33 @@ export function TilemapEditor({
   const [uiThemeModalOpen, setUiThemeModalOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [isDraggingStroke, setIsDraggingStroke] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
-    typeof window !== 'undefined' && window.innerWidth >= 1280 ? 312 : 268,
-  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => readStoredPaletteCollapsed());
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => readStoredPaletteWidth());
   const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [hoveredCatalogItem, setHoveredCatalogItem] = useState<LevelEditorCatalogItem | null>(null);
   const sidebarResizingRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(EDITOR_PALETTE_WIDTH_KEY, String(sidebarWidth));
+    } catch {
+      // Ignore storage error
+    }
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        EDITOR_PALETTE_COLLAPSED_KEY,
+        sidebarCollapsed ? 'true' : 'false',
+      );
+    } catch {
+      // Ignore storage error
+    }
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     if (activeTab !== 'enemies' && hoveredCatalogItem?.kind !== 'enemy') return;
@@ -932,6 +978,7 @@ export function TilemapEditor({
 
   const handleZoomDelta = useCallback((dir: -1 | 1) => {
     soundFx.playClick();
+    fitModeRef.current = 'manual';
     setCellPx((curr) => {
       if (dir < 0) {
         const lower = [...ZOOM_STEPS].reverse().find((s) => s < curr);
@@ -944,13 +991,14 @@ export function TilemapEditor({
 
   const handleFitToScreen = useCallback(() => {
     soundFx.playClick();
+    fitModeRef.current = 'fit-all';
     const el = canvasScrollRef.current;
     if (!el) {
       setCellPx(24);
       return;
     }
-    const availW = Math.max(320, el.clientWidth - 24);
-    const availH = Math.max(180, el.clientHeight - 24);
+    const availW = Math.max(320, el.clientWidth - 20);
+    const availH = Math.max(180, el.clientHeight - 20);
     const fitW = Math.floor(availW / tilemap.cols);
     const fitH = Math.floor(availH / tilemap.rows);
     const nextPx = Math.max(14, Math.min(54, Math.min(fitW, fitH)));
@@ -962,6 +1010,29 @@ export function TilemapEditor({
       }
     });
   }, [tilemap.cols, tilemap.rows]);
+
+  // Auto-fit level height to viewport on open / fullscreen / resize until child manually zooms
+  useEffect(() => {
+    fitModeRef.current = 'auto-height';
+  }, [level.id, isFullscreen]);
+
+  useEffect(() => {
+    const el = canvasScrollRef.current;
+    if (!el) return;
+    const applyAutoFit = () => {
+      if (fitModeRef.current !== 'auto-height') return;
+      const availH = el.clientHeight - 20;
+      if (availH < 140) return;
+      const fitH = Math.floor(availH / Math.max(1, tilemap.rows));
+      const nextPx = Math.max(24, Math.min(54, fitH));
+      setCellPx((prev) => (prev === nextPx ? prev : nextPx));
+    };
+    applyAutoFit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(applyAutoFit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [tilemap.rows, isFullscreen, sidebarCollapsed]);
 
   const handleCenterOnSpawn = useCallback(() => {
     soundFx.playClick();
@@ -1173,7 +1244,7 @@ export function TilemapEditor({
     const handlePointerMove = (e: PointerEvent) => {
       if (sidebarResizingRef.current) {
         const deltaX = sidebarResizingRef.current.startX - e.clientX;
-        const nextW = Math.max(244, Math.min(440, sidebarResizingRef.current.startWidth + deltaX));
+        const nextW = Math.max(256, Math.min(420, sidebarResizingRef.current.startWidth + deltaX));
         setSidebarWidth(nextW);
         return;
       }
@@ -3250,15 +3321,15 @@ export function TilemapEditor({
         className={
           isFullscreen || browserFullscreen
             ? 'fixed inset-0 z-50 w-screen h-[100dvh] bg-[#F4F8F7] text-[#263D45] flex flex-col overflow-hidden'
-            : 'relative rounded-2xl border border-[#DFE9E7] bg-[#F4F8F7] text-[#263D45] overflow-hidden shadow-sm flex flex-col'
+            : 'relative h-[calc(100dvh-180px)] min-h-[480px] max-h-[820px] rounded-2xl border border-[#DFE9E7] bg-[#F4F8F7] text-[#263D45] overflow-hidden shadow-sm flex flex-col'
         }
         data-testid="level-editor-root"
         data-fullscreen={isFullscreen || browserFullscreen ? 'true' : 'false'}
       >
-        {/* Single Compact Unified Top Studio Bar (Permanent Save & Playtest cluster) */}
-        <header className="relative z-30 px-2.5 sm:px-3 py-1.5 bg-white border-b border-[#DFE9E7] flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 shrink-0 shadow-2xs">
-          {/* Left: Back to Lesson + Compact Game & World Title */}
-          <div className="flex items-center gap-1.5 min-w-0 shrink">
+        {/* Clean 3-Zone Top Studio Bar (Left: Back & Title | Center: Core Tools | Right: Save & Playtest) */}
+        <header className="relative z-30 px-2.5 sm:px-3 py-1.5 bg-white border-b border-[#DFE9E7] flex items-center justify-between gap-2 shrink-0 shadow-2xs min-w-0">
+          {/* Zone 1 (Left): Back / Fullscreen + Readable Project & Level Title */}
+          <div className="flex items-center gap-2 min-w-0 shrink">
             {isFullscreen && !hideBackButtonInFullscreen ? (
               <button
                 type="button"
@@ -3272,7 +3343,8 @@ export function TilemapEditor({
                 className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F0EE] border border-[#DFE9E7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                <span>Вернуться в урок</span>
+                <span className="hidden md:inline">Вернуться в урок</span>
+                <span className="md:hidden">Назад</span>
               </button>
             ) : !isFullscreen ? (
               <button
@@ -3284,27 +3356,27 @@ export function TilemapEditor({
                 title="Открыть редактор на весь экран"
                 className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Maximize2 className="w-3.5 h-3.5" />
-                <span>На весь экран</span>
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">На весь экран</span>
               </button>
             ) : null}
 
             <div
-              className="hidden sm:flex flex-col min-w-0 max-w-[112px] xl:max-w-[168px]"
-              title={`${gameDisplayTitle} · ${currentWorldName}`}
+              className="hidden sm:flex flex-col min-w-0 max-w-[140px] lg:max-w-[190px] xl:max-w-[260px] 2xl:max-w-[320px]"
+              title={`${gameDisplayTitle} · ${level.name || `Уровень ${levelIndex + 1}`} · ${currentWorldName}`}
             >
               <span className="font-display font-extrabold text-xs text-[#263D45] truncate leading-tight">
                 {gameDisplayTitle}
               </span>
               <span className="text-[10px] font-bold text-[#168E86] truncate leading-tight">
-                {currentWorldName}
+                {level.name || `Уровень ${levelIndex + 1}`} · {currentWorldName}
               </span>
             </div>
           </div>
 
-          {/* Center: Compact Core Tools + History + Zoom/Grid/Fit + More Menu */}
-          <div className="flex flex-wrap items-center gap-1 min-w-0">
-            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7]">
+          {/* Zone 2 (Center): Core Tools + Undo/Redo + Zoom/Grid/Fit + Overflow Menu */}
+          <div className="flex items-center gap-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] shrink-0">
               {toolbarButtons.map((tool) => {
                 const Icon = tool.icon;
                 const active = effectiveCursorMode === tool.id;
@@ -3335,7 +3407,7 @@ export function TilemapEditor({
               })}
             </div>
 
-            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7]">
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] shrink-0">
               <button
                 type="button"
                 onClick={handleUndo}
@@ -3418,7 +3490,7 @@ export function TilemapEditor({
                     ? `Достигнута максимальная длина уровня (${maxLevelCols} кл.)`
                     : `Расширить длину уровня (+16 клеток, сейчас ${tilemap.cols}, макс. ${maxLevelCols})`
                 }
-                className="min-h-[34px] px-2 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                className="hidden 2xl:inline-flex min-h-[34px] px-2 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>+16 кл.</span>
@@ -3438,21 +3510,22 @@ export function TilemapEditor({
                   }
                 }}
                 title="Оформление и интерфейс игры (HUD, монеты, пауза, победа)"
-                className="min-h-[34px] px-2.5 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                aria-label="Интерфейс игры"
+                className="min-h-[34px] px-2 xl:px-2.5 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Palette className="w-3.5 h-3.5 shrink-0" />
-                <span>Интерфейс игры</span>
+                <span className="hidden xl:inline">Интерфейс игры</span>
               </button>
             )}
 
-            {/* Secondary actions compact dropdown */}
-            <div className="relative" ref={moreMenuRef}>
+            {/* Secondary & Overflow actions menu («Ещё») */}
+            <div className="relative shrink-0" ref={moreMenuRef}>
               <button
                 type="button"
                 data-testid="editor-more-btn"
                 onClick={() => setMoreMenuOpen((v) => !v)}
                 aria-expanded={moreMenuOpen}
-                title="Дополнительные настройки и справка"
+                title="Дополнительные действия и настройки"
                 aria-label="Ещё"
                 className={`min-h-[34px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                   moreMenuOpen
@@ -3465,7 +3538,36 @@ export function TilemapEditor({
               </button>
 
               {moreMenuOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-60 rounded-2xl bg-white border border-[#DFE9E7] shadow-xl p-1.5 z-50 space-y-1">
+                <div className="absolute right-0 top-full mt-1.5 w-64 rounded-2xl bg-white border border-[#DFE9E7] shadow-xl p-1.5 z-50 space-y-1">
+                  {(freeBuildUnlocked || !simplifiedLesson2) && (
+                    <button
+                      type="button"
+                      disabled={tilemap.cols >= maxLevelCols}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        handleExpandMapWidth(16);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#168E86]" />
+                      <span>
+                        {tilemap.cols >= maxLevelCols
+                          ? `Макс. длина (${maxLevelCols} кл.)`
+                          : `Расширить карту (+16 кл., сейчас ${tilemap.cols})`}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setPassabilityModalOpen(true);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                  >
+                    <Compass className="w-3.5 h-3.5 text-[#168E86]" />
+                    <span>Проверка маршрута</span>
+                  </button>
                   {onUpdateProject && (
                     <button
                       type="button"
@@ -3523,13 +3625,14 @@ export function TilemapEditor({
             </div>
           </div>
 
-          {/* Right: Permanent Non-Hiding Save + Status + Playtest Cluster */}
+          {/* Zone 3 (Right): Materials Toggle + Save & Status + Playtest */}
           <div
             data-testid="editor-persistent-actions"
-            className="flex items-center gap-1.5 shrink-0 ml-auto lg:ml-0"
+            className="flex items-center gap-1.5 shrink-0"
           >
             <button
               type="button"
+              data-testid="toggle-palette-btn"
               onClick={() => setSidebarCollapsed((v) => !v)}
               title={sidebarCollapsed ? 'Показать панель материалов' : 'Свернуть панель материалов'}
               aria-label={sidebarCollapsed ? 'Показать материалы' : 'Свернуть материалы'}
@@ -3561,7 +3664,7 @@ export function TilemapEditor({
                 data-testid="editor-save-btn"
                 onClick={() => void handleSaveNow()}
                 disabled={saveStatus === 'saving'}
-                title="Сохранить уровень (Ctrl+S)"
+                title={`Сохранить уровень (Ctrl+S) · ${saveStatusText}`}
                 aria-label="Сохранить"
                 className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                   saveStatus === 'error'
@@ -3576,13 +3679,13 @@ export function TilemapEditor({
                   {saveStatus === 'saving'
                     ? 'Сохраняем…'
                     : saveStatus === 'error'
-                      ? 'Ошибка сохранения — повторить'
+                      ? 'Повторить'
                       : 'Сохранить'}
                 </span>
               </button>
               <span
                 data-testid="editor-save-status"
-                className={`hidden md:inline text-[11px] font-bold whitespace-nowrap ${
+                className={`hidden xl:inline text-[11px] font-bold whitespace-nowrap ${
                   saveStatus === 'error'
                     ? 'text-[#B54325]'
                     : saveStatus === 'saving'
@@ -3623,7 +3726,7 @@ export function TilemapEditor({
               {!playtestGate.allowed && playtestGate.shortReason && (
                 <span
                   data-testid="playtest-lock-reason"
-                  className="hidden sm:inline-block max-w-[165px] truncate text-[10px] font-semibold text-[#6E858C] leading-tight mt-0.5"
+                  className="hidden 2xl:inline-block max-w-[165px] truncate text-[10px] font-semibold text-[#6E858C] leading-tight mt-0.5"
                   title={playtestGate.reason}
                 >
                   {playtestGate.shortReason}
@@ -3781,7 +3884,7 @@ export function TilemapEditor({
                 </div>
               )}
 
-            {/* Interactive Canvas Viewport */}
+            {/* Interactive Canvas Viewport (Centered & Auto-Fit without dead bands or overlapping bars) */}
             <div
               ref={canvasScrollRef}
               data-tour-target="canvas"
@@ -3793,12 +3896,10 @@ export function TilemapEditor({
                 }
               }}
               onContextMenu={(e) => e.preventDefault()}
-              className={`flex-1 ${
-                isFullscreen ? 'min-h-0' : 'min-h-[380px] lg:min-h-[460px] max-h-[68dvh]'
-              } overflow-auto select-none p-3 sm:p-4 flex items-center justify-start bg-[#E8F1EF] ${canvasCursorClass}`}
+              className={`flex-1 min-h-0 overflow-auto select-none p-2 sm:p-3 flex bg-[#E8F1EF] ${canvasCursorClass}`}
             >
               <div
-                className="relative shrink-0 rounded-xl overflow-hidden shadow-xl border border-[#C6D8D5]"
+                className="relative m-auto shrink-0 rounded-xl overflow-hidden shadow-xl border border-[#C6D8D5]"
                 style={{
                   width: `${tilemap.cols * cellPx}px`,
                   height: `${tilemap.rows * cellPx}px`,
@@ -3825,37 +3926,8 @@ export function TilemapEditor({
               </div>
             </div>
 
-            {/* Active Tool Hint Strip */}
-            <div className="pointer-events-none absolute left-3 sm:left-4 bottom-[66px] z-20 flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)]">
-              <div className="pointer-events-auto px-3 py-1.5 rounded-xl bg-white/95 border border-[#DFE9E7] backdrop-blur-sm text-[11px] font-semibold text-[#263D45] flex items-center gap-2 shadow-md">
-                <span className="text-[#168E86] font-extrabold whitespace-nowrap">
-                  {effectiveCursorMode === 'brush'
-                    ? `Кисть: ${selectedBrush.title}`
-                    : effectiveCursorMode === 'select'
-                      ? 'Выбор (V)'
-                      : effectiveCursorMode === 'hand'
-                        ? 'Рука (H)'
-                        : effectiveCursorMode === 'erase'
-                          ? 'Ластик (E)'
-                          : effectiveCursorMode === 'spawn'
-                            ? 'Старт (S)'
-                            : 'Финиш (F)'}
-                </span>
-                <span className="hidden md:inline text-[#C2D4D1]">|</span>
-                <span className="hidden md:inline text-[#4C656C] truncate">{activeHintBarText}</span>
-              </div>
-
-              {selectedPlaced && selectedPlaced.type !== 'cell' && (
-                <div className="pointer-events-auto px-2.5 py-1 rounded-xl bg-white/95 border border-[#20B5A7] text-xs font-bold text-[#116E67] flex items-center gap-2 shadow-md">
-                  <span>
-                    {selectedPlaced.type === 'spawn' ? 'Выбран Старт' : 'Выбран Финиш'}
-                  </span>
-                </div>
-              )}
-            </div>
-
             {selectedCell && selectedCellKind && (
-              <div className="pointer-events-none absolute right-3 bottom-[66px] z-20 flex justify-end max-w-[calc(100%-24px)]">
+              <div className="pointer-events-none absolute right-3 top-3 z-20 flex justify-end max-w-[calc(100%-24px)] max-h-[calc(100%-110px)]">
                 <SelectedCellInspector
                   cell={selectedCell}
                   kind={selectedCellKind}
@@ -3919,7 +3991,7 @@ export function TilemapEditor({
             )}
 
             {/* Bottom Full-Width Minimap Bar */}
-            <div className="px-2.5 sm:px-3 py-2 bg-white border-t border-[#DFE9E7] flex items-center gap-2 sm:gap-3 shrink-0 h-[56px]">
+            <div className="px-2.5 sm:px-3 py-1.5 bg-white border-t border-[#DFE9E7] flex items-center gap-2 sm:gap-3 shrink-0 h-[48px]">
               <button
                 type="button"
                 onClick={handleCenterOnSpawn}
@@ -3942,17 +4014,55 @@ export function TilemapEditor({
                     panFromMinimapPointer(e.clientX);
                   }
                 }}
-                className="flex-1 min-w-[120px] h-[38px] rounded-lg border border-[#C6D8D5] cursor-pointer touch-none"
+                className="flex-1 min-w-[120px] h-[34px] rounded-lg border border-[#C6D8D5] cursor-pointer touch-none"
                 title="Нажми или потяни, чтобы быстро перейти к другой части уровня"
               />
-              <div className="hidden sm:flex items-center gap-3 text-[11px] font-mono-code text-[#4C656C] tabular-nums shrink-0">
+              <button
+                type="button"
+                onClick={() => setPassabilityModalOpen(true)}
+                className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F8FBFA] border border-[#DFE9E7] hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] cursor-pointer shrink-0 whitespace-nowrap"
+                title="Открыть проверку маршрута"
+              >
+                <Compass className="w-3.5 h-3.5 text-[#168E86]" />
+                <span>{hasTestedCurrentLevel ? passability.label : 'Маршрут'}</span>
+              </button>
+            </div>
+
+            {/* Single Compact Non-Overlapping Bottom Hint & Status Bar */}
+            <div
+              data-testid="editor-status-bar"
+              className="px-2.5 sm:px-3 py-1 bg-[#F8FBFA] border-t border-[#DFE9E7] flex items-center justify-between gap-3 text-[11px] shrink-0 min-w-0"
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="text-[#168E86] font-extrabold whitespace-nowrap shrink-0">
+                  {effectiveCursorMode === 'brush'
+                    ? `Кисть: ${selectedBrush.title}`
+                    : effectiveCursorMode === 'select'
+                      ? 'Выбор (V)'
+                      : effectiveCursorMode === 'hand'
+                        ? 'Рука (H)'
+                        : effectiveCursorMode === 'erase'
+                          ? 'Ластик (E)'
+                          : effectiveCursorMode === 'spawn'
+                            ? 'Старт (S)'
+                            : 'Финиш (F)'}
+                </span>
+                {selectedPlaced && selectedPlaced.type !== 'cell' && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#EAF8F6] border border-[#20B5A7]/40 text-[10px] font-extrabold text-[#116E67] whitespace-nowrap shrink-0">
+                    {selectedPlaced.type === 'spawn' ? 'Выбран Старт' : 'Выбран Финиш'}
+                  </span>
+                )}
+                <span className="hidden lg:inline text-[#C2D4D1] shrink-0">|</span>
+                <span className="hidden lg:inline text-[#4C656C] truncate">{activeHintBarText}</span>
+              </div>
+              <div className="flex items-center gap-2.5 text-[11px] font-mono-code text-[#4C656C] tabular-nums shrink-0">
                 <span className="text-[#263D45] font-bold">
                   X: {hoverCell ? hoverCell.col : '-'} Y: {hoverCell ? hoverCell.row : '-'}
                 </span>
-                <span className="text-[#C2D4D1]">|</span>
-                <span>Блоков: {gameplayCells.filter((c) => resolveTileKind(c) === 'solid').length}</span>
-                <span>Бонусов: {passability.stats.collectibleCount}</span>
-                <span>Опасн.: {passability.stats.hazardCount + passability.stats.enemyCount}</span>
+                <span className="hidden sm:inline text-[#C2D4D1]">|</span>
+                <span className="hidden sm:inline">Блоков: {gameplayCells.filter((c) => resolveTileKind(c) === 'solid').length}</span>
+                <span className="hidden sm:inline">Бонусов: {passability.stats.collectibleCount}</span>
+                <span className="hidden sm:inline">Опасн.: {passability.stats.hazardCount + passability.stats.enemyCount}</span>
               </div>
             </div>
           </div>
@@ -3969,7 +4079,7 @@ export function TilemapEditor({
                 : mobilePaletteOpen
                   ? 'flex fixed inset-y-0 right-0 top-[50px] z-30 shadow-2xl w-full sm:w-[316px] lg:static lg:inset-auto lg:z-auto lg:shadow-none lg:w-[var(--sidebar-w)]'
                   : 'hidden lg:flex lg:w-[var(--sidebar-w)]'
-            } flex-col relative shrink-0 min-h-0 bg-[#F9FCFB] border-l border-[#DFE9E7]`}
+            } flex-col relative shrink-0 min-h-0 overflow-x-hidden bg-[#F9FCFB] border-l border-[#DFE9E7]`}
           >
             {/* Desktop Drag-to-Resize Handle */}
             <div
@@ -4151,7 +4261,7 @@ export function TilemapEditor({
             )}
 
             {/* Right Sidebar Body: "Цель уровня", "Мой герой", or 2-Column Object Card Grid */}
-            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 space-y-2">
               {activeTab === 'goal' ? (
                 <div className="space-y-3" data-testid="editor-goal-panel">
                   <div className="p-3 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 space-y-1">
@@ -4611,6 +4721,7 @@ export function TilemapEditor({
                         <button
                           key={item.ref}
                           type="button"
+                          data-testid={`palette-item-${item.ref}`}
                           title={tooltipStr}
                           aria-label={`${item.title}: ${tooltipStr}`}
                           onMouseEnter={() => setHoveredCatalogItem(item)}
@@ -4626,25 +4737,27 @@ export function TilemapEditor({
                             )
                           }
                           onClick={() => handleSelectCatalogItem(item)}
-                          className={`p-2 rounded-xl border flex items-center gap-2 text-left cursor-pointer transition-all ${
+                          className={`p-2.5 rounded-xl border flex flex-col items-center justify-between gap-1.5 text-center cursor-pointer transition-all min-h-[108px] h-full ${
                             selected
                               ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/30 shadow-xs'
                               : 'bg-white border-[#DFE9E7] hover:border-[#20B5A7]/70 hover:shadow-2xs'
                           }`}
                         >
-                          {renderPaletteVisual(
-                            item.ref,
-                            item.title,
-                            'w-10 h-10 object-contain shrink-0 rounded-lg bg-[#0F1822]/5 border border-[#EDF3F2] p-1',
-                            isAnimatedEnemy,
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[11px] font-extrabold text-[#263D45] leading-tight line-clamp-2">
+                          <div className="w-11 h-11 rounded-lg bg-[#0F1822]/5 border border-[#EDF3F2] p-1 flex items-center justify-center shrink-0">
+                            {renderPaletteVisual(
+                              item.ref,
+                              item.title,
+                              'w-full h-full object-contain',
+                              isAnimatedEnemy,
+                            )}
+                          </div>
+                          <div className="w-full min-w-0 flex flex-col items-center gap-0.5">
+                            <div className="text-[11px] font-extrabold text-[#263D45] leading-snug break-words w-full">
                               {item.title}
                             </div>
                             {item.kind === 'enemy' && item.enemyMovementType ? (
                               <span
-                                className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9px] font-extrabold ${
+                                className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
                                   item.enemyMovementType === 'air'
                                     ? 'bg-[#E0F2FE] text-[#0369A1]'
                                     : item.enemyMovementType === 'boss'
@@ -4655,7 +4768,7 @@ export function TilemapEditor({
                                 {ENEMY_MOVEMENT_BADGES[item.enemyMovementType]}
                               </span>
                             ) : (
-                              <div className="text-[10px] text-[#667D82] truncate mt-0.5">
+                              <div className="text-[10px] font-semibold text-[#667D82] leading-tight break-words w-full">
                                 {item.roleLabel}
                               </div>
                             )}

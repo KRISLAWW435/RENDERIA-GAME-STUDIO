@@ -10,6 +10,7 @@ import {
   Maximize2,
   Menu,
   Minimize2,
+  UserCheck,
   Volume2,
   VolumeX,
   X,
@@ -28,26 +29,41 @@ import { StudioDashboard } from './components/studio/StudioDashboard';
 import { getMissionById } from './data/missionsCatalog';
 import { getStartScreenStageMeta, resolveDefaultActiveStage } from './data/startScreenStages';
 import {
-  getActiveProjectId,
+  getActiveProfileId,
   getAllProjectBlobs,
+  getProfileRecord,
   getProjectRecord,
+  listProfileRecords,
   listProjectRecords,
+  listProjectsByProfile,
+  saveProfileRecord,
   saveProjectRecord,
-  setActiveProjectId,
+  setActiveProfileId,
 } from './storage/indexeddb';
+import {
+  countProjectsByProfileMap,
+  runLegacyProfileMigration,
+} from './storage/profileMigration';
+import {
+  createAutosaveCoordinator,
+  filterProjectsOwnedByProfile,
+} from './storage/profileSession';
 import {
   CURRENT_SCHEMA_VERSION,
   createNewProject,
+  createStudentProfile,
   migrateProjectV2ToV3,
   normalizeLoadedProject,
 } from './storage/projectFactory';
 import { buildProjectZipBlob, triggerBlobDownload } from './storage/zipExport';
-import type {
-  AppSection,
-  BuilderSection,
-  MarkEmotion,
-  Project,
-  SaveStatus,
+import {
+  UNASSIGNED_PROFILE_ID,
+  type AppSection,
+  type BuilderSection,
+  type MarkEmotion,
+  type Project,
+  type SaveStatus,
+  type StudentProfile,
 } from './types/project';
 import { buildLevel1AssetPlan } from './utils/levelAssetPlan';
 import {
@@ -58,7 +74,6 @@ import {
 } from './utils/projectStatus';
 import { soundFx } from './utils/soundFx';
 import {
-  evaluateCharacterPosesReadiness,
   evaluateFourMotionsReadiness,
   evaluateStepRequirements,
 } from './utils/stepGating';
@@ -67,21 +82,26 @@ async function ensureProjectV3(raw: Project): Promise<Project> {
   if (raw.runnerGame && (raw.schemaVersion ?? 1) >= 2) {
     const normalized = normalizeLoadedProject(raw);
     if ((raw.schemaVersion ?? 1) < CURRENT_SCHEMA_VERSION) {
-      await saveProjectRecord(normalized);
+      await saveProjectRecord(normalized, { updateActivePointer: false });
     }
     return normalized;
   }
   const migrated = normalizeLoadedProject(
     migrateProjectV2ToV3(raw as unknown as Record<string, unknown>),
   );
-  await saveProjectRecord(migrated);
+  await saveProjectRecord(migrated, { updateActivePointer: false });
   return migrated;
 }
 
 export default function App() {
   const [booting, setBooting] = useState(true);
+  const [profiles, setProfiles] = useState<StudentProfile[]>([]);
+  const [projectCounts, setProjectCounts] = useState<Record<string, number>>({});
+  const [unassignedProjects, setUnassignedProjects] = useState<Project[]>([]);
+  const [activeProfile, setActiveProfile] = useState<StudentProfile | null>(null);
   const [project, setProject] = useState<Project | null>(null);
-  const [existingProjects, setExistingProjects] = useState<Project[]>([]);
+  const [profileProjects, setProfileProjects] = useState<Project[]>([]);
+
   const [section, setSection] = useState<AppSection>('studio');
   const [builderSection, setBuilderSection] = useState<BuilderSection>('start-screen');
   const [builderReturnContext, setBuilderReturnContext] = useState<{
@@ -103,19 +123,23 @@ export default function App() {
     returnWorkId?: string | null;
   } | null>(null);
 
-  const saveTimerRef = useRef<number | null>(null);
+  const autosaveRef = useRef(createAutosaveCoordinator(null));
   const needsPersistRef = useRef(false);
   const latestProjectRef = useRef<Project | null>(null);
+  const activeProfileRef = useRef<StudentProfile | null>(null);
 
   useEffect(() => {
     latestProjectRef.current = project;
   }, [project]);
 
   useEffect(() => {
+    activeProfileRef.current = activeProfile;
+  }, [activeProfile]);
+
+  useEffect(() => {
+    const coordinator = autosaveRef.current;
     return () => {
-      if (saveTimerRef.current) {
-        window.clearTimeout(saveTimerRef.current);
-      }
+      coordinator.dispose();
     };
   }, []);
 
@@ -125,29 +149,76 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', syncFs);
   }, []);
 
+  const refreshHubState = useCallback(async () => {
+    const [allProfiles, allProjects] = await Promise.all([
+      listProfileRecords(),
+      listProjectRecords(),
+    ]);
+    setProfiles(allProfiles);
+    setProjectCounts(countProjectsByProfileMap(allProjects));
+    setUnassignedProjects(
+      dedupeAndSortProjects(
+        allProjects.filter(
+          (p) => !p.ownerProfileId || p.ownerProfileId === UNASSIGNED_PROFILE_ID,
+        ),
+      ),
+    );
+    return { allProfiles, allProjects };
+  }, []);
+
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [activeId, all] = await Promise.all([
-          getActiveProjectId(),
-          listProjectRecords(),
+        await runLegacyProfileMigration();
+        const [{ allProfiles, allProjects }, storedActiveProfileId] = await Promise.all([
+          refreshHubState(),
+          getActiveProfileId(),
         ]);
         if (!active) return;
-        const sorted = dedupeAndSortProjects(all);
-        setExistingProjects(sorted);
-        if (activeId) {
-          const found = await getProjectRecord(activeId);
-          if (found && active) {
-            const normalized = await ensureProjectV3(found);
-            if (active) {
-              setProject(normalized);
-              setExistingProjects((prev) => upsertProjectRecordInList(prev, normalized));
+
+        if (storedActiveProfileId) {
+          const foundProfile = allProfiles.find((p) => p.profileId === storedActiveProfileId);
+          if (foundProfile) {
+            autosaveRef.current.setActiveProfile(foundProfile.profileId);
+            const owned = dedupeAndSortProjects(
+              filterProjectsOwnedByProfile(allProjects, foundProfile.profileId),
+            );
+            let targetRaw =
+              owned.find((p) => p.projectId === foundProfile.activeProjectId) ?? owned[0];
+            if (!targetRaw) {
+              targetRaw = createNewProject(foundProfile.firstName, foundProfile.lastName, {
+                ownerProfileId: foundProfile.profileId,
+                badgeId: foundProfile.badgeId,
+              });
+              await saveProjectRecord(targetRaw, { updateActivePointer: true });
             }
+            const normalized = await ensureProjectV3({
+              ...targetRaw,
+              ownerProfileId: foundProfile.profileId,
+            });
+            if (!active) return;
+            const nextProfile: StudentProfile =
+              foundProfile.activeProjectId === normalized.projectId
+                ? foundProfile
+                : {
+                    ...foundProfile,
+                    activeProjectId: normalized.projectId,
+                    updatedAt: new Date().toISOString(),
+                  };
+            if (nextProfile !== foundProfile) {
+              await saveProfileRecord(nextProfile);
+            }
+            setActiveProfile(nextProfile);
+            setProfileProjects(upsertProjectRecordInList(owned, normalized));
+            latestProjectRef.current = normalized;
+            setProject(normalized);
+          } else {
+            await setActiveProfileId(null);
           }
         }
       } catch {
-        // fallback cleanly to registration screen
+        // fallback cleanly to profile hub
       } finally {
         if (active) setBooting(false);
       }
@@ -155,11 +226,14 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshHubState]);
 
   // Keep studioAudio synced with active project's audio config and custom audio blobs
   useEffect(() => {
-    if (!project) return;
+    if (!project) {
+      studioAudio.stopMusic();
+      return;
+    }
     let active = true;
     const urls: string[] = [];
     getAllProjectBlobs(project.projectId)
@@ -195,19 +269,30 @@ export default function App() {
   }, [project?.projectId, project?.runnerGame.audio, project?.assets.length, muted]);
 
   const persistProjectDebounced = useCallback((nextProject: Project) => {
-    setSaveStatus('saving');
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
+    const profile = activeProfileRef.current;
+    if (!profile || nextProject.ownerProfileId !== profile.profileId) {
+      return;
     }
-    saveTimerRef.current = window.setTimeout(async () => {
-      try {
-        await saveProjectRecord(nextProject);
-        setExistingProjects((prev) => upsertProjectRecordInList(prev, nextProject));
+    setSaveStatus('saving');
+    autosaveRef.current.schedule(
+      nextProject,
+      450,
+      async (snapshot) => {
+        await saveProjectRecord(snapshot, { updateActivePointer: true });
+      },
+      (savedSnap) => {
+        setProfileProjects((prev) =>
+          filterProjectsOwnedByProfile(
+            upsertProjectRecordInList(prev, savedSnap),
+            activeProfileRef.current?.profileId,
+          ),
+        );
         setSaveStatus('saved');
-      } catch {
+      },
+      () => {
         setSaveStatus('error');
-      }
-    }, 450);
+      },
+    );
   }, []);
 
   useEffect(() => {
@@ -216,43 +301,48 @@ export default function App() {
     persistProjectDebounced(project);
   }, [project, persistProjectDebounced]);
 
-  const handleUpdateProject = useCallback(
-    (updater: (prev: Project) => Project) => {
-      needsPersistRef.current = true;
-      if (latestProjectRef.current) {
-        const next = {
-          ...updater(latestProjectRef.current),
-          updatedAt: new Date().toISOString(),
-        };
-        latestProjectRef.current = next;
-        setProject(next);
-        return;
-      }
-      setProject((prev) => {
-        if (!prev) return prev;
-        const next = {
-          ...updater(prev),
-          updatedAt: new Date().toISOString(),
-        };
-        latestProjectRef.current = next;
-        return next;
-      });
-    },
-    [],
-  );
+  const handleUpdateProject = useCallback((updater: (prev: Project) => Project) => {
+    const currentProfile = activeProfileRef.current;
+    needsPersistRef.current = true;
+    if (latestProjectRef.current) {
+      const updated = updater(latestProjectRef.current);
+      const next: Project = {
+        ...updated,
+        ownerProfileId: updated.ownerProfileId || currentProfile?.profileId,
+        updatedAt: new Date().toISOString(),
+      };
+      latestProjectRef.current = next;
+      setProject(next);
+      return;
+    }
+    setProject((prev) => {
+      if (!prev) return prev;
+      const updated = updater(prev);
+      const next: Project = {
+        ...updated,
+        ownerProfileId: updated.ownerProfileId || currentProfile?.profileId,
+        updatedAt: new Date().toISOString(),
+      };
+      latestProjectRef.current = next;
+      return next;
+    });
+  }, []);
 
   const handleSaveProjectNow = useCallback(async () => {
     const target = latestProjectRef.current;
-    if (!target) return;
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
+    const currentProfile = activeProfileRef.current;
+    if (!target || !currentProfile || target.ownerProfileId !== currentProfile.profileId) return;
+    autosaveRef.current.cancelPending();
     needsPersistRef.current = false;
     setSaveStatus('saving');
     try {
-      await saveProjectRecord(target);
-      setExistingProjects((prev) => upsertProjectRecordInList(prev, target));
+      await saveProjectRecord(target, { updateActivePointer: true });
+      setProfileProjects((prev) =>
+        filterProjectsOwnedByProfile(
+          upsertProjectRecordInList(prev, target),
+          currentProfile.profileId,
+        ),
+      );
       setSaveStatus('saved');
     } catch (err) {
       setSaveStatus('error');
@@ -260,73 +350,113 @@ export default function App() {
     }
   }, []);
 
-  const handleCreateProject = async (
-    firstName: string,
-    lastName: string,
-    gameTitle?: string,
-  ) => {
-    if (latestProjectRef.current) {
-      await handleSaveProjectNow().catch(() => {});
-    }
-    const baseFresh = createNewProject(firstName, lastName);
-    const cleanTitle = gameTitle?.trim();
-    const fresh: Project = cleanTitle
-      ? {
-          ...baseFresh,
-          gameBrief: {
-            ...baseFresh.gameBrief,
-            title: cleanTitle,
-          },
-          runnerGame: {
-            ...baseFresh.runnerGame,
-            startScreen: {
-              ...baseFresh.runnerGame.startScreen,
-              title: cleanTitle,
-            },
-            poster: {
-              ...baseFresh.runnerGame.poster,
-              title: cleanTitle,
-            },
-          },
-        }
-      : baseFresh;
-    await saveProjectRecord(fresh);
-    latestProjectRef.current = fresh;
-    setProject(fresh);
-    setExistingProjects((prev) => upsertProjectRecordInList(prev, fresh));
-    setPortfolioSelectedWorkId(null);
-    setBuilderReturnContext(null);
-    setSection('studio');
-    setSaveStatus('saved');
+  const openProjectInProfile = useCallback(
+    async (profile: StudentProfile, rawProject: Project, ownedList: Project[]) => {
+      const normalized = await ensureProjectV3({
+        ...rawProject,
+        ownerProfileId: profile.profileId,
+        studentFirstName: profile.firstName,
+        studentLastName: profile.lastName,
+        studentDisplayName: profile.displayName,
+        badgeId: profile.badgeId,
+      });
+      const updatedProfile: StudentProfile = {
+        ...profile,
+        activeProjectId: normalized.projectId,
+        updatedAt: new Date().toISOString(),
+      };
+      await Promise.all([
+        saveProjectRecord(normalized, { updateActivePointer: false }),
+        saveProfileRecord(updatedProfile),
+        setActiveProfileId(updatedProfile.profileId),
+      ]);
+      autosaveRef.current.setActiveProfile(updatedProfile.profileId);
+      setActiveProfile(updatedProfile);
+      latestProjectRef.current = normalized;
+      setProject(normalized);
+      setProfileProjects(
+        filterProjectsOwnedByProfile(
+          upsertProjectRecordInList(ownedList, normalized),
+          updatedProfile.profileId,
+        ),
+      );
+      setPortfolioSelectedWorkId(null);
+      setBuilderReturnContext(null);
+      setStandalonePlay(null);
+      setSection('studio');
+      setSaveStatus('saved');
+      await refreshHubState();
+    },
+    [refreshHubState],
+  );
+
+  const handleCreateProfile = async (firstName: string, lastName: string) => {
+    const newProfile = createStudentProfile(firstName, lastName);
+    const freshProject = createNewProject(newProfile.firstName, newProfile.lastName, {
+      ownerProfileId: newProfile.profileId,
+      badgeId: newProfile.badgeId,
+    });
+    newProfile.activeProjectId = freshProject.projectId;
+    await openProjectInProfile(newProfile, freshProject, []);
   };
 
-  const handleSelectExisting = async (projectId: string) => {
-    if (latestProjectRef.current && latestProjectRef.current.projectId !== projectId) {
-      await handleSaveProjectNow().catch(() => {});
+  const handleCreateProfileForImport = async (
+    firstName: string,
+    lastName: string,
+  ): Promise<StudentProfile> => {
+    const profile = createStudentProfile(firstName, lastName);
+    await saveProfileRecord(profile);
+    await refreshHubState();
+    return profile;
+  };
+
+  const handleSelectProfile = async (profileId: string) => {
+    const foundProfile = await getProfileRecord(profileId);
+    if (!foundProfile) return;
+
+    // Protect against any pending autosave from a previously open session
+    await autosaveRef.current.flushOrCancelOnSwitch(
+      needsPersistRef.current ? latestProjectRef.current : null,
+      activeProfileRef.current?.profileId ?? null,
+      async (p) => saveProjectRecord(p, { updateActivePointer: true }),
+    );
+    needsPersistRef.current = false;
+
+    const owned = dedupeAndSortProjects(await listProjectsByProfile(foundProfile.profileId));
+    let target =
+      owned.find((p) => p.projectId === foundProfile.activeProjectId) ?? owned[0];
+    if (!target) {
+      target = createNewProject(foundProfile.firstName, foundProfile.lastName, {
+        ownerProfileId: foundProfile.profileId,
+        badgeId: foundProfile.badgeId,
+      });
     }
-    const found = await getProjectRecord(projectId);
-    if (!found) return;
-    const normalized = await ensureProjectV3(found);
-    await setActiveProjectId(normalized.projectId);
-    latestProjectRef.current = normalized;
-    setProject(normalized);
-    setExistingProjects((prev) => upsertProjectRecordInList(prev, normalized));
-    setPortfolioSelectedWorkId(null);
-    setBuilderReturnContext(null);
-    setSection('studio');
-    setSaveStatus('saved');
+    await openProjectInProfile(foundProfile, target, owned);
   };
 
   const executeSwitchProfile = async () => {
     setSwitchProfileConfirmOpen(false);
+    setNavDrawerOpen(false);
     soundFx.playClick();
     studioAudio.stopMusic();
-    await setActiveProjectId(null);
-    const all = dedupeAndSortProjects(await listProjectRecords());
-    setExistingProjects(all);
+
+    await autosaveRef.current.flushOrCancelOnSwitch(
+      needsPersistRef.current ? latestProjectRef.current : null,
+      activeProfileRef.current?.profileId ?? null,
+      async (p) => saveProjectRecord(p, { updateActivePointer: true }),
+    );
+    needsPersistRef.current = false;
+    autosaveRef.current.setActiveProfile(null);
+
+    await setActiveProfileId(null);
     setStandalonePlay(null);
     setPortfolioSelectedWorkId(null);
+    setBuilderReturnContext(null);
+    latestProjectRef.current = null;
     setProject(null);
+    setProfileProjects([]);
+    setActiveProfile(null);
+    await refreshHubState();
   };
 
   const handleSwitchProfile = async () => {
@@ -348,9 +478,52 @@ export default function App() {
     await executeSwitchProfile();
   };
 
+  const handleProfileDeleted = (deletedId: string) => {
+    if (activeProfileRef.current?.profileId === deletedId) {
+      autosaveRef.current.setActiveProfile(null);
+      needsPersistRef.current = false;
+      latestProjectRef.current = null;
+      setProject(null);
+      setProfileProjects([]);
+      setActiveProfile(null);
+      setStandalonePlay(null);
+      setPortfolioSelectedWorkId(null);
+    }
+    void refreshHubState();
+  };
+
   const handleStartNewProjectSameStudent = async (gameTitle?: string) => {
-    if (!project) return;
-    await handleCreateProject(project.studentFirstName, project.studentLastName, gameTitle);
+    const profile = activeProfileRef.current;
+    if (!profile) return;
+    if (latestProjectRef.current && latestProjectRef.current.ownerProfileId === profile.profileId) {
+      await handleSaveProjectNow().catch(() => {});
+    }
+    const baseFresh = createNewProject(profile.firstName, profile.lastName, {
+      ownerProfileId: profile.profileId,
+      badgeId: profile.badgeId,
+    });
+    const cleanTitle = gameTitle?.trim();
+    const fresh: Project = cleanTitle
+      ? {
+          ...baseFresh,
+          gameBrief: {
+            ...baseFresh.gameBrief,
+            title: cleanTitle,
+          },
+          runnerGame: {
+            ...baseFresh.runnerGame,
+            startScreen: {
+              ...baseFresh.runnerGame.startScreen,
+              title: cleanTitle,
+            },
+            poster: {
+              ...baseFresh.runnerGame.poster,
+              title: cleanTitle,
+            },
+          },
+        }
+      : baseFresh;
+    await openProjectInProfile(profile, fresh, profileProjects);
   };
 
   const handleExportZip = async () => {
@@ -365,8 +538,13 @@ export default function App() {
       };
       latestProjectRef.current = updated;
       setProject(updated);
-      await saveProjectRecord(updated);
-      setExistingProjects((prev) => upsertProjectRecordInList(prev, updated));
+      await saveProjectRecord(updated, { updateActivePointer: true });
+      setProfileProjects((prev) =>
+        filterProjectsOwnedByProfile(
+          upsertProjectRecordInList(prev, updated),
+          activeProfileRef.current?.profileId,
+        ),
+      );
       soundFx.playSuccess();
       setExportToast(`Архив ${fileName} скачан!`);
       setTimeout(() => setExportToast(null), 3500);
@@ -463,18 +641,31 @@ export default function App() {
   };
 
   const handleEditProject = async (projectId: string) => {
+    const profile = activeProfileRef.current;
+    if (!profile) return;
     let target = latestProjectRef.current ?? project;
     if (!target || target.projectId !== projectId) {
-      if (target) {
+      if (target && target.ownerProfileId === profile.profileId) {
         await handleSaveProjectNow().catch(() => {});
       }
       const found = await getProjectRecord(projectId);
-      if (!found) return;
+      if (!found || found.ownerProfileId !== profile.profileId) return;
       target = await ensureProjectV3(found);
-      await setActiveProjectId(target.projectId);
+      const updatedProfile: StudentProfile = {
+        ...profile,
+        activeProjectId: target.projectId,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveProfileRecord(updatedProfile);
+      setActiveProfile(updatedProfile);
       latestProjectRef.current = target;
       setProject(target);
-      setExistingProjects((prev) => upsertProjectRecordInList(prev, target!));
+      setProfileProjects((prev) =>
+        filterProjectsOwnedByProfile(
+          upsertProjectRecordInList(prev, target!),
+          profile.profileId,
+        ),
+      );
     }
     setBuilderSection(hasPlatformerWorkspace(target) ? 'levels' : 'start-screen');
     setBuilderReturnContext(null);
@@ -487,10 +678,12 @@ export default function App() {
     returnSection: AppSection,
     returnWorkId?: string | null,
   ) => {
+    const profile = activeProfileRef.current;
+    if (!profile) return;
     studioAudio.stopMusic();
     setNavDrawerOpen(false);
     const current = latestProjectRef.current ?? project;
-    if (current && current.projectId === projectId) {
+    if (current && current.projectId === projectId && current.ownerProfileId === profile.profileId) {
       setStandalonePlay({
         project: normalizeLoadedProject(current),
         returnSection,
@@ -499,9 +692,9 @@ export default function App() {
       return;
     }
     const found = await getProjectRecord(projectId);
-    const fallback = existingProjects.find((p) => p.projectId === projectId);
+    const fallback = profileProjects.find((p) => p.projectId === projectId);
     const source = found ?? fallback;
-    if (!source) return;
+    if (!source || source.ownerProfileId !== profile.profileId) return;
     const normalized = normalizeLoadedProject(source);
     setStandalonePlay({
       project: normalized,
@@ -583,31 +776,38 @@ export default function App() {
           <div className="font-display font-extrabold text-xl text-[#263D45]">
             RENDERIA GAME STUDIO
           </div>
-          <div className="text-sm text-[#667D82]">Открываем рабочее место студии...</div>
+          <div className="text-sm text-[#667D82]">Открываем профили студии...</div>
         </div>
       </div>
     );
   }
 
-  if (!project) {
+  if (!activeProfile || !project) {
     return (
       <>
         <RegistrationScreen
-          existingProjects={existingProjects}
-          onCreateProject={(first, last) => void handleCreateProject(first, last)}
-          onSelectExisting={(id) => void handleSelectExisting(id)}
+          profiles={profiles}
+          projectCounts={projectCounts}
+          unassignedProjects={unassignedProjects}
+          onCreateProfile={(first, last) => void handleCreateProfile(first, last)}
+          onSelectProfile={(profileId) => void handleSelectProfile(profileId)}
           onOpenZipImport={() => setZipModalOpen(true)}
+          onRefreshProfiles={async () => {
+            await refreshHubState();
+          }}
+          onProfileDeleted={handleProfileDeleted}
         />
         <ZipImportModal
           isOpen={zipModalOpen}
           currentProject={null}
+          activeProfile={null}
+          profiles={profiles}
+          onCreateProfileForImport={handleCreateProfileForImport}
           onClose={() => setZipModalOpen(false)}
-          onImported={(restored) => {
-            const normalized = normalizeLoadedProject(restored);
-            latestProjectRef.current = normalized;
-            setProject(normalized);
-            setExistingProjects((prev) => upsertProjectRecordInList(prev, normalized));
-            setSection('studio');
+          onImported={(restored, targetProfile) => {
+            void listProjectsByProfile(targetProfile.profileId).then((owned) =>
+              openProjectInProfile(targetProfile, restored, owned),
+            );
           }}
         />
       </>
@@ -697,7 +897,7 @@ export default function App() {
   };
 
   let markEmotion: MarkEmotion = 'welcome';
-  let markMessage = `Привет, ${project.studentDisplayName}! Выбери текущий заказ или проверь свой прогресс в студии.`;
+  let markMessage = `Привет, ${activeProfile.displayName}! Выбери текущий заказ или проверь свой прогресс в студии.`;
   let markTaskTitle: string | undefined = activeMission.childTitle;
   let markHint: string | undefined;
   let markBonus: string | undefined;
@@ -798,7 +998,7 @@ export default function App() {
     markEmotion = 'explaining';
     markTaskTitle = 'Релиз и портфолио';
     markMessage =
-      'Здесь хранится твой релиз: афиша, уровни, автономный HTML-файл для запуска на любом устройстве и резервный ZIP!';
+      'Здесь собраны только твои игры: афиша, уровни, автономный HTML-файл для запуска на любом устройстве и резервный ZIP!';
   }
 
   const navItems: Array<{ id: AppSection; label: string; icon: typeof Home }> = [
@@ -850,15 +1050,17 @@ export default function App() {
     const nextTarget = pendingExitSection;
     setPendingExitSection(null);
     try {
-      setSaveStatus('saving');
-      await saveProjectRecord(project);
-      setExistingProjects((prev) => upsertProjectRecordInList(prev, project));
-      setSaveStatus('saved');
+      await handleSaveProjectNow();
     } catch {
       setSaveStatus('error');
     }
     setSection(nextTarget);
   };
+
+  const ownedProfileProjects = filterProjectsOwnedByProfile(
+    profileProjects,
+    activeProfile.profileId,
+  );
 
   return (
     <div className="min-h-screen bg-[#F4F8F7] text-[#263D45] flex flex-col">
@@ -889,10 +1091,15 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <div className="hidden md:flex items-center gap-2 text-xs text-[#667D82] pr-2 border-r border-[#DFE9E7]">
-              <span className="font-bold text-[#263D45]">{project.studentDisplayName}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-code">{project.badgeId}</span>
+            <div
+              data-testid="active-profile-indicator"
+              className="hidden md:flex items-center gap-2 text-xs text-[#667D82] pr-2 border-r border-[#DFE9E7]"
+            >
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/30 font-bold text-[#168E86]">
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>{activeProfile.displayName}</span>
+              </span>
+              <span className="font-mono-code">{activeProfile.badgeId}</span>
               <span aria-hidden="true">·</span>
               <span
                 className={
@@ -905,7 +1112,7 @@ export default function App() {
                   ? 'Сохраняем…'
                   : saveStatus === 'error'
                     ? 'Ошибка сохранения'
-                    : 'Сохранено локально'}
+                    : 'Сохранено'}
               </span>
             </div>
 
@@ -954,18 +1161,20 @@ export default function App() {
 
             <button
               type="button"
+              data-testid="switch-profile-btn"
               onClick={() => void handleSwitchProfile()}
-              title="Сменить сотрудника"
-              aria-label="Сменить сотрудника"
-              className="min-w-[40px] min-h-[40px] rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#FFF0EC] flex items-center justify-center text-[#667D82] hover:text-[#C64528] cursor-pointer"
+              title="Сменить профиль"
+              aria-label="Сменить профиль"
+              className="min-w-[40px] min-h-[40px] px-2.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#FFF0EC] flex items-center justify-center gap-1.5 text-[#667D82] hover:text-[#C64528] text-xs font-bold cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
+              <span className="hidden lg:inline">Сменить профиль</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* Collapsible Navigation Drawer (closed by default to free workspace width) */}
+      {/* Collapsible Navigation Drawer */}
       {navDrawerOpen && (
         <div
           className="fixed inset-0 z-40 bg-[#182E34]/45 backdrop-blur-[2px] flex"
@@ -978,14 +1187,19 @@ export default function App() {
           >
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#DFE9E7]">
-                <div className="font-display font-extrabold text-base text-[#263D45]">
-                  Разделы студии
+                <div className="min-w-0">
+                  <div className="font-display font-extrabold text-base text-[#263D45]">
+                    Разделы студии
+                  </div>
+                  <div className="text-[11px] font-bold text-[#168E86] truncate">
+                    {activeProfile.displayName} ({activeProfile.badgeId})
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setNavDrawerOpen(false)}
                   aria-label="Закрыть меню"
-                  className="w-9 h-9 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F3F1] flex items-center justify-center text-[#263D45] cursor-pointer"
+                  className="w-9 h-9 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F3F1] flex items-center justify-center text-[#263D45] cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1038,7 +1252,7 @@ export default function App() {
                 className="btn-game btn-game-ghost w-full min-h-[42px] px-4 py-2 text-xs"
               >
                 <LogOut className="w-4 h-4" />
-                <span>Сменить сотрудника</span>
+                <span>Сменить профиль</span>
               </button>
             </div>
           </nav>
@@ -1052,13 +1266,13 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Studio Grid (full 12 columns freed by collapsible nav) */}
+      {/* Main Studio Grid */}
       <div className="flex-1 max-w-[1440px] w-full mx-auto p-4 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <main className={isBuilder ? 'lg:col-span-12 min-w-0' : 'lg:col-span-9 min-w-0'}>
           {section === 'studio' && (
             <StudioDashboard
               project={project}
-              projects={existingProjects}
+              projects={ownedProfileProjects}
               saveStatus={saveStatus}
               onOpenMission={handleOpenMission}
               onUnlockMissionEarly={handleUnlockMissionEarly}
@@ -1114,7 +1328,7 @@ export default function App() {
           {section === 'portfolio' && (
             <PortfolioView
               project={project}
-              projects={existingProjects}
+              projects={ownedProfileProjects}
               saveStatus={saveStatus}
               selectedWorkId={portfolioSelectedWorkId}
               onSelectWorkId={setPortfolioSelectedWorkId}
@@ -1196,10 +1410,10 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-display font-extrabold text-xl text-[#263D45]">
-              Сменить сотрудника или создать новый пропуск?
+              Сменить профиль или выйти к списку учеников?
             </h3>
             <p className="text-sm text-[#667D82] leading-relaxed">
-              Твой текущий проект <strong className="text-[#263D45]">{project.gameBrief.title || project.studentDisplayName}</strong> сохраняется в этом браузере, но свежий переносимый ZIP-архив ещё не скачан.
+              Твой текущий проект <strong className="text-[#263D45]">{project.gameBrief.title || activeProfile.displayName}</strong> сохраняется в твоём профиле, но свежий переносимый ZIP-архив ещё не скачан.
             </p>
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
@@ -1214,7 +1428,7 @@ export default function App() {
                 onClick={() => void executeSwitchProfile()}
                 className="min-h-[42px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-xs font-bold text-[#263D45] cursor-pointer"
               >
-                Выйти без ZIP (останется в сохранениях)
+                Выйти без ZIP (останется в профиле)
               </button>
               <button
                 type="button"
@@ -1235,14 +1449,14 @@ export default function App() {
       <ZipImportModal
         isOpen={zipModalOpen}
         currentProject={project}
+        activeProfile={activeProfile}
+        profiles={profiles}
+        onCreateProfileForImport={handleCreateProfileForImport}
         onClose={() => setZipModalOpen(false)}
-        onImported={(restored) => {
-          const normalized = normalizeLoadedProject(restored);
-          latestProjectRef.current = normalized;
-          setProject(normalized);
-          setExistingProjects((prev) => upsertProjectRecordInList(prev, normalized));
-          setPortfolioSelectedWorkId(null);
-          setSection('studio');
+        onImported={(restored, targetProfile) => {
+          void listProjectsByProfile(targetProfile.profileId).then((owned) =>
+            openProjectInProfile(targetProfile, restored, owned),
+          );
         }}
       />
     </div>

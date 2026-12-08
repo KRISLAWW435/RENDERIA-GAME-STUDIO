@@ -27,6 +27,7 @@ import type {
   RunnerLevelConfig,
   SfxEvent,
   StartScreenPipelineState,
+  StudentProfile,
   ThemeId,
   TilemapCell,
   TilemapLevelData,
@@ -934,17 +935,46 @@ export function createEmptyRunnerGame(): RunnerGameConfig {
   };
 }
 
-export function createNewProject(firstName: string, lastName: string): Project {
+export function createStudentProfile(
+  firstName: string,
+  lastName: string,
+  options?: { profileId?: string; badgeId?: string; avatarRef?: string },
+): StudentProfile {
+  const now = new Date().toISOString();
+  const cleanFirst = firstName.trim();
+  const cleanLast = lastName.trim();
+  const displayName = `${cleanFirst} ${cleanLast}`.trim();
+  return {
+    profileId:
+      options?.profileId ||
+      `PRF-${Date.now().toString(36).toUpperCase().slice(-4)}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`,
+    firstName: cleanFirst,
+    lastName: cleanLast,
+    displayName,
+    badgeId: options?.badgeId || generateBadgeId(),
+    ...(options?.avatarRef ? { avatarRef: options.avatarRef } : {}),
+    createdAt: now,
+    updatedAt: now,
+    activeProjectId: null,
+  };
+}
+
+export function createNewProject(
+  firstName: string,
+  lastName: string,
+  options?: { ownerProfileId?: string; badgeId?: string },
+): Project {
   const now = new Date().toISOString();
   const cleanFirst = firstName.trim();
   const cleanLast = lastName.trim();
   const displayName = `${cleanFirst} ${cleanLast}`.trim();
   const projectId = generateProjectId();
-  const badgeId = generateBadgeId();
+  const badgeId = options?.badgeId || generateBadgeId();
 
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     projectId,
+    ...(options?.ownerProfileId ? { ownerProfileId: options.ownerProfileId } : {}),
     createdAt: now,
     updatedAt: now,
     studentFirstName: cleanFirst,

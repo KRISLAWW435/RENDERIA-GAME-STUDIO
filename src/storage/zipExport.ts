@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
-import type { Project } from '../types/project';
-import { getAllProjectBlobs } from './indexeddb';
+import type { Project, StudentProfile } from '../types/project';
+import { getAllProjectBlobs, listProjectsByProfile } from './indexeddb';
 
 export interface ZipManifestFileEntry {
   path: string;
@@ -14,6 +14,15 @@ export interface ZipManifest {
   projectId: string;
   exportedAt: string;
   checkpointId: string;
+  files: ZipManifestFileEntry[];
+}
+
+export interface ProfileBackupZipManifest {
+  format: 'renderia-game-studio-profile-backup';
+  schemaVersion: number;
+  profileId: string;
+  exportedAt: string;
+  projectIds: string[];
   files: ZipManifestFileEntry[];
 }
 
@@ -154,8 +163,8 @@ export async function buildProjectZipBlob(
     '',
     'Как продолжить работу на другом компьютере или в другом браузере:',
     '1. Открой RENDERIA GAME STUDIO.',
-    '2. Нажми «Продолжить из файла» и выбери этот ZIP.',
-    '3. Подтверди восстановление — откроются все уровни, позы, звуки и награды.',
+    '2. Выбери свой профиль (или создай новый).',
+    '3. Нажми «Загрузить ZIP» и выбери этот архив.',
     '',
   ].join('\n');
   const readmeBytes = new TextEncoder().encode(readmeText);
@@ -189,6 +198,107 @@ export async function buildProjectZipBlob(
   const fileName = `${safeLast}_${safeFirst}_RenderiaGame_${safeCp}_${datePart}.zip`;
 
   return { blob, fileName, exportedAt, checkpointId: latestCheckpoint };
+}
+
+/**
+ * Exports a full isolated backup archive for a single StudentProfile and ONLY its owned projects.
+ */
+export async function buildProfileBackupZipBlob(
+  profile: StudentProfile,
+  explicitProjects?: Project[],
+): Promise<{ blob: Blob; fileName: string; exportedAt: string; projectCount: number }> {
+  const zip = new JSZip();
+  const exportedAt = new Date().toISOString();
+  const ownedProjects = (
+    explicitProjects ?? (await listProjectsByProfile(profile.profileId))
+  ).filter((p) => p.ownerProfileId === profile.profileId);
+
+  const manifestFiles: ZipManifestFileEntry[] = [];
+  const addJson = async (relPath: string, payload: unknown) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(payload, null, 2));
+    zip.file(relPath, bytes);
+    manifestFiles.push({
+      path: relPath,
+      size: bytes.byteLength,
+      sha256: await computeSha256(bytes),
+    });
+  };
+
+  await addJson('profile.json', profile);
+
+  for (const proj of ownedProjects) {
+    const blobs = await getAllProjectBlobs(proj.projectId);
+    const blobMap = new Map(blobs.map((b) => [b.assetId, b]));
+    const assetRelativePaths: Record<string, string> = {};
+
+    for (const asset of proj.assets) {
+      const folder = getAssetFolder(asset.purpose);
+      const safeName = sanitizeFileSegment(`${asset.assetId}_${asset.fileName}`) || asset.assetId;
+      const relPath = `projects/${proj.projectId}/assets/${folder}/${safeName}`;
+      assetRelativePaths[asset.assetId] = relPath;
+
+      const stored = blobMap.get(asset.assetId);
+      if (stored) {
+        const arrayBuf = await stored.blob.arrayBuffer();
+        zip.file(relPath, arrayBuf);
+        manifestFiles.push({
+          path: relPath,
+          size: arrayBuf.byteLength,
+          sha256: await computeSha256(arrayBuf),
+        });
+      }
+    }
+
+    await addJson(`projects/${proj.projectId}/project.json`, {
+      ...proj,
+      assetRelativePaths,
+    });
+  }
+
+  const readme = [
+    'RENDERIA GAME STUDIO — Полный бэкап профиля ученика',
+    '================================================',
+    `Ученик: ${profile.displayName} (${profile.badgeId})`,
+    `ID профиля: ${profile.profileId}`,
+    `Количество проектов: ${ownedProjects.length}`,
+    `Дата экспорта: ${new Date(exportedAt).toLocaleString('ru-RU')}`,
+    '',
+  ].join('\n');
+  const readmeBytes = new TextEncoder().encode(readme);
+  zip.file('README.txt', readmeBytes);
+  manifestFiles.push({
+    path: 'README.txt',
+    size: readmeBytes.byteLength,
+    sha256: await computeSha256(readmeBytes),
+  });
+
+  const manifest: ProfileBackupZipManifest = {
+    format: 'renderia-game-studio-profile-backup',
+    schemaVersion: 2,
+    profileId: profile.profileId,
+    exportedAt,
+    projectIds: ownedProjects.map((p) => p.projectId),
+    files: manifestFiles,
+  };
+  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
+
+  const safeLast = sanitizeFileSegment(profile.lastName) || 'Student';
+  const safeFirst = sanitizeFileSegment(profile.firstName) || 'Profile';
+  const datePart = exportedAt.slice(0, 10);
+  const fileName = `${safeLast}_${safeFirst}_ProfileBackup_${datePart}.zip`;
+
+  return {
+    blob,
+    fileName,
+    exportedAt,
+    projectCount: ownedProjects.length,
+  };
 }
 
 export function triggerBlobDownload(blob: Blob, fileName: string): void {

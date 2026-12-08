@@ -849,9 +849,38 @@ export interface CheckpointRecord {
   createdAt: string;
 }
 
+export const UNASSIGNED_PROFILE_ID = 'unassigned' as const;
+
+export interface StudentProfileSettings {
+  lastOpenedSection?: AppSection;
+}
+
+export interface StudentProfile {
+  profileId: string;
+  firstName: string;
+  lastName: string;
+  displayName: string;
+  badgeId: string;
+  avatarRef?: string;
+  createdAt: string;
+  updatedAt: string;
+  activeProjectId: string | null;
+  settings?: StudentProfileSettings;
+}
+
+export interface LegacyMigrationBackupRecord {
+  backupId: string;
+  createdAt: string;
+  schemaVersionFrom: number;
+  projectCount: number;
+  activeProjectIdBefore: string | null;
+  projects: Project[];
+}
+
 export interface Project {
   schemaVersion: number;
   projectId: string;
+  ownerProfileId?: string;
   createdAt: string;
   updatedAt: string;
   lastZipExportAt?: string;

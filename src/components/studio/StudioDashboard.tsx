@@ -114,8 +114,11 @@ export function StudioDashboard({
   const [newPinDraft, setNewPinDraft] = useState('');
   const [pinUpdateMsg, setPinUpdateMsg] = useState('');
 
+  const rawOwnedProjects = (projects ?? []).filter((item) =>
+    project.ownerProfileId ? item.ownerProfileId === project.ownerProfileId : true,
+  );
   const allStudioProjects = dedupeAndSortProjects(
-    upsertProjectRecordInList(projects ?? [], project),
+    upsertProjectRecordInList(rawOwnedProjects, project),
   );
 
   const activeMission =

@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Download,
   FileArchive,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -13,19 +14,25 @@ import {
   type ParsedZipPreview,
 } from '../../storage/zipImport';
 import { buildProjectZipBlob, triggerBlobDownload } from '../../storage/zipExport';
-import type { Project } from '../../types/project';
+import type { Project, StudentProfile } from '../../types/project';
 import { soundFx } from '../../utils/soundFx';
 
 interface ZipImportModalProps {
   isOpen: boolean;
   currentProject: Project | null;
+  activeProfile: StudentProfile | null;
+  profiles?: StudentProfile[];
+  onCreateProfileForImport?: (firstName: string, lastName: string) => Promise<StudentProfile>;
   onClose: () => void;
-  onImported: (project: Project) => void;
+  onImported: (project: Project, targetProfile: StudentProfile) => void;
 }
 
 export function ZipImportModal({
   isOpen,
   currentProject,
+  activeProfile,
+  profiles = [],
+  onCreateProfileForImport,
   onClose,
   onImported,
 }: ZipImportModalProps) {
@@ -36,15 +43,41 @@ export function ZipImportModal({
   const [preview, setPreview] = useState<ParsedZipPreview | null>(null);
   const [importing, setImporting] = useState(false);
 
+  const [selectedProfileId, setSelectedProfileId] = useState<string>(() =>
+    activeProfile?.profileId ?? profiles[0]?.profileId ?? '__new__',
+  );
+  const [newFirst, setNewFirst] = useState('');
+  const [newLast, setNewLast] = useState('');
+
+  useEffect(() => {
+    if (activeProfile) {
+      setSelectedProfileId(activeProfile.profileId);
+    } else if (profiles.length > 0) {
+      setSelectedProfileId(profiles[0].profileId);
+    } else {
+      setSelectedProfileId('__new__');
+    }
+  }, [activeProfile, profiles, isOpen]);
+
   if (!isOpen) return null;
+
+  const resolvedTargetProfile =
+    activeProfile ??
+    (selectedProfileId !== '__new__'
+      ? profiles.find((p) => p.profileId === selectedProfileId) ?? null
+      : null);
 
   const handleFile = async (file: File) => {
     setLoading(true);
     setError(null);
     setPreview(null);
     try {
-      const parsed = await inspectProjectZip(file);
+      const parsed = await inspectProjectZip(file, resolvedTargetProfile?.profileId ?? null);
       setPreview(parsed);
+      if (!activeProfile && profiles.length === 0) {
+        setNewFirst(parsed.project.studentFirstName || '');
+        setNewLast(parsed.project.studentLastName || '');
+      }
       soundFx.playSuccess();
     } catch (err) {
       soundFx.playError();
@@ -55,14 +88,29 @@ export function ZipImportModal({
   };
 
   const handleCommit = async (mode: 'replace' | 'copy') => {
-    if (!preview) return;
+    if (!preview || importing) return;
     setImporting(true);
     setError(null);
     try {
-      const restored = await commitImportedProject(preview, mode);
+      let targetProfile = resolvedTargetProfile;
+      if (!targetProfile) {
+        const cleanFirst = newFirst.trim();
+        const cleanLast = newLast.trim();
+        if (cleanFirst.length < 2 || cleanLast.length < 2) {
+          throw new Error(
+            'Выберите профиль ученика или введите Имя и Фамилию для нового профиля.',
+          );
+        }
+        if (!onCreateProfileForImport) {
+          throw new Error('Не удалось создать профиль для импорта.');
+        }
+        targetProfile = await onCreateProfileForImport(cleanFirst, cleanLast);
+      }
+
+      const restored = await commitImportedProject(preview, mode, targetProfile);
       soundFx.playReward();
       setPreview(null);
-      onImported(restored);
+      onImported(restored, targetProfile);
       onClose();
     } catch (err) {
       soundFx.playError();
@@ -103,7 +151,9 @@ export function ZipImportModal({
                 Продолжить проект из файла ZIP
               </h2>
               <p className="text-xs text-[#667D82]">
-                Восстановит паспорт, картинки, прогресс, монеты и комментарии
+                {activeProfile
+                  ? `Проект будет сохранён строго в профиль: ${activeProfile.displayName}`
+                  : 'Выберите профиль ученика или создайте новый для этого проекта'}
               </p>
             </div>
           </div>
@@ -121,7 +171,7 @@ export function ZipImportModal({
           </button>
         </div>
 
-        <div className="p-6 space-y-4">
+        <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
           {!preview && (
             <div
               onDragOver={(e) => {
@@ -143,7 +193,7 @@ export function ZipImportModal({
             >
               <Upload className="w-10 h-10 text-[#20B5A7] mx-auto mb-3" />
               <p className="font-display font-bold text-base text-[#263D45]">
-                Перетащи файл RENDERIA_GAME_STUDIO_*.zip сюда
+                Перетащи ZIP-файл проекта сюда
               </p>
               <p className="text-sm text-[#667D82] mt-1 mb-4">
                 или выбери архив со своего компьютера / флешки
@@ -174,7 +224,7 @@ export function ZipImportModal({
             <div className="p-4 rounded-2xl bg-[#FFF3EF] border border-[#F28C69] text-[#8E351B] flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-[#F28C69]" />
               <div className="text-sm">
-                <div className="font-bold">Импорт отменён</div>
+                <div className="font-bold">Внимание</div>
                 <div className="mt-0.5">{error}</div>
               </div>
             </div>
@@ -198,7 +248,7 @@ export function ZipImportModal({
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-sm text-[#263D45] pt-1">
                   <div>
-                    <span className="text-[#667D82]">Автор:</span>{' '}
+                    <span className="text-[#667D82]">Автор в архиве:</span>{' '}
                     <strong>{preview.project.studentDisplayName}</strong> ({preview.project.badgeId})
                   </div>
                   <div className="tabular-nums">
@@ -207,22 +257,55 @@ export function ZipImportModal({
                   </div>
                   <div>
                     <span className="text-[#667D82]">Уровней:</span>{' '}
-                    <strong>{preview.project.runnerGame?.levels?.length ?? 3}</strong>
+                    <strong>{preview.project.runnerGame?.levels?.length ?? 1}</strong>
                   </div>
                   <div>
                     <span className="text-[#667D82]">Точка:</span>{' '}
                     <strong>{preview.manifest.checkpointId}</strong>
                   </div>
-                  {preview.project.migratedFromV2 && (
-                    <div className="col-span-2 text-xs font-bold text-[#6E52B8]">
-                      Архив v2.1 автоматически обновлён до конструктора раннера v3.0 (монеты и достижения сохранены).
-                    </div>
-                  )}
-                  <div className="col-span-2 text-xs text-[#667D82]">
-                    Экспортировано: {new Date(preview.manifest.exportedAt).toLocaleString('ru-RU')}
-                  </div>
                 </div>
               </div>
+
+              {/* Target Profile Selector when opened without an active profile */}
+              {!activeProfile && (
+                <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-[#263D45]">
+                    <UserCheck className="w-4 h-4 text-[#168E86]" />
+                    <span>В какой профиль загрузить эту игру?</span>
+                  </div>
+                  <select
+                    value={selectedProfileId}
+                    onChange={(e) => setSelectedProfileId(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-white text-sm font-semibold text-[#263D45]"
+                  >
+                    {profiles.map((p) => (
+                      <option key={p.profileId} value={p.profileId}>
+                        {p.displayName} ({p.badgeId})
+                      </option>
+                    ))}
+                    <option value="__new__">+ Создать новый профиль ученика</option>
+                  </select>
+
+                  {selectedProfileId === '__new__' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={newFirst}
+                        onChange={(e) => setNewFirst(e.target.value)}
+                        placeholder="Имя ученика"
+                        className="min-h-[40px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-white text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={newLast}
+                        onChange={(e) => setNewLast(e.target.value)}
+                        placeholder="Фамилия ученика"
+                        className="min-h-[40px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-white text-sm"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
               {(preview.missingAssets.length > 0 || preview.checksumWarnings.length > 0) && (
                 <div className="p-3 rounded-xl bg-[#FFF9E8] border border-[#F3C54A] text-xs text-[#6E500B] space-y-1">
@@ -239,13 +322,24 @@ export function ZipImportModal({
                 </div>
               )}
 
-              {preview.alreadyExistsLocally && (
+              {preview.conflictType === 'other-profile' && (
+                <div className="p-4 rounded-2xl bg-[#FFF9E8] border border-[#F3C54A] space-y-1.5">
+                  <div className="text-sm font-bold text-[#6E500B]">
+                    Защита чужих проектов
+                  </div>
+                  <p className="text-xs text-[#6E500B]">
+                    Проект с таким ID уже есть у другого профиля ({preview.existingOwnerName || 'другой ученик'}). Импорт создаст независимую копию строго внутри вашего профиля и не затронет чужие сохранения.
+                  </p>
+                </div>
+              )}
+
+              {preview.conflictType === 'same-profile' && (
                 <div className="p-4 rounded-2xl bg-[#F5F2FC] border border-[#9679DD]/40 space-y-3">
                   <div className="text-sm font-bold text-[#263D45]">
-                    Проект с таким ID уже есть в этом браузере
+                    Этот проект уже есть в вашем профиле
                   </div>
                   <p className="text-xs text-[#667D82]">
-                    Можно создать отдельную копию или заменить текущую локальную версию. Перед заменой рекомендуем сохранить текущий проект в ZIP.
+                    Можно обновить текущую версию без создания дубликата или сохранить отдельную копию.
                   </p>
                   {currentProject && (
                     <button
@@ -268,7 +362,7 @@ export function ZipImportModal({
                 >
                   Выбрать другой файл
                 </button>
-                {preview.alreadyExistsLocally ? (
+                {preview.conflictType === 'same-profile' ? (
                   <>
                     <button
                       type="button"
@@ -285,18 +379,20 @@ export function ZipImportModal({
                       className="min-h-[44px] px-5 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Заменить текущую версию</span>
+                      <span>Обновить проект</span>
                     </button>
                   </>
                 ) : (
                   <button
                     type="button"
                     disabled={importing}
-                    onClick={() => void handleCommit('replace')}
+                    onClick={() =>
+                      void handleCommit(preview.conflictType === 'other-profile' ? 'copy' : 'replace')
+                    }
                     className="min-h-[44px] px-5 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>{importing ? 'Восстанавливаем...' : 'Восстановить проект'}</span>
+                    <span>{importing ? 'Восстанавливаем...' : 'Импортировать в профиль'}</span>
                   </button>
                 )}
               </div>

@@ -84,8 +84,11 @@ export function PortfolioView({
   const [moodboardOpen, setMoodboardOpen] = useState(false);
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
+  const ownedWorks = (projects ?? []).filter((item) =>
+    project.ownerProfileId ? item.ownerProfileId === project.ownerProfileId : true,
+  );
   const galleryWorks = dedupeAndSortProjects(
-    upsertProjectRecordInList(projects ?? [], project),
+    upsertProjectRecordInList(ownedWorks, project),
   );
 
   useEffect(() => {
@@ -97,6 +100,9 @@ export function PortfolioView({
     getProjectRecord(selectedWorkId)
       .then((rec) => {
         if (!active || !rec) return;
+        if (project.ownerProfileId && rec.ownerProfileId !== project.ownerProfileId) {
+          return;
+        }
         setLoadedDetailProject(normalizeLoadedProject(rec));
       })
       .catch(() => {
@@ -105,7 +111,7 @@ export function PortfolioView({
     return () => {
       active = false;
     };
-  }, [selectedWorkId, project.projectId]);
+  }, [selectedWorkId, project.projectId, project.ownerProfileId]);
 
   const fallbackDetail =
     selectedWorkId === project.projectId

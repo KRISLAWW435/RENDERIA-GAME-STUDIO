@@ -436,7 +436,7 @@ test('Stage 1-5 UI Architecture Contracts: 4-tab UnifiedStudioView, no duplicate
   assert.ok(studioSrc.includes("id: 'hero', label: '2. Герой'"));
   assert.ok(studioSrc.includes("id: 'enemies', label: '3. Противники'"));
   assert.ok(studioSrc.includes("id: 'rules', label: '4. Правила игры'"));
-  assert.ok(studioSrc.includes("isLesson2 && tab.id === 'enemies'"));
+  assert.ok(studioSrc.includes("STUDIO_TABS.filter((tab) => tab.id === 'level')"));
   // Keeps TilemapEditor mounted across tabs with CSS hidden so tilemap & scroll state never reset
   assert.ok(studioSrc.includes("effectiveTab === 'level' ? 'block space-y-3' : 'hidden'"));
 

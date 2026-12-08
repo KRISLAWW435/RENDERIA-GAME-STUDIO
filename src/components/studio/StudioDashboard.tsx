@@ -33,6 +33,7 @@ import {
   getStudioProjectStatus,
   getStudioProjectStatusLabel,
   hasPlatformerWorkspace,
+  isLesson2Completed,
   upsertProjectRecordInList,
 } from '../../utils/projectStatus';
 import { soundFx } from '../../utils/soundFx';
@@ -133,12 +134,19 @@ export function StudioDashboard({
   const activeMission =
     ALL_MISSIONS.find((m) => m.id === project.activeMissionId) ?? ALL_MISSIONS[0];
   const activeMissionProgress = project.missions[activeMission.id];
+  const activeMissionCompleted =
+    activeMissionProgress?.status === 'completed' ||
+    (activeMission.id === 'mission-02' && isLesson2Completed(project));
   const totalSteps = activeMission.steps.length;
   const completedSteps = activeMission.steps.filter((s) => {
     const st = activeMissionProgress?.steps?.[s.id]?.status;
     return st === 'approved' || st === 'self_checked';
   }).length;
-  const progressPercent = totalSteps > 0 ? Math.round((completedSteps / totalSteps) * 100) : 0;
+  const progressPercent = activeMissionCompleted
+    ? 100
+    : totalSteps > 0
+      ? Math.round((completedSteps / totalSteps) * 100)
+      : 0;
 
   const unlockedSet = new Set(project.achievements.map((a) => a.achievementId));
   const enrolledDate = new Date(project.createdAt).toLocaleDateString('ru-RU', {
@@ -799,12 +807,13 @@ export function StudioDashboard({
           ? activeMissionProgress?.steps?.[mentorStep.id]?.status
           : undefined;
         const waitingMentor =
-          mentorStepStatus === 'awaiting_mentor' ||
-          mentorStepStatus === 'ready_for_check' ||
-          (mentorStep && project.activeStepId === mentorStep.id && mentorStepStatus !== 'approved');
+          !activeMissionCompleted &&
+          (mentorStepStatus === 'awaiting_mentor' ||
+            mentorStepStatus === 'ready_for_check' ||
+            (mentorStep && project.activeStepId === mentorStep.id && mentorStepStatus !== 'approved'));
 
         const ctaLabel =
-          activeMissionProgress?.status === 'completed'
+          activeMissionCompleted
             ? 'Урок завершён · Открыть'
             : waitingMentor
               ? 'Показать работу наставнику'
@@ -821,7 +830,11 @@ export function StudioDashboard({
                     Текущий заказ · {activeMission.numberLabel}
                   </span>
                   <span className="text-xs font-bold text-[#667D82] tabular-nums">
-                    {completedSteps} из {totalSteps} шагов ({progressPercent}%)
+                    {activeMissionCompleted
+                      ? activeMission.id === 'mission-02'
+                        ? 'Урок завершён · Свободное строительство (100%)'
+                        : 'Урок завершён (100%)'
+                      : `${completedSteps} из ${totalSteps} шагов (${progressPercent}%)`}
                   </span>
                 </div>
 
@@ -845,7 +858,11 @@ export function StudioDashboard({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                   {activeMission.steps.map((step, sIdx) => {
                     const st = activeMissionProgress?.steps?.[step.id]?.status;
-                    const done = st === 'approved' || st === 'self_checked';
+                    const done =
+                      st === 'approved' ||
+                      st === 'self_checked' ||
+                      (activeMissionCompleted &&
+                        (activeMission.id !== 'mission-02' || !step.requiresMentorApproval));
                     const isCurrentStep = project.activeStepId === step.id && !done;
                     return (
                       <div
@@ -874,8 +891,10 @@ export function StudioDashboard({
 
               <div className="pt-2 border-t border-[#EDF3F2] flex items-center justify-between gap-3">
                 <span className="text-xs text-[#667D82] hidden sm:inline">
-                  {activeMissionProgress?.status === 'completed'
-                    ? 'Все обязательные шаги пройдены'
+                  {activeMissionCompleted
+                    ? activeMission.id === 'mission-02'
+                      ? 'Все обязательные задания пройдены · доступно свободное строительство'
+                      : 'Все обязательные шаги пройдены'
                     : waitingMentor
                       ? 'Работа ждёт приёмки наставника'
                       : 'Продолжи с последнего шага'}
@@ -889,7 +908,7 @@ export function StudioDashboard({
                   className={`btn-game w-full sm:w-auto min-h-[48px] px-6 py-2.5 text-sm whitespace-nowrap ${
                     waitingMentor
                       ? 'btn-game-lavender'
-                      : activeMissionProgress?.status === 'completed'
+                      : activeMissionCompleted
                         ? 'btn-game-ghost'
                         : 'btn-game-primary'
                   }`}
@@ -994,7 +1013,9 @@ export function StudioDashboard({
           {ALL_MISSIONS.map((mission, idx) => {
             const progress = project.missions[mission.id];
             const isUnlocked = isMissionUnlocked(project, mission.id);
-            const isCompleted = progress?.status === 'completed';
+            const isCompleted =
+              progress?.status === 'completed' ||
+              (mission.id === 'mission-02' && isLesson2Completed(project));
             const isActive = project.activeMissionId === mission.id && isUnlocked;
 
             const doneCount = mission.steps.filter((s) => {

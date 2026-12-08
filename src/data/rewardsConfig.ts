@@ -40,10 +40,15 @@ export const STAGE_REWARDS = {
     amount: 2,
     reason: 'Задание Марка 1: построена проходимая тропинка (Урок 2)',
   },
+  m2QuestPlatforms: {
+    id: 'reward-m2-quest-platforms',
+    amount: 1,
+    reason: 'Задание Марка 2: добавлены платформы для прыжков (Урок 2)',
+  },
   m2QuestObstacle: {
     id: 'reward-m2-quest-obstacle',
     amount: 1,
-    reason: 'Задание Марка 2: добавлено препятствие на маршрут (Урок 2)',
+    reason: 'Задание Марка 4: добавлено препятствие на маршрут (Урок 2)',
   },
   m2QuestDecor: {
     id: 'reward-m2-quest-decor',
@@ -53,22 +58,22 @@ export const STAGE_REWARDS = {
   m2QuestCollectible: {
     id: 'reward-m2-quest-collectible',
     amount: 2,
-    reason: 'Задание Марка 4: добавлена доступная награда (Урок 2)',
+    reason: 'Задание Марка 5: добавлены сокровища на маршрут (Урок 2)',
   },
   m2QuestEnemy: {
     id: 'reward-m2-quest-enemy',
     amount: 1,
-    reason: 'Задание Марка 5: добавлен первый противник (Урок 2)',
+    reason: 'Задание Марка 6: добавлен первый противник (Урок 2)',
   },
   m2QuestGoal: {
     id: 'reward-m2-quest-goal',
     amount: 1,
-    reason: 'Задание Марка 6: выбрана цель уровня (Урок 2)',
+    reason: 'Задание Марка: выбрана цель уровня (Урок 2)',
   },
   m2QuestPlaytest: {
     id: 'reward-m2-quest-playtest',
     amount: 2,
-    reason: 'Задание Марка 7: пройдена проверка приключения в игре (Урок 2)',
+    reason: 'Задание Марка 7: уровень пройден до победы в тесте (Урок 2)',
   },
 } as const;
 

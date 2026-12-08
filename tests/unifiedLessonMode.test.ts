@@ -12,47 +12,50 @@ import {
 } from '../src/storage/projectFactory.ts';
 import { evaluateStepRequirements } from '../src/utils/stepGating.ts';
 
-test('Unified Lesson Mode: Lesson 2 items & hazards step (m2-s7-items-hazards) checks real objects & playtest', () => {
+test('Unified Lesson Mode: Lesson 2 setup (m2-s6-game-setup) & level build (m2-s7-level-build) enforce rules and quests', () => {
   const proj = createNewProject('Аня', 'Волкова');
-  const step = MISSION_02_V3.steps.find((s) => s.id === 'm2-s7-items-hazards')!;
-  assert.ok(step);
+  const setupStep = MISSION_02_V3.steps.find((s) => s.id === 'm2-s6-game-setup')!;
+  const buildStep = MISSION_02_V3.steps.find((s) => s.id === 'm2-s7-level-build')!;
+  assert.ok(setupStep && buildStep);
 
-  // Reset Level 1 objects to empty -> must fail step gating
-  proj.runnerGame.levels = [
-    {
-      ...buildLesson1TestLevelForTheme('forest')[0],
-      collectibleRefs: [],
-      obstacleRefs: [],
-      tilemap: undefined,
-    },
-  ];
-  const emptyEval = evaluateStepRequirements(proj, MISSION_02_V3, step);
-  assert.equal(emptyEval.canAdvance, false);
-  assert.equal(emptyEval.checklistItems.length, 4);
+  // Step 6 blocks advancing until game rules setup is confirmed
+  assert.equal(evaluateStepRequirements(proj, MISSION_02_V3, setupStep).canAdvance, false);
+  proj.runnerGame.gameRules = { ...proj.runnerGame.gameRules!, gameSetupConfigured: true };
+  assert.equal(evaluateStepRequirements(proj, MISSION_02_V3, setupStep).canAdvance, true);
 
-  // Populate collectible + obstacle, but not yet playtested -> 3/4 done (portal reachable passes), not complete
-  proj.runnerGame.levels[0].collectibleRefs = ['preset:col:gem-blue'];
-  proj.runnerGame.levels[0].obstacleRefs = ['preset:obs:stone'];
-  const partialEval = evaluateStepRequirements(proj, MISSION_02_V3, step);
+  // Step 7 requires all 7 quests + finish playthrough
+  const partialEval = evaluateStepRequirements(proj, MISSION_02_V3, buildStep);
   assert.equal(partialEval.canAdvance, false);
-  assert.equal(partialEval.checklistItems[0].done, true);
-  assert.equal(partialEval.checklistItems[1].done, true);
-  assert.equal(partialEval.checklistItems[3].done, false);
+  assert.equal(partialEval.checklistItems.length, 3);
 
-  // Mark level1Tested inside Lesson 2 -> all checklist items pass
-  proj.missions['mission-02'] ??= {
+  proj.missions['mission-02'] = {
     missionId: 'mission-02',
     status: 'in_progress',
-    steps: {},
+    steps: {
+      'm2-s7-level-build': {
+        stepId: 'm2-s7-level-build',
+        status: 'in_progress',
+        completedChecklist: [],
+        interactionData: { level1Victory: true },
+        updatedAt: new Date().toISOString(),
+      },
+    },
+    lesson2Quests: {
+      completedIds: [
+        'q1_route',
+        'q2_platforms',
+        'q3_decor',
+        'q2_obstacle',
+        'q4_collectible',
+        'q5_enemy',
+        'q6_playtest',
+      ],
+      playtestLaunched: true,
+      playtestMovedOrJumped: true,
+      playtestReachedFinish: true,
+    },
   };
-  proj.missions['mission-02'].steps['m2-s7-items-hazards'] = {
-    stepId: 'm2-s7-items-hazards',
-    status: 'in_progress',
-    completedChecklist: [],
-    interactionData: { level1Tested: true },
-    updatedAt: new Date().toISOString(),
-  };
-  const readyEval = evaluateStepRequirements(proj, MISSION_02_V3, step);
+  const readyEval = evaluateStepRequirements(proj, MISSION_02_V3, buildStep);
   assert.equal(readyEval.canAdvance, true);
 });
 
@@ -110,8 +113,8 @@ test('Unified Lesson Mode: Lesson 2 has 8 sequential steps, Sound focusEvents st
       'm2-s3-video-trim',
       'm2-s4-frames',
       'm2-s5-motion-check',
-      'm2-s6-level-build',
-      'm2-s7-items-hazards',
+      'm2-s6-game-setup',
+      'm2-s7-level-build',
       'm2-s8-finish-play',
     ],
   );

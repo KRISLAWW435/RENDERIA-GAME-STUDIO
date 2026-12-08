@@ -620,33 +620,56 @@ test('Lesson 2 Platformer Runtime Physics: movement, flip, runFrames/idle/jump/f
   }
 });
 
-test('Lesson 2 Step Gating: m2-s7-items-hazards accepts platformer tilemap collectibles and hazards', () => {
+test('Lesson 2 Step Gating: m2-s6-game-setup requires rules setup and m2-s7-level-build requires all 7 quests + finish playthrough', () => {
   const proj = createNewProject('Даша', 'Белова');
   proj.runnerGame = createDefaultRunnerGame('forest', 'Тест Шлюза');
   const tm = buildDefaultPlatformerTilemap('forest', 'easy');
   proj.runnerGame.levels[0] = {
     ...proj.runnerGame.levels[0],
     gameplayMode: 'platformer',
-    obstacleRefs: [],
-    collectibleRefs: [],
     tilemap: tm,
   };
 
-  const step = MISSION_02_V3.steps.find((s) => s.id === 'm2-s7-items-hazards')!;
-  let evalRes = evaluateStepRequirements(proj, MISSION_02_V3, step);
-  assert.equal(evalRes.canAdvance, false, 'Must require test run completion first');
-  assert.equal(evalRes.checklistItems[0].done, true, 'Tilemap hazard satisfies obstacle requirement');
-  assert.equal(evalRes.checklistItems[1].done, true, 'Tilemap collectible satisfies collectible requirement');
+  const step6 = MISSION_02_V3.steps.find((s) => s.id === 'm2-s6-game-setup')!;
+  const step7 = MISSION_02_V3.steps.find((s) => s.id === 'm2-s7-level-build')!;
+  assert.ok(step6 && step7);
 
-  proj.missions['mission-02'].steps[step.id] = {
-    stepId: step.id,
+  assert.equal(evaluateStepRequirements(proj, MISSION_02_V3, step6).canAdvance, false);
+  proj.runnerGame.gameRules = { ...proj.runnerGame.gameRules!, gameSetupConfigured: true };
+  assert.equal(evaluateStepRequirements(proj, MISSION_02_V3, step6).canAdvance, true);
+
+  let eval7 = evaluateStepRequirements(proj, MISSION_02_V3, step7);
+  assert.equal(eval7.canAdvance, false, 'Must require quests + finish playthrough');
+
+  proj.missions['mission-02'] = {
+    missionId: 'mission-02',
     status: 'in_progress',
-    completedChecklist: [],
-    interactionData: { level1Tested: true },
-    updatedAt: new Date().toISOString(),
+    steps: {
+      [step7.id]: {
+        stepId: step7.id,
+        status: 'in_progress',
+        completedChecklist: [],
+        interactionData: { level1Victory: true },
+        updatedAt: new Date().toISOString(),
+      },
+    },
+    lesson2Quests: {
+      completedIds: [
+        'q1_route',
+        'q2_platforms',
+        'q3_decor',
+        'q2_obstacle',
+        'q4_collectible',
+        'q5_enemy',
+        'q6_playtest',
+      ],
+      playtestLaunched: true,
+      playtestMovedOrJumped: true,
+      playtestReachedFinish: true,
+    },
   };
-  evalRes = evaluateStepRequirements(proj, MISSION_02_V3, step);
-  assert.equal(evalRes.canAdvance, true);
+  eval7 = evaluateStepRequirements(proj, MISSION_02_V3, step7);
+  assert.equal(eval7.canAdvance, true);
 });
 
 test('Lesson 2 Runtime State Machine: Idle, Run, multi-frame Jump, multi-frame Fall, and Land', () => {

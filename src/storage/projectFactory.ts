@@ -1434,10 +1434,13 @@ const LEGACY_MISSION2_STEP_MAP: Record<string, string> = {
   'm2-s1-intro': 'm2-s1-intro',
   'm2-s2-prompt': 'm2-s2-video-prompt',
   'm2-s3-poses': 'm2-s5-motion-check',
-  'm2-s4-level1-gameplay': 'm2-s7-items-hazards',
-  'm2-s4b-rules': 'm2-s8-finish-play',
+  'm2-s4b-rules': 'm2-s6-game-setup',
+  'm2-s4-level1-gameplay': 'm2-s7-level-build',
+  'm2-s6-level-build': 'm2-s7-level-build',
+  'm2-s7-items-hazards': 'm2-s7-level-build',
   'm2-s5-sound': 'm2-s8-finish-play',
   'm2-s6-mentor': 'm2-s8-finish-play',
+  'm2-s8-finish-play': 'm2-s8-finish-play',
 };
 
 const STEP_STATUS_PRIORITY: Record<string, number> = {
@@ -1450,23 +1453,78 @@ const STEP_STATUS_PRIORITY: Record<string, number> = {
   approved: 6,
 };
 
+const CURRENT_L2_QUEST_IDS = [
+  'q1_route',
+  'q2_platforms',
+  'q3_decor',
+  'q2_obstacle',
+  'q4_collectible',
+  'q5_enemy',
+  'q6_playtest',
+] as const;
+
 function normalizeLegacyLesson2Quests(
   raw?: Project['missions'][string]['lesson2Quests'],
+  rawMission?: Project['missions'][string],
+  gameSetupConfigured?: boolean,
 ): Project['missions'][string]['lesson2Quests'] {
   if (!raw) return undefined;
-  const completed = Array.isArray(raw.completedIds) ? [...raw.completedIds] : [];
-  if (completed.includes('q6_playtest') && !completed.includes('q6_goal')) {
-    const idx = completed.indexOf('q6_playtest');
-    completed.splice(idx, 0, 'q6_goal');
+  const rawSet = new Set(Array.isArray(raw.completedIds) ? raw.completedIds : []);
+  const hasRealVictory = Boolean(
+    raw.playtestReachedFinish ||
+      rawMission?.steps?.['m2-s7-level-build']?.interactionData?.level1Victory ||
+      rawMission?.steps?.['m2-s8-finish-play']?.interactionData?.level1Victory ||
+      rawMission?.steps?.['m2-s8-finish-play']?.status === 'approved',
+  );
+  const hasStep6Done = Boolean(
+    gameSetupConfigured ||
+      rawMission?.steps?.['m2-s6-game-setup']?.status === 'self_checked' ||
+      rawMission?.steps?.['m2-s6-game-setup']?.status === 'approved' ||
+      rawMission?.steps?.['m2-s6-game-setup']?.interactionData?.gameSetupConfigured,
+  );
+  const legacyFullyCompleted = Boolean(
+    rawMission?.status === 'completed' &&
+      hasRealVictory &&
+      (raw.freeBuildUnlocked ||
+        rawSet.size >= 7 ||
+        rawMission?.steps?.['m2-s8-finish-play']?.status === 'approved'),
+  );
+
+  if (legacyFullyCompleted) {
+    return {
+      ...raw,
+      completedIds: [...CURRENT_L2_QUEST_IDS],
+      needsRecheckIds: [],
+      goalConfigured: true,
+      playtestReachedFinish: true,
+      editorOnboardingCompleted: Boolean(raw.editorOnboardingCompleted),
+      freeBuildUnlocked: true,
+    };
   }
-  const freeBuildUnlocked = Boolean(raw.freeBuildUnlocked || completed.length >= 7);
+
+  // Otherwise keep only still-valid new quest IDs; never mark Lesson 2 completed without Step 6 + finish victory.
+  const validSet = new Set<string>(CURRENT_L2_QUEST_IDS);
+  const completed = CURRENT_L2_QUEST_IDS.filter((id) => {
+    if (!validSet.has(id) || !rawSet.has(id)) return false;
+    if (id === 'q6_playtest' && !hasRealVictory) return false;
+    return true;
+  });
+  const freeBuildUnlocked = Boolean(
+    hasStep6Done && hasRealVictory && completed.length >= CURRENT_L2_QUEST_IDS.length,
+  );
+
   return {
     ...raw,
     completedIds: completed,
-    ...(freeBuildUnlocked ? { needsRecheckIds: [] } : {}),
-    goalConfigured: Boolean(
-      raw.goalConfigured || completed.includes('q6_goal') || completed.includes('q6_playtest'),
-    ),
+    ...(freeBuildUnlocked
+      ? { needsRecheckIds: [] }
+      : {
+          needsRecheckIds: (raw.needsRecheckIds ?? []).filter((id) =>
+            (completed as readonly string[]).includes(id),
+          ),
+        }),
+    goalConfigured: Boolean(raw.goalConfigured || hasStep6Done),
+    playtestReachedFinish: hasRealVictory,
     editorOnboardingCompleted: Boolean(raw.editorOnboardingCompleted),
     freeBuildUnlocked,
   };
@@ -1474,13 +1532,9 @@ function normalizeLegacyLesson2Quests(
 
 function migrateLegacyMission2Steps(
   rawMission?: Project['missions'][string],
+  gameSetupConfigured?: boolean,
 ): Project['missions'][string] | undefined {
   if (!rawMission) return undefined;
-  const normalizedQuests = normalizeLegacyLesson2Quests(rawMission.lesson2Quests);
-  const resolvedCompleted = Boolean(
-    rawMission.status === 'completed' || normalizedQuests?.freeBuildUnlocked,
-  );
-  const resolvedStatus = resolvedCompleted ? 'completed' : rawMission.status;
   const oldSteps = rawMission.steps || {};
   const hasLegacyKeys = Object.keys(oldSteps).some(
     (k) =>
@@ -1489,61 +1543,86 @@ function migrateLegacyMission2Steps(
       k === 'm2-s4-level1-gameplay' ||
       k === 'm2-s4b-rules' ||
       k === 'm2-s5-sound' ||
-      k === 'm2-s6-mentor',
+      k === 'm2-s6-mentor' ||
+      k === 'm2-s6-level-build' ||
+      k === 'm2-s7-items-hazards',
   );
-  if (!hasLegacyKeys) {
-    if (
-      normalizedQuests !== rawMission.lesson2Quests ||
-      resolvedStatus !== rawMission.status
-    ) {
-      return {
-        ...rawMission,
-        status: resolvedStatus,
-        ...(resolvedCompleted && !rawMission.completedAt
-          ? { completedAt: new Date().toISOString() }
-          : {}),
-        ...(normalizedQuests ? { lesson2Quests: normalizedQuests } : {}),
-      };
+
+  const nextSteps: Project['missions'][string]['steps'] = hasLegacyKeys ? {} : { ...oldSteps };
+  if (hasLegacyKeys) {
+    for (const [oldId, state] of Object.entries(oldSteps)) {
+      const newId = LEGACY_MISSION2_STEP_MAP[oldId] || oldId;
+      const prev = nextSteps[newId];
+      if (!prev) {
+        nextSteps[newId] = {
+          ...state,
+          stepId: newId,
+          interactionData: { ...(state.interactionData || {}) },
+          completedChecklist: [...(state.completedChecklist || [])],
+        };
+      } else {
+        const prevRank = STEP_STATUS_PRIORITY[prev.status] ?? 0;
+        const nextRank = STEP_STATUS_PRIORITY[state.status] ?? 0;
+        nextSteps[newId] = {
+          stepId: newId,
+          status: nextRank >= prevRank ? state.status : prev.status,
+          completedChecklist: Array.from(
+            new Set([...(prev.completedChecklist || []), ...(state.completedChecklist || [])]),
+          ),
+          interactionData: {
+            ...(prev.interactionData || {}),
+            ...(state.interactionData || {}),
+          },
+          updatedAt:
+            (state.updatedAt || '') > (prev.updatedAt || '') ? state.updatedAt : prev.updatedAt,
+        };
+      }
     }
-    return rawMission;
   }
 
-  const nextSteps: Project['missions'][string]['steps'] = {};
-  for (const [oldId, state] of Object.entries(oldSteps)) {
-    const newId = LEGACY_MISSION2_STEP_MAP[oldId] || oldId;
-    const prev = nextSteps[newId];
-    if (!prev) {
-      nextSteps[newId] = {
-        ...state,
-        stepId: newId,
-        interactionData: { ...(state.interactionData || {}) },
-        completedChecklist: [...(state.completedChecklist || [])],
-      };
-    } else {
-      const prevRank = STEP_STATUS_PRIORITY[prev.status] ?? 0;
-      const nextRank = STEP_STATUS_PRIORITY[state.status] ?? 0;
-      nextSteps[newId] = {
-        stepId: newId,
-        status: nextRank >= prevRank ? state.status : prev.status,
-        completedChecklist: Array.from(
-          new Set([...(prev.completedChecklist || []), ...(state.completedChecklist || [])]),
-        ),
-        interactionData: {
-          ...(prev.interactionData || {}),
-          ...(state.interactionData || {}),
-        },
-        updatedAt:
-          (state.updatedAt || '') > (prev.updatedAt || '') ? state.updatedAt : prev.updatedAt,
-      };
-    }
+  const normalizedQuests = normalizeLegacyLesson2Quests(
+    rawMission.lesson2Quests,
+    rawMission,
+    gameSetupConfigured,
+  );
+  const hasStep6Done = Boolean(
+    gameSetupConfigured ||
+      nextSteps['m2-s6-game-setup']?.status === 'self_checked' ||
+      nextSteps['m2-s6-game-setup']?.status === 'approved' ||
+      nextSteps['m2-s6-game-setup']?.interactionData?.gameSetupConfigured ||
+      rawMission.status === 'completed',
+  );
+  const hasRealVictory = Boolean(
+    normalizedQuests?.playtestReachedFinish ||
+      nextSteps['m2-s7-level-build']?.interactionData?.level1Victory ||
+      nextSteps['m2-s8-finish-play']?.interactionData?.level1Victory ||
+      nextSteps['m2-s8-finish-play']?.status === 'approved',
+  );
+  const resolvedCompleted = Boolean(
+    (rawMission.status === 'completed' && hasRealVictory && (normalizedQuests?.freeBuildUnlocked ?? true)) ||
+      (hasStep6Done && hasRealVictory && (normalizedQuests?.completedIds.length ?? 0) >= CURRENT_L2_QUEST_IDS.length),
+  );
+  const resolvedStatus = resolvedCompleted ? 'completed' : 'in_progress';
+
+  if (resolvedCompleted && !nextSteps['m2-s6-game-setup']) {
+    nextSteps['m2-s6-game-setup'] = {
+      stepId: 'm2-s6-game-setup',
+      status: 'self_checked',
+      completedChecklist: [],
+      interactionData: { gameSetupConfigured: true },
+      updatedAt: rawMission.completedAt || new Date().toISOString(),
+    };
   }
 
   return {
     ...rawMission,
-    status: resolvedStatus,
-    ...(resolvedCompleted && !rawMission.completedAt
-      ? { completedAt: new Date().toISOString() }
-      : {}),
+    status:
+      (rawMission.status === 'locked' || rawMission.status === 'available') && !hasLegacyKeys
+        ? rawMission.status
+        : resolvedStatus,
+    ...(resolvedCompleted
+      ? { completedAt: rawMission.completedAt || new Date().toISOString() }
+      : { completedAt: undefined }),
     steps: nextSteps,
     ...(normalizedQuests ? { lesson2Quests: normalizedQuests } : {}),
   };
@@ -1708,7 +1787,10 @@ export function normalizeLoadedProject(project: Project): Project {
     pipeline,
   );
   const migratedRules = migrateGameRulesToV5(project.runnerGame?.gameRules);
-  const migratedMission2 = migrateLegacyMission2Steps(project.missions?.['mission-02']);
+  const migratedMission2 = migrateLegacyMission2Steps(
+    project.missions?.['mission-02'],
+    migratedRules.gameSetupConfigured,
+  );
   const nextMissions = migratedMission2
     ? { ...project.missions, 'mission-02': migratedMission2 }
     : project.missions;

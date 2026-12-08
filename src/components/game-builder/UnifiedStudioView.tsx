@@ -50,7 +50,7 @@ interface UnifiedStudioViewProps {
   activeLevelIdx: number;
   onActiveLevelChange: (idx: number) => void;
   mode: StudioMode;
-  lesson2Stage?: 'level-build' | 'items-hazards' | 'finish-play';
+  lesson2Stage?: 'game-setup' | 'level-build' | 'items-hazards' | 'finish-play';
   rasterUrls?: Record<string, string>;
   initialTab?: StudioSectionTab;
   levelManagerBar?: ReactNode;
@@ -68,6 +68,7 @@ interface UnifiedStudioViewProps {
   onOpenSpriteCutter?: () => void;
   onContinueCreating?: () => void;
   onGoToStudio?: () => void;
+  onLesson2CompletedGoToStep8?: () => void;
 }
 
 const STUDIO_TABS: Array<{
@@ -105,11 +106,12 @@ export function UnifiedStudioView({
   onOpenSpriteCutter,
   onContinueCreating,
   onGoToStudio,
+  onLesson2CompletedGoToStep8,
 }: UnifiedStudioViewProps) {
   const isLesson2 = mode === 'lesson2-basic';
   const lesson2Done = isLesson2 && isLesson2Completed(project);
   const [activeTab, setActiveTab] = useState<StudioSectionTab>(() =>
-    isLesson2 && initialTab === 'enemies' ? 'level' : initialTab,
+    isLesson2 ? 'level' : initialTab,
   );
   const [worldDrawerOpen, setWorldDrawerOpen] = useState(false);
   const [fullscreenNonce, setFullscreenNonce] = useState(0);
@@ -128,11 +130,13 @@ export function UnifiedStudioView({
   const safeLevelIdx = Math.min(Math.max(0, activeLevelIdx), Math.max(0, cfg.levels.length - 1));
   const currentLevel = cfg.levels[safeLevelIdx] ?? cfg.levels[0];
 
-  const effectiveTab: StudioSectionTab =
-    isLesson2 && activeTab === 'enemies' ? 'level' : activeTab;
+  const effectiveTab: StudioSectionTab = isLesson2 ? 'level' : activeTab;
 
   const visibleTabs = useMemo(
-    () => STUDIO_TABS.filter((tab) => !(isLesson2 && tab.id === 'enemies')),
+    () =>
+      isLesson2
+        ? STUDIO_TABS.filter((tab) => tab.id === 'level')
+        : STUDIO_TABS,
     [isLesson2],
   );
 
@@ -255,76 +259,82 @@ export function UnifiedStudioView({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-            <div className="px-3 py-2 rounded-xl bg-white/90 border border-[#20B5A7]/25 text-[#263D45]">
-              <strong className="text-[#168E86]">Что делаем:</strong> строим путь из платформ разной высоты и длины от старта до портала.
-            </div>
-            <div className="px-3 py-2 rounded-xl bg-white/90 border border-[#20B5A7]/25 text-[#263D45]">
-              <strong className="text-[#168E86]">Зачем:</strong> герой проверит прыжки по твоему маршруту в реальной игре.
-            </div>
-            <div className="px-3 py-2 rounded-xl bg-white/90 border border-[#20B5A7]/25 text-[#263D45]">
-              <strong className="text-[#168E86]">С чего начать:</strong> выбери платформу справа и рисуй «Кистью» или двигай блоки «Выбором».
-            </div>
-          </div>
+          {!lesson2Done && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div className="px-3 py-2 rounded-xl bg-white/90 border border-[#20B5A7]/25 text-[#263D45]">
+                  <strong className="text-[#168E86]">Что делаем:</strong> строим путь из платформ разной высоты и длины от старта до портала.
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-white/90 border border-[#20B5A7]/25 text-[#263D45]">
+                  <strong className="text-[#168E86]">Зачем:</strong> герой проверит прыжки по твоему маршруту в реальной игре.
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-white/90 border border-[#20B5A7]/25 text-[#263D45]">
+                  <strong className="text-[#168E86]">С чего начать:</strong> выбери платформу справа и рисуй «Кистью» или двигай блоки «Выбором».
+                </div>
+              </div>
 
-          <ol className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {[
-              '1. Старт.',
-              '2. Платформы и препятствия.',
-              '3. Финишный портал.',
-              '4. Проверка игры.',
-            ].map((stepLabel) => (
-              <li
-                key={stepLabel}
-                className="px-3 py-2 rounded-xl bg-white/85 border border-[#20B5A7]/30 text-xs font-extrabold text-[#1B3A40] leading-tight"
-              >
-                {stepLabel}
-              </li>
-            ))}
-          </ol>
+              <ol className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {[
+                  '1. Старт.',
+                  '2. Платформы и препятствия.',
+                  '3. Финишный портал.',
+                  '4. Проверка игры.',
+                ].map((stepLabel) => (
+                  <li
+                    key={stepLabel}
+                    className="px-3 py-2 rounded-xl bg-white/85 border border-[#20B5A7]/30 text-xs font-extrabold text-[#1B3A40] leading-tight"
+                  >
+                    {stepLabel}
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
         </div>
       )}
 
-      {/* Single Unified 4-Tab Studio Switcher (Preserves all map & scroll state across tabs) */}
-      <div className="bg-white rounded-2xl border border-[#DFE9E7] p-2 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="tablist"
-          aria-label="Разделы студии игры"
-        >
-          {visibleTabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = effectiveTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-studio-tab={tab.id}
-                onClick={() => {
-                  soundFx.playClick();
-                  setActiveTab(tab.id);
-                }}
-                className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-xs'
-                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+      {/* Single Unified Studio Switcher (Hidden in streamlined Lesson 2 where only Level Editor is active) */}
+      {visibleTabs.length > 1 && (
+        <div className="bg-white rounded-2xl border border-[#DFE9E7] p-2 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="tablist"
+            aria-label="Разделы студии игры"
+          >
+            {visibleTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = effectiveTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-studio-tab={tab.id}
+                  onClick={() => {
+                    soundFx.playClick();
+                    setActiveTab(tab.id);
+                  }}
+                  className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-xs'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
 
-        <div className="hidden lg:flex items-center gap-2 pr-2 text-[11px] font-semibold text-[#667D82]">
-          <span>
-            {visibleTabs.find((t) => t.id === effectiveTab)?.shortDesc}
-          </span>
+          <div className="hidden lg:flex items-center gap-2 pr-2 text-[11px] font-semibold text-[#667D82]">
+            <span>
+              {visibleTabs.find((t) => t.id === effectiveTab)?.shortDesc}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* SECTION 1: LEVEL EDITOR (Kept mounted across tab switches so tilemap/scroll/undo never reset!) */}
       <div className={effectiveTab === 'level' ? 'block space-y-3' : 'hidden'}>
@@ -428,6 +438,7 @@ export function UnifiedStudioView({
           onOpenUiTheme={() => setActiveTab('ui-theme')}
           onContinueCreating={onContinueCreating}
           onGoToStudio={onGoToStudio}
+          onLesson2CompletedGoToStep8={onLesson2CompletedGoToStep8}
         />
 
         {alphaWarningBanner}

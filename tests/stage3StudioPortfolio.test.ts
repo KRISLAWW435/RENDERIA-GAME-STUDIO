@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { getMissionById } from '../src/data/missionsCatalog';
 import { LESSON2_MAX_COINS } from '../src/data/rewardsConfig';
 import { STANDALONE_RUNNER_JS } from '../src/engine/runnerRuntimeScript';
 import {
@@ -29,6 +30,7 @@ import {
   isProjectGameCompleted,
   upsertProjectRecordInList,
 } from '../src/utils/projectStatus';
+import { evaluateStepRequirements } from '../src/utils/stepGating';
 
 function readSrc(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
@@ -118,7 +120,11 @@ function makeLesson2Project(): Project {
   proj.gameBrief.world = 'Волшебный лес';
   proj.gameBrief.hero = 'Исследовательница Лиса';
   proj.activeMissionId = 'mission-02';
-  proj.activeStepId = 'm2-s6-level-build';
+  proj.activeStepId = 'm2-s7-level-build';
+  proj.runnerGame.gameRules = {
+    ...proj.runnerGame.gameRules!,
+    gameSetupConfigured: true,
+  };
   proj.missions['mission-01'] = {
     missionId: 'mission-01',
     status: 'completed',
@@ -142,6 +148,13 @@ function makeLesson2Project(): Project {
         completedChecklist: [],
         updatedAt: '2026-04-01T10:05:00.000Z',
       },
+      'm2-s6-game-setup': {
+        stepId: 'm2-s6-game-setup',
+        status: 'self_checked',
+        completedChecklist: [],
+        interactionData: { gameSetupConfigured: true },
+        updatedAt: '2026-04-01T10:06:00.000Z',
+      },
     },
   };
   const tm = makeCompletedPlayableTilemap();
@@ -157,25 +170,7 @@ function makeLesson2Project(): Project {
 function completeAllMandatoryLesson2Quests(initial: Project): Project {
   let proj = initial;
   for (const q of LESSON2_MARK_QUESTS) {
-    if (q.id === 'q6_goal') {
-      proj = {
-        ...proj,
-        missions: {
-          ...proj.missions,
-          'mission-02': {
-            ...proj.missions['mission-02']!,
-            lesson2Quests: {
-              ...(proj.missions['mission-02']?.lesson2Quests ?? {
-                completedIds: [],
-                needsRecheckIds: [],
-                activeQuestId: 'q6_goal',
-              }),
-              goalConfigured: true,
-            },
-          },
-        },
-      };
-    } else if (q.id === 'q6_playtest') {
+    if (q.id === 'q6_playtest') {
       proj = {
         ...proj,
         missions: {
@@ -212,7 +207,7 @@ test('Stage 3A.1: Completing mandatory Lesson 2 quests transitions mission-02 to
   assert.equal(proj.missions['mission-02']?.status, 'completed');
   assert.ok(proj.missions['mission-02']?.completedAt);
   assert.equal(proj.missions['mission-02']?.lesson2Quests?.freeBuildUnlocked, true);
-  assert.equal(proj.missions['mission-02']?.steps?.['m2-s6-level-build']?.status, 'self_checked');
+  assert.equal(proj.missions['mission-02']?.steps?.['m2-s7-level-build']?.status, 'self_checked');
   assert.equal(isLesson2Completed(proj), true);
   assert.equal(isProjectGameCompleted(proj), true);
   assert.equal(getStudioProjectStatusLabel(proj), 'Готова');
@@ -366,14 +361,9 @@ test('Stage 3D: Lesson 2 stays in Free Build on completion, Lesson 3 needs Mento
   };
   assert.equal(isMissionUnlocked(mentorUnlockedM3, 'mission-03'), true);
 
-  // 2. Lesson 2 completion keeps student inside Lesson 2 Free Build editor (never kicks out to GameBuilderView)
+  // 2. Lesson 2 completion exits fullscreen editor to Step 8 finish screen, and Continue Building returns to m2-s7-level-build Free Build
   const tilemapSrc = readSrc('src/components/game-builder/TilemapEditor.tsx');
-  const continueCreatingBlockMatch = tilemapSrc.match(
-    /onContinueCreating=\{\(\) => \{[\s\S]*?\}\}/,
-  );
-  assert.ok(continueCreatingBlockMatch, 'Expected Lesson2MarkQuestWidget onContinueCreating handler');
-  assert.equal(continueCreatingBlockMatch[0].includes('onContinueCreating?.()'), false);
-  assert.equal(continueCreatingBlockMatch[0].includes('exitFullscreen'), false);
+  assert.equal(tilemapSrc.includes('onLesson2CompletedGoToStep8'), true);
 
   const appSrc = readSrc('src/App.tsx');
   assert.equal(appSrc.includes('if (current && !isMissionUnlocked(current, missionId)) return;'), true);
@@ -385,7 +375,7 @@ test('Stage 3D: Lesson 2 stays in Free Build on completion, Lesson 3 needs Mento
     appContinueEndIdx > appContinueIdx ? appContinueEndIdx : appContinueIdx + 1400,
   );
   assert.equal(appContinueSlice.includes("current.activeMissionId === 'mission-02'"), true);
-  assert.equal(appContinueSlice.includes("activeStepId: 'm2-s6-level-build'"), true);
+  assert.equal(appContinueSlice.includes("activeStepId: 'm2-s7-level-build'"), true);
   assert.equal(appContinueSlice.includes("setSection('mission')"), true);
 
   // 3. Studio Play Mode fills the full viewport edge-to-edge with no window-in-window or extra text
@@ -574,3 +564,43 @@ test('Stage 3E: Hero runtime prewarms frames and never flashes #20B5A7 rectangle
     globalThis.cancelAnimationFrame = prevCancelRaf;
   }
 });
+
+test('Stage 3F: Completed Lesson 2 never shows unclosed mandatory tasks across StepGating, MissionRunner, Studio, and Portfolio cards show updated date', () => {
+  const completedM2 = completeAllMandatoryLesson2Quests(makeLesson2Project());
+  const mission2 = getMissionById('mission-02');
+  const step6 = mission2.steps.find((s) => s.id === 'm2-s6-game-setup');
+  const step7 = mission2.steps.find((s) => s.id === 'm2-s7-level-build');
+  const step8 = mission2.steps.find((s) => s.id === 'm2-s8-finish-play');
+  assert.ok(step6 && step7 && step8);
+
+  // Even without manual step flags, completed Lesson 2 must report zero missing mandatory tasks
+  const eval6 = evaluateStepRequirements(completedM2, mission2, step6);
+  assert.equal(eval6.canAdvance, true);
+  assert.deepEqual(eval6.missingItems, []);
+  assert.equal(eval6.checklistItems.every((i) => i.done), true);
+
+  const eval7 = evaluateStepRequirements(completedM2, mission2, step7);
+  assert.equal(eval7.canAdvance, true);
+  assert.deepEqual(eval7.missingItems, []);
+
+  const eval8 = evaluateStepRequirements(completedM2, mission2, step8);
+  assert.equal(eval8.canAdvance, true);
+  assert.deepEqual(eval8.missingItems, []);
+
+  // Gallery cards in PortfolioView must render both created and updated dates
+  const portfolioSrc = readSrc('src/components/studio/PortfolioView.tsx');
+  assert.equal(portfolioSrc.includes('Обновлена: {updatedLabel}'), true);
+
+  // StudioDashboard and MissionRunner must use isLesson2Completed consistently for progress & badges
+  const studioSrc = readSrc('src/components/studio/StudioDashboard.tsx');
+  assert.equal(studioSrc.includes('isLesson2Completed(project)'), true);
+  assert.equal(studioSrc.includes('activeMissionCompleted'), true);
+
+  const runnerSrc = readSrc('src/components/mission-runner/MissionRunner.tsx');
+  assert.equal(runnerSrc.includes('isLesson2Completed(project)'), true);
+  assert.equal(runnerSrc.includes('isCurrentMissionCompleted'), true);
+
+  const unifiedSrc = readSrc('src/components/game-builder/UnifiedStudioView.tsx');
+  assert.equal(unifiedSrc.includes('{!lesson2Done && ('), true);
+});
+

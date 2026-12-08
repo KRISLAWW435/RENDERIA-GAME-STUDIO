@@ -68,7 +68,6 @@ import {
   type SaveStatus,
   type StudentProfile,
 } from './types/project';
-import { buildLevel1AssetPlan } from './utils/levelAssetPlan';
 import {
   dedupeAndSortProjects,
   hasPlatformerWorkspace,
@@ -645,10 +644,11 @@ export default function App() {
           const keepCurrent =
             prev.activeMissionId === missionId &&
             mission.steps.some((s) => s.id === prev.activeStepId) &&
-            prev.activeStepId !== 'm2-s1-intro';
+            prev.activeStepId !== 'm2-s1-intro' &&
+            prev.activeStepId !== 'm2-s8-finish-play';
           targetStepId = keepCurrent
             ? prev.activeStepId
-            : (mission.steps.find((s) => s.id === 'm2-s6-level-build')?.id ??
+            : (mission.steps.find((s) => s.id === 'm2-s7-level-build')?.id ??
               mission.steps[mission.steps.length - 1].id);
         } else {
           const keepCurrent =
@@ -703,7 +703,7 @@ export default function App() {
         return {
           ...prev,
           activeMissionId: 'mission-02',
-          activeStepId: 'm2-s6-level-build',
+          activeStepId: 'm2-s7-level-build',
           missions: {
             ...prev.missions,
             'mission-02': {
@@ -1066,23 +1066,28 @@ export default function App() {
           ? 'Проверь все движения на ровной площадке и переходи к созданию своего уровня!'
           : 'Заверши оставшееся движение, чтобы открыть финальную проверку.';
       }
-    } else if (activeStep.id === 'm2-s6-level-build') {
+    } else if (activeStep.id === 'm2-s6-game-setup') {
       markEmotion = 'explaining';
-      markTaskTitle = 'Построй свой первый игровой маршрут!';
+      markTaskTitle = 'Подготовим правила твоей игры!';
       markHint =
-        '1. Старт · 2. Платформы и препятствия · 3. Финишный портал · 4. Нажми «Тест игры», чтобы проверить маршрут.';
-    } else if (activeStep.id === 'm2-s7-items-hazards') {
-      const assetPlan = buildLevel1AssetPlan(project);
-      markHint = assetPlan.nextContextualHint;
-      if (assetPlan.allMandatoryReady) {
-        markEmotion = 'approved';
+        'Выбери главную цель, количество жизней, таймер, награду, сложность и стиль интерфейса, затем нажми «Всё готово! Перейти к созданию уровня».';
+    } else if (activeStep.id === 'm2-s7-level-build') {
+      if (isLesson2Completed(project)) {
+        markEmotion = 'celebrating';
+        markTaskTitle = 'Урок 2 завершён · Свободное строительство!';
+        markHint =
+          'Все обязательные задания выполнены! Можешь спокойно дорабатывать уровень, добавлять детали и проверять новые идеи в «Тесте игры».';
+      } else {
+        markEmotion = 'explaining';
+        markTaskTitle = 'Создай свой первый уровень!';
+        markHint =
+          'Выполняй задания Марка по порядку, а если нужно подправить цель или жизни — открой «Правила игры» в редакторе.';
       }
     } else if (activeStep.id === 'm2-s8-finish-play') {
-      const victory = Boolean(activeStepState?.interactionData?.level1Victory);
-      markEmotion = victory ? 'approved' : 'celebrating';
-      markHint = victory
-        ? 'Уровень пройден до портала! Теперь нажми «Позвать наставника» и сохрани свой ZIP.'
-        : 'Выбери сложность («Лёгкий», «Средний» или «Сложный»), запусти игру и дойди героем до финишного портала!';
+      markEmotion = 'celebrating';
+      markTaskTitle = 'Твой первый уровень готов!';
+      markHint =
+        'Поздравляю с завершением второго урока! Сыграй в свою игру прямо сейчас или продолжай её улучшать.';
     }
   } else if (section === 'achievements') {
     markEmotion = 'celebrating';
@@ -1136,6 +1141,20 @@ export default function App() {
     if (leavingUnfinishedStep) {
       setPendingExitSection(target);
       return;
+    }
+    if (section === 'builder' && target !== 'builder') {
+      void handleSaveProjectNow().catch(() => {});
+    }
+    if (
+      target === 'mission' &&
+      project.activeMissionId === 'mission-02' &&
+      isLesson2Completed(project) &&
+      (project.activeStepId === 'm2-s1-intro' || project.activeStepId === 'm2-s8-finish-play')
+    ) {
+      handleUpdateProject((prev) => ({
+        ...prev,
+        activeStepId: 'm2-s7-level-build',
+      }));
     }
     setSection(target);
   };
@@ -1395,6 +1414,7 @@ export default function App() {
               onUpdateProject={handleUpdateProject}
               onExportZip={() => void handleExportZip()}
               onContinueCreating={handleContinueCreating}
+              onPlayGame={() => void handlePlayProject(project.projectId, 'mission')}
               onBackToDashboard={() => requestNavigateSection('studio')}
             />
           )}

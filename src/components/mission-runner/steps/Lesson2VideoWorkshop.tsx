@@ -5658,7 +5658,7 @@ export function Lesson2VideoWorkshop({
 
                   return {
                     ...prev,
-                    activeStepId: 'm2-s6-level-build',
+                    activeStepId: 'm2-s6-game-setup',
                     coins: heroReward.wallet,
                     runnerGame: {
                       ...prev.runnerGame,
@@ -5687,8 +5687,8 @@ export function Lesson2VideoWorkshop({
                           'm2-s5-motion-check': markDone('m2-s5-motion-check', {
                             posesConfirmed: true,
                           }),
-                          'm2-s6-level-build': prevM.steps['m2-s6-level-build'] ?? {
-                            stepId: 'm2-s6-level-build',
+                          'm2-s6-game-setup': prevM.steps['m2-s6-game-setup'] ?? {
+                            stepId: 'm2-s6-game-setup',
                             status: 'in_progress',
                             completedChecklist: [],
                             updatedAt: now,
@@ -5701,7 +5701,7 @@ export function Lesson2VideoWorkshop({
               }}
               className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-sm sm:text-base"
             >
-              <span>Перейти к созданию своего уровня (+5 ReCoins)</span>
+              <span>Перейти к настройке игры (+5 ReCoins)</span>
               <ArrowRight className="w-5 h-5" />
             </button>
           </div>

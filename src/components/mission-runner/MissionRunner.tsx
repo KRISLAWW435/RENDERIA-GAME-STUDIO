@@ -30,7 +30,6 @@ import { getAssetBlob, saveAssetBlob } from '../../storage/indexeddb';
 import {
   appendBuildEvent,
   buildDefaultLevelsForTheme,
-  buildDefaultPlatformerTilemap,
   buildLesson1TestLevelForTheme,
   hasCustomizedLevels,
   isMissionUnlocked,
@@ -40,14 +39,13 @@ import type {
   BuilderSection,
   MissionStepConfig,
   MotionKey,
-  PlatformerDifficultyPreset,
   PoseSlotMeta,
   Project,
   SaveStatus,
   SfxEvent,
   ThemeId,
 } from '../../types/project';
-import { PLATFORMER_PRESETS } from '../../utils/platformerPassability';
+import { isLesson2Completed } from '../../utils/projectStatus';
 import { soundFx } from '../../utils/soundFx';
 import {
   evaluateFourMotionsReadiness,
@@ -72,6 +70,8 @@ import { DesignDetectiveStep } from './steps/DesignDetectiveStep';
 import { GameBriefBuilder } from './steps/GameBriefBuilder';
 import { GameRulesStep } from './steps/GameRulesStep';
 import { HeroPoseWorkshopStep } from './steps/HeroPoseWorkshopStep';
+import { Lesson2FinishStep } from './steps/Lesson2FinishStep';
+import { Lesson2GameSetupStep } from './steps/Lesson2GameSetupStep';
 import {
   Lesson2VideoWorkshop,
   createInitialLesson2MotionSessions,
@@ -102,6 +102,7 @@ interface MissionRunnerProps {
   onExportZip: () => void;
   onBackToDashboard: () => void;
   onContinueCreating?: () => void;
+  onPlayGame?: () => void;
 }
 
 export function MissionRunner({
@@ -112,6 +113,7 @@ export function MissionRunner({
   onExportZip,
   onBackToDashboard,
   onContinueCreating,
+  onPlayGame,
 }: MissionRunnerProps) {
   const mission = getMissionById(project.activeMissionId);
   const steps = mission.steps;
@@ -135,7 +137,6 @@ export function MissionRunner({
   const [introSlideIdx, setIntroSlideIdx] = useState(0);
   const [whyOpen, setWhyOpen] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [stage8AdvancedOpen, setStage8AdvancedOpen] = useState(false);
   const [studioHeroPickerOpen, setStudioHeroPickerOpen] = useState(false);
   const [pendingHeroReplace, setPendingHeroReplace] = useState<
     | { kind: 'preset'; presetId: string }
@@ -220,7 +221,6 @@ export function MissionRunner({
     if (!currentStep) return;
     setWhyOpen(true);
     setHelpOpen(false);
-    setStage8AdvancedOpen(false);
     if (lastScrolledStepRef.current === null) {
       lastScrolledStepRef.current = currentStep.id;
       return;
@@ -651,69 +651,6 @@ export function MissionRunner({
     }
   };
 
-  const handleApplyStage8Difficulty = (presetId: PlatformerDifficultyPreset) => {
-    soundFx.playClick();
-    const p = PLATFORMER_PRESETS[presetId];
-    onUpdateProject((prev) => {
-      const mId = mission.id;
-      const prevM = prev.missions[mId] ?? {
-        missionId: mId,
-        status: 'in_progress' as const,
-        steps: {},
-      };
-      const prevS = prevM.steps['m2-s8-finish-play'] ?? {
-        stepId: 'm2-s8-finish-play',
-        status: 'in_progress' as const,
-        completedChecklist: [],
-        updatedAt: new Date().toISOString(),
-      };
-      const nextLevels = prev.runnerGame.levels.map((lvl, idx) => {
-        if (idx !== 0) return lvl;
-        const baseTm = lvl.tilemap || buildDefaultPlatformerTilemap(lvl.themeId, presetId);
-        return {
-          ...lvl,
-          gameplayMode: 'platformer' as const,
-          tilemap: {
-            ...baseTm,
-            difficultyPreset: presetId,
-            moveSpeedPxSec: p.moveSpeedPxSec,
-            jumpVelocityPxSec: p.jumpVelocityPxSec,
-            animFps: p.animFps,
-          },
-        };
-      });
-      return {
-        ...prev,
-        runnerGame: {
-          ...prev.runnerGame,
-          levels: nextLevels,
-        },
-        missions: {
-          ...prev.missions,
-          [mId]: {
-            ...prevM,
-            steps: {
-              ...prevM.steps,
-              'm2-s8-finish-play': {
-                ...prevS,
-                interactionData: {
-                  ...(prevS.interactionData ?? {}),
-                  difficultyConfigured: true,
-                },
-                updatedAt: new Date().toISOString(),
-              },
-            },
-          },
-        },
-        buildEvents: appendBuildEvent(
-          prev.buildEvents,
-          `Выбрана сложность уровня: ${p.label}`,
-          `Скорость ${p.moveSpeedPxSec} px/с, прыжок ${p.jumpVelocityPxSec} px/с.`,
-        ),
-      };
-    });
-  };
-
   const applyThemeInMission = (themeId: ThemeId, rebuildLevels: boolean) => {
     soundFx.playSuccess();
     const theme = THEME_PACKS.find((t) => t.id === themeId) ?? THEME_PACKS[0];
@@ -881,12 +818,18 @@ export function MissionRunner({
     setTimeout(() => setPlaytestSaved(false), 3000);
   };
 
-  const pct = Math.round(((activeIndex + 1) / steps.length) * 100);
+  const isCurrentMissionCompleted =
+    missionProgress?.status === 'completed' ||
+    (mission.id === 'mission-02' && isLesson2Completed(project));
+  const pct = isCurrentMissionCompleted
+    ? 100
+    : Math.round(((activeIndex + 1) / steps.length) * 100);
   const isStartScreenPipeline = currentStep.interactionType === 'start-screen-pipeline';
   const expMode = project.experienceMode || 'base';
   const lesson2Stage = currentStep.content.lesson2Stage as
     | 'intro-hero'
     | Lesson2WorkshopStage
+    | 'game-setup'
     | 'level-build'
     | 'items-hazards'
     | 'finish-play'
@@ -974,7 +917,7 @@ export function MissionRunner({
                 <span className="text-xs font-bold text-[#168E86]">
                   {mission.numberLabel} · {mission.childTitle}
                 </span>
-                {missionProgress?.status === 'completed' && (
+                {isCurrentMissionCompleted && (
                   <span
                     data-testid="mission-completed-badge"
                     className="px-2 py-0.5 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/40 text-[11px] font-extrabold text-[#168E86]"
@@ -1064,9 +1007,15 @@ export function MissionRunner({
               {steps.map((s, idx) => {
                 const st = missionProgress?.steps?.[s.id]?.status;
                 const isCurrent = s.id === currentStep.id;
-                const isDone = st === 'approved' || st === 'self_checked';
+                const isDone =
+                  st === 'approved' ||
+                  st === 'self_checked' ||
+                  (isCurrentMissionCompleted &&
+                    (mission.id !== 'mission-02' || !s.requiresMentorApproval));
                 const canJumpToStep =
-                  idx <= activeIndex || Boolean(missionProgress?.steps?.[s.id]);
+                  isCurrentMissionCompleted ||
+                  idx <= activeIndex ||
+                  Boolean(missionProgress?.steps?.[s.id]);
                 return (
                   <button
                     key={s.id}
@@ -1829,15 +1778,22 @@ export function MissionRunner({
           />
         )}
 
-        {/* 5C. GAME RULES & GOAL TEMPLATES */}
-        {currentStep.interactionType === 'game-rules' && (
-          <GameRulesStep
-            project={project}
-            onUpdateProject={onUpdateProject}
-            rulesConfirmed={Boolean(stepState?.interactionData?.rulesConfirmed)}
-            onConfirmInteraction={() => markStepInteraction('rulesConfirmed', true)}
-          />
-        )}
+        {/* 5C. GAME RULES / LESSON 2 STEP 6 GAME SETUP */}
+        {currentStep.interactionType === 'game-rules' &&
+          (lesson2Stage === 'game-setup' || currentStep.id === 'm2-s6-game-setup' ? (
+            <Lesson2GameSetupStep
+              project={project}
+              onUpdateProject={onUpdateProject}
+              onProceedToLevelBuild={() => setActiveLevelIdx(0)}
+            />
+          ) : (
+            <GameRulesStep
+              project={project}
+              onUpdateProject={onUpdateProject}
+              rulesConfirmed={Boolean(stepState?.interactionData?.rulesConfirmed)}
+              onConfirmInteraction={() => markStepInteraction('rulesConfirmed', true)}
+            />
+          ))}
 
         {/* 6. LESSON 2 LINEAR CHARACTER WORKSHOP (Stages 2..9) OR GENERIC PROMPT BUILDER */}
         {currentStep.interactionType === 'prompt-builder' &&
@@ -1997,11 +1953,73 @@ export function MissionRunner({
                 onOpenSpriteCutter={() => setCutterOpen(true)}
                 onContinueCreating={onContinueCreating}
                 onGoToStudio={onBackToDashboard}
+                onLesson2CompletedGoToStep8={() => {
+                  onUpdateProject((prev) => {
+                    const mId = 'mission-02';
+                    const prevM = prev.missions[mId] ?? {
+                      missionId: mId,
+                      status: 'completed' as const,
+                      steps: {},
+                    };
+                    const prevS7 = prevM.steps['m2-s7-level-build'] ?? {
+                      stepId: 'm2-s7-level-build',
+                      status: 'self_checked' as const,
+                      completedChecklist: [],
+                      updatedAt: new Date().toISOString(),
+                    };
+                    const prevS8 = prevM.steps['m2-s8-finish-play'] ?? {
+                      stepId: 'm2-s8-finish-play',
+                      status: 'self_checked' as const,
+                      completedChecklist: [],
+                      updatedAt: new Date().toISOString(),
+                    };
+                    const now = new Date().toISOString();
+                    return {
+                      ...prev,
+                      activeMissionId: mId,
+                      activeStepId: 'm2-s8-finish-play',
+                      achievements: unlockAchievementOnce(prev.achievements, 'first-jump', mId),
+                      missions: {
+                        ...prev.missions,
+                        [mId]: {
+                          ...prevM,
+                          status: 'completed',
+                          completedAt: prevM.completedAt || now,
+                          steps: {
+                            ...prevM.steps,
+                            'm2-s7-level-build': {
+                              ...prevS7,
+                              status: 'self_checked',
+                              interactionData: {
+                                ...(prevS7.interactionData ?? {}),
+                                level1Built: true,
+                                level1Edited: true,
+                                level1Tested: true,
+                                level1Victory: true,
+                              },
+                              updatedAt: now,
+                            },
+                            'm2-s8-finish-play': {
+                              ...prevS8,
+                              status: 'self_checked',
+                              interactionData: {
+                                ...(prevS8.interactionData ?? {}),
+                                level1Tested: true,
+                                level1Victory: true,
+                              },
+                              updatedAt: now,
+                            },
+                          },
+                        },
+                      },
+                    };
+                  });
+                }}
                 onLevelEdited={() =>
                   markStepData(
                     isLesson3Levels
                       ? { levelsConfigured: true }
-                      : currentStep.id === 'm2-s6-level-build'
+                      : currentStep.id === 'm2-s7-level-build'
                         ? { level1Built: true, level1Edited: true }
                         : { level1Edited: true },
                   )
@@ -2010,7 +2028,7 @@ export function MissionRunner({
                   markStepData(
                     isLesson3Levels
                       ? { levelsConfigured: true }
-                      : currentStep.id === 'm2-s6-level-build'
+                      : currentStep.id === 'm2-s7-level-build'
                         ? { level1Tested: true, level1Built: true }
                         : { level1Tested: true },
                   )
@@ -2018,8 +2036,8 @@ export function MissionRunner({
                 onLevelCompleted={() => {
                   if (!isLesson3Levels) {
                     markStepData(
-                      { level1Victory: true, level1Tested: true, difficultyConfigured: true },
-                      'm2-s8-finish-play',
+                      { level1Victory: true, level1Tested: true, level1Built: true },
+                      'm2-s7-level-build',
                     );
                   }
                 }}
@@ -2045,7 +2063,7 @@ export function MissionRunner({
                       markStepData(
                         isLesson3Levels
                           ? { levelsConfigured: true }
-                          : currentStep.id === 'm2-s6-level-build'
+                          : currentStep.id === 'm2-s7-level-build'
                             ? { level1Tested: true, level1Built: true }
                             : { level1Tested: true },
                       )
@@ -2053,8 +2071,8 @@ export function MissionRunner({
                     onLevelCompleted={() => {
                       if (!isLesson3Levels) {
                         markStepData(
-                          { level1Victory: true, level1Tested: true, difficultyConfigured: true },
-                          'm2-s8-finish-play',
+                          { level1Victory: true, level1Tested: true, level1Built: true },
+                          'm2-s7-level-build',
                         );
                       }
                     }}
@@ -2294,142 +2312,32 @@ export function MissionRunner({
           </div>
         )}
 
-        {/* 15. MENTOR REVIEW (+ Stage 8 Difficulty, Playthrough & Collapsible Advanced Settings in Lesson 2) */}
+        {/* 15. LESSON 2 STEP 8 COMPLETION SCREEN */}
+        {currentStep.interactionType === 'reward' && (
+          <Lesson2FinishStep
+            project={project}
+            onPlayGame={() => {
+              if (onPlayGame) {
+                onPlayGame();
+              } else {
+                onContinueCreating?.();
+              }
+            }}
+            onContinueEditing={() => {
+              if (onContinueCreating) {
+                onContinueCreating();
+              } else {
+                const buildStep = steps.find((s) => s.id === 'm2-s7-level-build');
+                if (buildStep) goToStep(buildStep);
+              }
+            }}
+            onGoToStudio={onBackToDashboard}
+          />
+        )}
+
+        {/* 16. MENTOR REVIEW */}
         {currentStep.interactionType === 'mentor-review' && (
           <div className="space-y-5">
-            {lesson2Stage === 'finish-play' && (() => {
-              const lvl1 = project.runnerGame.levels[0];
-              const activePreset = (lvl1?.tilemap?.difficultyPreset || 'easy') as PlatformerDifficultyPreset;
-              const victoryAchieved = Boolean(stepState?.interactionData?.level1Victory);
-              return (
-                <div className="space-y-5">
-                  {/* Difficulty Presets */}
-                  <div className="p-4 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-3">
-                    <div className="font-display font-extrabold text-sm text-[#263D45]">
-                      1. Выбери сложность уровня
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {(['easy', 'medium', 'hard'] as const).map((pid) => {
-                        const preset = PLATFORMER_PRESETS[pid];
-                        const selected = activePreset === pid;
-                        return (
-                          <button
-                            key={pid}
-                            type="button"
-                            onClick={() => handleApplyStage8Difficulty(pid)}
-                            className={`p-3.5 rounded-2xl border-2 text-left space-y-1 cursor-pointer transition-all ${
-                              selected
-                                ? 'bg-[#EAF8F6] border-[#20B5A7] shadow-xs'
-                                : 'bg-white border-[#DFE9E7] hover:border-[#20B5A7]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-display font-extrabold text-sm text-[#263D45]">
-                                {preset.label}
-                              </span>
-                              {selected && <CheckCircle2 className="w-4 h-4 text-[#168E86] shrink-0" />}
-                            </div>
-                            <div className="text-[11px] text-[#4C656C] tabular-nums">
-                              Скорость {preset.moveSpeedPxSec} · Прыжок {preset.jumpVelocityPxSec}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Full Walkthrough to Portal */}
-                  <div className="p-4 rounded-2xl bg-white border border-[#DFE9E7] space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="font-display font-extrabold text-sm text-[#263D45]">
-                          2. Пройди свою игру от старта до портала
-                        </div>
-                        <p className="text-xs text-[#667D82]">
-                          Нажми «Запустить игру», управляй героем клавишами ← → / A D и прыгай Пробелом до финиша!
-                        </p>
-                      </div>
-                      {victoryAchieved && (
-                        <div className="px-3 py-1.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/50 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5">
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span>Уровень пройден!</span>
-                        </div>
-                      )}
-                    </div>
-
-                    <PlayPreviewStage
-                      project={project}
-                      activeLevelIndex={0}
-                      previewTarget="level"
-                      allowDebugToggles={false}
-                      defaultShowSafeZones={false}
-                      onPlayTested={() => markStepData({ level1Tested: true }, 'm2-s8-finish-play')}
-                      onLevelCompleted={() =>
-                        markStepData(
-                          { level1Victory: true, level1Tested: true, difficultyConfigured: true },
-                          'm2-s8-finish-play',
-                        )
-                      }
-                    />
-                  </div>
-
-                  {/* Collapsible Advanced Settings: Sound Effects + Rules + Lives */}
-                  <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setStage8AdvancedOpen((v) => !v)}
-                      className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#4C656C] cursor-pointer"
-                    >
-                      <span>Дополнительные настройки (звуки прыжка и монет, правила и жизни)</span>
-                      <ChevronDown
-                        className={`w-4 h-4 transition-transform ${stage8AdvancedOpen ? 'rotate-180' : ''}`}
-                      />
-                    </button>
-                    {stage8AdvancedOpen && (
-                      <div className="p-4 border-t border-[#EDF3F2] space-y-5">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <span className="text-xs font-bold text-[#263D45]">Жизни героя:</span>
-                          <div className="flex items-center gap-1.5">
-                            {[1, 2, 3, 4, 5].map((lv) => (
-                              <button
-                                key={lv}
-                                type="button"
-                                onClick={() =>
-                                  onUpdateProject((prev) => ({
-                                    ...prev,
-                                    runnerGame: { ...prev.runnerGame, lives: lv },
-                                  }))
-                                }
-                                className={`min-w-[34px] min-h-[34px] rounded-xl border text-xs font-bold cursor-pointer tabular-nums ${
-                                  project.runnerGame.lives === lv
-                                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
-                                }`}
-                              >
-                                {lv}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <SoundLabPanel
-                          project={project}
-                          onUpdateProject={onUpdateProject}
-                          focusEvents={['jump', 'collect', 'game_start']}
-                        />
-
-                        <GameRulesStep
-                          compact
-                          project={project}
-                          onUpdateProject={onUpdateProject}
-                        />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })()}
-
             <MentorApprovalPanel
               project={project}
               step={currentStep}
@@ -2453,11 +2361,14 @@ export function MissionRunner({
             </div>
           )}
 
-        {/* Strict Step Gating Feedback (GameBriefBuilder and Lesson 2 linear workshop own their feedback) */}
-        {!gating.canAdvance &&
+        {/* Strict Step Gating Feedback (GameBriefBuilder, Lesson 2 linear workshop, Step 6 setup, and Step 8 finish own their feedback) */}
+        {!isCurrentMissionCompleted &&
+          !gating.canAdvance &&
           gating.missingItems.length > 0 &&
           currentStep.interactionType !== 'intro' &&
           currentStep.interactionType !== 'brief-form' &&
+          currentStep.id !== 'm2-s6-game-setup' &&
+          currentStep.interactionType !== 'reward' &&
           !isLesson2CharacterWorkshop && (
             <div className="rounded-2xl bg-[#FFF9E8] border border-[#F3C54A]/70 p-4 space-y-1.5">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#6E5109]">
@@ -2472,45 +2383,51 @@ export function MissionRunner({
             </div>
           )}
 
-        {/* Footer Back / Next (brief-form and Lesson 2 linear character stages own their own unified navigation hierarchy) */}
-        {currentStep.interactionType !== 'brief-form' && !isLesson2CharacterWorkshop && (
-          <div className="pt-4 border-t border-[#EDF3F2] flex items-center justify-between gap-3">
-            <button
-              type="button"
-              disabled={activeIndex === 0}
-              onClick={handlePrev}
-              className="btn-game btn-game-ghost min-h-[46px] px-4 py-2 text-sm"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Назад</span>
-            </button>
+        {/* Footer Back / Next (brief-form, Lesson 2 linear character stages, and Step 8 finish screen own their own navigation hierarchy) */}
+        {currentStep.interactionType !== 'brief-form' &&
+          currentStep.interactionType !== 'reward' &&
+          !isLesson2CharacterWorkshop && (
+            <div className="pt-4 border-t border-[#EDF3F2] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                disabled={activeIndex === 0}
+                onClick={handlePrev}
+                className="btn-game btn-game-ghost min-h-[46px] px-4 py-2 text-sm"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Назад</span>
+              </button>
 
-            {currentStep.interactionType === 'intro' ? (
-              <span className="text-xs text-[#667D82]">
-                Используй кнопку выше, чтобы принять заказ
-              </span>
-            ) : activeIndex < steps.length - 1 ? (
-              <button
-                type="button"
-                disabled={!gating.canAdvance}
-                onClick={handleNext}
-                className="btn-game btn-game-primary min-h-[46px] px-5 py-2 text-sm disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <span>Далее</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!gating.canAdvance}
-                onClick={onBackToDashboard}
-                className="btn-game btn-game-ghost min-h-[46px] px-5 py-2 text-sm disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                На главную студии
-              </button>
-            )}
-          </div>
-        )}
+              {currentStep.id === 'm2-s6-game-setup' ? (
+                <span className="text-xs text-[#667D82]">
+                  Настрой правила и нажми «Всё готово! Перейти к созданию уровня» выше
+                </span>
+              ) : currentStep.interactionType === 'intro' ? (
+                <span className="text-xs text-[#667D82]">
+                  Используй кнопку выше, чтобы принять заказ
+                </span>
+              ) : activeIndex < steps.length - 1 ? (
+                <button
+                  type="button"
+                  disabled={!gating.canAdvance}
+                  onClick={handleNext}
+                  className="btn-game btn-game-primary min-h-[46px] px-5 py-2 text-sm disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <span>Далее</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!gating.canAdvance}
+                  onClick={onBackToDashboard}
+                  className="btn-game btn-game-ghost min-h-[46px] px-5 py-2 text-sm disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  На главную студии
+                </button>
+              )}
+            </div>
+          )}
       </div>
         </div>
       </div>

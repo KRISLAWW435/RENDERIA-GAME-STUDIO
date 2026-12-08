@@ -801,18 +801,18 @@ test('Scenario H: Lesson 2 v2.0 trim window, frame delete/undo/replace, video as
   proj.runnerGame.character.poses.fall = 'blob:ff-1';
   assert.equal(evaluateStepRequirements(proj, MISSION_02_V3, stage5Motion).canAdvance, true);
 
-  // Stage 8 tracks difficulty + victory + mentor approval
+  // Stage 8 unlocks cleanly once level 1 victory / Lesson 2 completion is reached (no mentor block)
+  assert.equal(evaluateStepRequirements(proj, MISSION_02_V3, stage8Finish).canAdvance, false);
   proj.missions['mission-02'].steps[stage8Finish.id] = {
     stepId: stage8Finish.id,
     status: 'in_progress',
     completedChecklist: [],
-    interactionData: { difficultyConfigured: true, level1Victory: true },
+    interactionData: { level1Victory: true },
     updatedAt: new Date().toISOString(),
   };
-  const s8Pending = evaluateStepRequirements(proj, MISSION_02_V3, stage8Finish);
-  assert.equal(s8Pending.checklistItems[0].done, true);
-  assert.equal(s8Pending.checklistItems[1].done, true);
-  assert.equal(s8Pending.canAdvance, false);
+  const s8Ready = evaluateStepRequirements(proj, MISSION_02_V3, stage8Finish);
+  assert.equal(s8Ready.checklistItems[0].done, true);
+  assert.equal(s8Ready.canAdvance, true);
 
   // 4. Legacy Mission 2 step migration preserves progress into new 8-step IDs
   const legacyProj = createNewProject('Артём', 'Зубов');
@@ -841,9 +841,9 @@ test('Scenario H: Lesson 2 v2.0 trim window, frame delete/undo/replace, video as
     },
   };
   const migrated = normalizeLoadedProject(legacyProj);
-  assert.equal(migrated.activeStepId, 'm2-s7-items-hazards');
+  assert.equal(migrated.activeStepId, 'm2-s7-level-build');
   assert.equal(migrated.missions['mission-02'].steps['m2-s2-video-prompt']?.status, 'self_checked');
-  assert.equal(migrated.missions['mission-02'].steps['m2-s7-items-hazards']?.interactionData?.level1Tested, true);
+  assert.equal(migrated.missions['mission-02'].steps['m2-s7-level-build']?.interactionData?.level1Tested, true);
 
   // 5. ZIP export stores 'video' asset in assets/video/ while standalone HTML omits video binary
   const env = installInMemoryIdbAndDom();

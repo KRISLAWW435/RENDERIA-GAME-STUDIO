@@ -63,9 +63,45 @@ export const LESSON2_MARK_QUESTS: Lesson2QuestDefinition[] = [
     rewardReason: STAGE_REWARDS.m2QuestRoute.reason,
   },
   {
-    id: 'q2_obstacle',
+    id: 'q2_platforms',
     order: 2,
-    title: 'Задание 2 · Добавь препятствие',
+    title: 'Задание 2 · Добавь платформы',
+    shortTitle: 'Добавь платформы',
+    whatToDo:
+      'Добавь 2–3 дополнительные платформы на другой высоте или отдельные островки, чтобы прыгать по маршруту стало интереснее.',
+    whyNeeded:
+      'Платформы на разной высоте превращают прямую дорогу в настоящий платформер, где хочется прыгать и исследовать уровень.',
+    successPraise:
+      'Супер! С новыми платформами маршрут стал объёмным и намного интереснее для прыжков!',
+    targetTab: 'blocks',
+    targetTabLabel: 'Блоки',
+    targetTool: 'brush',
+    rewardCoins: STAGE_REWARDS.m2QuestPlatforms.amount,
+    rewardIdempotencyKey: STAGE_REWARDS.m2QuestPlatforms.id,
+    rewardReason: STAGE_REWARDS.m2QuestPlatforms.reason,
+  },
+  {
+    id: 'q3_decor',
+    order: 3,
+    title: 'Задание 3 · Укрась свой мир',
+    shortTitle: 'Укрась свой мир',
+    whatToDo:
+      'Открой вкладку «Декор» и поставь на карту хотя бы одно украшение: дерево, кустик, указатель или кристалл.',
+    whyNeeded:
+      'Декор не мешает герою идти и не наносит урона, но превращает пустые блоки в настоящий живой игровой мир!',
+    successPraise:
+      'Очень живо получилось! С декором твой уровень выглядит как настоящая авторская игра!',
+    targetTab: 'decor',
+    targetTabLabel: 'Декор',
+    targetTool: 'brush',
+    rewardCoins: STAGE_REWARDS.m2QuestDecor.amount,
+    rewardIdempotencyKey: STAGE_REWARDS.m2QuestDecor.id,
+    rewardReason: STAGE_REWARDS.m2QuestDecor.reason,
+  },
+  {
+    id: 'q2_obstacle',
+    order: 4,
+    title: 'Задание 4 · Добавь препятствие',
     shortTitle: 'Добавь препятствие',
     whatToDo:
       'Выбери препятствие во вкладке «Опасности» и поставь его на игровой маршрут (но не на сам старт или финиш).',
@@ -81,34 +117,16 @@ export const LESSON2_MARK_QUESTS: Lesson2QuestDefinition[] = [
     rewardReason: STAGE_REWARDS.m2QuestObstacle.reason,
   },
   {
-    id: 'q3_decor',
-    order: 3,
-    title: 'Задание 3 · Укрась мир',
-    shortTitle: 'Укрась мир',
-    whatToDo:
-      'Открой вкладку «Декор» и поставь на карту хотя бы одно украшение: дерево, кустик, указатель или кристалл.',
-    whyNeeded:
-      'Декор не мешает герою идти и не наносит урона, но превращает пустые блоки в настоящий живой игровой мир!',
-    successPraise:
-      'Очень живо получилось! С декором твой уровень выглядит как настоящая авторская игра!',
-    targetTab: 'decor',
-    targetTabLabel: 'Декор',
-    targetTool: 'brush',
-    rewardCoins: STAGE_REWARDS.m2QuestDecor.amount,
-    rewardIdempotencyKey: STAGE_REWARDS.m2QuestDecor.id,
-    rewardReason: STAGE_REWARDS.m2QuestDecor.reason,
-  },
-  {
     id: 'q4_collectible',
-    order: 4,
-    title: 'Задание 4 · Добавь награду',
-    shortTitle: 'Добавь награду',
+    order: 5,
+    title: 'Задание 5 · Добавь сокровища',
+    shortTitle: 'Добавь сокровища',
     whatToDo:
-      'Перейди во вкладку «Бонусы» и размести монету, ягоду или кристалл там, куда герой сможет допрыгнуть по пути.',
+      'Перейди во вкладку «Бонусы» и размести монеты, ягоды или кристаллы там, куда герой сможет допрыгнуть по пути.',
     whyNeeded:
-      'Награды подсказывают игроку направление маршрута и радуют при каждом сборе.',
+      'Сокровища подсказывают игроку направление маршрута и радуют при каждом сборе.',
     successPraise:
-      'Супер! Награда расположена в доступном месте — игроку обязательно захочется её собрать!',
+      'Отлично! Сокровища расположены в доступном месте — игроку обязательно захочется их собрать!',
     targetTab: 'bonuses',
     targetTabLabel: 'Бонусы',
     targetTool: 'brush',
@@ -118,15 +136,15 @@ export const LESSON2_MARK_QUESTS: Lesson2QuestDefinition[] = [
   },
   {
     id: 'q5_enemy',
-    order: 5,
-    title: 'Задание 5 · Добавь противника',
+    order: 6,
+    title: 'Задание 6 · Добавь противника',
     shortTitle: 'Добавь противника',
     whatToDo:
       'Открой вкладку «Враги», выбери любого персонажа и поставь ровно одного противника на платформу уровня.',
     whyNeeded:
       'Для первого уровня достаточно одного врага — он станет главным испытанием маршрута и сделает мир живым.',
     successPraise:
-      'Классный выбор! Теперь у героя есть первое настоящее испытание на маршруте, и уровень стал по-настоящему живым!',
+      'Классный выбор! Теперь у героя есть главное испытание на маршруте, и кнопка «Тест игры» открыта!',
     targetTab: 'enemies',
     targetTabLabel: 'Враги',
     targetTool: 'brush',
@@ -135,36 +153,18 @@ export const LESSON2_MARK_QUESTS: Lesson2QuestDefinition[] = [
     rewardReason: STAGE_REWARDS.m2QuestEnemy.reason,
   },
   {
-    id: 'q6_goal',
-    order: 6,
-    title: 'Задание 6 · Выбери цель уровня',
-    shortTitle: 'Выбери цель уровня',
-    whatToDo:
-      'Открой вкладку «Цель уровня», выбери условие победы для игрока и нажми «Подтвердить цель уровня».',
-    whyNeeded:
-      'Игрок должен чётко понимать, что нужно сделать для победы — добраться до финиша или собрать награды.',
-    successPraise:
-      'Отлично! Цель уровня настроена — теперь кнопка «Тест игры» открыта! Нажми её, чтобы проверить своё приключение.',
-    targetTab: 'goal',
-    targetTabLabel: 'Цель уровня',
-    targetTool: 'select',
-    rewardCoins: STAGE_REWARDS.m2QuestGoal.amount,
-    rewardIdempotencyKey: STAGE_REWARDS.m2QuestGoal.id,
-    rewardReason: STAGE_REWARDS.m2QuestGoal.reason,
-  },
-  {
     id: 'q6_playtest',
     order: 7,
-    title: 'Задание 7 · Протестируй игру',
-    shortTitle: 'Протестируй игру',
+    title: 'Задание 7 · Проверь свою игру',
+    shortTitle: 'Проверь свою игру',
     whatToDo:
-      'Нажми «Тест игры», подвигайся и попрыгай героем по маршруту, чтобы проверить цель и проходимость уровня!',
+      'Нажми «Тест игры», управляй героем и доберись до финиша (или выполни главную цель уровня), чтобы проверить свою игру!',
     whyNeeded:
-      'Настоящий разработчик всегда сам играет в свой уровень и проверяет, что цель работает и нет непроходимых мест.',
+      'Настоящий разработчик всегда сам проходит свой уровень до победы и убеждается, что все прыжки и правила работают.',
     successPraise:
-      'Поздравляю! Ты проверил своё приключение в деле — маршрут работает, цель ясна, и первый уровень полностью готов!',
-    targetTab: 'goal',
-    targetTabLabel: 'Цель уровня',
+      'Поздравляю! Ты прошёл свой уровень до победы — маршрут работает, правила действуют, и Урок 2 завершён!',
+    targetTab: 'blocks',
+    targetTabLabel: 'Тест игры',
     targetTool: 'playtest',
     rewardCoins: STAGE_REWARDS.m2QuestPlaytest.amount,
     rewardIdempotencyKey: STAGE_REWARDS.m2QuestPlaytest.id,
@@ -192,10 +192,18 @@ export const LESSON2_FREE_BUILD_MESSAGE =
   'Отличная работа! Ты выполнил все мои задания и собрал основу своей игры. Но приключение может быть гораздо интереснее! Теперь попробуй самостоятельно расширить свой уровень. Сделай маршрут длиннее, добавь новые платформы, препятствия и сокровища. Перенеси финиш туда, где ты хочешь завершить приключение!';
 
 export function isLesson2FreeBuildUnlocked(project?: Project | null): boolean {
-  const q = project?.missions?.['mission-02']?.lesson2Quests;
+  const m2 = project?.missions?.['mission-02'];
+  const q = m2?.lesson2Quests;
   if (!q) return false;
   if (q.freeBuildUnlocked) return true;
-  return (q.completedIds?.length ?? 0) >= LESSON2_MARK_QUESTS.length;
+  const allQuestsDone = LESSON2_MARK_QUESTS.every((def) => q.completedIds?.includes(def.id));
+  const verifiedPlay = Boolean(
+    q.playtestReachedFinish ||
+      m2?.steps?.['m2-s7-level-build']?.interactionData?.level1Victory ||
+      m2?.steps?.['m2-s8-finish-play']?.interactionData?.level1Victory ||
+      m2?.steps?.['m2-s8-finish-play']?.status === 'approved',
+  );
+  return allQuestsDone && verifiedPlay;
 }
 
 export function getLevel1MaxEnemies(options: {
@@ -581,6 +589,72 @@ export function evaluateLesson2QuestCondition(
     };
   }
 
+  if (questId === 'q2_platforms') {
+    if (!report.portalReachable || report.status === 'unpassable') {
+      return {
+        questId,
+        ok: false,
+        markEmotion: 'concerned',
+        message:
+          report.issues[0] ||
+          'Сначала убедись, что путь от старта до финиша остаётся проходимым.',
+      };
+    }
+    const solidCells = cells.filter((c) => resolveQuestCellKind(c) === 'solid');
+    const solidKeySet = new Set(
+      solidCells.map((c) => `${Math.floor(c.col)},${Math.floor(c.row)}`),
+    );
+    const topRows = new Set<number>();
+    for (const c of solidCells) {
+      const col = Math.floor(c.col);
+      const row = Math.floor(c.row);
+      if (!solidKeySet.has(`${col},${row - 1}`)) {
+        topRows.add(row);
+      }
+    }
+    let components = 0;
+    const visited = new Set<string>();
+    for (const key of solidKeySet) {
+      if (visited.has(key)) continue;
+      components += 1;
+      visited.add(key);
+      const q = [key];
+      while (q.length > 0) {
+        const cur = q.shift()!;
+        const [cs, rs] = cur.split(',');
+        const cc = Number(cs);
+        const rr = Number(rs);
+        for (const [dc, dr] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nk = `${cc + dc},${rr + dr}`;
+          if (solidKeySet.has(nk) && !visited.has(nk)) {
+            visited.add(nk);
+            q.push(nk);
+          }
+        }
+      }
+    }
+    if (solidCells.length < 8 || (topRows.size < 2 && components < 2)) {
+      return {
+        questId,
+        ok: false,
+        markEmotion: 'thinking',
+        message:
+          'Добавь хотя бы 2–3 блока платформ на другой высоте или отдельный островок во вкладке «Блоки», чтобы герою было где попрыгать!',
+      };
+    }
+    return {
+      questId,
+      ok: true,
+      markEmotion: 'celebrating',
+      message: def.successPraise,
+    };
+  }
+
   if (questId === 'q2_obstacle') {
     const hazardCells = cells.filter((c) => resolveQuestCellKind(c) === 'hazard');
     if (hazardCells.length === 0) {
@@ -699,46 +773,32 @@ export function evaluateLesson2QuestCondition(
 
   if (questId === 'q6_goal') {
     const goal = resolveLevelPrimaryGoal(level1, project.runnerGame.gameRules);
-    const goalAlreadyCompleted =
-      questState.completedIds.includes('q6_goal') ||
-      questState.completedIds.includes('q6_playtest');
-    if (!questState.goalConfigured && !goalAlreadyCompleted) {
-      return {
-        questId,
-        ok: false,
-        markEmotion: 'thinking',
-        message:
-          'Открой вкладку «Цель уровня», выбери, как игрок побеждает на уровне, и нажми «Подтвердить цель уровня»!',
-      };
-    }
-    if ((goal.type === 'collect_n' || goal.type === 'collect_and_portal') && (!goal.targetCount || goal.targetCount < 1)) {
-      return {
-        questId,
-        ok: false,
-        markEmotion: 'thinking',
-        message: 'Укажи количество предметов (минимум 1) во вкладке «Цель уровня»!',
-      };
-    }
     return {
       questId,
-      ok: true,
+      ok: Boolean(goal?.type),
       markEmotion: 'celebrating',
       message: def.successPraise,
     };
   }
 
-  // q6_playtest
-  const step6Tested = Boolean(
-    project.missions['mission-02']?.steps?.['m2-s6-level-build']?.interactionData?.level1Tested,
-  );
-  const step7Tested = Boolean(
-    project.missions['mission-02']?.steps?.['m2-s7-items-hazards']?.interactionData?.level1Tested,
+  // q6_playtest: Проверь свою игру (нужно реально пройти уровень до финиша / выполнить цель)
+  const step7Victory = Boolean(
+    project.missions['mission-02']?.steps?.['m2-s7-level-build']?.interactionData?.level1Victory,
   );
   const step8Victory = Boolean(
     project.missions['mission-02']?.steps?.['m2-s8-finish-play']?.interactionData?.level1Victory,
   );
-  const launched = Boolean(questState.playtestLaunched || step6Tested || step7Tested || step8Victory);
-  const movedOrJumped = Boolean(questState.playtestMovedOrJumped || step8Victory);
+  const step8Approved =
+    project.missions['mission-02']?.steps?.['m2-s8-finish-play']?.status === 'approved';
+  const launched = Boolean(
+    questState.playtestLaunched || step7Victory || step8Victory || step8Approved,
+  );
+  const movedOrJumped = Boolean(
+    questState.playtestMovedOrJumped || step7Victory || step8Victory || step8Approved,
+  );
+  const reachedFinish = Boolean(
+    questState.playtestReachedFinish || step7Victory || step8Victory || step8Approved,
+  );
 
   if (!launched) {
     return {
@@ -755,7 +815,16 @@ export function evaluateLesson2QuestCondition(
       ok: false,
       markEmotion: 'explaining',
       message:
-        'Во время теста нажми стрелки ←/→ (или A/D) и Пробел, чтобы герой реально побежал и прыгнул по маршруту!',
+        'Во время теста нажми стрелки ←/→ (или A/D) и Пробел, чтобы герой пробежал по маршруту!',
+    };
+  }
+  if (!reachedFinish) {
+    return {
+      questId,
+      ok: false,
+      markEmotion: 'explaining',
+      message:
+        'Почти готово! Запусти «Тест игры» и дойди героем до финиша (выполни главную цель уровня), чтобы подтвердить победу!',
     };
   }
   if (!report.portalReachable) {
@@ -781,7 +850,7 @@ export function evaluateLesson2QuestCondition(
         questId,
         ok: false,
         markEmotion: 'concerned',
-        message: `В «Цели уровня» нужно собрать ${req} предметов, а на маршруте доступно только ${accessibleCount}. Добавь ещё награды или уменьши число в цели!`,
+        message: `В «Правилах игры» нужно собрать ${req} сокровищ, а на маршруте доступно только ${accessibleCount}. Добавь ещё награды или уменьши число в «Правилах игры»!`,
       };
     }
   }
@@ -794,25 +863,38 @@ export function evaluateLesson2QuestCondition(
 }
 
 export function getNormalizedLesson2QuestState(project: Project): Lesson2QuestProgressState {
-  const raw = project.missions['mission-02']?.lesson2Quests;
-  const completedSet = new Set<Lesson2QuestId>(raw?.completedIds ?? []);
-  // Backwards compatibility: legacy saves with completed q6_playtest keep q6_goal unlocked & done
-  if (completedSet.has('q6_playtest') && !completedSet.has('q6_goal')) {
-    completedSet.add('q6_goal');
-  }
-  const completedIds = LESSON2_MARK_QUESTS.map((q) => q.id).filter((id) =>
-    completedSet.has(id),
+  const m2 = project.missions['mission-02'];
+  const raw = m2?.lesson2Quests;
+  const rawCompleted = new Set<Lesson2QuestId>(raw?.completedIds ?? []);
+  const activeIds = new Set<Lesson2QuestId>(LESSON2_MARK_QUESTS.map((q) => q.id));
+
+  // Strict migration: drop removed q6_goal. Only allow q6_playtest if level finish/victory was genuinely reached.
+  const hasRealVictory = Boolean(
+    raw?.playtestReachedFinish ||
+      m2?.steps?.['m2-s7-level-build']?.interactionData?.level1Victory ||
+      m2?.steps?.['m2-s8-finish-play']?.interactionData?.level1Victory ||
+      m2?.steps?.['m2-s8-finish-play']?.status === 'approved',
   );
+  const completedIds = LESSON2_MARK_QUESTS.map((q) => q.id).filter((id) => {
+    if (!activeIds.has(id) || !rawCompleted.has(id)) return false;
+    if (id === 'q6_playtest' && !hasRealVictory) return false;
+    return true;
+  });
+
   const firstPending =
-    LESSON2_MARK_QUESTS.find((q) => !completedSet.has(q.id))?.id ?? 'q6_playtest';
+    LESSON2_MARK_QUESTS.find((q) => !completedIds.includes(q.id))?.id ?? 'q6_playtest';
   const activeQuestId =
-    raw?.activeQuestId && !completedSet.has(raw.activeQuestId) && LESSON2_MARK_QUESTS.some((q) => q.id === raw.activeQuestId)
+    raw?.activeQuestId &&
+    !completedIds.includes(raw.activeQuestId) &&
+    LESSON2_MARK_QUESTS.some((q) => q.id === raw.activeQuestId)
       ? raw.activeQuestId
       : firstPending;
+
   const freeBuildUnlocked = Boolean(
-    raw?.freeBuildUnlocked || completedIds.length >= LESSON2_MARK_QUESTS.length,
+    (raw?.freeBuildUnlocked && hasRealVictory && completedIds.length >= LESSON2_MARK_QUESTS.length) ||
+      (completedIds.length >= LESSON2_MARK_QUESTS.length && hasRealVictory),
   );
-  const allCompleted = completedIds.length >= LESSON2_MARK_QUESTS.length || freeBuildUnlocked;
+  const allCompleted = completedIds.length >= LESSON2_MARK_QUESTS.length && hasRealVictory;
   const normalizedCompletedIds = allCompleted
     ? LESSON2_MARK_QUESTS.map((q) => q.id)
     : completedIds;
@@ -820,16 +902,18 @@ export function getNormalizedLesson2QuestState(project: Project): Lesson2QuestPr
     completedIds: normalizedCompletedIds,
     needsRecheckIds: allCompleted
       ? []
-      : (raw?.needsRecheckIds ?? []).filter((id) => completedSet.has(id)),
+      : (raw?.needsRecheckIds ?? []).filter((id) => completedIds.includes(id)),
     activeQuestId: allCompleted ? 'q6_playtest' : activeQuestId,
     dismissedPopupQuestId: raw?.dismissedPopupQuestId ?? null,
     editorOnboardingCompleted: Boolean(raw?.editorOnboardingCompleted),
     goalConfigured: Boolean(
-      raw?.goalConfigured || completedSet.has('q6_goal') || completedSet.has('q6_playtest'),
+      raw?.goalConfigured ||
+        m2?.steps?.['m2-s6-game-setup']?.status === 'self_checked' ||
+        project.runnerGame?.gameRules?.gameSetupConfigured,
     ),
     playtestLaunched: Boolean(raw?.playtestLaunched),
     playtestMovedOrJumped: Boolean(raw?.playtestMovedOrJumped),
-    playtestReachedFinish: Boolean(raw?.playtestReachedFinish),
+    playtestReachedFinish: hasRealVictory,
     freeBuildUnlocked,
     freeBuildIntroShown: Boolean(raw?.freeBuildIntroShown),
     freeBuildNeedsRetest: Boolean(raw?.freeBuildNeedsRetest),
@@ -843,19 +927,20 @@ export function canLaunchLesson2Playtest(project: Project): {
   shortReason?: string;
 } {
   const state = getNormalizedLesson2QuestState(project);
-  if (state.completedIds.includes('q6_goal') || state.completedIds.includes('q6_playtest')) {
+  const prereqsDone = LESSON2_MARK_QUESTS.slice(0, 6).every((q) =>
+    state.completedIds.includes(q.id),
+  );
+  if (prereqsDone || state.completedIds.includes('q6_playtest') || state.freeBuildUnlocked) {
     return { allowed: true };
   }
-  const current = getCurrentMarkQuest(state);
-  const shortReason =
-    current.id === 'q6_goal'
-      ? 'Выбери цель уровня'
-      : `Выполнено ${state.completedIds.length} из 6 заданий`;
+  const doneCount = LESSON2_MARK_QUESTS.slice(0, 6).filter((q) =>
+    state.completedIds.includes(q.id),
+  ).length;
   return {
     allowed: false,
-    shortReason,
+    shortReason: `Выполнено ${doneCount} из 6 заданий`,
     reason:
-      'Сначала выполни задания 1–6 (включая выбор «Цели уровня»), и тогда откроется кнопка «Тест игры».',
+      'Сначала выполни задания 1–6 (тропинка, платформы, декор, преграда, сокровища и противник), и тогда откроется кнопка «Тест игры».',
   };
 }
 
@@ -1029,38 +1114,23 @@ export function verifyAndAdvanceLesson2Quest(
     },
   };
 
-  // Sync step m2-s6 / m2-s7 telemetry cleanly when route playtest & mandatory quests complete
+  // Sync step m2-s7-level-build & m2-s8-finish-play when route playtest & mandatory quests complete
   const nextSteps = { ...prevM2.steps };
-  if (targetQuest.id === 'q6_playtest' || allCompleted) {
-    const prevS6 = nextSteps['m2-s6-level-build'] ?? {
-      stepId: 'm2-s6-level-build',
-      status: 'in_progress' as const,
-      completedChecklist: [],
-      updatedAt: now,
-    };
-    nextSteps['m2-s6-level-build'] = {
-      ...prevS6,
-      status:
-        prevS6.status === 'approved'
-          ? 'approved'
-          : allCompleted
-            ? 'self_checked'
-            : prevS6.status,
-      interactionData: {
-        ...(prevS6.interactionData ?? {}),
-        level1Built: true,
-        level1Tested: true,
-      },
-      updatedAt: now,
-    };
+  const step6Done = Boolean(
+    prevM2.steps?.['m2-s6-game-setup']?.status === 'self_checked' ||
+      prevM2.steps?.['m2-s6-game-setup']?.status === 'approved' ||
+      prevM2.steps?.['m2-s6-game-setup']?.interactionData?.gameSetupConfigured ||
+      project.runnerGame?.gameRules?.gameSetupConfigured,
+  );
 
-    const prevS7 = nextSteps['m2-s7-items-hazards'] ?? {
-      stepId: 'm2-s7-items-hazards',
+  if (targetQuest.id === 'q6_playtest' || allCompleted) {
+    const prevS7 = nextSteps['m2-s7-level-build'] ?? {
+      stepId: 'm2-s7-level-build',
       status: 'in_progress' as const,
       completedChecklist: [],
       updatedAt: now,
     };
-    nextSteps['m2-s7-items-hazards'] = {
+    nextSteps['m2-s7-level-build'] = {
       ...prevS7,
       status:
         prevS7.status === 'approved'
@@ -1070,13 +1140,39 @@ export function verifyAndAdvanceLesson2Quest(
             : prevS7.status,
       interactionData: {
         ...(prevS7.interactionData ?? {}),
+        level1Built: true,
         level1Tested: true,
+        level1Victory: true,
+      },
+      updatedAt: now,
+    };
+
+    const prevS8 = nextSteps['m2-s8-finish-play'] ?? {
+      stepId: 'm2-s8-finish-play',
+      status: 'in_progress' as const,
+      completedChecklist: [],
+      updatedAt: now,
+    };
+    nextSteps['m2-s8-finish-play'] = {
+      ...prevS8,
+      status:
+        prevS8.status === 'approved'
+          ? 'approved'
+          : allCompleted && step6Done
+            ? 'self_checked'
+            : prevS8.status,
+      interactionData: {
+        ...(prevS8.interactionData ?? {}),
+        level1Tested: true,
+        level1Victory: true,
       },
       updatedAt: now,
     };
   }
 
-  const nextCompleted = prevM2.status === 'completed' || allCompleted;
+  const nextCompleted = Boolean(
+    (prevM2.status === 'completed' && allCompleted) || (allCompleted && step6Done),
+  );
   const nextProject: Project = {
     ...project,
     coins: rewardOutcome.wallet,

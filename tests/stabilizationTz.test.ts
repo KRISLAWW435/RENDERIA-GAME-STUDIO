@@ -272,6 +272,7 @@ test('Stage 1.1: passability validates real hero collider at spawn and reports s
 test('Stage 1.2: completed 7/7 Mark quests lock into completion mode and never revert to Quest 1 / recheck', () => {
   const proj = createNewProject('Квест', 'Марка');
   proj.runnerGame.levels = ensureLesson3CampaignLevels(proj.runnerGame);
+  proj.runnerGame.gameRules = { ...proj.runnerGame.gameRules!, gameSetupConfigured: true };
   proj.missions['mission-02'] = {
     missionId: 'mission-02',
     status: 'completed',
@@ -280,14 +281,17 @@ test('Stage 1.2: completed 7/7 Mark quests lock into completion mode and never r
       activeQuestId: 'q1_route',
       completedIds: [
         'q1_route',
-        'q2_obstacle',
+        'q2_platforms',
         'q3_decor',
+        'q2_obstacle',
         'q4_collectible',
         'q5_enemy',
-        'q6_goal',
         'q6_playtest',
       ],
       needsRecheckIds: ['q1_route', 'q3_decor'],
+      playtestLaunched: true,
+      playtestMovedOrJumped: true,
+      playtestReachedFinish: true,
       freeBuildUnlocked: true,
       editorOnboardingCompleted: true,
     },

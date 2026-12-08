@@ -82,7 +82,7 @@ export type GameGoalTemplateId =
   | 'reach_zone'
   | 'custom';
 
-export type TimerMode = 'off' | '30' | '45' | '60' | 'custom';
+export type TimerMode = 'off' | '30' | '45' | '60' | '90' | '120' | 'custom';
 export type TimeUpOutcome = 'retry' | 'finish';
 export type BonusRuleId = 'none' | 'collect_5' | 'collect_10' | 'score_50' | 'no_damage' | 'beat_timer';
 
@@ -177,9 +177,10 @@ export interface GameRulesConfig {
   timerSeconds: number;
   timeUpOutcome: TimeUpOutcome;
   bonusRuleId: BonusRuleId;
-  levelClearBonusPoints: 0 | 50 | 100 | 150;
+  levelClearBonusPoints: 0 | 50 | 100 | 150 | 250 | 500;
   primaryGoal?: PrimaryGoalConfig;
   bonusGoals?: BonusGoalConfig[];
+  gameSetupConfigured?: boolean;
 }
 
 export interface TechnicalImageCheckBounds {
@@ -752,8 +753,9 @@ export interface StepState {
 
 export type Lesson2QuestId =
   | 'q1_route'
-  | 'q2_obstacle'
+  | 'q2_platforms'
   | 'q3_decor'
+  | 'q2_obstacle'
   | 'q4_collectible'
   | 'q5_enemy'
   | 'q6_goal'

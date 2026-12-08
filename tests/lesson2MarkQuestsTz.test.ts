@@ -62,7 +62,11 @@ function makeMinimalPlayableTilemap(): TilemapLevelData {
 function makeLesson2TestProject(tilemap?: TilemapLevelData): Project {
   const proj = createNewProject('Милана', 'Тестова');
   proj.activeMissionId = 'mission-02';
-  proj.activeStepId = 'm2-s6-level-build';
+  proj.activeStepId = 'm2-s7-level-build';
+  proj.runnerGame.gameRules = {
+    ...proj.runnerGame.gameRules!,
+    gameSetupConfigured: true,
+  };
   proj.runnerGame.levels[0] = {
     ...proj.runnerGame.levels[0],
     gameplayMode: 'platformer',
@@ -265,15 +269,15 @@ test('2. Route passability check (q1_route): requires >= 5 connected blocks and 
   assert.equal(validCheck.ok, true);
 });
 
-test('3. Sequential Mark quest unlocking: quests 2..7 cannot skip ahead and playtest gates on q6_goal', () => {
+test('3. Sequential Mark quest unlocking: quests 2..7 cannot skip ahead and playtest gates on q5_enemy', () => {
   const proj = makeLesson2TestProject();
   const state = getNormalizedLesson2QuestState(proj);
 
   assert.equal(LESSON2_MARK_QUESTS.length, 7);
   assert.equal(isQuestUnlocked(state, 'q1_route'), true);
+  assert.equal(isQuestUnlocked(state, 'q2_platforms'), false);
   assert.equal(isQuestUnlocked(state, 'q2_obstacle'), false);
   assert.equal(isQuestUnlocked(state, 'q5_enemy'), false);
-  assert.equal(isQuestUnlocked(state, 'q6_goal'), false);
   assert.equal(isQuestUnlocked(state, 'q6_playtest'), false);
   assert.equal(canLaunchLesson2Playtest(proj).allowed, false);
 
@@ -283,7 +287,7 @@ test('3. Sequential Mark quest unlocking: quests 2..7 cannot skip ahead and play
   assert.equal(skipAttempt.nextProject.coins.balance, 0);
 });
 
-test('4. All 7 Mark quests validate real level state, physics & goal, and broken completed quests flag recheck without deducting ReCoins', () => {
+test('4. All 7 Mark quests validate real level state, physics & finish playthrough, and broken completed quests flag recheck without deducting ReCoins', () => {
   let proj = makeLesson2TestProject();
 
   // Quest 1: valid route (>= 5 connected blocks)
@@ -292,29 +296,13 @@ test('4. All 7 Mark quests validate real level state, physics & goal, and broken
   assert.equal(stepRes.coinsAwarded, 2);
   proj = stepRes.nextProject;
 
-  // Quest 2: hazard placed off-route fails, on-route passes
-  proj.runnerGame.levels[0].tilemap!.cells.push({
-    col: 28,
-    row: 1,
-    ref: 'preset:obs:forest-thorns',
-    category: 'object',
-    kind: 'hazard',
-  });
-  let q2Fail = verifyAndAdvanceLesson2Quest(proj, 'q2_obstacle');
-  assert.equal(q2Fail.result.ok, false);
-  assert.equal(q2Fail.coinsAwarded, 0);
-
-  proj.runnerGame.levels[0].tilemap!.cells = proj.runnerGame.levels[0].tilemap!.cells.filter(
-    (c) => !(c.col === 28 && c.row === 1),
+  // Quest 2: additional platforms on another height (fails when flat, passes when raised platform added)
+  assert.equal(evaluateLesson2QuestCondition(proj, 'q2_platforms').ok, false);
+  proj.runnerGame.levels[0].tilemap!.cells.push(
+    { col: 8, row: 7, ref: 'preset:tile:plat-floating', category: 'platform', kind: 'solid' },
+    { col: 9, row: 7, ref: 'preset:tile:plat-floating', category: 'platform', kind: 'solid' },
   );
-  proj.runnerGame.levels[0].tilemap!.cells.push({
-    col: 7,
-    row: 9,
-    ref: 'preset:obs:forest-thorns',
-    category: 'object',
-    kind: 'hazard',
-  });
-  stepRes = verifyAndAdvanceLesson2Quest(proj, 'q2_obstacle');
+  stepRes = verifyAndAdvanceLesson2Quest(proj, 'q2_platforms');
   assert.equal(stepRes.result.ok, true);
   assert.equal(stepRes.coinsAwarded, 1);
   proj = stepRes.nextProject;
@@ -342,7 +330,34 @@ test('4. All 7 Mark quests validate real level state, physics & goal, and broken
   assert.equal(getMission2CoinsEarned(proj.coins), 4);
   proj.runnerGame.levels[0].tilemap!.cells.push(...savedDecorCells);
 
-  // Quest 4: collectible reachable from route
+  // Quest 4: hazard placed off-route fails, on-route passes
+  proj.runnerGame.levels[0].tilemap!.cells.push({
+    col: 28,
+    row: 1,
+    ref: 'preset:obs:forest-thorns',
+    category: 'object',
+    kind: 'hazard',
+  });
+  const q4Fail = verifyAndAdvanceLesson2Quest(proj, 'q2_obstacle');
+  assert.equal(q4Fail.result.ok, false);
+  assert.equal(q4Fail.coinsAwarded, 0);
+
+  proj.runnerGame.levels[0].tilemap!.cells = proj.runnerGame.levels[0].tilemap!.cells.filter(
+    (c) => !(c.col === 28 && c.row === 1),
+  );
+  proj.runnerGame.levels[0].tilemap!.cells.push({
+    col: 7,
+    row: 9,
+    ref: 'preset:obs:forest-thorns',
+    category: 'object',
+    kind: 'hazard',
+  });
+  stepRes = verifyAndAdvanceLesson2Quest(proj, 'q2_obstacle');
+  assert.equal(stepRes.result.ok, true);
+  assert.equal(stepRes.coinsAwarded, 1);
+  proj = stepRes.nextProject;
+
+  // Quest 5: collectible reachable from route
   proj.runnerGame.levels[0].tilemap!.cells.push({
     col: 28,
     row: 0,
@@ -363,7 +378,8 @@ test('4. All 7 Mark quests validate real level state, physics & goal, and broken
   assert.equal(stepRes.coinsAwarded, 2);
   proj = stepRes.nextProject;
 
-  // Quest 5: exactly 1 enemy
+  // Quest 6: exactly 1 enemy unlocks Playtest
+  assert.equal(canLaunchLesson2Playtest(proj).allowed, false);
   assert.equal(evaluateLesson2QuestCondition(proj, 'q5_enemy').ok, false);
   proj.runnerGame.levels[0].tilemap!.cells.push({
     col: 11,
@@ -376,22 +392,15 @@ test('4. All 7 Mark quests validate real level state, physics & goal, and broken
   assert.equal(stepRes.result.ok, true);
   assert.equal(stepRes.coinsAwarded, 1);
   proj = stepRes.nextProject;
-
-  // Quest 6: Level Goal confirmation unlocks Playtest
-  assert.equal(canLaunchLesson2Playtest(proj).allowed, false);
-  assert.equal(evaluateLesson2QuestCondition(proj, 'q6_goal').ok, false);
-  proj.missions['mission-02']!.lesson2Quests!.goalConfigured = true;
-  stepRes = verifyAndAdvanceLesson2Quest(proj, 'q6_goal');
-  assert.equal(stepRes.result.ok, true);
-  assert.equal(stepRes.coinsAwarded, 1);
-  proj = stepRes.nextProject;
   assert.equal(canLaunchLesson2Playtest(proj).allowed, true);
 
-  // Quest 7: requires playtest launch + movement/jump + valid goal/route
+  // Quest 7: requires playtest launch + movement/jump + actual finish victory
   assert.equal(evaluateLesson2QuestCondition(proj, 'q6_playtest').ok, false);
   proj.missions['mission-02']!.lesson2Quests!.playtestLaunched = true;
   assert.equal(evaluateLesson2QuestCondition(proj, 'q6_playtest').ok, false);
   proj.missions['mission-02']!.lesson2Quests!.playtestMovedOrJumped = true;
+  assert.equal(evaluateLesson2QuestCondition(proj, 'q6_playtest').ok, false);
+  proj.missions['mission-02']!.lesson2Quests!.playtestReachedFinish = true;
   stepRes = verifyAndAdvanceLesson2Quest(proj, 'q6_playtest');
   assert.equal(stepRes.result.ok, true);
   assert.equal(stepRes.coinsAwarded, 2);
@@ -500,9 +509,11 @@ test('8. Lesson 2 ReCoins economy totals strictly 15 ReCoins (5 hero motions + 1
     'm2-s5-motion-check',
   ).wallet;
 
-  // Populate valid elements for all 6 quests
+  // Populate valid elements for all 7 quests
   const cells = proj.runnerGame.levels[0].tilemap!.cells;
   cells.push(
+    { col: 8, row: 7, ref: 'preset:tile:plat-floating', category: 'platform', kind: 'solid' },
+    { col: 9, row: 7, ref: 'preset:tile:plat-floating', category: 'platform', kind: 'solid' },
     { col: 7, row: 9, ref: 'preset:obs:forest-thorns', category: 'object', kind: 'hazard' },
     { col: 4, row: 9, ref: 'preset:tile:decor-bush', category: 'decor', kind: 'decor' },
     { col: 5, row: 8, ref: 'preset:col:forest-berry', category: 'object', kind: 'collectible' },
@@ -513,6 +524,7 @@ test('8. Lesson 2 ReCoins economy totals strictly 15 ReCoins (5 hero motions + 1
     goalConfigured: true,
     playtestLaunched: true,
     playtestMovedOrJumped: true,
+    playtestReachedFinish: true,
   };
 
   for (const q of LESSON2_MARK_QUESTS) {
@@ -616,14 +628,28 @@ test('11. Onboarding runs before Quest 1, compact quest bar omits inline strip, 
   assert.equal(creatorSrc.includes('Убрать белый фон'), true);
   assert.equal(creatorSrc.includes('PhotoRoom (сложный фон)'), true);
 
-  // Legacy completed save migration preserves q6_goal + playtest unlocked
+  // Strict legacy migration: removes obsolete q6_goal and requires real finish victory for q6_playtest
   const legacyProj = makeLesson2TestProject();
   legacyProj.missions['mission-02']!.lesson2Quests = {
-    completedIds: ['q1_route', 'q2_obstacle', 'q3_decor', 'q4_collectible', 'q5_enemy', 'q6_playtest'],
+    completedIds: [
+      'q1_route',
+      'q2_platforms',
+      'q3_decor',
+      'q2_obstacle',
+      'q4_collectible',
+      'q5_enemy',
+      'q6_goal' as never,
+      'q6_playtest',
+    ],
   };
-  const migrated = normalizeLoadedProject(JSON.parse(JSON.stringify(legacyProj)));
-  assert.equal(migrated.missions['mission-02']?.lesson2Quests?.completedIds.includes('q6_goal'), true);
-  assert.equal(canLaunchLesson2Playtest(migrated).allowed, true);
+  const migratedWithoutVictory = normalizeLoadedProject(JSON.parse(JSON.stringify(legacyProj)));
+  assert.equal(migratedWithoutVictory.missions['mission-02']?.lesson2Quests?.completedIds.includes('q6_goal' as never), false);
+  assert.equal(migratedWithoutVictory.missions['mission-02']?.lesson2Quests?.completedIds.includes('q6_playtest'), false);
+  assert.equal(canLaunchLesson2Playtest(migratedWithoutVictory).allowed, true);
+
+  legacyProj.missions['mission-02']!.lesson2Quests.playtestReachedFinish = true;
+  const migratedWithVictory = normalizeLoadedProject(JSON.parse(JSON.stringify(legacyProj)));
+  assert.equal(migratedWithVictory.missions['mission-02']?.lesson2Quests?.completedIds.includes('q6_playtest'), true);
 });
 
 test('12. Manual-testing workflow fixes: Finish rename, permanent Save/Playtest, sidebar resize, reactive quest check & in-category custom materials', () => {

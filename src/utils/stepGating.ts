@@ -3,6 +3,7 @@ import type { MissionConfig, MissionStepConfig, Project } from '../types/project
 import type { DirectorChecklistItem } from '../components/director/DirectorPanel';
 import { validateFullGameBrief } from './gameBriefValidation';
 import { analyzePlatformerPassability } from './platformerPassability';
+import { isLesson2Completed } from './projectStatus';
 
 export interface StepRequirementEvaluation {
   canAdvance: boolean;
@@ -573,76 +574,65 @@ export function evaluateStepRequirements(
     };
   }
 
-  if (step.id === 'm2-s6-level-build') {
-    const lvl1 = project.runnerGame.levels[0];
-    const tm = lvl1?.tilemap;
-    const solidCount = (tm?.cells || []).filter(
-      (c) => (c.kind ?? (c.category === 'decor' ? 'decor' : 'solid')) === 'solid',
-    ).length;
-    const hasPlatformsOrGround = Boolean(tm && solidCount >= 4 && tm.spawn && tm.portal);
-    const testedOrEdited = Boolean(
-      stepState?.interactionData?.level1Built ||
-        stepState?.interactionData?.level1Tested ||
-        manualChecked.includes('Основа уровня построена'),
+  if (step.id === 'm2-s6-game-setup') {
+    const lesson2Done = isLesson2Completed(project);
+    const done = Boolean(
+      lesson2Done ||
+        stepState?.status === 'self_checked' ||
+        stepState?.status === 'approved' ||
+        stepState?.interactionData?.gameSetupConfigured ||
+        project.runnerGame?.gameRules?.gameSetupConfigured,
     );
-    const items: DirectorChecklistItem[] = [
-      {
-        id: 'm2-level-ground',
-        label: 'На карте размещены старт, платформы и финишный портал',
-        done: hasPlatformsOrGround,
-      },
-      {
-        id: 'm2-level-built-confirm',
-        label: 'Маршрут собран и запущен в тестовой игре',
-        done: testedOrEdited,
-      },
-    ];
-    const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {
-      canAdvance: missing.length === 0,
-      missingItems: missing,
-      checklistItems: items,
+      canAdvance: done,
+      missingItems: done
+        ? []
+        : ['Выбери параметры игры и нажми «Всё готово! Перейти к созданию уровня»'],
+      checklistItems: [
+        {
+          id: 'm2-game-setup-done',
+          label: 'Выбраны цель, жизни, сложность и стиль интерфейса игры',
+          done,
+        },
+      ],
     };
   }
 
-  if (step.id === 'm2-s7-items-hazards') {
-    const lvl1 = project.runnerGame.levels[0];
-    const hasObs = Boolean(
-      lvl1 &&
-        (lvl1.obstacleRefs.length >= 1 ||
-          Boolean(lvl1.tilemap?.cells?.some((c) => c.kind === 'hazard'))),
+  if (step.id === 'm2-s7-level-build') {
+    const lesson2Done = isLesson2Completed(project);
+    const qState = project.missions?.['mission-02']?.lesson2Quests;
+    const completedIds = new Set(qState?.completedIds ?? []);
+    const routeAndPlatforms = Boolean(
+      lesson2Done || (completedIds.has('q1_route') && completedIds.has('q2_platforms')),
     );
-    const hasCol = Boolean(
-      lvl1 &&
-        (lvl1.collectibleRefs.length >= 1 ||
-          Boolean(lvl1.tilemap?.cells?.some((c) => c.kind === 'collectible'))),
+    const worldElementsDone = Boolean(
+      lesson2Done ||
+        (completedIds.has('q3_decor') &&
+          completedIds.has('q2_obstacle') &&
+          completedIds.has('q4_collectible') &&
+          completedIds.has('q5_enemy')),
     );
-    const passability = lvl1?.tilemap ? analyzePlatformerPassability(lvl1.tilemap) : null;
-    const portalReachable = passability ? passability.status !== 'unpassable' : true;
-    const tested =
-      Boolean(stepState?.interactionData?.level1Tested) ||
-      manualChecked.includes('Путь до портала проходим и проверен в игре');
+    const levelVictoryDone = Boolean(
+      lesson2Done ||
+        (completedIds.has('q6_playtest') &&
+          (qState?.playtestReachedFinish ||
+            stepState?.interactionData?.level1Victory)),
+    );
     const items: DirectorChecklistItem[] = [
       {
-        id: 'На уровне есть хотя бы 1 преграда (опасность)',
-        label: 'На уровне есть хотя бы 1 преграда (опасность)',
-        done: hasObs,
+        id: 'm2-level-route-platforms',
+        label: 'Построены тропинка и дополнительные платформы (Задания 1–2)',
+        done: routeAndPlatforms,
       },
       {
-        id: 'На уровне есть хотя бы 1 монета или кристалл',
-        label: 'На уровне есть хотя бы 1 монета или кристалл',
-        done: hasCol,
+        id: 'm2-level-world-elements',
+        label: 'Добавлены декор, преграда, сокровища и противник (Задания 3–6)',
+        done: worldElementsDone,
       },
       {
-        id: 'Финишный портал достижим',
-        label: 'Путь до финишного портала проходим',
-        done: portalReachable,
-      },
-      {
-        id: 'Путь до портала проходим и проверен в игре',
-        label: 'Проверен тестовый забег по уровню в Play Preview',
-        done: tested,
-        manual: true,
+        id: 'm2-level-playthrough',
+        label: 'Пройден тест игры до победы (Задание 7)',
+        done: levelVictoryDone,
       },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
@@ -654,34 +644,25 @@ export function evaluateStepRequirements(
   }
 
   if (step.id === 'm2-s8-finish-play') {
-    const approved = stepState?.status === 'approved';
-    const lvl1 = project.runnerGame.levels[0];
-    const difficultySet = Boolean(
-      stepState?.interactionData?.difficultyConfigured || lvl1?.tilemap?.difficultyPreset,
+    const lesson2Done = isLesson2Completed(project);
+    const done = Boolean(
+      lesson2Done ||
+        stepState?.status === 'self_checked' ||
+        stepState?.status === 'approved' ||
+        stepState?.interactionData?.level1Victory,
     );
-    const levelVictory = Boolean(stepState?.interactionData?.level1Victory);
-    const items: DirectorChecklistItem[] = [
-      {
-        id: 'm2-s8-difficulty',
-        label: 'Выбрана сложность уровня (Лёгкий / Средний / Сложный)',
-        done: difficultySet || approved,
-      },
-      {
-        id: 'm2-s8-victory',
-        label: 'Уровень пройден героем от старта до финишного портала',
-        done: levelVictory || approved,
-      },
-      {
-        id: 'm2-s8-mentor',
-        label: 'Получено одобрение наставника (CP03 и ZIP)',
-        done: approved,
-      },
-    ];
-    const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {
-      canAdvance: approved,
-      missingItems: missing,
-      checklistItems: items,
+      canAdvance: done,
+      missingItems: done
+        ? []
+        : ['Заверши все обязательные задания на Шаге 7, чтобы открыть итоги урока'],
+      checklistItems: [
+        {
+          id: 'm2-s8-completed',
+          label: 'Урок 2 завершён — первый уровень готов к игре',
+          done,
+        },
+      ],
     };
   }
 

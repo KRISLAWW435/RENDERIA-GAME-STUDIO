@@ -37,6 +37,7 @@ interface Lesson2MarkQuestWidgetProps {
   onReplayOnboarding?: () => void;
   onContinueCreating?: () => void;
   onGoToStudio?: () => void;
+  onLesson2CompletedGoToStep8?: () => void;
   openQuestAfterTourNonce?: number;
   insideFullscreenContainer?: boolean;
   suppressAutoPopup?: boolean;
@@ -52,14 +53,14 @@ interface QuestDialogFeedback {
   allCompleted: boolean;
 }
 
-const COMPACT_ACTION_BY_QUEST: Record<Lesson2QuestId, string> = {
+const COMPACT_ACTION_BY_QUEST: Partial<Record<Lesson2QuestId, string>> = {
   q1_route: 'Построй дорогу минимум из 5 связанных блоков от зелёного старта к жёлтому финишу',
-  q2_obstacle: 'Поставь 1 препятствие из «Опасности» на игровой маршрут',
+  q2_platforms: 'Добавь платформы или ступеньки на разной высоте для прыжков',
   q3_decor: 'Добавь хотя бы 1 украшение из вкладки «Декор»',
-  q4_collectible: 'Размести доступную награду из вкладки «Бонусы»',
+  q2_obstacle: 'Поставь 1 препятствие из вкладки «Опасности» на игровой маршрут',
+  q4_collectible: 'Размести хотя бы 1 награду из вкладки «Бонусы»',
   q5_enemy: 'Выбери и поставь 1 противника из вкладки «Враги»',
-  q6_goal: 'Выбери и подтверди условие победы во вкладке «Цель уровня»',
-  q6_playtest: 'Нажми «Тест игры», подвигайся и проверь путь до цели',
+  q6_playtest: 'Нажми «Тест игры», подвигайся и дойди до победы на уровне',
 };
 
 export function Lesson2MarkQuestWidget({
@@ -69,6 +70,7 @@ export function Lesson2MarkQuestWidget({
   onReplayOnboarding,
   onContinueCreating,
   onGoToStudio,
+  onLesson2CompletedGoToStep8,
   openQuestAfterTourNonce = 0,
   insideFullscreenContainer = false,
   suppressAutoPopup = false,
@@ -209,6 +211,39 @@ export function Lesson2MarkQuestWidget({
       if (!outcome.result.ok && !showDialogOnFail) {
         return false;
       }
+      const wasFreeBuildIntroShown = Boolean(
+        snapshot.missions?.['mission-02']?.lesson2Quests?.freeBuildIntroShown,
+      );
+
+      if (outcome.result.ok && outcome.allCompleted && !wasFreeBuildIntroShown && onLesson2CompletedGoToStep8) {
+        onUpdateProject((prev) => {
+          const res = verifyAndAdvanceLesson2Quest(prev, questIdToVerify).nextProject;
+          const prevM2 = res.missions['mission-02'];
+          if (!prevM2?.lesson2Quests) return res;
+          return {
+            ...res,
+            missions: {
+              ...res.missions,
+              'mission-02': {
+                ...prevM2,
+                lesson2Quests: {
+                  ...prevM2.lesson2Quests,
+                  freeBuildIntroShown: true,
+                },
+              },
+            },
+          };
+        });
+        soundFx.playReward();
+        if (outcome.coinsAwarded > 0) {
+          setRecentCoinBurst(outcome.coinsAwarded);
+        }
+        setFeedback(null);
+        setPopupOpen(false);
+        onLesson2CompletedGoToStep8();
+        return true;
+      }
+
       onUpdateProject((prev) => verifyAndAdvanceLesson2Quest(prev, questIdToVerify).nextProject);
 
       if (outcome.result.ok) {
@@ -232,7 +267,7 @@ export function Lesson2MarkQuestWidget({
       setPopupOpen(true);
       return outcome.result.ok;
     },
-    [onUpdateProject],
+    [onUpdateProject, onLesson2CompletedGoToStep8],
   );
 
   // Automatic sequential verification when map, goal, or playtest state satisfies active quest

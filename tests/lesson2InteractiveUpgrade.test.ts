@@ -348,6 +348,7 @@ test('Lesson 2 Free Build unlocks after 7/7 quests, caps ReCoins at 15, and rais
       goalConfigured: true,
       playtestLaunched: true,
       playtestMovedOrJumped: true,
+      playtestReachedFinish: true,
     },
   };
 

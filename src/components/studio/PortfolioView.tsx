@@ -174,6 +174,7 @@ export function PortfolioView({
             const statusLabel = getPortfolioWorkStatusLabel(work);
             const displayTitle = getProjectDisplayTitle(work);
             const createdLabel = getProjectCreationDateLabel(work.createdAt);
+            const updatedLabel = getProjectUpdatedLabel(work.updatedAt);
             const highlights = buildProjectSummaryHighlights(work);
 
             return (
@@ -218,9 +219,13 @@ export function PortfolioView({
                       <span>·</span>
                       <span>Уровней: {highlights.levelCount}</span>
                     </div>
-                    <div className="text-[11px] text-[#8DA2A6] inline-flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5" />
-                      <span>Создана: {createdLabel}</span>
+                    <div className="text-[11px] text-[#8DA2A6] flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>Создана: {createdLabel}</span>
+                      </span>
+                      <span>·</span>
+                      <span>Обновлена: {updatedLabel}</span>
                     </div>
                   </div>
 

@@ -1,5 +1,6 @@
 import type { MissionProgress, Project } from '../types/project';
-import { LESSON2_MARK_QUESTS } from './lesson2MarkQuests';
+import { getGameUiThemePreset } from './gameUiThemes';
+import { describeLevelGoalForChild, LESSON2_MARK_QUESTS, resolveLevelPrimaryGoal } from './lesson2MarkQuests';
 
 export type StudioProjectStatus = 'ready' | 'in_progress';
 export type PortfolioWorkStatus = 'completed' | 'in_progress';
@@ -7,11 +8,31 @@ export type PortfolioWorkStatus = 'completed' | 'in_progress';
 export function isLesson2Completed(project: Project): boolean {
   const m2: MissionProgress | undefined = project.missions?.['mission-02'];
   if (!m2) return false;
-  if (m2.status === 'completed') return true;
   const q = m2.lesson2Quests;
-  if (!q) return false;
-  if (q.freeBuildUnlocked) return true;
-  return (q.completedIds?.length ?? 0) >= LESSON2_MARK_QUESTS.length;
+  const step6Done = Boolean(
+    project.runnerGame?.gameRules?.gameSetupConfigured ||
+      m2.steps?.['m2-s6-game-setup']?.status === 'self_checked' ||
+      m2.steps?.['m2-s6-game-setup']?.status === 'approved' ||
+      m2.steps?.['m2-s6-game-setup']?.interactionData?.gameSetupConfigured,
+  );
+  const allQuestsDone = Boolean(
+    q && LESSON2_MARK_QUESTS.every((def) => q.completedIds?.includes(def.id)),
+  );
+  const levelVerified = Boolean(
+    q?.playtestReachedFinish ||
+      m2.steps?.['m2-s7-level-build']?.interactionData?.level1Victory ||
+      m2.steps?.['m2-s8-finish-play']?.interactionData?.level1Victory ||
+      m2.steps?.['m2-s8-finish-play']?.status === 'approved',
+  );
+  if (step6Done && allQuestsDone && levelVerified) return true;
+  if (
+    m2.status === 'completed' &&
+    levelVerified &&
+    (allQuestsDone || m2.steps?.['m2-s8-finish-play']?.status === 'approved')
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function isProjectGameCompleted(project: Project): boolean {
@@ -84,6 +105,9 @@ export interface ProjectSummaryHighlights {
   gameTitle: string;
   worldName: string;
   heroName: string;
+  uiThemeName: string;
+  primaryGoalLabel: string;
+  levelName: string;
   levelCount: number;
   platformsCount: number;
   collectiblesCount: number;
@@ -94,10 +118,15 @@ export interface ProjectSummaryHighlights {
 export function buildProjectSummaryHighlights(project: Project): ProjectSummaryHighlights {
   const level1 = project.runnerGame?.levels?.[0];
   const cells = level1?.tilemap?.cells ?? [];
+  const uiThemeName = getGameUiThemePreset(project.runnerGame?.uiConfig?.themeId).name;
+  const primaryGoal = resolveLevelPrimaryGoal(level1, project.runnerGame?.gameRules);
   return {
     gameTitle: getProjectDisplayTitle(project),
     worldName: project.gameBrief?.world?.trim() || 'Игровой мир',
     heroName: project.runnerGame?.character?.name?.trim() || project.gameBrief?.hero?.trim() || 'Главный герой',
+    uiThemeName,
+    primaryGoalLabel: describeLevelGoalForChild(primaryGoal),
+    levelName: level1?.name?.trim() || 'Уровень 1',
     levelCount: project.runnerGame?.levels?.length ?? 1,
     platformsCount: cells.filter((c) => c.kind === 'solid' || c.category === 'platform' || c.category === 'surface').length,
     collectiblesCount: cells.filter((c) => c.kind === 'collectible').length,

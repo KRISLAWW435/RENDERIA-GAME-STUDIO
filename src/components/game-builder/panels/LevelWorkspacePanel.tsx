@@ -90,7 +90,7 @@ interface LevelWorkspacePanelProps {
   onLevelEdited?: () => void;
   rasterUrls?: Record<string, string>;
   includeRulesInLesson3?: boolean;
-  lesson2Stage?: 'level-build' | 'items-hazards' | 'finish-play';
+  lesson2Stage?: 'game-setup' | 'level-build' | 'items-hazards' | 'finish-play';
   initialStudioTab?: StudioSectionTab;
   onPlayTestRequest?: () => void;
   onPlayTested?: () => void;
@@ -98,6 +98,7 @@ interface LevelWorkspacePanelProps {
   onOpenSpriteCutter?: () => void;
   onContinueCreating?: () => void;
   onGoToStudio?: () => void;
+  onLesson2CompletedGoToStep8?: () => void;
 }
 
 function toggleMultiRef(list: string[], ref: string, allowEmpty = true): string[] {
@@ -127,6 +128,7 @@ export function LevelWorkspacePanel({
   onOpenSpriteCutter,
   onContinueCreating,
   onGoToStudio,
+  onLesson2CompletedGoToStep8,
 }: LevelWorkspacePanelProps) {
   const cfg = project.runnerGame;
   const safeLevelIdx = Math.min(Math.max(0, activeLevelIdx), Math.max(0, cfg.levels.length - 1));
@@ -2331,6 +2333,7 @@ export function LevelWorkspacePanel({
               onOpenSpriteCutter={onOpenSpriteCutter}
               onContinueCreating={onContinueCreating}
               onGoToStudio={onGoToStudio}
+              onLesson2CompletedGoToStep8={onLesson2CompletedGoToStep8}
             />
           ) : (
             <div className="space-y-4">

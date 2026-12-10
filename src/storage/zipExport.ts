@@ -1,6 +1,11 @@
 import JSZip from 'jszip';
 import type { Project, StudentProfile } from '../types/project';
-import { getAllProjectBlobs, listProjectsByProfile } from './indexeddb';
+import {
+  getAllProfileLibraryBlobsByOwner,
+  getAllProjectBlobs,
+  listProfileLibraryAssetsByOwner,
+  listProjectsByProfile,
+} from './indexeddb';
 
 export interface ZipManifestFileEntry {
   path: string;
@@ -254,6 +259,27 @@ export async function buildProfileBackupZipBlob(
       assetRelativePaths,
     });
   }
+
+  const libraryAssets = await listProfileLibraryAssetsByOwner(profile.profileId);
+  const libraryBlobs = await getAllProfileLibraryBlobsByOwner(profile.profileId);
+  const libBlobMap = new Map(libraryBlobs.map((b) => [b.assetId, b]));
+  const libPaths: Record<string, string> = {};
+  for (const libAsset of libraryAssets) {
+    const safeName = sanitizeFileSegment(`${libAsset.id}_${libAsset.fileName}`) || libAsset.id;
+    const relPath = `library/blobs/${safeName}`;
+    libPaths[libAsset.id] = relPath;
+    const stored = libBlobMap.get(libAsset.id);
+    if (stored) {
+      const buf = await stored.blob.arrayBuffer();
+      zip.file(relPath, buf);
+      manifestFiles.push({
+        path: relPath,
+        size: buf.byteLength,
+        sha256: await computeSha256(buf),
+      });
+    }
+  }
+  await addJson('library/assets.json', { assets: libraryAssets, relativePaths: libPaths });
 
   const readme = [
     'RENDERIA GAME STUDIO — Полный бэкап профиля ученика',

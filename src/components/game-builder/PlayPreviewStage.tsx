@@ -48,8 +48,15 @@ interface PlayPreviewStageProps {
   onModeChange?: (isPlaying: boolean) => void;
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
-  onPlayProgress?: (info: { moved: boolean; jumped: boolean; completed: boolean }) => void;
+  onPlayProgress?: (info: {
+    moved: boolean;
+    jumped: boolean;
+    attacked?: boolean;
+    enemyHit?: boolean;
+    completed: boolean;
+  }) => void;
   onReturnToArtwork?: () => void;
+  showIntroStory?: boolean;
 }
 
 function tryLockLandscapeOrientation() {
@@ -84,6 +91,7 @@ export function PlayPreviewStage({
   onLevelCompleted,
   onPlayProgress,
   onReturnToArtwork,
+  showIntroStory = true,
 }: PlayPreviewStageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -95,6 +103,8 @@ export function PlayPreviewStage({
   onPlayProgressRef.current = onPlayProgress;
   const levelCompletedFiredRef = useRef(false);
   const lastProgressKeyRef = useRef('');
+  const seenStoryIdsRef = useRef<Set<string>>(new Set());
+  const [storyLevelIdx, setStoryLevelIdx] = useState<number | null>(null);
 
   const [stageScale, setStageScale] = useState(1);
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(fullscreenOnly);
@@ -237,11 +247,15 @@ export function PlayPreviewStage({
     const rawRefs = [
       cfg.startScreen.startScreenArtworkRef,
       cfg.startScreen.backgroundRef,
+      cfg.character.gameplay?.projectileSpriteRef,
       ...Object.values(cfg.character.poses),
       ...(cfg.character.idleFrames || []),
       ...(cfg.character.runFrames || []),
       ...(cfg.character.jumpFrames || []),
       ...(cfg.character.fallFrames || []),
+      ...(cfg.character.attackFrames || []),
+      ...(cfg.character.hitFrames || cfg.character.hurtFrames || []),
+      ...(cfg.character.deathFrames || []),
       ...cfg.levels.flatMap((l) => [
         l.backgroundRef,
         l.groundRef,
@@ -296,11 +310,15 @@ export function PlayPreviewStage({
     const rawRefs = [
       cfg.startScreen.startScreenArtworkRef,
       cfg.startScreen.backgroundRef,
+      cfg.character.gameplay?.projectileSpriteRef,
       ...Object.values(cfg.character.poses),
       ...(cfg.character.idleFrames || []),
       ...(cfg.character.runFrames || []),
       ...(cfg.character.jumpFrames || []),
       ...(cfg.character.fallFrames || []),
+      ...(cfg.character.attackFrames || []),
+      ...(cfg.character.hitFrames || cfg.character.hurtFrames || []),
+      ...(cfg.character.deathFrames || []),
       ...cfg.levels.flatMap((l) => [
         l.backgroundRef,
         l.groundRef,
@@ -368,6 +386,30 @@ export function PlayPreviewStage({
     if (idleFramesMissing) {
       missing.push('кадры ожидания');
     }
+    const attackFramesMissing = (project.runnerGame.character.attackFrames || []).some(
+      (ref) => ref.startsWith('blob:') && !blobUrls[ref],
+    );
+    if (attackFramesMissing) {
+      missing.push('кадры атаки (PNG)');
+    }
+    const hitFramesMissing = (
+      project.runnerGame.character.hitFrames ||
+      project.runnerGame.character.hurtFrames ||
+      []
+    ).some((ref) => ref.startsWith('blob:') && !blobUrls[ref]);
+    if (hitFramesMissing) {
+      missing.push('кадры получения урона (PNG)');
+    }
+    const deathFramesMissing = (project.runnerGame.character.deathFrames || []).some(
+      (ref) => ref.startsWith('blob:') && !blobUrls[ref],
+    );
+    if (deathFramesMissing) {
+      missing.push('кадры поражения (PNG)');
+    }
+    const projRef = project.runnerGame.character.gameplay?.projectileSpriteRef;
+    if (projRef?.startsWith('blob:') && !blobUrls[projRef]) {
+      missing.push('спрайт снаряда (PNG)');
+    }
     return missing;
   }, [
     blobsLoaded,
@@ -379,6 +421,11 @@ export function PlayPreviewStage({
     project.runnerGame.character.runFrames,
     project.runnerGame.character.jumpFrames,
     project.runnerGame.character.fallFrames,
+    project.runnerGame.character.attackFrames,
+    project.runnerGame.character.hitFrames,
+    project.runnerGame.character.hurtFrames,
+    project.runnerGame.character.deathFrames,
+    project.runnerGame.character.gameplay?.projectileSpriteRef,
   ]);
 
   // Mount Canvas 2D engine once per project
@@ -406,15 +453,19 @@ export function PlayPreviewStage({
           levelCompletedFiredRef.current = true;
           onLevelCompletedRef.current?.();
         }
-        const progKey = `${Boolean(nextSnap.heroMoved)}:${Boolean(nextSnap.heroJumped)}:${isCompletedState}`;
+        const attacked = Boolean((nextSnap.attackCount ?? 0) > 0);
+        const enemyHit = Boolean((nextSnap.enemyHitCount ?? 0) > 0);
+        const progKey = `${Boolean(nextSnap.heroMoved)}:${Boolean(nextSnap.heroJumped)}:${attacked}:${enemyHit}:${isCompletedState}`;
         if (
-          (nextSnap.heroMoved || nextSnap.heroJumped || isCompletedState) &&
+          (nextSnap.heroMoved || nextSnap.heroJumped || attacked || enemyHit || isCompletedState) &&
           progKey !== lastProgressKeyRef.current
         ) {
           lastProgressKeyRef.current = progKey;
           onPlayProgressRef.current?.({
             moved: Boolean(nextSnap.heroMoved),
             jumped: Boolean(nextSnap.heroJumped),
+            attacked,
+            enemyHit,
             completed: isCompletedState,
           });
         }
@@ -445,6 +496,30 @@ export function PlayPreviewStage({
   useEffect(() => {
     engineRef.current?.setShowHitboxes(showHitboxes);
   }, [showHitboxes]);
+
+  // Trigger optional skippable level intro story when entering a level during play
+  useEffect(() => {
+    if (!showIntroStory || neutralTestMode) return;
+    if (snap.mode === 'menu') {
+      seenStoryIdsRef.current.clear();
+      if (storyLevelIdx !== null) setStoryLevelIdx(null);
+      return;
+    }
+    if (snap.mode === 'playing') {
+      const lvl = project.runnerGame.levels[snap.levelIndex];
+      const story = lvl?.introStory;
+      if (
+        lvl &&
+        story?.enabled &&
+        (story.text?.trim() || story.title?.trim()) &&
+        !seenStoryIdsRef.current.has(lvl.id)
+      ) {
+        seenStoryIdsRef.current.add(lvl.id);
+        setStoryLevelIdx(snap.levelIndex);
+        engineRef.current?.togglePause();
+      }
+    }
+  }, [snap.mode, snap.levelIndex, project.runnerGame.levels, showIntroStory, neutralTestMode, storyLevelIdx]);
 
   const cfg = project.runnerGame;
   const sc = cfg.startScreen;
@@ -829,6 +904,7 @@ export function PlayPreviewStage({
             uiConfig={project.runnerGame.uiConfig}
             snap={snap}
             stageScale={stageScale}
+            suppressPauseOverlay={storyLevelIdx !== null}
             onTogglePause={() => {
               engineRef.current?.togglePause();
               canvasRef.current?.focus({ preventScroll: true });
@@ -859,6 +935,53 @@ export function PlayPreviewStage({
             onExitEditorPlaytest={onExitEditorPlaytest}
           />
         )}
+
+        {/* Skippable Level Story Intro Overlay */}
+        {storyLevelIdx !== null &&
+          project.runnerGame.levels[storyLevelIdx]?.introStory && (
+            <div
+              className="absolute inset-0 z-35 bg-[#102026]/80 backdrop-blur-[2px] flex items-center justify-center p-4"
+              data-testid="level-intro-story-overlay"
+            >
+              <div className="w-full max-w-md rounded-2xl bg-white border border-[#D4E6E3] shadow-2xl p-5 space-y-3 text-left">
+                <div className="text-xs font-semibold text-[#168E86]">
+                  {project.runnerGame.levels[storyLevelIdx]?.name || `Уровень ${storyLevelIdx + 1}`}
+                  {' · '}История уровня
+                </div>
+                <h3 className="font-display font-extrabold text-lg text-[#1F373F]">
+                  {project.runnerGame.levels[storyLevelIdx]?.introStory?.title ||
+                    'Новое приключение'}
+                </h3>
+                <p className="text-sm leading-relaxed text-[#355059] whitespace-pre-line">
+                  {project.runnerGame.levels[storyLevelIdx]?.introStory?.text}
+                </p>
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStoryLevelIdx(null);
+                      if (snap.mode === 'paused') engineRef.current?.togglePause();
+                      canvasRef.current?.focus({ preventScroll: true });
+                    }}
+                    className="min-h-[40px] px-4 py-2 rounded-xl border border-[#D4E6E3] bg-[#F4F8F7] hover:bg-[#EAF4F2] text-[#355059] text-xs font-bold cursor-pointer"
+                  >
+                    Пропустить
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStoryLevelIdx(null);
+                      if (snap.mode === 'paused') engineRef.current?.togglePause();
+                      canvasRef.current?.focus({ preventScroll: true });
+                    }}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer shadow-sm"
+                  >
+                    Начать уровень
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
       </div>
 
       {/* Touch & Keyboard Controls (hidden in minimal editor playtest or standalone fullscreen mode) */}

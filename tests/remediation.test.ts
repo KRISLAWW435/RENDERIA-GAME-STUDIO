@@ -398,16 +398,13 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
   };
   assert.equal(evaluateStepRequirements(project, MISSION_02_V3, rulesStep).canAdvance, true);
 
-  const soundStep = getStep(MISSION_03_V3, 'm3-s4-sfx-states');
-  assert.equal(evaluateStepRequirements(project, MISSION_03_V3, soundStep).canAdvance, false);
-  project.missions['mission-03'].steps[soundStep.id] = {
-    stepId: soundStep.id,
-    status: 'in_progress',
-    completedChecklist: [],
-    interactionData: { soundConfigured: true },
-    updatedAt: new Date().toISOString(),
+  const craftPlatformStep = getStep(MISSION_03_V3, 'm3-s2-platform');
+  assert.equal(evaluateStepRequirements(project, MISSION_03_V3, craftPlatformStep).canAdvance, false);
+  project.missions['mission-03'].lesson3 = {
+    ...(project.missions['mission-03'].lesson3 || {}),
+    customPlatformRef: 'blob:l3-plat-test',
   };
-  assert.equal(evaluateStepRequirements(project, MISSION_03_V3, soundStep).canAdvance, true);
+  assert.equal(evaluateStepRequirements(project, MISSION_03_V3, craftPlatformStep).canAdvance, true);
 
   const codeLabStep = getStep(MISSION_04_V3, 'm4-s4-codelab');
   assert.equal(evaluateStepRequirements(project, MISSION_04_V3, codeLabStep).canAdvance, false);

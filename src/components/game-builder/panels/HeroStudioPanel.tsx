@@ -154,7 +154,7 @@ export function HeroStudioPanel({
               >
                 <span className="inline-flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#20B5A7]" />
-                  <span>Внешность и анимации героя (Idle / Run / Jump / Fall)</span>
+                  <span>Внешность и анимации героя (Idle / Run / Jump / Fall / Attack / Hit / Death)</span>
                 </span>
                 <ChevronDown
                   className={`w-4 h-4 text-[#667D82] transition-transform ${

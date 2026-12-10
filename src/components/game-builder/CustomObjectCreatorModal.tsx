@@ -13,19 +13,23 @@ import {
   X,
 } from 'lucide-react';
 import { saveAssetBlob } from '../../storage/indexeddb';
-import type {
-  AssetPurpose,
-  AssetRecord,
-  EnemyAttackType,
-  EnemyBehavior,
-  EnemyCustomFrames,
-  EnemyMovementType,
-  EnemyProfileConfig,
-  EnemyTier,
-  Project,
+import { saveCustomAssetToLibrary } from '../../storage/profileAssetLibrary';
+import {
+  UNASSIGNED_PROFILE_ID,
+  type AssetPurpose,
+  type AssetRecord,
+  type EnemyAttackType,
+  type EnemyBehavior,
+  type EnemyCustomFrames,
+  type EnemyMovementType,
+  type EnemyProfileConfig,
+  type EnemyTier,
+  type ObjectItemSettings,
+  type Project,
 } from '../../types/project';
 import { ENEMY_BEHAVIOR_LABELS, ENEMY_TIER_LABELS } from '../../utils/enemyCatalog';
 import { computeLaplacianSharpness } from '../../utils/imageTechnicalCheck';
+import { SUPPORTED_BONUS_EFFECTS } from '../../utils/lesson3Prompts';
 import { soundFx } from '../../utils/soundFx';
 import { WhiteBgRemoverModal } from '../common/WhiteBgRemoverModal';
 
@@ -49,6 +53,7 @@ interface CustomObjectCreatorModalProps {
     objectUrl: string;
     extraObjectUrls: Record<string, string>;
     enemyProfile?: Partial<EnemyProfileConfig>;
+    collectibleEffect?: ObjectItemSettings['effect'];
   }) => void;
 }
 
@@ -339,6 +344,8 @@ export function CustomObjectCreatorModal({
   const [enemySpeed, setEnemySpeed] = useState(95);
   const [enemyPatrolSpan, setEnemyPatrolSpan] = useState(145);
   const [enemyDetectRadius, setEnemyDetectRadius] = useState(220);
+  const [collectibleEffect, setCollectibleEffect] =
+    useState<NonNullable<ObjectItemSettings['effect']>>('points');
   const [qualityReport, setQualityReport] = useState<ImageQualityReport | null>(null);
   const [framesWarning, setFramesWarning] = useState<string | null>(null);
 
@@ -590,6 +597,43 @@ export function CustomObjectCreatorModal({
         createdAt: new Date().toISOString(),
       };
 
+      if (
+        project.ownerProfileId &&
+        project.ownerProfileId !== UNASSIGNED_PROFILE_ID &&
+        category !== 'hazard'
+      ) {
+        const libCat =
+          category === 'block'
+            ? 'platforms'
+            : category === 'collectible'
+              ? 'bonuses'
+              : category === 'decor'
+                ? 'decorations'
+                : 'enemies';
+        await saveCustomAssetToLibrary({
+          ownerProfileId: project.ownerProfileId,
+          category: libCat,
+          title: label,
+          tags: [worldTitle, category, idea.trim()].filter(Boolean),
+          purpose: selectedMeta.purpose,
+          materialRole: category,
+          blob: mainFile,
+          fileName: mainFile.name,
+          width: dims.width,
+          height: dims.height,
+          hasAlpha: dims.hasAlpha,
+          source: 'custom-creator',
+          ...(category === 'collectible'
+            ? {
+                collectibleEffect:
+                  collectibleEffect === 'lose_life' || collectibleEffect === 'lose_points'
+                    ? 'points'
+                    : collectibleEffect,
+              }
+            : {}),
+        }).catch(() => {});
+      }
+
       soundFx.playSuccess();
       onCreated({
         assetRecord,
@@ -598,6 +642,7 @@ export function CustomObjectCreatorModal({
         objectUrl,
         extraObjectUrls,
         enemyProfile,
+        ...(category === 'collectible' ? { collectibleEffect } : {}),
       });
       onClose();
     } catch (err) {
@@ -710,6 +755,26 @@ export function CustomObjectCreatorModal({
                   className="w-full px-3 py-2 rounded-xl bg-[#0D1620] border border-[#2C4157] text-sm text-white placeholder-[#64748B] focus:outline-none focus:border-[#20B5A7] resize-none"
                 />
               </div>
+              {category === 'collectible' && (
+                <div>
+                  <label className="block text-xs font-bold text-[#CBD5E1] mb-1">
+                    Что делает бонус при сборе?
+                  </label>
+                  <select
+                    value={collectibleEffect}
+                    onChange={(e) =>
+                      setCollectibleEffect(e.target.value as NonNullable<ObjectItemSettings['effect']>)
+                    }
+                    className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#0D1620] border border-[#2C4157] text-xs font-bold text-white focus:outline-none focus:border-[#20B5A7]"
+                  >
+                    {SUPPORTED_BONUS_EFFECTS.map((eff) => (
+                      <option key={eff.id} value={eff.id}>
+                        {eff.title} — {eff.description}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="bg-[#15202C] border border-[#25374A] rounded-2xl p-4 flex flex-col justify-between gap-3">

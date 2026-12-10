@@ -194,6 +194,8 @@ export function clampHeroGameplayConfig(
     attackDamage,
     attackCooldown,
     projectileColor: raw?.projectileColor || '#38BDF8',
+    ...(raw?.projectileSpriteRef ? { projectileSpriteRef: raw.projectileSpriteRef } : {}),
+    ...(raw?.projectileTitle ? { projectileTitle: raw.projectileTitle } : {}),
   };
 }
 

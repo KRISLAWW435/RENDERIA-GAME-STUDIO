@@ -46,11 +46,19 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     refs.add(cfg.startScreen.startScreenArtworkRef);
   }
   refs.add(cfg.startScreen.backgroundRef);
-  Object.values(cfg.character.poses).forEach((r) => refs.add(r));
+  if (cfg.character.gameplay?.projectileSpriteRef) {
+    refs.add(cfg.character.gameplay.projectileSpriteRef);
+  }
+  Object.values(cfg.character.poses).forEach((r) => {
+    if (r) refs.add(r);
+  });
   (cfg.character.idleFrames || []).forEach((r) => refs.add(r));
   (cfg.character.runFrames || []).forEach((r) => refs.add(r));
   (cfg.character.jumpFrames || []).forEach((r) => refs.add(r));
   (cfg.character.fallFrames || []).forEach((r) => refs.add(r));
+  (cfg.character.attackFrames || []).forEach((r) => refs.add(r));
+  (cfg.character.hitFrames || cfg.character.hurtFrames || []).forEach((r) => refs.add(r));
+  (cfg.character.deathFrames || []).forEach((r) => refs.add(r));
   const addCustomEnemyFrames = (frames?: {
     idle?: string[];
     run?: string[];
@@ -107,9 +115,11 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   const hasPlatformerLevel =
     cfg.gameplayMode === 'platformer' ||
     cfg.levels.some((l) => l.gameplayMode === 'platformer' && Boolean(l.tilemap));
-  const hasHeroAttack = resolveEffectiveHeroConfig(cfg, 0).attacks.some(
-    (a) => a === 'melee' || a === 'ranged',
-  );
+  const hasHeroAttack =
+    resolveEffectiveHeroConfig(cfg, 0).attacks.some(
+      (a) => a === 'melee' || a === 'ranged',
+    ) ||
+    Boolean(cfg.character.poses?.attack || (cfg.character.attackFrames && cfg.character.attackFrames.length > 0));
 
   const assetUrls: Record<string, string> = {};
   for (const ref of refs) {
@@ -343,6 +353,17 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         </div>
         ${exportedUi.markupHtml}
       </div>
+      <div id="storyIntroModal" style="display:none;position:absolute;inset:0;z-index:35;background:rgba(16,32,38,0.82);align-items:center;justify-content:center;padding:16px;">
+        <div style="width:100%;max-width:440px;background:#FFFFFF;border:1px solid #D4E6E3;border-radius:18px;padding:20px;box-shadow:0 20px 44px rgba(0,0,0,0.28);text-align:left;">
+          <div id="storyIntroMeta" style="font-size:12px;font-weight:700;color:#168E86;margin-bottom:6px;"></div>
+          <h3 id="storyIntroTitle" style="margin:0 0 8px 0;font-size:18px;font-weight:800;color:#1F373F;"></h3>
+          <p id="storyIntroText" style="margin:0 0 14px 0;font-size:14px;line-height:1.5;color:#355059;white-space:pre-line;"></p>
+          <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+            <button id="storySkipBtn" type="button" style="min-height:40px;padding:8px 14px;border-radius:12px;background:#F4F8F7;color:#355059;border:1px solid #D4E6E3;font-size:12px;font-weight:700;">Пропустить</button>
+            <button id="storyStartBtn" type="button" style="min-height:40px;padding:8px 18px;border-radius:12px;background:#20B5A7;color:#FFFFFF;font-size:12px;font-weight:800;">Начать уровень</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="touch-bar">
@@ -456,6 +477,14 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         rotateHint.classList.add('hidden');
       });
 
+      var storyIntroModal = document.getElementById('storyIntroModal');
+      var storyIntroMeta = document.getElementById('storyIntroMeta');
+      var storyIntroTitle = document.getElementById('storyIntroTitle');
+      var storyIntroText = document.getElementById('storyIntroText');
+      var storySkipBtn = document.getElementById('storySkipBtn');
+      var storyStartBtn = document.getElementById('storyStartBtn');
+      var seenStoryIds = {};
+      var storyOpen = false;
       var currentMode = 'menu';
       var prevLives = -1;
       var prevCoins = 0;
@@ -523,11 +552,29 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             rgsUiRoot.style.display = (snap.mode === 'menu' || snap.mode === 'ready') ? 'none' : 'block';
           }
           if (snap.mode === 'menu' || snap.mode === 'ready') {
+            seenStoryIds = {};
+            storyOpen = false;
+            if (storyIntroModal) storyIntroModal.style.display = 'none';
             prevLives = snap.lives;
             prevCoins = 0;
             displayedScore = snap.score;
             prevScoreTarget = snap.score;
             return;
+          }
+
+          if (snap.mode === 'playing' && GAME_CONFIG.levels && GAME_CONFIG.levels[snap.levelIndex]) {
+            var curLvl = GAME_CONFIG.levels[snap.levelIndex];
+            var st = curLvl && curLvl.introStory;
+            if (curLvl && st && st.enabled && (st.text || st.title) && !seenStoryIds[curLvl.id]) {
+              seenStoryIds[curLvl.id] = true;
+              storyOpen = true;
+              if (storyIntroMeta) storyIntroMeta.textContent = (curLvl.name || ('Уровень ' + (snap.levelIndex + 1))) + ' · История уровня';
+              if (storyIntroTitle) storyIntroTitle.textContent = st.title || 'Новое приключение';
+              if (storyIntroText) storyIntroText.textContent = st.text || '';
+              if (storyIntroModal) storyIntroModal.style.display = 'flex';
+              engine.togglePause();
+              return;
+            }
           }
 
           var vis = UI_CFG.visibility || {};
@@ -637,7 +684,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           }
 
           if (rgsToastBanner) {
-            var toastMsg = snap.portalHintText || (snap.checkpointToast ? ('✓ ' + snap.checkpointToast) : '');
+            var extraBadges = [];
+            if ((snap.energyBoostSec || 0) > 0) extraBadges.push('⚡ Ускорение: ' + Math.ceil(snap.energyBoostSec) + 'с');
+            if ((snap.keysRequiredCount || 0) > 0) extraBadges.push('🔑 Ключи: ' + (snap.keysCollectedCount || 0) + '/' + snap.keysRequiredCount);
+            var toastMsg = snap.portalHintText || (snap.checkpointToast ? ('✓ ' + snap.checkpointToast) : '') || extraBadges.join(' · ');
             if (toastMsg) {
               rgsToastBanner.style.display = 'inline-flex';
               rgsToastBanner.textContent = toastMsg;
@@ -647,7 +697,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           }
 
           if (!overlay) return;
-          if (snap.mode === 'paused' || snap.mode === 'levelComplete' || snap.mode === 'gameOver' || snap.mode === 'victory') {
+          if (!storyOpen && (snap.mode === 'paused' || snap.mode === 'levelComplete' || snap.mode === 'gameOver' || snap.mode === 'victory')) {
             overlay.style.display = 'flex';
             var totalCoins = snap.mode === 'victory' ? (snap.totalCoinsCount != null ? snap.totalCoinsCount : cVal) : cVal;
             if (ovCoinsVal) ovCoinsVal.textContent = String(totalCoins);
@@ -740,6 +790,13 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         } catch(e) {}
         engine.startGame(0);
       });
+      function dismissStory() {
+        storyOpen = false;
+        if (storyIntroModal) storyIntroModal.style.display = 'none';
+        if (currentMode === 'paused') engine.togglePause();
+      }
+      if (storySkipBtn) storySkipBtn.addEventListener('click', dismissStory);
+      if (storyStartBtn) storyStartBtn.addEventListener('click', dismissStory);
       if (rgsHudPauseBtn) {
         rgsHudPauseBtn.addEventListener('click', function() { engine.togglePause(); });
       }

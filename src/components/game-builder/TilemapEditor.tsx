@@ -8,6 +8,7 @@ import {
   Compass,
   Eraser,
   Flag,
+  FolderOpen,
   Grid3x3,
   Hand,
   Heart,
@@ -59,6 +60,8 @@ import type {
   EnemyMovementType,
   HazardBehaviorConfig,
   HeroGameplayConfig,
+  LibraryCategoryId,
+  ObjectItemSettings,
   PlatformBehaviorConfig,
   PlatformerDifficultyPreset,
   PrimaryGoalConfig,
@@ -183,6 +186,14 @@ interface TilemapEditorProps {
   onPlayTestRequest?: () => void;
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
+  onPlayProgressExtra?: (info: {
+    moved: boolean;
+    jumped: boolean;
+    attacked?: boolean;
+    enemyHit?: boolean;
+    completed: boolean;
+  }) => void;
+  onOpenAssetLibrary?: (category: LibraryCategoryId) => void;
   saveStatus?: SaveStatus;
   onSaveRequest?: () => Promise<void> | void;
   onUpdateProject?: (updater: (prev: Project) => Project) => void;
@@ -322,6 +333,8 @@ export function TilemapEditor({
   onPlayTestRequest,
   onPlayTested,
   onLevelCompleted,
+  onPlayProgressExtra,
+  onOpenAssetLibrary,
   saveStatus = 'saved',
   onSaveRequest,
   onUpdateProject,
@@ -1682,15 +1695,19 @@ export function TilemapEditor({
     const totalH = tilemap.rows * cellPx;
     ctx.clearRect(0, 0, totalW, totalH);
 
-    // 0. World background tiled with alternating horizontal mirror (zero vertical seam)
+    // 0. World background: continuous panoramic scroll or alternating horizontal mirror
     const bgImg = bgImageSrc ? getCachedCanvasImg(bgImageSrc) : null;
     if (bgImg && bgImg.complete && bgImg.naturalWidth > 0 && bgImg.naturalHeight > 0) {
-      const tileW = Math.max(160, Math.round((bgImg.naturalWidth / bgImg.naturalHeight) * totalH));
+      const bgAspect = bgImg.naturalWidth / bgImg.naturalHeight;
+      const isPanorama =
+        level.backgroundScrollMode === 'panorama' ||
+        (bgAspect >= 2.0 && level.backgroundScrollMode !== 'mirror');
+      const tileW = Math.max(160, Math.round(bgAspect * totalH));
       const count = Math.ceil(totalW / tileW) + 1;
       for (let i = 0; i < count; i++) {
         const dx = i * tileW;
         ctx.save();
-        if (i % 2 === 1) {
+        if (!isPanorama && i % 2 === 1) {
           ctx.translate(dx + tileW, 0);
           ctx.scale(-1, 1);
           ctx.drawImage(bgImg, 0, 0, tileW + 1, totalH);
@@ -3614,6 +3631,19 @@ export function TilemapEditor({
                       <span>Правила игры</span>
                     </button>
                   )}
+                  {onOpenAssetLibrary && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenAssetLibrary('backgrounds');
+                      }}
+                      className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-[#168E86]" />
+                      <span>Библиотека ассетов (фоны и объекты)</span>
+                    </button>
+                  )}
                   {!simplifiedLesson2 && onUpdateProject && (
                     <button
                       type="button"
@@ -4013,6 +4043,25 @@ export function TilemapEditor({
                     );
                     commitTilemapChange(nextMap, true, 'Изменены свойства объекта');
                   }}
+                  onUpdateObjectSetting={
+                    onUpdateProject
+                      ? (ref, patch) => {
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            runnerGame: {
+                              ...prev.runnerGame,
+                              objectSettings: {
+                                ...(prev.runnerGame.objectSettings ?? {}),
+                                [ref]: {
+                                  ...(prev.runnerGame.objectSettings?.[ref] ?? {}),
+                                  ...patch,
+                                },
+                              },
+                            },
+                          }));
+                        }
+                      : undefined
+                  }
                   onDeleteCell={(col, row) => {
                     if (selectedActiveLayer !== 'decor') {
                       const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, col, row);
@@ -4764,6 +4813,29 @@ export function TilemapEditor({
                         );
                       })()}
 
+                    {onOpenAssetLibrary && (
+                      <button
+                        type="button"
+                        data-testid="palette-open-library-btn"
+                        onClick={() => {
+                          soundFx.playClick();
+                          const catMap: Record<LevelEditorLibraryTab, LibraryCategoryId> = {
+                            blocks: 'platforms',
+                            decor: 'decorations',
+                            bonuses: 'bonuses',
+                            hazards: 'platforms',
+                            enemies: 'enemies',
+                            'my-materials': 'platforms',
+                          };
+                          onOpenAssetLibrary(catMap[effectiveCatalogTab] ?? 'platforms');
+                        }}
+                        className="col-span-2 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] hover:bg-[#EAF8F6]/50 text-[#116E67] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                        <span>Выбрать из библиотеки</span>
+                      </button>
+                    )}
+
                     {currentTabItems.map((item) => {
                       const selected = activeTool === 'brush' && selectedBrush.ref === item.ref;
                       const tooltipStr = item.tooltipText || item.description || item.roleLabel;
@@ -5451,7 +5523,9 @@ export function TilemapEditor({
                   onPlayTested?.();
                   onPlayTestRequest?.();
                 }}
-                onPlayProgress={({ moved, jumped, completed }) => {
+                onPlayProgress={(progressInfo) => {
+                  onPlayProgressExtra?.(progressInfo);
+                  const { moved, jumped, completed } = progressInfo;
                   if (!simplifiedLesson2 || !onUpdateProject) return;
                   if (!moved && !jumped && !completed) return;
                   onUpdateProject((prev) => {
@@ -5663,7 +5737,9 @@ export function TilemapEditor({
                 onPlayTested?.();
                 onPlayTestRequest?.();
               }}
-              onPlayProgress={({ moved, jumped, completed }) => {
+              onPlayProgress={(progressInfo) => {
+                onPlayProgressExtra?.(progressInfo);
+                const { moved, jumped, completed } = progressInfo;
                 if (!simplifiedLesson2 || !onUpdateProject) return;
                 if (!moved && !jumped && !completed) return;
                 onUpdateProject((prev) => {

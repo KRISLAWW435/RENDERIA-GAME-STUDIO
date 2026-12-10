@@ -666,6 +666,197 @@ export function evaluateStepRequirements(
     };
   }
 
+  if (step.interactionType === 'lesson3-intro') {
+    const l3 = project.missions?.['mission-03']?.lesson3;
+    const done = Boolean(
+      stepState?.status === 'self_checked' ||
+        stepState?.status === 'approved' ||
+        l3?.level2Created ||
+        project.runnerGame.levels.length >= 2,
+    );
+    return {
+      canAdvance: true,
+      missingItems: [],
+      checklistItems: [
+        {
+          id: 'l3-intro-story',
+          label: 'План Урока 3 и мини-история Уровня 2 настроены',
+          done,
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson3-attack') {
+    const l3 = project.missions?.['mission-03']?.lesson3;
+    const hasAttackPose = Boolean(project.runnerGame.character.poses.attack);
+    const hasAttackType = Boolean(
+      l3?.attackType ||
+        project.runnerGame.character.gameplay?.attacks?.some(
+          (a) => a === 'melee' || a === 'ranged',
+        ),
+    );
+    const testedAttack = Boolean(l3?.attackTestedInSandbox);
+    const items: DirectorChecklistItem[] = [
+      {
+        id: 'l3-attack-pose',
+        label: 'Загружена статичная поза атаки героя (PNG)',
+        done: hasAttackPose,
+      },
+      {
+        id: 'l3-attack-type',
+        label: 'Выбран тип атаки (ближний удар или дальний выстрел)',
+        done: hasAttackType,
+      },
+      {
+        id: 'l3-attack-test',
+        label: 'Атака проверена в живой песочнице (клавиша J / X)',
+        done: testedAttack,
+      },
+    ];
+    const missing = items.filter((i) => !i.done).map((i) => i.label);
+    return {
+      canAdvance: missing.length === 0,
+      missingItems: missing,
+      checklistItems: items,
+    };
+  }
+
+  if (step.interactionType === 'lesson3-asset-craft') {
+    const craftKind = (step.content?.craftKind as 'platform' | 'bonus' | 'decor') || 'platform';
+    const l3 = project.missions?.['mission-03']?.lesson3;
+    if (craftKind === 'platform') {
+      const hasPlatform = Boolean(l3?.customPlatformRef);
+      return {
+        canAdvance: hasPlatform,
+        missingItems: hasPlatform
+          ? []
+          : ['Загрузи свою платформу PNG или выбери её из Библиотеки'],
+        checklistItems: [
+          { id: 'l3-craft-platform', label: 'Создана или выбрана своя платформа', done: hasPlatform },
+        ],
+      };
+    }
+    if (craftKind === 'bonus') {
+      const hasBonus = Boolean(l3?.customBonusRef);
+      const hasEffect = Boolean(
+        l3?.customBonusEffect ||
+          (l3?.customBonusRef && project.runnerGame.objectSettings?.[l3.customBonusRef]?.effect),
+      );
+      const items: DirectorChecklistItem[] = [
+        {
+          id: 'l3-craft-bonus',
+          label: 'Создан или выбран свой бонусный предмет (PNG)',
+          done: hasBonus,
+        },
+        {
+          id: 'l3-craft-bonus-effect',
+          label: 'Выбрано игровое действие бонуса (очки, жизнь, энергия или ключ)',
+          done: hasEffect,
+        },
+      ];
+      const missing = items.filter((i) => !i.done).map((i) => i.label);
+      return {
+        canAdvance: missing.length === 0,
+        missingItems: missing,
+        checklistItems: items,
+      };
+    }
+    const hasDecor = Boolean(l3?.customDecorRef);
+    return {
+      canAdvance: hasDecor,
+      missingItems: hasDecor
+        ? []
+        : ['Загрузи свой декор PNG или выбери его из Библиотеки'],
+      checklistItems: [
+        { id: 'l3-craft-decor', label: 'Создан или выбран свой элемент декора', done: hasDecor },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson3-panorama') {
+    const l3 = project.missions?.['mission-03']?.lesson3;
+    const hasPanorama = Boolean(
+      l3?.customPanoramaRef || project.runnerGame.levels[1]?.backgroundRef,
+    );
+    return {
+      canAdvance: hasPanorama,
+      missingItems: hasPanorama
+        ? []
+        : ['Загрузи широкую панораму или выбери фон для Уровня 2 из Библиотеки'],
+      checklistItems: [
+        {
+          id: 'l3-panorama-ready',
+          label: 'Подготовлена и подключена панорама для Уровня 2',
+          done: hasPanorama,
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson3-level2') {
+    const l3 = project.missions?.['mission-03']?.lesson3;
+    const lvl2 = project.runnerGame.levels[1];
+    const cells = lvl2?.tilemap?.cells ?? [];
+    const decorCells = lvl2?.tilemap?.decorCells ?? [];
+    const hasPlatform = Boolean(
+      lvl2 &&
+        (l3?.customPlatformRef
+          ? cells.some((c) => c.ref === l3.customPlatformRef)
+          : cells.some((c) => c.kind === 'solid' || c.category === 'platform')),
+    );
+    const hasBonus = Boolean(
+      lvl2 &&
+        (l3?.customBonusRef
+          ? cells.some((c) => c.ref === l3.customBonusRef)
+          : cells.some((c) => c.kind === 'collectible')),
+    );
+    const hasDecor = Boolean(
+      lvl2 &&
+        (l3?.customDecorRef
+          ? decorCells.some((c) => c.ref === l3.customDecorRef) ||
+            cells.some((c) => c.ref === l3.customDecorRef)
+          : decorCells.length > 0 || cells.some((c) => c.kind === 'decor')),
+    );
+    const hasPanorama = Boolean(lvl2 && lvl2.backgroundRef);
+    const routeReachable = Boolean(
+      lvl2?.tilemap && analyzePlatformerPassability(lvl2.tilemap).portalReachable,
+    );
+    const verified = Boolean(l3?.level2Verified);
+    const items: DirectorChecklistItem[] = [
+      { id: 'l3-q1', label: 'На Уровне 2 размещена своя платформа', done: hasPlatform },
+      { id: 'l3-q2', label: 'На Уровне 2 размещён свой бонус', done: hasBonus },
+      { id: 'l3-q3', label: 'На Уровень 2 добавлен декор', done: hasDecor },
+      { id: 'l3-q4', label: 'Подключён панорамный фон Уровня 2', done: hasPanorama },
+      { id: 'l3-q5', label: 'Маршрут от старта до портала проходим', done: routeReachable },
+      { id: 'l3-q6', label: 'Уровень 2 пройден в живом Play-тесте', done: verified },
+    ];
+    const missing = items.filter((i) => !i.done).map((i) => i.label);
+    return {
+      canAdvance: missing.length === 0,
+      missingItems: missing,
+      checklistItems: items,
+    };
+  }
+
+  if (step.interactionType === 'lesson3-complete') {
+    const done = Boolean(
+      project.missions?.['mission-03']?.status === 'completed' ||
+        project.missions?.['mission-03']?.lesson3?.level2Verified,
+    );
+    return {
+      canAdvance: true,
+      missingItems: [],
+      checklistItems: [
+        {
+          id: 'l3-complete-done',
+          label: 'Урок 3 завершён — мир и Уровень 2 готовы',
+          done,
+        },
+      ],
+    };
+  }
+
   if (step.interactionType === 'intro') {
     return {
       canAdvance: true,

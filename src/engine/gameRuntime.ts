@@ -12,6 +12,11 @@ export interface BonusGoalSnapshotResult {
 export interface RunnerEngineSnapshot {
   mode: 'menu' | 'ready' | 'playing' | 'paused' | 'levelComplete' | 'gameOver' | 'victory';
   gameplayMode?: GamePlayMode;
+  animState?: string;
+  isGrounded?: boolean;
+  isAttacking?: boolean;
+  isHit?: boolean;
+  isDead?: boolean;
   facing?: number;
   hasHeroAttack?: boolean;
   hasBoss?: boolean;
@@ -43,6 +48,11 @@ export interface RunnerEngineSnapshot {
   levelCompleteReason?: string;
   heroMoved?: boolean;
   heroJumped?: boolean;
+  attackCount?: number;
+  enemyHitCount?: number;
+  energyBoostSec?: number;
+  keysCollectedCount?: number;
+  keysRequiredCount?: number;
   checkpointActive?: boolean;
   checkpointToast?: string;
   portalTransitionActive?: boolean;

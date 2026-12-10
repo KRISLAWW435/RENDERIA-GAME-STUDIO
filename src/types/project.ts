@@ -26,7 +26,13 @@ export type InteractionType =
   | 'self-check'
   | 'mentor-review'
   | 'reward'
-  | 'save-checkpoint';
+  | 'save-checkpoint'
+  | 'lesson3-intro'
+  | 'lesson3-attack'
+  | 'lesson3-asset-craft'
+  | 'lesson3-panorama'
+  | 'lesson3-level2'
+  | 'lesson3-complete';
 
 export type MarkEmotion =
   | 'portrait'
@@ -62,6 +68,14 @@ export type ThemeId =
   | 'ice'
   | 'clouds';
 export type PoseKey = 'idle' | 'runA' | 'runB' | 'jump' | 'fall';
+export type CharacterStateKey = 'idle' | 'run' | 'jump' | 'fall' | 'attack' | 'hit' | 'death';
+export type CharacterPoseSlotKey = PoseKey | 'attack' | 'hit' | 'death';
+export type CharacterPosesMap = Record<PoseKey, string> & {
+  attack?: string;
+  hit?: string;
+  death?: string;
+  hurt?: string;
+};
 export type LayoutPresetId = 'hero-right' | 'hero-center' | 'hero-left' | 'hero-bottom';
 export type ButtonSkin = 'rounded' | 'pill' | 'chunky' | 'square';
 export type TitleStyle = 'playful' | 'bold' | 'clean';
@@ -160,8 +174,10 @@ export interface EnemyProfileConfig {
 
 export interface ObjectItemSettings {
   title?: string;
-  effect?: 'points' | 'bonus' | 'life' | 'lose_life' | 'lose_points';
+  effect?: 'points' | 'bonus' | 'life' | 'energy' | 'unlock_door' | 'lose_life' | 'lose_points';
   points?: number;
+  energyDurationSec?: number;
+  collectibleBehaviorNote?: string;
   behavior?: EnemyBehavior;
   density?: DensityPreset;
   hitboxScale?: number;
@@ -495,6 +511,15 @@ export type Lesson2CharacterStage =
 
 export type HeroAttackType = 'stomp' | 'melee' | 'ranged';
 
+export type LocomotionProfile =
+  | 'biped'
+  | 'quadruped'
+  | 'flying'
+  | 'crawling'
+  | 'serpentine'
+  | 'hovering'
+  | 'custom';
+
 export interface HeroGameplayConfig {
   widthCells: number;
   heightCells: number;
@@ -506,6 +531,40 @@ export interface HeroGameplayConfig {
   attackDamage: number;
   attackCooldown: number;
   projectileColor?: string;
+  projectileSpriteRef?: string;
+  projectileTitle?: string;
+}
+
+export interface SpriteNormalizationMeta {
+  naturalWidth: number;
+  naturalHeight: number;
+  virtualSize: number;
+  bounds: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    width: number;
+    height: number;
+    widthRatio: number;
+    heightRatio: number;
+    anchorXRatio: number;
+  };
+  offsetX?: number;
+  offsetY?: number;
+  scale?: number;
+  updatedAt?: string;
+}
+
+export interface CharacterSpriteSettings {
+  virtualSize: number;
+  animFps: number;
+  attackDurationSec: number;
+  hitDurationSec: number;
+  deathDurationSec: number;
+  offsetX: number;
+  offsetY: number;
+  perStateMeta?: Partial<Record<CharacterStateKey | PoseKey, SpriteNormalizationMeta>>;
 }
 
 export interface RunnerCharacterConfig {
@@ -513,8 +572,9 @@ export interface RunnerCharacterConfig {
   name: string;
   scale: number;
   baselineOffset: number;
-  poses: Record<PoseKey, string>;
+  poses: CharacterPosesMap;
   gameplay?: HeroGameplayConfig;
+  spriteSettings?: CharacterSpriteSettings;
   lesson1HeroRef?: string;
   lesson2Stage?: Lesson2CharacterStage;
   idleSidePoseConfirmed?: boolean;
@@ -523,13 +583,19 @@ export interface RunnerCharacterConfig {
   runFrames?: string[];
   jumpFrames?: string[];
   fallFrames?: string[];
+  attackFrames?: string[];
+  hitFrames?: string[];
+  deathFrames?: string[];
+  hurtFrames?: string[];
   runVideoMeta?: RunVideoMeta;
   motionMethods?: Partial<Record<MotionKey, MotionCreationMethod>>;
   motionVideoMeta?: Partial<Record<MotionKey, RunVideoMeta>>;
   motionStatuses?: Partial<Record<MotionKey, MotionStatus>>;
-  poseWorkflow?: Partial<Record<PoseKey, PoseSlotMeta>>;
+  poseWorkflow?: Partial<Record<CharacterPoseSlotKey, PoseSlotMeta>>;
   singlePoseMode?: boolean;
   lastPromptSignature?: string;
+  locomotionProfile?: LocomotionProfile;
+  customLocomotionLabel?: string;
 }
 
 export type GamePlayMode = 'auto-runner' | 'platformer';
@@ -603,12 +669,23 @@ export interface TilemapLevelData {
   disableJump?: boolean;
 }
 
+export interface LevelIntroStoryConfig {
+  enabled: boolean;
+  title?: string;
+  text: string;
+  presetId?: string;
+}
+
 export interface RunnerLevelConfig {
   id: string;
   name: string;
   themeId: ThemeId;
   gameplayMode?: GamePlayMode;
   backgroundRef: string;
+  backgroundScrollMode?: 'auto' | 'panorama' | 'mirror';
+  parallaxFactor?: number;
+  panoramicAspectPreset?: '21:9' | '4:1' | '8:1';
+  introStory?: LevelIntroStoryConfig;
   groundRef?: string;
   portalRef?: string;
   groundColor: string;
@@ -617,7 +694,7 @@ export interface RunnerLevelConfig {
   collectibleRefs: string[];
   enemyRefs?: string[];
   enemyBehavior?: EnemyBehavior;
-  collectibleEffect?: 'points' | 'bonus' | 'life';
+  collectibleEffect?: 'points' | 'bonus' | 'life' | 'energy' | 'unlock_door';
   hazardEffect?: 'lose_life' | 'lose_points';
   collectiblePoints: 1 | 5 | 10;
   speedPreset: SpeedPreset;
@@ -732,7 +809,7 @@ export interface AssetRecord {
   height?: number;
   hasAlpha?: boolean;
   alphaRatio?: number;
-  poseSlot?: PoseKey;
+  poseSlot?: CharacterPoseSlotKey;
   purpose: AssetPurpose;
   label: string;
   isBackupKit?: boolean;
@@ -784,6 +861,80 @@ export interface Lesson2QuestProgressState {
   };
 }
 
+export type LibraryCategoryId =
+  | 'characters'
+  | 'attacks'
+  | 'platforms'
+  | 'bonuses'
+  | 'decorations'
+  | 'backgrounds'
+  | 'enemies';
+
+export interface ProfileLibraryAsset {
+  id: string;
+  ownerProfileId: string;
+  category: LibraryCategoryId;
+  title: string;
+  tags: string[];
+  purpose: AssetPurpose;
+  materialRole?:
+    | 'block'
+    | 'collectible'
+    | 'hazard'
+    | 'decor'
+    | 'enemy'
+    | 'attack'
+    | 'projectile'
+    | 'background'
+    | 'character';
+  fileName: string;
+  mimeType: string;
+  size: number;
+  width?: number;
+  height?: number;
+  hasAlpha?: boolean;
+  source: 'user-upload' | 'lesson3-wizard' | 'custom-creator' | 'imported';
+  createdAt: string;
+  lastUsedAt?: string;
+  collectibleEffect?: 'points' | 'bonus' | 'life' | 'energy' | 'unlock_door';
+  collectiblePoints?: number;
+  platformStyle?: string;
+  attackType?: 'melee' | 'ranged';
+  aspectPreset?: '21:9' | '4:1' | '8:1';
+}
+
+export type Lesson3QuestId =
+  | 'l3_q1_platform'
+  | 'l3_q2_bonus'
+  | 'l3_q3_decor'
+  | 'l3_q4_panorama'
+  | 'l3_q5_route'
+  | 'l3_q6_playtest';
+
+export interface Lesson3ProgressState {
+  storyEnabled?: boolean;
+  storyText?: string;
+  storyPresetId?: string;
+  attackConfigured?: boolean;
+  attackType?: 'melee' | 'ranged';
+  attackTestedInSandbox?: boolean;
+  attackEnemyHitInSandbox?: boolean;
+  customPlatformAssetId?: string;
+  customPlatformRef?: string;
+  customBonusAssetId?: string;
+  customBonusRef?: string;
+  customBonusEffect?: 'points' | 'bonus' | 'life' | 'energy' | 'unlock_door';
+  customDecorAssetId?: string;
+  customDecorRef?: string;
+  customPanoramaAssetId?: string;
+  customPanoramaRef?: string;
+  customPanoramaAspect?: '21:9' | '4:1' | '8:1';
+  level2Created?: boolean;
+  level2CompletedQuests?: Lesson3QuestId[];
+  level2ActiveQuestId?: Lesson3QuestId;
+  level2Verified?: boolean;
+}
+
 export interface MissionProgress {
   missionId: string;
   status: 'locked' | 'available' | 'in_progress' | 'completed';
@@ -791,6 +942,7 @@ export interface MissionProgress {
   startedWithStarterKit?: boolean;
   steps: Record<string, StepState>;
   lesson2Quests?: Lesson2QuestProgressState;
+  lesson3?: Lesson3ProgressState;
 }
 
 export interface MentorApprovalRecord {

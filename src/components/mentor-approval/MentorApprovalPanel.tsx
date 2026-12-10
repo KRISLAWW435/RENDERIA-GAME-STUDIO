@@ -43,7 +43,7 @@ interface MentorApprovalPanelProps {
 const LESSON_LABELS: Record<string, string> = {
   'mission-01': 'Урок 1 · Идея и стартовый экран',
   'mission-02': 'Урок 2 · Герой, враги и правила',
-  'mission-03': 'Урок 3 · Кампания из 3 уровней',
+  'mission-03': 'Урок 3 · Свой игровой мир и Уровень 2',
   'mission-04': 'Урок 4 · Афиша, тест и релиз',
 };
 
@@ -169,19 +169,20 @@ export function MentorApprovalPanel({
     }
 
     if (step.missionId === 'mission-03') {
-      const distinctBgs = new Set(project.runnerGame.levels.map((l) => l.backgroundRef));
+      const l3 = project.missions?.['mission-03']?.lesson3;
+      const lvl2 = project.runnerGame.levels[1];
       return [
         {
-          label: `Собрано уровней в игре: ${project.runnerGame.levels.length} (нужно от 3)`,
-          ok: project.runnerGame.levels.length >= 3,
+          label: 'Создана поза атаки героя и выбран тип атаки (удар/выстрел)',
+          ok: Boolean(project.runnerGame.character.poses.attack),
         },
         {
-          label: `Разные фоны по уровням: ${distinctBgs.size}`,
-          ok: distinctBgs.size >= 2,
+          label: 'Созданы свои платформа, бонус с эффектом и декор',
+          ok: Boolean(l3?.customPlatformRef && l3?.customBonusRef && l3?.customDecorRef),
         },
         {
-          label: 'Уровни настроены по скорости и длительности',
-          ok: project.runnerGame.levels.every((l) => l.durationSeconds >= 15),
+          label: 'Создана панорама и собран Уровень 2 (при сохранении Уровня 1)',
+          ok: Boolean(lvl2 && l3?.level2Verified),
         },
       ];
     }

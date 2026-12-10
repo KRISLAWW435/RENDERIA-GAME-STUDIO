@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  FolderOpen,
   FolderUp,
   Gamepad2,
   HardDrive,
@@ -45,6 +46,7 @@ import { ProjectPreviewThumb, ResolvedRefImage } from '../common/ProjectPreviewT
 import { SpriteImage } from '../common/SpriteImage';
 import { StudioBadgeCard } from '../common/StudioBadgeCard';
 import { AchievementMedalIcon } from '../rewards/AchievementMedalIcon';
+import { UnifiedAssetLibraryModal } from '../library/UnifiedAssetLibraryModal';
 import { MoodboardModal } from './MoodboardPanel';
 
 const HERO_POSE_SLOTS: Array<{ key: PoseKey; label: string }> = [
@@ -109,6 +111,7 @@ export function StudioDashboard({
 }: StudioDashboardProps) {
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
   const [moodboardOpen, setMoodboardOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [lockedModalMission, setLockedModalMission] = useState<MissionConfig | null>(null);
   const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
   const [newProjectTitle, setNewProjectTitle] = useState('');
@@ -262,6 +265,19 @@ export function StudioDashboard({
         </button>
 
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <button
+            type="button"
+            data-testid="studio-open-library-btn"
+            onClick={() => {
+              soundFx.playClick();
+              setLibraryOpen(true);
+            }}
+            className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#EAF8F6] hover:bg-[#D8F2EE] border border-[#20B5A7]/40 text-[#116E67] font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <FolderOpen className="w-4 h-4" />
+            <span>Библиотека</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -1432,6 +1448,14 @@ export function StudioDashboard({
       {moodboardOpen && (
         <MoodboardModal project={project} onClose={() => setMoodboardOpen(false)} />
       )}
+
+      <UnifiedAssetLibraryModal
+        isOpen={libraryOpen}
+        project={project}
+        initialCategory="platforms"
+        selectionMode={false}
+        onClose={() => setLibraryOpen(false)}
+      />
 
       {/* Modal: Create New Project (preserves all previous saved projects) */}
       {newProjectModalOpen && (

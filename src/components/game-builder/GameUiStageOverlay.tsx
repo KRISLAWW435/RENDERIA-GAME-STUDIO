@@ -80,6 +80,7 @@ interface GameUiStageOverlayProps {
   snap: RunnerEngineSnapshot;
   stageScale: number;
   previewAllowNextOnVictory?: boolean;
+  suppressPauseOverlay?: boolean;
   onTogglePause: () => void;
   onContinue: () => void;
   onRestartLevel: () => void;
@@ -94,6 +95,7 @@ export function GameUiStageOverlay({
   snap,
   stageScale,
   previewAllowNextOnVictory = false,
+  suppressPauseOverlay = false,
   onTogglePause,
   onContinue,
   onRestartLevel,
@@ -199,7 +201,7 @@ export function GameUiStageOverlay({
     snap.mode === 'victory' ? (snap.totalCoinsCount ?? coinsVal) : coinsVal;
 
   const isOverlayOpen =
-    snap.mode === 'paused' ||
+    (snap.mode === 'paused' && !suppressPauseOverlay) ||
     snap.mode === 'levelComplete' ||
     snap.mode === 'gameOver' ||
     snap.mode === 'victory';
@@ -442,7 +444,17 @@ export function GameUiStageOverlay({
           </div>
         )}
 
-        {/* Portal Hint / Checkpoint Toast */}
+        {/* Energy boost / Door key / Portal Hint / Checkpoint Toast */}
+        {(snap.energyBoostSec ?? 0) > 0 && (
+          <div className="rgs-panel rgs-toast-banner" style={{ borderColor: '#F59E0B', color: '#FEF3C7' }}>
+            ⚡ Ускорение: {Math.ceil(snap.energyBoostSec || 0)}с
+          </div>
+        )}
+        {(snap.keysRequiredCount ?? 0) > 0 && (
+          <div className="rgs-panel rgs-toast-banner" style={{ borderColor: (snap.keysCollectedCount ?? 0) >= (snap.keysRequiredCount ?? 1) ? '#10B981' : '#F59E0B' }}>
+            🔑 Ключи: {snap.keysCollectedCount ?? 0}/{snap.keysRequiredCount ?? 1}
+          </div>
+        )}
         {snap.portalHintText && (
           <div className="rgs-panel rgs-toast-banner">{snap.portalHintText}</div>
         )}

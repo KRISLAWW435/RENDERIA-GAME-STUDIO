@@ -1,10 +1,11 @@
 import JSZip from 'jszip';
-import type { Project, StudentProfile } from '../types/project';
+import type { ProfileLibraryAsset, Project, StudentProfile } from '../types/project';
 import {
   generateProfileId,
   getProfileRecord,
   getProjectRecord,
   saveAssetBlob,
+  saveProfileLibraryAssetRecord,
   saveProfileRecord,
   saveProjectRecord,
 } from './indexeddb';
@@ -39,6 +40,7 @@ export interface ParsedProfileBackupPreview {
     assetBlobs: Array<{ assetId: string; fileName: string; mimeType: string; blob: Blob }>;
     missingAssets: string[];
   }>;
+  libraryAssets?: Array<{ asset: ProfileLibraryAsset; blob?: Blob }>;
   checksumWarnings: string[];
   profileAlreadyExistsLocally: boolean;
 }
@@ -367,12 +369,37 @@ export async function inspectProfileBackupZip(file: File): Promise<ParsedProfile
     });
   }
 
+  const libraryAssets: Array<{ asset: ProfileLibraryAsset; blob?: Blob }> = [];
+  const libIndexEntry = zip.file('library/assets.json');
+  if (libIndexEntry) {
+    try {
+      const parsedLib = JSON.parse(await libIndexEntry.async('string')) as {
+        assets?: ProfileLibraryAsset[];
+        relativePaths?: Record<string, string>;
+      };
+      const paths = parsedLib.relativePaths ?? {};
+      for (const libAsset of parsedLib.assets ?? []) {
+        const relPath = paths[libAsset.id];
+        const f = relPath ? zip.file(relPath) : null;
+        let blob: Blob | undefined;
+        if (f) {
+          const buf = await f.async('arraybuffer');
+          blob = new Blob([buf], { type: libAsset.mimeType || 'image/png' });
+        }
+        libraryAssets.push({ asset: libAsset, blob });
+      }
+    } catch {
+      // ignore corrupted optional library payload
+    }
+  }
+
   const existingProfile = await getProfileRecord(profile.profileId);
 
   return {
     manifest,
     profile,
     projects,
+    libraryAssets,
     checksumWarnings,
     profileAlreadyExistsLocally: Boolean(existingProfile),
   };
@@ -424,6 +451,21 @@ export async function commitProfileBackupRestore(
     if (parsed.profile.activeProjectId === entry.project.projectId) {
       nextActiveProjectId = cleanProject.projectId;
     }
+  }
+
+  for (const libItem of parsed.libraryAssets ?? []) {
+    const cleanLibId =
+      mode === 'copy'
+        ? `${libItem.asset.id}_${targetProfileId.slice(-4)}`
+        : libItem.asset.id;
+    await saveProfileLibraryAssetRecord(
+      {
+        ...libItem.asset,
+        id: cleanLibId,
+        ownerProfileId: targetProfileId,
+      },
+      libItem.blob,
+    );
   }
 
   const restoredProfile: StudentProfile = {

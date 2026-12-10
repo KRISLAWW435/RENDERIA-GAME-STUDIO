@@ -1,12 +1,13 @@
-import {
-  UNASSIGNED_PROFILE_ID,
-  type LegacyMigrationBackupRecord,
-  type Project,
-  type StudentProfile,
+import type {
+  LegacyMigrationBackupRecord,
+  ProfileLibraryAsset,
+  Project,
+  StudentProfile,
 } from '../types/project';
+import { UNASSIGNED_PROFILE_ID } from '../types/project';
 
 const DB_NAME = 'renderia_game_studio_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const STORE_PROJECTS = 'projects';
 const STORE_PROFILES = 'profiles';
@@ -14,6 +15,8 @@ const STORE_BLOBS = 'blobs';
 const STORE_FIGMA_BACKUPS = 'figmaBackups';
 const STORE_MIGRATION_BACKUPS = 'migrationBackups';
 const STORE_META = 'appMeta';
+const STORE_PROFILE_LIBRARY_ASSETS = 'profileLibraryAssets';
+const STORE_PROFILE_LIBRARY_BLOBS = 'profileLibraryBlobs';
 
 export interface StoredBlobRecord {
   key: string;
@@ -34,6 +37,17 @@ export interface StoredFigmaBackup {
   updatedAt: string;
 }
 
+export interface StoredProfileLibraryBlobRecord {
+  key: string;
+  ownerProfileId: string;
+  assetId: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  blob: Blob;
+  updatedAt: string;
+}
+
 export interface MemoryStudioDatabaseSnapshot {
   projects: Record<string, Project>;
   profiles: Record<string, StudentProfile>;
@@ -41,6 +55,8 @@ export interface MemoryStudioDatabaseSnapshot {
   figmaBackups: Record<string, StoredFigmaBackup>;
   migrationBackups: Record<string, LegacyMigrationBackupRecord>;
   appMeta: Record<string, unknown>;
+  profileLibraryAssets?: Record<string, ProfileLibraryAsset>;
+  profileLibraryBlobs?: Record<string, StoredProfileLibraryBlobRecord>;
 }
 
 function createEmptyMemoryDb(): MemoryStudioDatabaseSnapshot {
@@ -51,6 +67,8 @@ function createEmptyMemoryDb(): MemoryStudioDatabaseSnapshot {
     figmaBackups: {},
     migrationBackups: {},
     appMeta: {},
+    profileLibraryAssets: {},
+    profileLibraryBlobs: {},
   };
 }
 
@@ -136,6 +154,26 @@ function openDb(): Promise<IDBDatabase> {
 
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META, { keyPath: 'key' });
+      }
+
+      if (!db.objectStoreNames.contains(STORE_PROFILE_LIBRARY_ASSETS)) {
+        const libStore = db.createObjectStore(STORE_PROFILE_LIBRARY_ASSETS, { keyPath: 'id' });
+        libStore.createIndex('byOwner', 'ownerProfileId', { unique: false });
+      } else if (tx) {
+        const libStore = tx.objectStore(STORE_PROFILE_LIBRARY_ASSETS);
+        if (!libStore.indexNames.contains('byOwner')) {
+          libStore.createIndex('byOwner', 'ownerProfileId', { unique: false });
+        }
+      }
+
+      if (!db.objectStoreNames.contains(STORE_PROFILE_LIBRARY_BLOBS)) {
+        const libBlobStore = db.createObjectStore(STORE_PROFILE_LIBRARY_BLOBS, { keyPath: 'key' });
+        libBlobStore.createIndex('byOwner', 'ownerProfileId', { unique: false });
+      } else if (tx) {
+        const libBlobStore = tx.objectStore(STORE_PROFILE_LIBRARY_BLOBS);
+        if (!libBlobStore.indexNames.contains('byOwner')) {
+          libBlobStore.createIndex('byOwner', 'ownerProfileId', { unique: false });
+        }
       }
     };
 
@@ -355,6 +393,7 @@ export async function deleteProfileAndAllData(profileId: string): Promise<{
     deletedProjectIds.push(proj.projectId);
   }
 
+  await deleteAllProfileLibraryItems(profileId);
   await deleteProfileRecord(profileId);
   cleanupProfileBrowserStorage(profileId);
 
@@ -531,4 +570,169 @@ export async function deleteFigmaBackup(projectId: string): Promise<void> {
     return;
   }
   await runTx(STORE_FIGMA_BACKUPS, 'readwrite', (store) => store.delete(projectId));
+}
+
+// ============================================================
+// Per-Profile Reusable Asset Library CRUD
+// ============================================================
+
+export function makeProfileLibraryBlobKey(ownerProfileId: string, assetId: string): string {
+  return `${ownerProfileId}::${assetId}`;
+}
+
+export async function saveProfileLibraryAssetRecord(
+  asset: ProfileLibraryAsset,
+  blob?: Blob,
+): Promise<void> {
+  if (!asset.ownerProfileId || asset.ownerProfileId === UNASSIGNED_PROFILE_ID) {
+    throw new Error('Для сохранения в библиотеку требуется активный профиль ученика.');
+  }
+  if (shouldUseMemoryDb()) {
+    const db = ensureMemoryDb();
+    db.profileLibraryAssets ??= {};
+    db.profileLibraryBlobs ??= {};
+    db.profileLibraryAssets[asset.id] = cloneRecord(asset);
+    if (blob) {
+      const key = makeProfileLibraryBlobKey(asset.ownerProfileId, asset.id);
+      db.profileLibraryBlobs[key] = {
+        key,
+        ownerProfileId: asset.ownerProfileId,
+        assetId: asset.id,
+        fileName: asset.fileName,
+        mimeType: asset.mimeType || blob.type || 'image/png',
+        size: blob.size,
+        blob,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    return;
+  }
+  await runTx(STORE_PROFILE_LIBRARY_ASSETS, 'readwrite', (store) => store.put(asset));
+  if (blob) {
+    const record: StoredProfileLibraryBlobRecord = {
+      key: makeProfileLibraryBlobKey(asset.ownerProfileId, asset.id),
+      ownerProfileId: asset.ownerProfileId,
+      assetId: asset.id,
+      fileName: asset.fileName,
+      mimeType: asset.mimeType || blob.type || 'image/png',
+      size: blob.size,
+      blob,
+      updatedAt: new Date().toISOString(),
+    };
+    await runTx(STORE_PROFILE_LIBRARY_BLOBS, 'readwrite', (store) => store.put(record));
+  }
+}
+
+export async function listProfileLibraryAssetsByOwner(
+  ownerProfileId: string,
+): Promise<ProfileLibraryAsset[]> {
+  if (!ownerProfileId || ownerProfileId === UNASSIGNED_PROFILE_ID) return [];
+  if (shouldUseMemoryDb()) {
+    const map = ensureMemoryDb().profileLibraryAssets ?? {};
+    return Object.values(map)
+      .filter((a) => a.ownerProfileId === ownerProfileId)
+      .map((a) => cloneRecord(a))
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+  const db = await openDb();
+  return new Promise<ProfileLibraryAsset[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_PROFILE_LIBRARY_ASSETS, 'readonly');
+    const store = tx.objectStore(STORE_PROFILE_LIBRARY_ASSETS);
+    const index = store.index('byOwner');
+    const req = index.getAll(ownerProfileId);
+    req.onsuccess = () => {
+      const rows = (req.result ?? []) as ProfileLibraryAsset[];
+      resolve(rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
+    };
+    req.onerror = () => reject(req.error ?? new Error('Не удалось загрузить библиотеку ассетов'));
+    tx.oncomplete = () => db.close();
+  });
+}
+
+export async function getProfileLibraryBlob(
+  ownerProfileId: string,
+  assetId: string,
+): Promise<StoredProfileLibraryBlobRecord | undefined> {
+  if (!ownerProfileId || ownerProfileId === UNASSIGNED_PROFILE_ID) return undefined;
+  const key = makeProfileLibraryBlobKey(ownerProfileId, assetId);
+  if (shouldUseMemoryDb()) {
+    return (ensureMemoryDb().profileLibraryBlobs ?? {})[key];
+  }
+  return runTx<StoredProfileLibraryBlobRecord | undefined>(
+    STORE_PROFILE_LIBRARY_BLOBS,
+    'readonly',
+    (store) => store.get(key),
+  );
+}
+
+export async function getAllProfileLibraryBlobsByOwner(
+  ownerProfileId: string,
+): Promise<StoredProfileLibraryBlobRecord[]> {
+  if (!ownerProfileId || ownerProfileId === UNASSIGNED_PROFILE_ID) return [];
+  if (shouldUseMemoryDb()) {
+    const map = ensureMemoryDb().profileLibraryBlobs ?? {};
+    return Object.values(map).filter((b) => b.ownerProfileId === ownerProfileId);
+  }
+  const db = await openDb();
+  return new Promise<StoredProfileLibraryBlobRecord[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_PROFILE_LIBRARY_BLOBS, 'readonly');
+    const store = tx.objectStore(STORE_PROFILE_LIBRARY_BLOBS);
+    const index = store.index('byOwner');
+    const req = index.getAll(ownerProfileId);
+    req.onsuccess = () => resolve(req.result ?? []);
+    req.onerror = () => reject(req.error ?? new Error('Не удалось загрузить файлы библиотеки'));
+    tx.oncomplete = () => db.close();
+  });
+}
+
+export async function deleteProfileLibraryAssetRecord(
+  ownerProfileId: string,
+  assetId: string,
+): Promise<void> {
+  if (!ownerProfileId || ownerProfileId === UNASSIGNED_PROFILE_ID) return;
+  const key = makeProfileLibraryBlobKey(ownerProfileId, assetId);
+  if (shouldUseMemoryDb()) {
+    const db = ensureMemoryDb();
+    if (db.profileLibraryAssets?.[assetId]?.ownerProfileId === ownerProfileId) {
+      delete db.profileLibraryAssets[assetId];
+    }
+    if (db.profileLibraryBlobs?.[key]) {
+      delete db.profileLibraryBlobs[key];
+    }
+    return;
+  }
+  await runTx(STORE_PROFILE_LIBRARY_ASSETS, 'readwrite', (store) => store.delete(assetId));
+  await runTx(STORE_PROFILE_LIBRARY_BLOBS, 'readwrite', (store) => store.delete(key));
+}
+
+export async function deleteAllProfileLibraryItems(ownerProfileId: string): Promise<void> {
+  const assets = await listProfileLibraryAssetsByOwner(ownerProfileId);
+  const blobs = await getAllProfileLibraryBlobsByOwner(ownerProfileId);
+  if (assets.length === 0 && blobs.length === 0) return;
+  if (shouldUseMemoryDb()) {
+    const db = ensureMemoryDb();
+    for (const a of assets) {
+      if (db.profileLibraryAssets) delete db.profileLibraryAssets[a.id];
+    }
+    for (const b of blobs) {
+      if (db.profileLibraryBlobs) delete db.profileLibraryBlobs[b.key];
+    }
+    return;
+  }
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(
+      [STORE_PROFILE_LIBRARY_ASSETS, STORE_PROFILE_LIBRARY_BLOBS],
+      'readwrite',
+    );
+    const assetStore = tx.objectStore(STORE_PROFILE_LIBRARY_ASSETS);
+    const blobStore = tx.objectStore(STORE_PROFILE_LIBRARY_BLOBS);
+    for (const a of assets) assetStore.delete(a.id);
+    for (const b of blobs) blobStore.delete(b.key);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => reject(tx.error ?? new Error('Не удалось удалить библиотеку профиля'));
+  });
 }

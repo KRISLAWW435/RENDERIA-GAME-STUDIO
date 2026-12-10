@@ -286,7 +286,10 @@ export const STANDALONE_RUNNER_JS = `
         charPoses.jump,
         charPoses.fall,
         charPoses.attack,
-        charPoses.hurt
+        charPoses.hit,
+        charPoses.hurt,
+        charPoses.death,
+        charCfg.gameplay && charCfg.gameplay.projectileSpriteRef
       ];
       var seqs = [
         charCfg.idleFrames,
@@ -294,7 +297,9 @@ export const STANDALONE_RUNNER_JS = `
         charCfg.jumpFrames,
         charCfg.fallFrames,
         charCfg.attackFrames,
-        charCfg.hurtFrames
+        charCfg.hitFrames,
+        charCfg.hurtFrames,
+        charCfg.deathFrames
       ];
       var seen = {};
       var out = [];
@@ -371,6 +376,13 @@ export const STANDALONE_RUNNER_JS = `
       landTimer: 0,
       animState: 'idle',
       airAnimTimer: 0,
+      attackAnimTimer: 0,
+      attackAnimClock: 0,
+      hitAnimTimer: 0,
+      hitAnimClock: 0,
+      deathAnimTimer: 0,
+      deathAnimClock: 0,
+      isDead: false,
       runTimer: 0,
       moveAnimTimer: 0,
       menuAnimTimer: 0,
@@ -419,6 +431,11 @@ export const STANDALONE_RUNNER_JS = `
       heroAttackCooldown: 0,
       heroSlashTimer: 0,
       heroSlashBox: null,
+      attackCount: 0,
+      enemyHitCount: 0,
+      energyBoostTimer: 0,
+      keysRequiredCount: 0,
+      keysCollectedCount: 0,
       collectedCount: 0,
       coinsCount: 0,
       totalCoinsCount: 0,
@@ -505,8 +522,45 @@ export const STANDALONE_RUNNER_JS = `
         hasRanged: hasRanged,
         attackDamage: Math.round(clampNum(Number(g.attackDamage) || 1, 1, 3)),
         attackCooldown: clampNum(Number(g.attackCooldown) || 0.45, 0.25, 1.6),
-        projectileColor: g.projectileColor || '#38BDF8'
+        projectileColor: g.projectileColor || '#38BDF8',
+        projectileSpriteRef: g.projectileSpriteRef || ''
       };
+    }
+
+    function getHeroSpriteSettings() {
+      var charCfg = (projectConfig && projectConfig.character) || {};
+      var ss = charCfg.spriteSettings || {};
+      var motionMeta = charCfg.motionVideoMeta || {};
+      var fallbackFps = (motionMeta.run && motionMeta.run.fps) || (charCfg.runVideoMeta && charCfg.runVideoMeta.fps) || 10;
+      return {
+        virtualSize: Math.round(clampNum(Number(ss.virtualSize) || 128, 64, 256)),
+        animFps: Math.round(clampNum(Number(ss.animFps) || Number(fallbackFps) || 10, 4, 24)),
+        attackDurationSec: clampNum(Number(ss.attackDurationSec) || 0.28, 0.14, 0.75),
+        hitDurationSec: clampNum(Number(ss.hitDurationSec) || 0.35, 0.16, 0.8),
+        deathDurationSec: clampNum(Number(ss.deathDurationSec) || 0.55, 0.3, 1.5),
+        offsetX: Math.round(clampNum(Number(ss.offsetX) || 0, -48, 48)),
+        offsetY: Math.round(clampNum(Number(ss.offsetY) || 0, -48, 48)),
+        perStateMeta: (ss.perStateMeta && typeof ss.perStateMeta === 'object') ? ss.perStateMeta : {}
+      };
+    }
+
+    function hasHeroAttackPose() {
+      var charCfg = (projectConfig && projectConfig.character) || {};
+      var charPoses = charCfg.poses || {};
+      return Boolean(charPoses.attack || (charCfg.attackFrames && charCfg.attackFrames.length > 0));
+    }
+
+    function resolveHeroAnimState(isPlat) {
+      if (state.isDead || state.lives <= 0 || (state.deathAnimTimer || 0) > 0) return 'death';
+      if ((state.hitAnimTimer || 0) > 0) return 'hit';
+      if ((state.attackAnimTimer || 0) > 0) return 'attack';
+      if (!state.isGrounded) return state.playerVy < 0 ? 'jump' : 'fall';
+      if (isPlat) {
+        if (Math.abs(state.playerVx) > 18) return 'run';
+        if ((state.landTimer || 0) > 0) return 'land';
+        return 'idle';
+      }
+      return (state.landTimer || 0) > 0 ? 'land' : 'run';
     }
 
     function isPlatformerLevel(lvl) {
@@ -634,6 +688,13 @@ export const STANDALONE_RUNNER_JS = `
       state.landTimer = 0;
       state.animState = 'idle';
       state.airAnimTimer = 0;
+      state.attackAnimTimer = 0;
+      state.attackAnimClock = 0;
+      state.hitAnimTimer = 0;
+      state.hitAnimClock = 0;
+      state.deathAnimTimer = 0;
+      state.deathAnimClock = 0;
+      state.isDead = false;
       state.heldLeft = false;
       state.heldRight = false;
       state.touchLeft = false;
@@ -675,6 +736,11 @@ export const STANDALONE_RUNNER_JS = `
       state.heroAttackCooldown = 0;
       state.heroSlashTimer = 0;
       state.heroSlashBox = null;
+      state.attackCount = 0;
+      state.enemyHitCount = 0;
+      state.energyBoostTimer = 0;
+      state.keysRequiredCount = 0;
+      state.keysCollectedCount = 0;
       state.popups = [];
       state.particles = [];
       state.portalBox = null;
@@ -709,6 +775,7 @@ export const STANDALONE_RUNNER_JS = `
           collected: false,
           effect: eff,
           points: pts,
+          energyDurationSec: clampNum(Number(cs.energyDurationSec) || 6, 2, 20),
           isRare: isRareCollectibleRef(ref, eff)
         };
       }
@@ -1367,6 +1434,11 @@ export const STANDALONE_RUNNER_JS = `
       state.obstacles = obstacles;
       state.items = items;
       state.enemies = enemies;
+      var reqKeys = 0;
+      for (var ki = 0; ki < state.items.length; ki++) {
+        if (state.items[ki] && state.items[ki].effect === 'unlock_door') reqKeys += 1;
+      }
+      state.keysRequiredCount = reqKeys;
     }
 
     function currentLevel() {
@@ -1410,8 +1482,11 @@ export const STANDALONE_RUNNER_JS = `
         gameplayMode: state.gameplayMode,
         animState: state.animState,
         isGrounded: state.isGrounded,
+        isAttacking: Boolean((state.attackAnimTimer || 0) > 0 || state.animState === 'attack'),
+        isHit: Boolean((state.hitAnimTimer || 0) > 0 || state.animState === 'hit'),
+        isDead: Boolean(state.isDead || state.lives <= 0 || state.animState === 'death'),
         facing: state.facing,
-        hasHeroAttack: Boolean(gp.hasMelee || gp.hasRanged),
+        hasHeroAttack: Boolean(gp.hasMelee || gp.hasRanged || hasHeroAttackPose()),
         hasBoss: Boolean(aliveBoss),
         bossName: aliveBoss ? aliveBoss.name : '',
         bossHp: aliveBoss ? aliveBoss.hp : 0,
@@ -1441,6 +1516,11 @@ export const STANDALONE_RUNNER_JS = `
         levelCompleteReason: state.levelCompleteReason,
         heroMoved: Boolean(state.hasMoved),
         heroJumped: Boolean(state.hasJumped),
+        attackCount: state.attackCount || 0,
+        enemyHitCount: state.enemyHitCount || 0,
+        energyBoostSec: Math.max(0, Number((state.energyBoostTimer || 0).toFixed(1))),
+        keysCollectedCount: state.keysCollectedCount || 0,
+        keysRequiredCount: state.keysRequiredCount || 0,
         checkpointActive: Boolean(state.activeCheckpointId),
         checkpointToast: state.checkpointToastTimer > 0 ? state.checkpointToastText : '',
         portalTransitionActive: Boolean(state.portalTransition && state.portalTransition.active),
@@ -1548,7 +1628,7 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function triggerJump() {
-      if (state.mode !== 'playing') return;
+      if (state.mode !== 'playing' || state.isDead || state.lives <= 0) return;
       var lvl = currentLevel();
       if (isPlatformerLevel(lvl) && lvl.tilemap && lvl.tilemap.disableJump) {
         return;
@@ -1558,6 +1638,7 @@ export const STANDALONE_RUNNER_JS = `
         return;
       }
       var gp = getHeroGameplay();
+      var energyJumpBoost = (state.energyBoostTimer || 0) > 0 ? 1.08 : 1;
       if (isPlatformerLevel(lvl)) {
         var jumpVel = gp.jumpVelocityPxSec || (lvl.tilemap && lvl.tilemap.jumpVelocityPxSec) || Math.abs(JUMP_MAP[lvl.jumpPreset] || 710);
         var jumpMult = 1;
@@ -1565,9 +1646,9 @@ export const STANDALONE_RUNNER_JS = `
           var sInt = clampNum(Number((state.standingPlatformCfg && state.standingPlatformCfg.intensity) || 0.65), 0.2, 1);
           jumpMult = clampNum(1 - sInt * 0.22, 0.72, 0.92);
         }
-        state.playerVy = -Math.abs(Number(jumpVel) || 710) * jumpMult;
+        state.playerVy = -Math.abs(Number(jumpVel) || 710) * jumpMult * energyJumpBoost;
       } else {
-        state.playerVy = JUMP_MAP[lvl.jumpPreset] || -710;
+        state.playerVy = (JUMP_MAP[lvl.jumpPreset] || -710) * energyJumpBoost;
       }
       state.isGrounded = false;
       state.wasGrounded = false;
@@ -1577,7 +1658,7 @@ export const STANDALONE_RUNNER_JS = `
       state.jumpBufferTimer = 0;
       state.landTimer = 0;
       state.airAnimTimer = 0;
-      state.animState = 'jump';
+      state.animState = resolveHeroAnimState(isPlatformerLevel(lvl));
       var jumpWasFirst = !state.hasJumped;
       state.hasJumped = true;
       audio.playSfx('jump');
@@ -1585,15 +1666,22 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function triggerAttack() {
-      if (state.mode !== 'playing') return;
+      if (state.mode !== 'playing' || state.isDead || state.lives <= 0) return;
+      if ((state.hitAnimTimer || 0) > 0 || (state.attackAnimTimer || 0) > 0) return;
       var gp = getHeroGameplay();
-      if (!gp.hasMelee && !gp.hasRanged) return;
+      var hasVisualAttack = hasHeroAttackPose();
+      if (!gp.hasMelee && !gp.hasRanged && !hasVisualAttack) return;
       if ((state.heroAttackCooldown || 0) > 0) return;
+      var ss = getHeroSpriteSettings();
       var ts = state.tileSize || 45;
       var pBox = getPlayerHitbox();
-      state.heroAttackCooldown = gp.attackCooldown || 0.45;
+      state.attackAnimTimer = ss.attackDurationSec;
+      state.attackAnimClock = 0;
+      state.heroAttackCooldown = Math.max(gp.attackCooldown || 0.45, ss.attackDurationSec);
+      state.attackCount = (state.attackCount || 0) + 1;
+      state.animState = 'attack';
       if (gp.hasMelee) {
-        state.heroSlashTimer = 0.18;
+        state.heroSlashTimer = clampNum(ss.attackDurationSec, 0.16, 0.35);
         var reachW = Math.round(ts * 1.45);
         state.heroSlashBox = {
           x: state.facing >= 0 ? (state.playerX + pBox.w * 0.2) : (state.playerX - pBox.w * 0.2 - reachW),
@@ -1605,18 +1693,22 @@ export const STANDALONE_RUNNER_JS = `
         };
       }
       if (gp.hasRanged) {
+        var projX = state.gameplayMode === 'platformer' ? state.playerX : (state.scrollX + PLAYER_X);
         state.heroProjectiles.push({
-          x: state.playerX + state.facing * (pBox.w * 0.55),
+          x: projX + state.facing * (pBox.w * 0.55),
           y: pBox.y + pBox.h * 0.45,
           vx: state.facing * 480,
           vy: 0,
+          facing: state.facing,
           r: 8,
           damage: gp.attackDamage || 1,
           color: gp.projectileColor || '#38BDF8',
+          spriteRef: gp.projectileSpriteRef || '',
           life: 1.5
         });
       }
       audio.playSfx('ui_click');
+      notifyState();
     }
 
     function setControl(dir, active) {
@@ -1624,7 +1716,7 @@ export const STANDALONE_RUNNER_JS = `
       else if (dir === 'right') state.touchRight = Boolean(active);
     }
 
-    function respawnAtCheckpoint() {
+    function respawnAtCheckpoint(preserveHitState) {
       if (state.gameplayMode !== 'platformer') return;
       state.playerX = state.checkpointX || state.spawnX;
       state.playerY = state.checkpointY || state.spawnY;
@@ -1639,7 +1731,18 @@ export const STANDALONE_RUNNER_JS = `
       state.jumpBufferTimer = 0;
       state.landTimer = 0;
       state.airAnimTimer = 0;
-      state.animState = 'idle';
+      if (!preserveHitState) {
+        state.hitAnimTimer = 0;
+        state.hitAnimClock = 0;
+        state.attackAnimTimer = 0;
+        state.attackAnimClock = 0;
+        state.deathAnimTimer = 0;
+        state.deathAnimClock = 0;
+        state.isDead = false;
+        state.animState = 'idle';
+      } else {
+        state.animState = resolveHeroAnimState(true);
+      }
       state.invulnTimer = 1.2;
       state.scrollX = clampNum(state.playerX - W * 0.36, 0, Math.max(0, state.levelLength - W));
     }
@@ -1863,26 +1966,49 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function applyHeroDamage(dmgAmount, sfxEvent, effectType) {
-      if (state.invulnTimer > 0 || state.mode !== 'playing' || (state.portalTransition && state.portalTransition.active)) return;
+      if (state.invulnTimer > 0 || state.mode !== 'playing' || state.isDead || (state.portalTransition && state.portalTransition.active)) return;
       var dmg = Math.max(1, Number(dmgAmount) || 1);
+      var ss = getHeroSpriteSettings();
       state.damageTaken += dmg;
       state.invulnTimer = 1.1;
       audio.playSfx(sfxEvent || 'player_damage');
       if (effectType === 'lose_points') {
         state.score = Math.max(0, state.score - 5);
+        state.hitAnimTimer = ss.hitDurationSec;
+        state.hitAnimClock = 0;
+        state.attackAnimTimer = 0;
+        state.animState = 'hit';
       } else {
         state.lives -= dmg;
         if (state.lives <= 0) {
           state.lives = 0;
+          state.isDead = true;
+          state.deathAnimTimer = ss.deathDurationSec;
+          state.deathAnimClock = 0;
+          state.hitAnimTimer = 0;
+          state.attackAnimTimer = 0;
+          state.heroSlashTimer = 0;
+          state.heroSlashBox = null;
+          state.animState = 'death';
           state.mode = 'gameOver';
           audio.stopMusic();
           audio.playSfx('game_over');
-        } else if (state.gameplayMode === 'platformer' && state.activeCheckpointId) {
-          respawnAtCheckpoint();
         } else {
-          state.playerVy = -300;
-          state.isGrounded = false;
-          state.ridingPlatformId = null;
+          state.hitAnimTimer = ss.hitDurationSec;
+          state.hitAnimClock = 0;
+          state.attackAnimTimer = 0;
+          state.heroSlashTimer = 0;
+          state.heroSlashBox = null;
+          state.animState = 'hit';
+          if (state.gameplayMode === 'platformer') {
+            if (state.activeCheckpointId) {
+              respawnAtCheckpoint(true);
+            } else {
+              state.playerVy = -300;
+              state.isGrounded = false;
+              state.ridingPlatformId = null;
+            }
+          }
         }
       }
       notifyState();
@@ -1893,10 +2019,22 @@ export const STANDALONE_RUNNER_JS = `
       var ts = state.tileSize || 45;
       var gp = getHeroGameplay();
       var maxSpeed = Math.max(120, Math.min(520, gp.moveSpeedPxSec || Number(tm.moveSpeedPxSec) || SPEED_MAP[lvl.speedPreset] || 280));
+      if (state.energyBoostTimer > 0) {
+        state.energyBoostTimer = Math.max(0, state.energyBoostTimer - dt);
+        maxSpeed = Math.round(maxSpeed * 1.28);
+      }
       if (state.heroAttackCooldown > 0) state.heroAttackCooldown = Math.max(0, state.heroAttackCooldown - dt);
       if (state.heroSlashTimer > 0) {
         state.heroSlashTimer = Math.max(0, state.heroSlashTimer - dt);
         if (state.heroSlashTimer <= 0) state.heroSlashBox = null;
+      }
+      if (state.attackAnimTimer > 0) {
+        state.attackAnimTimer = Math.max(0, state.attackAnimTimer - dt);
+        state.attackAnimClock = (state.attackAnimClock || 0) + dt;
+      }
+      if (state.hitAnimTimer > 0) {
+        state.hitAnimTimer = Math.max(0, state.hitAnimTimer - dt);
+        state.hitAnimClock = (state.hitAnimClock || 0) + dt;
       }
       if (state.jumpBufferTimer > 0) {
         state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
@@ -2227,15 +2365,7 @@ export const STANDALONE_RUNNER_JS = `
       } else {
         state.airAnimTimer = 0;
       }
-      if (!state.isGrounded) {
-        state.animState = state.playerVy < 0 ? 'jump' : 'fall';
-      } else if (Math.abs(state.playerVx) > 18) {
-        state.animState = 'run';
-      } else if (state.landTimer > 0) {
-        state.animState = 'land';
-      } else {
-        state.animState = 'idle';
-      }
+      state.animState = resolveHeroAnimState(true);
 
       // Camera smooth horizontal follow
       var targetScroll = clampNum(state.playerX - W * 0.36, 0, Math.max(0, state.levelLength - W));
@@ -2244,16 +2374,26 @@ export const STANDALONE_RUNNER_JS = `
 
       // Abyss fall -> lose life & respawn at latest checkpoint or spawn
       if (state.playerY > H + 56) {
+        var ssAbyss = getHeroSpriteSettings();
         state.damageTaken += 1;
         state.lives -= 1;
         if (state.lives <= 0) {
           state.lives = 0;
+          state.isDead = true;
+          state.deathAnimTimer = ssAbyss.deathDurationSec;
+          state.deathAnimClock = 0;
+          state.hitAnimTimer = 0;
+          state.attackAnimTimer = 0;
+          state.animState = 'death';
           state.mode = 'gameOver';
           audio.stopMusic();
           audio.playSfx('game_over');
         } else {
+          state.hitAnimTimer = ssAbyss.hitDurationSec;
+          state.hitAnimClock = 0;
+          state.attackAnimTimer = 0;
           audio.playSfx('life_lost');
-          respawnAtCheckpoint();
+          respawnAtCheckpoint(true);
         }
         notifyState();
         return;
@@ -2333,6 +2473,27 @@ export const STANDALONE_RUNNER_JS = `
           if (it.effect === 'life') {
             state.lives = Math.min((state.maxLives || 3) + 1, state.lives + 1);
             state.score += it.points;
+          } else if (it.effect === 'energy') {
+            state.energyBoostTimer = Math.max(state.energyBoostTimer || 0, it.energyDurationSec || 6);
+            state.score += it.points;
+            state.popups.push({
+              x: it.x + it.w * 0.5,
+              y: it.y - 6,
+              text: 'Энергия!',
+              color: '#FACC15',
+              life: 1.0
+            });
+          } else if (it.effect === 'unlock_door') {
+            state.keysCollectedCount = (state.keysCollectedCount || 0) + 1;
+            state.score += it.points;
+            state.popups.push({
+              x: it.x + it.w * 0.5,
+              y: it.y - 6,
+              text: 'Ключ!',
+              color: '#20B5A7',
+              life: 1.0
+            });
+            audio.playSfx('portal_open');
           } else if (it.effect === 'bonus') {
             state.score += it.points * 2;
           } else {
@@ -2560,6 +2721,7 @@ export const STANDALONE_RUNNER_JS = `
       function damageEnemy(en, dmgAmount) {
         if (!en || en.dead || en.dying) return false;
         var dmg = Math.max(1, Number(dmgAmount) || 1);
+        state.enemyHitCount = (state.enemyHitCount || 0) + 1;
         en.hp = Math.max(0, (en.hp || 1) - dmg);
         en.hitFlashTimer = 0.28;
         if (en.hp <= 0) {
@@ -2976,7 +3138,12 @@ export const STANDALONE_RUNNER_JS = `
           playerBox.y + playerBox.h > pb.y
         ) {
           var portalTargetCount = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
-          if (pg.type === 'collect_and_portal' && state.collectedCount < portalTargetCount) {
+          if (state.keysRequiredCount > 0 && state.keysCollectedCount < state.keysRequiredCount) {
+            var hadKeyHint = state.portalHintTimer > 0;
+            state.portalHintTimer = 1.8;
+            state.portalHintText = 'Найди ключ (' + state.keysCollectedCount + '/' + state.keysRequiredCount + ') чтобы открыть портал!';
+            if (!hadKeyHint) notifyState();
+          } else if (pg.type === 'collect_and_portal' && state.collectedCount < portalTargetCount) {
             var hadPortalHint = state.portalHintTimer > 0;
             state.portalHintTimer = 1.6;
             state.portalHintText = 'Собери все предметы (' + state.collectedCount + '/' + portalTargetCount + ') для портала!';
@@ -3094,7 +3261,24 @@ export const STANDALONE_RUNNER_JS = `
       }
 
       // Auto-runner physics & loop (preserved 100%)
+      if (state.heroAttackCooldown > 0) state.heroAttackCooldown = Math.max(0, state.heroAttackCooldown - dt);
+      if (state.heroSlashTimer > 0) {
+        state.heroSlashTimer = Math.max(0, state.heroSlashTimer - dt);
+        if (state.heroSlashTimer <= 0) state.heroSlashBox = null;
+      }
+      if (state.attackAnimTimer > 0) {
+        state.attackAnimTimer = Math.max(0, state.attackAnimTimer - dt);
+        state.attackAnimClock = (state.attackAnimClock || 0) + dt;
+      }
+      if (state.hitAnimTimer > 0) {
+        state.hitAnimTimer = Math.max(0, state.hitAnimTimer - dt);
+        state.hitAnimClock = (state.hitAnimClock || 0) + dt;
+      }
       var speed = SPEED_MAP[lvl.speedPreset] || 340;
+      if (state.energyBoostTimer > 0) {
+        state.energyBoostTimer = Math.max(0, state.energyBoostTimer - dt);
+        speed = Math.round(speed * 1.25);
+      }
       state.scrollX += speed * dt;
       state.bgOffset += speed * 0.25 * dt;
       state.moveAnimTimer += dt;
@@ -3123,11 +3307,10 @@ export const STANDALONE_RUNNER_JS = `
       state.wasGrounded = state.isGrounded;
       if (!state.isGrounded) {
         state.airAnimTimer = (state.airAnimTimer || 0) + dt;
-        state.animState = state.playerVy < 0 ? 'jump' : 'fall';
       } else {
         state.airAnimTimer = 0;
-        state.animState = state.landTimer > 0 ? 'land' : 'run';
       }
+      state.animState = resolveHeroAnimState(false);
 
       updateParticles(dt);
 
@@ -3153,6 +3336,13 @@ export const STANDALONE_RUNNER_JS = `
           if (it.effect === 'life') {
             state.lives = Math.min((state.maxLives || 3) + 1, state.lives + 1);
             state.score += it.points;
+          } else if (it.effect === 'energy') {
+            state.energyBoostTimer = Math.max(state.energyBoostTimer || 0, it.energyDurationSec || 6);
+            state.score += it.points;
+          } else if (it.effect === 'unlock_door') {
+            state.keysCollectedCount = (state.keysCollectedCount || 0) + 1;
+            state.score += it.points;
+            audio.playSfx('portal_open');
           } else if (it.effect === 'bonus') {
             state.score += it.points * 2;
           } else {
@@ -3201,21 +3391,7 @@ export const STANDALONE_RUNNER_JS = `
             playerBox.y < hitBox.y + hitBox.h &&
             playerBox.y + playerBox.h > hitBox.y
           ) {
-            state.damageTaken += 1;
-            state.invulnTimer = 1.1;
-            audio.playSfx('player_damage');
-            if (ob.effect === 'lose_points') {
-              state.score = Math.max(0, state.score - 5);
-            } else {
-              state.lives -= 1;
-              if (state.lives <= 0) {
-                state.lives = 0;
-                state.mode = 'gameOver';
-                audio.stopMusic();
-                audio.playSfx('game_over');
-              }
-            }
-            notifyState();
+            applyHeroDamage(1, 'player_damage', ob.effect);
             break;
           }
         }
@@ -3245,21 +3421,7 @@ export const STANDALONE_RUNNER_JS = `
               playerBox.y < eBox.y + eBox.h &&
               playerBox.y + playerBox.h > eBox.y
             ) {
-              state.damageTaken += 1;
-              state.invulnTimer = 1.1;
-              audio.playSfx('obstacle_hit');
-              if (en.effect === 'lose_points') {
-                state.score = Math.max(0, state.score - 5);
-              } else {
-                state.lives -= 1;
-                if (state.lives <= 0) {
-                  state.lives = 0;
-                  state.mode = 'gameOver';
-                  audio.stopMusic();
-                  audio.playSfx('game_over');
-                }
-              }
-              notifyState();
+              applyHeroDamage(1, 'obstacle_hit', en.effect);
               break;
             }
           }
@@ -3377,12 +3539,16 @@ export const STANDALONE_RUNNER_JS = `
         var footStartY = Math.max(minY, maxY - Math.floor((maxY - minY + 1) * 0.18));
         var footMinX = maxX;
         var footMaxX = minX;
+        var footSumX = 0;
+        var footCount = 0;
         var foundFoot = false;
         for (var fy = footStartY; fy <= maxY; fy++) {
           for (var fx = minX; fx <= maxX; fx++) {
             if (data[(fy * sw + fx) * 4 + 3] > 80) {
               if (fx < footMinX) footMinX = fx;
               if (fx > footMaxX) footMaxX = fx;
+              footSumX += fx;
+              footCount += 1;
               foundFoot = true;
             }
           }
@@ -3391,12 +3557,19 @@ export const STANDALONE_RUNNER_JS = `
         var resFootW = foundFoot && footMaxX >= footMinX
           ? Math.max(1, Math.ceil((footMaxX - footMinX + 1) / sampleScale))
           : resW;
+        var resX = Math.floor(minX / sampleScale);
+        var resAnchorRatio = 0.5;
+        if (foundFoot && footCount > 0) {
+          var footCenterRaw = (footSumX / footCount + 0.5) / sampleScale;
+          resAnchorRatio = clampNum((footCenterRaw - resX) / Math.max(1, resW), 0.25, 0.75);
+        }
         var res = {
-          x: Math.floor(minX / sampleScale),
+          x: resX,
           y: Math.floor(minY / sampleScale),
           w: resW,
           h: Math.max(1, Math.ceil((maxY - minY + 1) / sampleScale)),
-          footW: resFootW
+          footW: resFootW,
+          anchorXRatio: resAnchorRatio
         };
         if (spriteBoundsCache) spriteBoundsCache.set(img, res);
         return res;
@@ -3406,14 +3579,33 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
-    function computeProportionalSpriteRect(srcW, srcH, bounds, maxW, targetH, centerX, groundY) {
+    function computeProportionalSpriteRect(srcW, srcH, bounds, maxW, targetH, centerX, groundY, opts) {
       var safeSrcW = Math.max(1, srcW || 1);
       var safeSrcH = Math.max(1, srcH || 1);
-      var b = (bounds && bounds.w > 0 && bounds.h > 0) ? bounds : { x: 0, y: 0, w: safeSrcW, h: safeSrcH };
-      var scale = Math.min(Math.max(8, maxW) / Math.max(1, b.w), Math.max(8, targetH) / Math.max(1, b.h));
+      var b = (bounds && bounds.w > 0 && bounds.h > 0) ? bounds : { x: 0, y: 0, w: safeSrcW, h: safeSrcH, anchorXRatio: 0.5 };
+      if (!opts) {
+        var scaleLegacy = Math.min(Math.max(8, maxW) / Math.max(1, b.w), Math.max(8, targetH) / Math.max(1, b.h));
+        return {
+          x: centerX - (b.x + b.w * 0.5) * scaleLegacy,
+          y: groundY - (b.y + b.h) * scaleLegacy,
+          w: safeSrcW * scaleLegacy,
+          h: safeSrcH * scaleLegacy
+        };
+      }
+      var effMaxW = opts.animState === 'attack'
+        ? Math.max(Math.max(8, maxW), Math.round(Math.max(8, targetH) * 1.45))
+        : Math.max(Math.max(8, maxW), Math.round(Math.max(8, targetH) * 1.05));
+      var baseScale = Math.min(effMaxW / Math.max(1, b.w), Math.max(8, targetH) / Math.max(1, b.h));
+      var stateScale = clampNum(Number(opts.stateScale) || 1, 0.6, 1.5);
+      var scale = baseScale * stateScale;
+      var virtualSize = Math.max(32, Number(opts.virtualSize) || 128);
+      var pxPerUnit = Math.max(8, targetH) / virtualSize;
+      var anchorXRatio = clampNum((typeof b.anchorXRatio === 'number') ? b.anchorXRatio : 0.5, 0.25, 0.75);
+      var finalX = centerX + (Number(opts.offsetX) || 0) * pxPerUnit;
+      var finalY = groundY + (Number(opts.offsetY) || 0) * pxPerUnit;
       return {
-        x: centerX - (b.x + b.w * 0.5) * scale,
-        y: groundY - (b.y + b.h) * scale,
+        x: finalX - (b.x + b.w * anchorXRatio) * scale,
+        y: finalY - (b.y + b.h) * scale,
         w: safeSrcW * scale,
         h: safeSrcH * scale
       };
@@ -4078,7 +4270,16 @@ export const STANDALONE_RUNNER_JS = `
       var entry = getImgEntry(bgRef);
       var bgImg = entry ? entry.img : null;
       if (bgImg && bgImg.complete && bgImg.naturalWidth > 0 && entry.status !== 'error') {
-        if (cfgOpts.mirrorScroll) {
+        var imgAspect = bgImg.naturalWidth / Math.max(1, bgImg.naturalHeight);
+        var usePanoramaMode = cfgOpts.scrollMode === 'panorama' || (cfgOpts.scrollMode !== 'mirror' && imgAspect >= 2.0 && cfgOpts.mirrorScroll);
+        if (usePanoramaMode) {
+          var panoDrawW = Math.max(W, Math.round(H * imgAspect));
+          var maxPanX = Math.max(0, panoDrawW - W);
+          var maxLevelScroll = Math.max(1, (state.levelLength || W) - W);
+          var panProg = clampNum((state.scrollX || 0) / maxLevelScroll, 0, 1);
+          var panoX = maxPanX > 0 ? -Math.round(panProg * maxPanX) : 0;
+          ctx.drawImage(bgImg, panoX, 0, panoDrawW, H);
+        } else if (cfgOpts.mirrorScroll) {
           var tiles = computeMirroredBgTiles(state.bgOffset, bgImg.naturalWidth, bgImg.naturalHeight);
           for (var ti = 0; ti < tiles.length; ti++) {
             var tile = tiles[ti];
@@ -4537,7 +4738,13 @@ export const STANDALONE_RUNNER_JS = `
       var lvl = currentLevel();
       var isPlat = isPlatformerLevel(lvl);
       var isNeutralTest = Boolean(isPlat && lvl.tilemap && lvl.tilemap.neutralTestMode);
-      drawBackground(lvl.backgroundRef, { mirrorScroll: true, applyBrightness: true, neutralTestMode: isNeutralTest });
+      drawBackground(lvl.backgroundRef, {
+        mirrorScroll: true,
+        scrollMode: lvl.backgroundScrollMode || 'auto',
+        parallaxFactor: lvl.parallaxFactor,
+        applyBrightness: true,
+        neutralTestMode: isNeutralTest
+      });
 
       if (isPlat) {
         // Decorative tiles behind solids
@@ -5258,22 +5465,36 @@ export const STANDALONE_RUNNER_JS = `
       for (var hpDrawIdx = 0; hpDrawIdx < state.heroProjectiles.length; hpDrawIdx++) {
         var hpD = state.heroProjectiles[hpDrawIdx];
         var hpx = worldToScreenX(hpD.x);
-        if (hpx < -30 || hpx > W + 30) continue;
-        ctx.save();
-        ctx.fillStyle = hpD.color || '#38BDF8';
-        ctx.beginPath();
-        ctx.arc(hpx, hpD.y, hpD.r + 3, 0, Math.PI * 2);
-        ctx.globalAlpha = 0.35;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.beginPath();
-        ctx.arc(hpx, hpD.y, hpD.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(hpx - 1, hpD.y - 1, hpD.r * 0.45, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        if (hpx < -40 || hpx > W + 40) continue;
+        var pSprImg = hpD.spriteRef ? getImg(hpD.spriteRef) : null;
+        if (pSprImg && pSprImg.complete && pSprImg.naturalWidth > 0) {
+          var prSize = Math.max(24, (hpD.r || 8) * 3.2);
+          ctx.save();
+          if (hpD.facing === -1) {
+            ctx.translate(hpx, hpD.y);
+            ctx.scale(-1, 1);
+            drawObjectContain(pSprImg, -prSize * 0.5, -prSize * 0.5, prSize, prSize, true);
+          } else {
+            drawObjectContain(pSprImg, hpx - prSize * 0.5, hpD.y - prSize * 0.5, prSize, prSize, true);
+          }
+          ctx.restore();
+        } else {
+          ctx.save();
+          ctx.fillStyle = hpD.color || '#38BDF8';
+          ctx.beginPath();
+          ctx.arc(hpx, hpD.y, hpD.r + 3, 0, Math.PI * 2);
+          ctx.globalAlpha = 0.35;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.beginPath();
+          ctx.arc(hpx, hpD.y, hpD.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(hpx - 1, hpD.y - 1, hpD.r * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
       }
 
       // Enemy Projectiles
@@ -5313,31 +5534,32 @@ export const STANDALONE_RUNNER_JS = `
         ctx.restore();
       }
 
-      // Character animation state machine (Idle, Run, Jump, Fall, Land) + unified scaling + horizontal flip
+      // Character animation state machine (Death > Hit > Attack > Jump/Fall > Run/Land/Idle) + unified virtual container + bottom-center anchor + horizontal flip
       var charCfg = projectConfig.character || {};
       var charPoses = charCfg.poses || {};
       var motionMeta = charCfg.motionVideoMeta || {};
+      var spriteCfg = getHeroSpriteSettings();
       var idleFrames = (charCfg.idleFrames && charCfg.idleFrames.length) ? charCfg.idleFrames : null;
       var runFrames = (charCfg.runFrames && charCfg.runFrames.length) ? charCfg.runFrames : null;
       var jumpFrames = (charCfg.jumpFrames && charCfg.jumpFrames.length) ? charCfg.jumpFrames : null;
       var fallFrames = (charCfg.fallFrames && charCfg.fallFrames.length) ? charCfg.fallFrames : null;
+      var attackFrames = (charCfg.attackFrames && charCfg.attackFrames.length) ? charCfg.attackFrames : null;
+      var hitFramesRaw = (charCfg.hitFrames && charCfg.hitFrames.length)
+        ? charCfg.hitFrames
+        : ((charCfg.hurtFrames && charCfg.hurtFrames.length) ? charCfg.hurtFrames : null);
+      var deathFrames = (charCfg.deathFrames && charCfg.deathFrames.length) ? charCfg.deathFrames : null;
       var metrics = getActiveSpriteMetrics(lvl);
       var pMaxW = metrics.pMaxW;
       var pTargetH = metrics.pTargetH;
       var charScale = charCfg.scale || 1;
-      var isMovingHoriz = !isPlat || Math.abs(state.playerVx) > 18;
       var animClock = isPlat ? state.moveAnimTimer : state.runTimer;
       var airClock = state.airAnimTimer || 0;
-      var animState = !state.isGrounded
-        ? (state.playerVy < 0 ? 'jump' : 'fall')
-        : (isPlat
-            ? (isMovingHoriz ? 'run' : (state.landTimer > 0 ? 'land' : 'idle'))
-            : (state.landTimer > 0 ? 'land' : 'run'));
+      var animState = resolveHeroAnimState(isPlat);
       state.animState = animState;
 
       function pickLoadedSequenceFrame(frames, clockSec, fpsVal, clampToEnd) {
         if (!frames || !frames.length) return { ref: '', img: null, sequence: null };
-        var safeFps = clampNum(fpsVal || 9, 3, 20);
+        var safeFps = clampNum(fpsVal || 9, 3, 24);
         var rawIdx = Math.floor(Math.max(0, clockSec) * safeFps);
         var idx = clampToEnd ? Math.min(frames.length - 1, rawIdx) : (rawIdx % frames.length);
         var ref = frames[idx];
@@ -5379,7 +5601,50 @@ export const STANDALONE_RUNNER_JS = `
       var activeSequence = null;
       var multiRunActive = false;
 
-      if (animState === 'jump') {
+      if (animState === 'death') {
+        poseKey = 'death';
+        var deathPick = pickLoadedSequenceFrame(deathFrames, state.deathAnimClock || 0, Math.min(12, spriteCfg.animFps), true);
+        if (deathPick.img) {
+          poseRef = deathPick.ref;
+          pImg = deathPick.img;
+          activeSequence = deathPick.sequence;
+        } else {
+          var deathFallback = pickFirstReadyPose([charPoses.death, charPoses.hit, charPoses.hurt, charPoses.fall, charPoses.idle]);
+          if (deathFallback) {
+            poseRef = deathFallback.ref;
+            pImg = deathFallback.img;
+          }
+        }
+      } else if (animState === 'hit') {
+        poseKey = 'hit';
+        var hitPick = pickLoadedSequenceFrame(hitFramesRaw, state.hitAnimClock || 0, Math.min(14, spriteCfg.animFps), true);
+        if (hitPick.img) {
+          poseRef = hitPick.ref;
+          pImg = hitPick.img;
+          activeSequence = hitPick.sequence;
+        } else {
+          var hitFallback = pickFirstReadyPose([charPoses.hit, charPoses.hurt, charPoses.fall, charPoses.idle]);
+          if (hitFallback) {
+            poseRef = hitFallback.ref;
+            pImg = hitFallback.img;
+          }
+        }
+      } else if (animState === 'attack') {
+        poseKey = 'attack';
+        var attackFps = Math.max(8, spriteCfg.animFps);
+        var attackPick = pickLoadedSequenceFrame(attackFrames, state.attackAnimClock || 0, attackFps, true);
+        if (attackPick.img) {
+          poseRef = attackPick.ref;
+          pImg = attackPick.img;
+          activeSequence = attackPick.sequence;
+        } else {
+          var attackFallback = pickFirstReadyPose([charPoses.attack, charPoses.runA, charPoses.idle, charPoses.jump]);
+          if (attackFallback) {
+            poseRef = attackFallback.ref;
+            pImg = attackFallback.img;
+          }
+        }
+      } else if (animState === 'jump') {
         poseKey = 'jump';
         var jumpFps = (motionMeta.jump && motionMeta.jump.fps) || 9;
         var jumpClampToEnd = Boolean(jumpFrames && jumpFrames.length > 2);
@@ -5466,6 +5731,7 @@ export const STANDALONE_RUNNER_JS = `
       } else {
         poseKey = 'run';
         var configuredRunFps = (isPlat && lvl.tilemap && lvl.tilemap.animFps)
+          || spriteCfg.animFps
           || (motionMeta.run && motionMeta.run.fps)
           || (charCfg.runVideoMeta && charCfg.runVideoMeta.fps)
           || 10;
@@ -5476,7 +5742,8 @@ export const STANDALONE_RUNNER_JS = `
           activeSequence = runFrames.length >= 2 ? runFrames : null;
           multiRunActive = runFrames.length >= 2;
         } else {
-          poseKey = Math.floor(animClock * 7) % 2 === 0 ? 'runA' : 'runB';
+          var pairFps = clampNum(configuredRunFps * 0.7, 3, 18);
+          poseKey = Math.floor(animClock * pairFps) % 2 === 0 ? 'runA' : 'runB';
           var altRunKey = poseKey === 'runA' ? 'runB' : 'runA';
           var runFallback = pickFirstReadyPose([
             charPoses[poseKey],
@@ -5531,7 +5798,7 @@ export const STANDALONE_RUNNER_JS = `
       var heroScreenX = isPlat ? worldToScreenX(state.playerX) : PLAYER_X;
       var portalTrans = state.portalTransition && state.portalTransition.active ? state.portalTransition : null;
       var portalTransProg = portalTrans ? clampNum(portalTrans.timer / Math.max(0.1, portalTrans.duration), 0, 1) : 0;
-      var blinkSkip = !portalTrans && state.invulnTimer > 0 && Math.floor(state.invulnTimer * 14) % 2 === 0;
+      var blinkSkip = !portalTrans && !state.isDead && (state.hitAnimTimer || 0) <= 0 && state.invulnTimer > 0 && Math.floor(state.invulnTimer * 14) % 2 === 0;
       if (!blinkSkip) {
         ctx.save();
         var isSingleRunPose = animState === 'run' && !multiRunActive && charPoses.runA === charPoses.runB;
@@ -5543,10 +5810,15 @@ export const STANDALONE_RUNNER_JS = `
         var savedGlobalDy = activeMotionMeta
           ? ((Number(activeMotionMeta.globalVerticalOffset) || 0) + (Number(activeMotionMeta.appliedGlobalVerticalOffset) || 0))
           : 0;
+        var stateMeta = (spriteCfg.perStateMeta && (spriteCfg.perStateMeta[animState] || spriteCfg.perStateMeta[poseKey])) || null;
         var playerFootY = state.playerY + (charCfg.baselineOffset || 0) - fallbackBob;
         var tiltAngle = 0;
-        if (!state.isGrounded && poseRef === charPoses.idle) {
+        if (!state.isGrounded && poseRef === charPoses.idle && animState !== 'attack' && animState !== 'hit' && animState !== 'death') {
           tiltAngle = animState === 'jump' ? -0.09 : 0.08;
+        } else if (animState === 'hit' && !(charPoses.hit || charPoses.hurt || hitFramesRaw)) {
+          tiltAngle = -0.14 * state.facing;
+        } else if (animState === 'death' && !(charPoses.death || deathFrames)) {
+          tiltAngle = -0.45 * state.facing;
         }
         var landSquashY = animState === 'land' ? 0.94 : 1;
 
@@ -5556,6 +5828,19 @@ export const STANDALONE_RUNNER_JS = `
           ctx.translate(heroScreenX, playerFootY - pTargetH * 0.45);
           ctx.scale(shrinkScale, shrinkScale);
           ctx.translate(-heroScreenX, -(playerFootY - pTargetH * 0.45));
+        } else if (animState === 'hit') {
+          ctx.globalAlpha = 0.85;
+        }
+
+        if ((state.energyBoostTimer || 0) > 0) {
+          var eGlowR = Math.max(36, pTargetH * 0.56) + Math.sin(state.runTimer * 12) * 4;
+          var eGlow = ctx.createRadialGradient(heroScreenX, playerFootY - pTargetH * 0.48, 4, heroScreenX, playerFootY - pTargetH * 0.48, eGlowR);
+          eGlow.addColorStop(0, 'rgba(250, 204, 21, 0.36)');
+          eGlow.addColorStop(1, 'rgba(250, 204, 21, 0)');
+          ctx.fillStyle = eGlow;
+          ctx.beginPath();
+          ctx.arc(heroScreenX, playerFootY - pTargetH * 0.48, eGlowR, 0, Math.PI * 2);
+          ctx.fill();
         }
 
         if (state.facing === -1) {
@@ -5568,6 +5853,9 @@ export const STANDALONE_RUNNER_JS = `
           var pBounds = activeSequence
             ? (getRunFramesUnifiedBounds(activeSequence, pImg.naturalWidth, pImg.naturalHeight) || getSpriteContentBounds(pImg))
             : getSpriteContentBounds(pImg);
+          var totalOffsetX = spriteCfg.offsetX + ((stateMeta && Number(stateMeta.offsetX)) || 0);
+          var totalOffsetY = spriteCfg.offsetY + ((stateMeta && Number(stateMeta.offsetY)) || 0);
+          var stateScaleVal = (stateMeta && Number(stateMeta.scale)) || 1;
           var pRect = computeProportionalSpriteRect(
             pImg.naturalWidth,
             pImg.naturalHeight,
@@ -5575,7 +5863,14 @@ export const STANDALONE_RUNNER_JS = `
             pMaxW,
             pTargetH,
             heroScreenX,
-            playerFootY
+            playerFootY,
+            {
+              animState: animState,
+              virtualSize: spriteCfg.virtualSize,
+              offsetX: totalOffsetX,
+              offsetY: totalOffsetY,
+              stateScale: stateScaleVal
+            }
           );
           if (savedGlobalDy !== 0) {
             var globalScaleY = pRect.h / Math.max(1, pImg.naturalHeight || pRect.h);
@@ -5608,7 +5903,7 @@ export const STANDALONE_RUNNER_JS = `
             ctx.rotate(tiltAngle);
             ctx.translate(-heroScreenX, -(drawY + pTargetH * 0.55));
           }
-          ctx.fillStyle = '#20B5A7';
+          ctx.fillStyle = animState === 'hit' ? '#F97316' : animState === 'death' ? '#64748B' : '#20B5A7';
           ctx.fillRect(heroScreenX - pW * 0.3, drawY + 12, pW * 0.6, pTargetH - 12);
         }
         ctx.restore();
@@ -5624,22 +5919,28 @@ export const STANDALONE_RUNNER_JS = `
 
       // Top HUD inside canvas (minimal state badge in neutralTestMode, full HUD in real levels)
       if (isNeutralTest) {
-        var stateLabel = animState === 'run'
-          ? 'Бег (Run)'
-          : animState === 'jump'
-            ? 'Прыжок (Jump)'
-            : animState === 'fall'
-              ? 'Падение (Fall)'
-              : 'Поза покоя (Idle)';
+        var stateLabel = animState === 'death'
+          ? 'Поражение (Death)'
+          : animState === 'hit'
+            ? 'Урон (Hit)'
+            : animState === 'attack'
+              ? 'Атака (Attack)'
+              : animState === 'run'
+                ? 'Бег (Run)'
+                : animState === 'jump'
+                  ? 'Прыжок (Jump)'
+                  : animState === 'fall'
+                    ? 'Падение (Fall)'
+                    : 'Поза покоя (Idle)';
         ctx.save();
         ctx.fillStyle = 'rgba(255,255,255,0.92)';
-        ctx.fillRect(16, 14, 248, 36);
+        ctx.fillRect(16, 14, 260, 36);
         ctx.strokeStyle = 'rgba(32, 181, 167, 0.35)';
         ctx.lineWidth = 1.5;
-        ctx.strokeRect(16, 14, 248, 36);
+        ctx.strokeRect(16, 14, 260, 36);
         ctx.fillStyle = '#1F373F';
         ctx.font = '800 14px Onest, sans-serif';
-        ctx.fillText('Движение: ' + stateLabel, 28, 37);
+        ctx.fillText('Состояние: ' + stateLabel, 28, 37);
         ctx.restore();
         return;
       }
@@ -5777,6 +6078,10 @@ export const STANDALONE_RUNNER_JS = `
       var rawDt = (now - lastTime) / 1000;
       lastTime = now;
       var dt = Math.min(rawDt, 0.05);
+      if (state.mode === 'gameOver' && (state.deathAnimTimer || 0) > 0) {
+        state.deathAnimTimer = Math.max(0, state.deathAnimTimer - dt);
+        state.deathAnimClock = (state.deathAnimClock || 0) + dt;
+      }
       update(dt);
 
       ctx.clearRect(0, 0, W, H);

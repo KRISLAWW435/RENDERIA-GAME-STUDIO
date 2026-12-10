@@ -26,6 +26,7 @@ import {
   getEnemyCapabilities,
   resolveConfiguredEnemyProfile,
 } from '../../utils/enemyCatalog';
+import { SUPPORTED_BONUS_EFFECTS } from '../../utils/lesson3Prompts';
 
 interface SelectedCellInspectorProps {
   cell: TilemapCell;
@@ -41,6 +42,7 @@ interface SelectedCellInspectorProps {
     row: number,
     updater: (cell: TilemapCell) => TilemapCell,
   ) => void;
+  onUpdateObjectSetting?: (ref: string, patch: Partial<ObjectItemSettings>) => void;
   onDeleteCell: (col: number, row: number) => void;
   onClose: () => void;
 }
@@ -55,6 +57,7 @@ export function SelectedCellInspector({
   tileSize = 45,
   onSwitchLayer,
   onUpdateCell,
+  onUpdateObjectSetting,
   onDeleteCell,
   onClose,
 }: SelectedCellInspectorProps) {
@@ -63,6 +66,7 @@ export function SelectedCellInspector({
   const isPlatform = kind === 'solid';
   const isHazard = kind === 'hazard';
   const isEnemy = kind === 'enemy';
+  const isCollectible = kind === 'collectible';
   const isDecor = kind === 'decor' || layer === 'decor';
   const isCheckpoint = kind === 'checkpoint';
 
@@ -985,6 +989,37 @@ export function SelectedCellInspector({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {isCollectible && onUpdateObjectSetting && (
+        <div className="space-y-2 text-xs">
+          <label className="block space-y-1">
+            <span className="text-[11px] font-bold text-[#4C656C]">Что делает этот бонус?</span>
+            <select
+              aria-label="Эффект бонуса"
+              value={objectSettings?.[cell.ref]?.effect || 'points'}
+              onChange={(e) =>
+                onUpdateObjectSetting(cell.ref, {
+                  effect: e.target.value as ObjectItemSettings['effect'],
+                })
+              }
+              className="w-full min-h-[36px] px-2.5 py-1 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] text-xs font-bold text-[#263D45] focus:border-[#20B5A7] outline-none cursor-pointer"
+            >
+              {SUPPORTED_BONUS_EFFECTS.map((eff) => (
+                <option key={eff.id} value={eff.id}>
+                  {eff.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="text-[11px] text-[#667D82] leading-snug">
+            {
+              SUPPORTED_BONUS_EFFECTS.find(
+                (eff) => eff.id === (objectSettings?.[cell.ref]?.effect || 'points'),
+              )?.description
+            }
+          </p>
         </div>
       )}
 

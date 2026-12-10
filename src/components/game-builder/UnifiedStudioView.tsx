@@ -15,6 +15,7 @@ import {
 import type {
   AssetPurpose,
   EnemyAttackType,
+  LibraryCategoryId,
   Project,
   RunnerLevelConfig,
   SaveStatus,
@@ -22,7 +23,7 @@ import type {
   TilemapCell,
 } from '../../types/project';
 import { BUILTIN_ENEMY_CATALOG, resolveConfiguredEnemyProfile } from '../../utils/enemyCatalog';
-import { clampHeroGameplayConfig } from '../../utils/heroConfig';
+import { clampHeroGameplayConfig, resolveEffectiveHeroConfig } from '../../utils/heroConfig';
 import { syncLesson2QuestIntegrity } from '../../utils/lesson2MarkQuests';
 import { isLesson2Completed } from '../../utils/projectStatus';
 import { getWorldTitle, inferThemeIdFromWorld } from '../../utils/levelEditorLibrary';
@@ -33,6 +34,7 @@ import {
   type CustomMaterialCategory,
 } from './CustomObjectCreatorModal';
 import { clampCharacterScale } from '../common/CharacterScaleControl';
+import { UnifiedAssetLibraryModal } from '../library/UnifiedAssetLibraryModal';
 import { TilemapEditor } from './TilemapEditor';
 import { EnemyStudioPanel } from './panels/EnemyStudioPanel';
 import { GameUiStudioPanel } from './panels/GameUiStudioPanel';
@@ -118,6 +120,8 @@ export function UnifiedStudioView({
 
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [creatorCategory, setCreatorCategory] = useState<CustomMaterialCategory>('block');
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryCategory, setLibraryCategory] = useState<LibraryCategoryId>('platforms');
   const [externalBrush, setExternalBrush] = useState<{
     ref: string;
     category: TileCategory;
@@ -420,6 +424,10 @@ export function UnifiedStudioView({
           }
           onUploadCustomTile={onUploadCustomTile}
           onOpenCustomCreator={openCreatorModal}
+          onOpenAssetLibrary={(cat) => {
+            setLibraryCategory(cat);
+            setLibraryOpen(true);
+          }}
           externalBrushSelection={externalBrush}
           simplifiedLesson2={isLesson2}
           lesson2Focus={lesson2Stage}
@@ -534,7 +542,7 @@ export function UnifiedStudioView({
         worldTitle={worldTitle}
         initialCategory={creatorCategory}
         onClose={() => setCreatorOpen(false)}
-        onCreated={({ assetRecord, ref, category, enemyProfile }) => {
+        onCreated={({ assetRecord, ref, category, enemyProfile, collectibleEffect }) => {
           const tileCategory: TileCategory =
             category === 'block' ? 'platform' : category === 'decor' ? 'decor' : 'object';
           const tileKind: NonNullable<TilemapCell['kind']> =
@@ -585,6 +593,7 @@ export function UnifiedStudioView({
                   [ref]: {
                     ...(prev.runnerGame.objectSettings?.[ref] ?? {}),
                     title: assetRecord.label,
+                    ...(collectibleEffect ? { effect: collectibleEffect } : {}),
                     ...(resolvedEnemyProfile ? { enemyConfig: resolvedEnemyProfile } : {}),
                   },
                 },
@@ -592,7 +601,7 @@ export function UnifiedStudioView({
               buildEvents: appendBuildEvent(
                 prev.buildEvents,
                 'Создан свой объект',
-                `Добавлен «${assetRecord.label}» в «Мои материалы».`,
+                `Добавлен «${assetRecord.label}» в «Мои материалы» и библиотеку.`,
               ),
             };
           });
@@ -605,12 +614,120 @@ export function UnifiedStudioView({
             nonce: Date.now(),
           });
           onLevelEdited?.();
-          if (category !== 'enemy') {
-            setActiveTab('level');
-          } else {
-            // Also jump straight to level with enemy brush active so child can place right away
-            setActiveTab('level');
+          setActiveTab('level');
+        }}
+      />
+
+      <UnifiedAssetLibraryModal
+        isOpen={libraryOpen}
+        project={project}
+        initialCategory={libraryCategory}
+        selectionMode
+        selectionButtonLabel="Использовать в уровне"
+        onClose={() => setLibraryOpen(false)}
+        onSelectEntry={({ ref, assetRecord, entry }) => {
+          onUpdateProject((prev) => {
+            const nextAssets = assetRecord
+              ? [assetRecord, ...prev.assets.filter((a) => a.assetId !== assetRecord.assetId)]
+              : prev.assets;
+
+            if (entry.category === 'backgrounds') {
+              const nextLevels = prev.runnerGame.levels.map((lvl, idx) =>
+                idx === safeLevelIdx
+                  ? {
+                      ...lvl,
+                      backgroundRef: ref,
+                      backgroundScrollMode: entry.aspectPreset ? ('panorama' as const) : lvl.backgroundScrollMode,
+                      ...(entry.aspectPreset ? { panoramicAspectPreset: entry.aspectPreset } : {}),
+                    }
+                  : lvl,
+              );
+              return {
+                ...prev,
+                assets: nextAssets,
+                runnerGame: { ...prev.runnerGame, levels: nextLevels },
+              };
+            }
+
+            if (entry.category === 'characters') {
+              return {
+                ...prev,
+                assets: nextAssets,
+                runnerGame: {
+                  ...prev.runnerGame,
+                  character: {
+                    ...prev.runnerGame.character,
+                    poses: { ...prev.runnerGame.character.poses, idle: ref },
+                  },
+                },
+              };
+            }
+
+            if (entry.category === 'attacks') {
+              return {
+                ...prev,
+                assets: nextAssets,
+                runnerGame: {
+                  ...prev.runnerGame,
+                  character: {
+                    ...prev.runnerGame.character,
+                    ...(entry.materialRole === 'projectile'
+                      ? {
+                          gameplay: {
+                            ...resolveEffectiveHeroConfig(prev.runnerGame, safeLevelIdx),
+                            projectileSpriteRef: ref,
+                            projectileTitle: entry.title,
+                          },
+                        }
+                      : {
+                          poses: { ...prev.runnerGame.character.poses, attack: ref },
+                          attackFrames: [ref],
+                        }),
+                  },
+                },
+              };
+            }
+
+            const nextLevels = prev.runnerGame.levels.map((lvl, idx) => {
+              if (idx !== safeLevelIdx) return lvl;
+              if (entry.category === 'bonuses' && !lvl.collectibleRefs.includes(ref)) {
+                return { ...lvl, collectibleRefs: [...lvl.collectibleRefs, ref] };
+              }
+              if (entry.category === 'enemies' && !(lvl.enemyRefs || []).includes(ref)) {
+                return { ...lvl, enemyRefs: [...(lvl.enemyRefs || []), ref] };
+              }
+              return lvl;
+            });
+
+            return {
+              ...prev,
+              assets: nextAssets,
+              runnerGame: {
+                ...prev.runnerGame,
+                levels: nextLevels,
+                objectSettings: {
+                  ...(prev.runnerGame.objectSettings ?? {}),
+                  [ref]: {
+                    ...(prev.runnerGame.objectSettings?.[ref] ?? {}),
+                    title: entry.title,
+                    ...(entry.collectibleEffect ? { effect: entry.collectibleEffect } : {}),
+                  },
+                },
+              },
+            };
+          });
+
+          if (entry.category === 'platforms') {
+            setExternalBrush({ ref, category: 'platform', kind: 'solid', title: entry.title, nonce: Date.now() });
+          } else if (entry.category === 'bonuses') {
+            setExternalBrush({ ref, category: 'object', kind: 'collectible', title: entry.title, nonce: Date.now() });
+          } else if (entry.category === 'decorations') {
+            setExternalBrush({ ref, category: 'decor', kind: 'decor', title: entry.title, nonce: Date.now() });
+          } else if (entry.category === 'enemies') {
+            setExternalBrush({ ref, category: 'object', kind: 'enemy', title: entry.title, nonce: Date.now() });
           }
+          onLevelEdited?.();
+          setActiveTab('level');
         }}
       />
     </div>

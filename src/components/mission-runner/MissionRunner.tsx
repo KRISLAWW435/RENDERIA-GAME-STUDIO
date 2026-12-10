@@ -83,6 +83,12 @@ import {
 import { PromptBuilder } from './steps/PromptBuilder';
 import { RolesSortStep } from './steps/RolesSortStep';
 import { StartScreenPipelineStep } from './steps/StartScreenPipelineStep';
+import { Lesson3AttackStep } from './steps/Lesson3AttackStep';
+import { Lesson3CompleteStep } from './steps/Lesson3CompleteStep';
+import { Lesson3CraftAssetStep } from './steps/Lesson3CraftAssetStep';
+import { Lesson3IntroStep } from './steps/Lesson3IntroStep';
+import { Lesson3Level2Step } from './steps/Lesson3Level2Step';
+import { Lesson3PanoramaStep } from './steps/Lesson3PanoramaStep';
 
 type ContextualToolId =
   | 'start-screen'
@@ -1930,7 +1936,7 @@ export function MissionRunner({
         {/* 9. EMBEDDED BUILDER STEPS (Lesson 2 Guarded Mode / Lesson 3 Full Studio) */}
         {currentStep.interactionType === 'builder-action' && (() => {
           const builderSection = currentStep.content.builderSection as BuilderSection | undefined;
-          const isLesson3Levels = builderSection === 'levels' || currentStep.id === 'm3-s3-levels';
+          const isLesson3Levels = builderSection === 'levels';
           const previewLevelIdx = isLesson3Levels ? activeLevelIdx : 0;
           const previewLevel = project.runnerGame.levels[previewLevelIdx];
           const isAutoRunnerLegacy = previewLevel?.gameplayMode === 'auto-runner';
@@ -2201,15 +2207,10 @@ export function MissionRunner({
         {/* 14. SELF-CHECK (with inline PlayPreview for Lesson 3 playthrough & Lesson 4 playtest) */}
         {currentStep.interactionType === 'self-check' && (
           <div className="space-y-4">
-            {(currentStep.id === 'm3-s5-playthrough' ||
-              currentStep.content.mode === 'playtest-feedback') && (
+            {currentStep.content.mode === 'playtest-feedback' && (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-[#263D45]">
-                  <span>
-                    {currentStep.id === 'm3-s5-playthrough'
-                      ? 'Запусти полную игру со стартового экрана и пройди все уровни:'
-                      : 'Экран тестирования (Playtest) для друга или наставника:'}
-                  </span>
+                  <span>Экран тестирования (Playtest) для друга или наставника:</span>
                   <span className="text-[11px] font-semibold text-[#667D82]">
                     Можно включить «На весь экран»
                   </span>
@@ -2218,7 +2219,7 @@ export function MissionRunner({
                   project={project}
                   activeLevelIndex={0}
                   previewTarget="menu"
-                  allowDebugToggles={currentStep.id === 'm3-s5-playthrough'}
+                  allowDebugToggles={false}
                   defaultShowSafeZones={false}
                 />
               </div>
@@ -2349,6 +2350,65 @@ export function MissionRunner({
           </div>
         )}
 
+        {/* 17. LESSON 3 SEQUENTIAL WORLD-BUILDING STAGES */}
+        {currentStep.interactionType === 'lesson3-intro' && (
+          <Lesson3IntroStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+            onStartLesson={handleNext}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson3-attack' && (
+          <Lesson3AttackStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson3-asset-craft' && (
+          <Lesson3CraftAssetStep
+            project={project}
+            craftKind={
+              (currentStep.content.craftKind as 'platform' | 'bonus' | 'decor') || 'platform'
+            }
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson3-panorama' && (
+          <Lesson3PanoramaStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson3-level2' && (
+          <Lesson3Level2Step
+            project={project}
+            saveStatus={saveStatus}
+            onSaveProjectNow={onSaveProjectNow}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson3-complete' && (
+          <Lesson3CompleteStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+            onPlayFullGame={onPlayGame}
+            onContinueEditing={() => {
+              if (onContinueCreating) {
+                onContinueCreating();
+              } else {
+                const buildStep = steps.find((s) => s.id === 'm3-s6-level2');
+                if (buildStep) goToStep(buildStep);
+              }
+            }}
+            onGoToStudio={onBackToDashboard}
+          />
+        )}
+
         {/* Bonus Challenge (visible ONLY after mandatory step completion) */}
         {(stepState?.status === 'self_checked' || stepState?.status === 'approved') &&
           currentStep.fastFinisherTask && (
@@ -2361,11 +2421,13 @@ export function MissionRunner({
             </div>
           )}
 
-        {/* Strict Step Gating Feedback (GameBriefBuilder, Lesson 2 linear workshop, Step 6 setup, and Step 8 finish own their feedback) */}
+        {/* Strict Step Gating Feedback (GameBriefBuilder, Lesson 2 linear workshop, Step 6 setup, Step 8 finish, and Lesson 3 intro/complete own their feedback) */}
         {!isCurrentMissionCompleted &&
           !gating.canAdvance &&
           gating.missingItems.length > 0 &&
           currentStep.interactionType !== 'intro' &&
+          currentStep.interactionType !== 'lesson3-intro' &&
+          currentStep.interactionType !== 'lesson3-complete' &&
           currentStep.interactionType !== 'brief-form' &&
           currentStep.id !== 'm2-s6-game-setup' &&
           currentStep.interactionType !== 'reward' &&
@@ -2383,9 +2445,11 @@ export function MissionRunner({
             </div>
           )}
 
-        {/* Footer Back / Next (brief-form, Lesson 2 linear character stages, and Step 8 finish screen own their own navigation hierarchy) */}
+        {/* Footer Back / Next */}
         {currentStep.interactionType !== 'brief-form' &&
           currentStep.interactionType !== 'reward' &&
+          currentStep.interactionType !== 'lesson3-intro' &&
+          currentStep.interactionType !== 'lesson3-complete' &&
           !isLesson2CharacterWorkshop && (
             <div className="pt-4 border-t border-[#EDF3F2] flex items-center justify-between gap-3">
               <button

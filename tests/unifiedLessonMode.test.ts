@@ -9,6 +9,7 @@ import {
   buildDefaultLevelsForTheme,
   buildLesson1TestLevelForTheme,
   createNewProject,
+  ensureLesson3Level2FromLevel1,
 } from '../src/storage/projectFactory.ts';
 import { evaluateStepRequirements } from '../src/utils/stepGating.ts';
 
@@ -59,51 +60,67 @@ test('Unified Lesson Mode: Lesson 2 setup (m2-s6-game-setup) & level build (m2-s
   assert.equal(readyEval.canAdvance, true);
 });
 
-test('Unified Lesson Mode: Lesson 3 campaign step (m3-s3-levels) enforces 3 varied levels and manual setup', () => {
+test('Unified Lesson Mode: Lesson 3 sequential pipeline (m3-s0-intro..m3-s7-complete) enforces attack, crafts, panorama, and Level 2 verification', () => {
+  assert.equal(MISSION_03_V3.steps.length, 8);
+  assert.deepEqual(
+    MISSION_03_V3.steps.map((s) => s.id),
+    [
+      'm3-s0-intro',
+      'm3-s1-attack',
+      'm3-s2-platform',
+      'm3-s3-bonus',
+      'm3-s4-decor',
+      'm3-s5-panorama',
+      'm3-s6-level2',
+      'm3-s7-complete',
+    ],
+  );
+
   const proj = createNewProject('Егор', 'Смирнов');
-  const step = MISSION_03_V3.steps.find((s) => s.id === 'm3-s3-levels')!;
-  assert.ok(step);
-
-  // Start with Lesson 1's single test level -> must block on 3-level requirement
   proj.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
-  const oneLevelEval = evaluateStepRequirements(proj, MISSION_03_V3, step);
-  assert.equal(oneLevelEval.canAdvance, false);
-  assert.equal(oneLevelEval.checklistItems[0].done, false);
 
-  // Add 3 identical levels -> count passes, variety check still fails
-  const baseLvl = proj.runnerGame.levels[0];
-  proj.runnerGame.levels = [
-    { ...baseLvl, id: 'l1', name: 'Уровень 1' },
-    { ...baseLvl, id: 'l2', name: 'Уровень 2' },
-    { ...baseLvl, id: 'l3', name: 'Уровень 3' },
-  ];
-  const sameEval = evaluateStepRequirements(proj, MISSION_03_V3, step);
-  assert.equal(sameEval.checklistItems[0].done, true);
-  assert.equal(sameEval.checklistItems[1].done, false);
-  assert.equal(sameEval.canAdvance, false);
+  const attackStep = MISSION_03_V3.steps.find((s) => s.id === 'm3-s1-attack')!;
+  const level2Step = MISSION_03_V3.steps.find((s) => s.id === 'm3-s6-level2')!;
+  assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, attackStep).canAdvance, false);
+  assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, level2Step).canAdvance, false);
 
-  // Make levels distinct via theme levels + mark levelsConfigured
-  proj.runnerGame.levels = buildDefaultLevelsForTheme('forest');
-  proj.missions['mission-03'] ??= {
+  proj.runnerGame.character.poses.attack = 'blob:l3-attack-1';
+  proj.runnerGame.character.gameplay = {
+    ...proj.runnerGame.character.gameplay!,
+    attacks: ['stomp', 'melee'],
+  };
+  proj.missions['mission-03'] = {
     missionId: 'mission-03',
     status: 'in_progress',
     steps: {},
+    lesson3: {
+      attackConfigured: true,
+      attackType: 'melee',
+      attackTestedInSandbox: true,
+      customPlatformRef: 'blob:l3-platform-1',
+      customBonusRef: 'blob:l3-bonus-1',
+      customBonusEffect: 'energy',
+      customDecorRef: 'blob:l3-decor-1',
+      customPanoramaRef: 'blob:l3-panorama-1',
+      level2Verified: true,
+    },
   };
-  proj.missions['mission-03'].steps['m3-s3-levels'] = {
-    stepId: 'm3-s3-levels',
-    status: 'in_progress',
-    completedChecklist: [],
-    interactionData: { levelsConfigured: true },
-    updatedAt: new Date().toISOString(),
-  };
-  const fullEval = evaluateStepRequirements(proj, MISSION_03_V3, step);
-  assert.equal(fullEval.checklistItems[0].done, true);
-  assert.equal(fullEval.checklistItems[1].done, true);
-  assert.equal(fullEval.checklistItems[2].done, true);
-  assert.equal(fullEval.canAdvance, true);
+  assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, attackStep).canAdvance, true);
+
+  proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame, {
+    panoramaRef: 'blob:l3-panorama-1',
+  });
+  proj.runnerGame.levels[1].tilemap!.cells.push(
+    { col: 8, row: 9, ref: 'blob:l3-platform-1', category: 'platform', kind: 'solid' },
+    { col: 9, row: 8, ref: 'blob:l3-bonus-1', category: 'object', kind: 'collectible' },
+  );
+  proj.runnerGame.levels[1].tilemap!.decorCells = [
+    { col: 6, row: 9, ref: 'blob:l3-decor-1', category: 'decor', kind: 'decor' },
+  ];
+  assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, level2Step).canAdvance, true);
 });
 
-test('Unified Lesson Mode: Lesson 2 has 8 sequential steps, Sound focusEvents stay intact, and Mark never points to external Builder', () => {
+test('Unified Lesson Mode: Lesson 2 has 8 sequential steps and Mark never points to external Builder', () => {
   assert.equal(MISSION_02_V3.steps.length, 8);
   assert.deepEqual(
     MISSION_02_V3.steps.map((s) => s.id),
@@ -118,14 +135,6 @@ test('Unified Lesson Mode: Lesson 2 has 8 sequential steps, Sound focusEvents st
       'm2-s8-finish-play',
     ],
   );
-  const m3Sound = MISSION_03_V3.steps.find((s) => s.id === 'm3-s4-sfx-states')!;
-  assert.deepEqual(m3Sound.content.focusEvents, [
-    'obstacle_hit',
-    'life_lost',
-    'level_complete',
-    'victory',
-    'game_over',
-  ]);
 
   const allCheckedSteps = [
     ...MISSION_02_V3.steps,

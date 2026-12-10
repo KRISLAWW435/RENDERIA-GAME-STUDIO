@@ -12,6 +12,8 @@ import type {
   BonusGoalConfig,
   BonusRuleId,
   BuildEventRecord,
+  CharacterPoseSlotKey,
+  CharacterPosesMap,
   CoinWallet,
   GameBrief,
   GameGoalTemplateId,
@@ -32,6 +34,7 @@ import type {
   TilemapCell,
   TilemapLevelData,
 } from '../types/project';
+import { clampCharacterSpriteSettings } from '../utils/characterSprites';
 import {
   cleanDuplicatedHeroText,
   createDefaultStartScreenSceneConfig,
@@ -740,6 +743,84 @@ export function ensureLesson3CampaignLevels(runnerGame: RunnerGameConfig): Runne
   return result;
 }
 
+/**
+ * Safely creates Level 2 for Lesson 3 by deep-cloning Level 1 so Level 1 remains intact,
+ * giving Level 2 a distinct ID, name, and optional Lesson 3 panorama/story/assets.
+ */
+export function ensureLesson3Level2FromLevel1(
+  runnerGame: RunnerGameConfig,
+  options?: {
+    title?: string;
+    panoramaRef?: string;
+    panoramaAspect?: '21:9' | '4:1' | '8:1';
+    introStory?: RunnerLevelConfig['introStory'];
+  },
+): RunnerLevelConfig[] {
+  const existing = runnerGame.levels || [];
+  const themeId = runnerGame.themeId || 'forest';
+  const defaults = buildDefaultLevelsForTheme(themeId);
+  const lvl1: RunnerLevelConfig = existing[0]
+    ? {
+        ...existing[0],
+        gameplayMode: existing[0].gameplayMode || 'platformer',
+        tilemap: existing[0].tilemap || buildDefaultPlatformerTilemap(themeId, 'easy'),
+      }
+    : {
+        ...defaults[0],
+        gameplayMode: 'platformer',
+        tilemap: buildDefaultPlatformerTilemap(themeId, 'easy'),
+      };
+
+  if (existing.length >= 2 && existing[1]) {
+    const prev2 = existing[1];
+    const next2: RunnerLevelConfig = {
+      ...prev2,
+      ...(options?.title ? { name: options.title } : {}),
+      ...(options?.panoramaRef
+        ? {
+            backgroundRef: options.panoramaRef,
+            backgroundScrollMode: 'panorama' as const,
+            panoramicAspectPreset: options.panoramaAspect || prev2.panoramicAspectPreset || '4:1',
+          }
+        : {}),
+      ...(options?.introStory ? { introStory: { ...options.introStory } } : {}),
+    };
+    return [lvl1, next2, ...existing.slice(2)];
+  }
+
+  const baseTm = lvl1.tilemap || buildDefaultPlatformerTilemap(themeId, 'easy');
+  const clonedTm: TilemapLevelData = {
+    ...baseTm,
+    cells: (baseTm.cells || []).map((c) => ({
+      ...c,
+      ...(c.platformConfig ? { platformConfig: { ...c.platformConfig } } : {}),
+      ...(c.hazardConfig ? { hazardConfig: { ...c.hazardConfig } } : {}),
+      ...(c.enemyConfig ? { enemyConfig: { ...c.enemyConfig } } : {}),
+    })),
+    decorCells: (baseTm.decorCells || []).map((c) => ({ ...c })),
+    spawn: { ...baseTm.spawn },
+    portal: { ...baseTm.portal },
+  };
+
+  const lvl2: RunnerLevelConfig = {
+    ...lvl1,
+    id: `lvl-2-${themeId}-${Date.now()}`,
+    name: options?.title || 'Уровень 2 · Новый мир',
+    gameplayMode: 'platformer',
+    speedPreset: lvl1.speedPreset === 'calm' ? 'normal' : lvl1.speedPreset,
+    backgroundRef: options?.panoramaRef || lvl1.backgroundRef,
+    backgroundScrollMode: options?.panoramaRef ? 'panorama' : lvl1.backgroundScrollMode,
+    panoramicAspectPreset: options?.panoramaAspect || lvl1.panoramicAspectPreset,
+    ...(options?.introStory ? { introStory: { ...options.introStory } } : {}),
+    obstacleRefs: [...(lvl1.obstacleRefs || [])],
+    collectibleRefs: [...(lvl1.collectibleRefs || [])],
+    enemyRefs: [...(lvl1.enemyRefs || [])],
+    tilemap: clonedTm,
+  };
+
+  return [lvl1, lvl2];
+}
+
 export function buildNeutralCharacterTestLevel(
   themeId: ThemeId = 'forest',
   options?: {
@@ -1234,19 +1315,25 @@ export function unlockAchievementOnce(
 }
 
 const POSE_KEYS: PoseKey[] = ['idle', 'runA', 'runB', 'jump', 'fall'];
+const EXTRA_POSE_KEYS: Array<'attack' | 'hit' | 'death'> = ['attack', 'hit', 'death'];
 
 export function normalizeCharacterPoseWorkflow(
   character?: RunnerCharacterConfig,
 ): RunnerCharacterConfig {
-  const safePoses: Record<PoseKey, string> = {
+  const safePoses: CharacterPosesMap = {
     idle: character?.poses?.idle || '',
     runA: character?.poses?.runA || '',
     runB: character?.poses?.runB || '',
     jump: character?.poses?.jump || '',
     fall: character?.poses?.fall || '',
+    ...(character?.poses?.attack ? { attack: character.poses.attack } : {}),
+    ...(character?.poses?.hit || character?.poses?.hurt
+      ? { hit: character.poses.hit || character.poses.hurt }
+      : {}),
+    ...(character?.poses?.death ? { death: character.poses.death } : {}),
   };
   const existingWorkflow = character?.poseWorkflow || {};
-  const nextWorkflow: Partial<Record<PoseKey, PoseSlotMeta>> = {};
+  const nextWorkflow: Partial<Record<CharacterPoseSlotKey, PoseSlotMeta>> = {};
 
   for (const slot of POSE_KEYS) {
     const existingMeta = existingWorkflow[slot];
@@ -1267,6 +1354,18 @@ export function normalizeCharacterPoseWorkflow(
       }
     }
   }
+  for (const slot of EXTRA_POSE_KEYS) {
+    const existingMeta = existingWorkflow[slot];
+    const ref = safePoses[slot];
+    if (existingMeta) {
+      nextWorkflow[slot] = { ...existingMeta };
+    } else if (ref && ref.startsWith('blob:')) {
+      nextWorkflow[slot] = {
+        status: 'verified',
+        source: 'upload',
+      };
+    }
+  }
 
   const filterFrameRefs = (raw?: unknown): string[] | undefined => {
     if (!Array.isArray(raw)) return undefined;
@@ -1278,6 +1377,9 @@ export function normalizeCharacterPoseWorkflow(
   const normalizedRunFrames = filterFrameRefs(character?.runFrames);
   const normalizedJumpFrames = filterFrameRefs(character?.jumpFrames);
   const normalizedFallFrames = filterFrameRefs(character?.fallFrames);
+  const normalizedAttackFrames = filterFrameRefs(character?.attackFrames);
+  const normalizedHitFrames = filterFrameRefs(character?.hitFrames || character?.hurtFrames);
+  const normalizedDeathFrames = filterFrameRefs(character?.deathFrames);
 
   const sanitizeMeta = (v: NonNullable<RunnerCharacterConfig['runVideoMeta']>) => ({
     ...v,
@@ -1419,10 +1521,21 @@ export function normalizeCharacterPoseWorkflow(
     ...(normalizedRunFrames ? { runFrames: normalizedRunFrames } : {}),
     ...(normalizedJumpFrames ? { jumpFrames: normalizedJumpFrames } : {}),
     ...(normalizedFallFrames ? { fallFrames: normalizedFallFrames } : {}),
+    ...(normalizedAttackFrames ? { attackFrames: normalizedAttackFrames } : {}),
+    ...(normalizedHitFrames ? { hitFrames: normalizedHitFrames } : {}),
+    ...(normalizedDeathFrames ? { deathFrames: normalizedDeathFrames } : {}),
     ...(character?.runVideoMeta ? { runVideoMeta: sanitizeMeta(character.runVideoMeta) } : {}),
     ...(normalizedMotionMethods ? { motionMethods: normalizedMotionMethods } : {}),
     ...(normalizedMotionVideoMeta ? { motionVideoMeta: normalizedMotionVideoMeta } : {}),
     ...(normalizedMotionStatuses ? { motionStatuses: normalizedMotionStatuses } : {}),
+    ...(character?.spriteSettings
+      ? {
+          spriteSettings: clampCharacterSpriteSettings(
+            character.spriteSettings,
+            character.runVideoMeta?.fps,
+          ),
+        }
+      : {}),
     poseWorkflow: nextWorkflow,
     singlePoseMode: Boolean(character?.singlePoseMode),
     lastPromptSignature: character?.lastPromptSignature,
@@ -1628,6 +1741,58 @@ function migrateLegacyMission2Steps(
   };
 }
 
+const LEGACY_MISSION3_STEP_MAP: Record<string, string> = {
+  'm3-s1-intro': 'm3-s0-intro',
+  'm3-s2-quiz': 'm3-s0-intro',
+  'm3-s3-levels': 'm3-s6-level2',
+  'm3-s4-sfx-states': 'm3-s6-level2',
+  'm3-s5-playthrough': 'm3-s6-level2',
+  'm3-s6-mentor': 'm3-s7-complete',
+};
+
+function migrateLegacyMission3Steps(
+  rawMission?: Project['missions'][string],
+): Project['missions'][string] | undefined {
+  if (!rawMission) return undefined;
+  const oldSteps = rawMission.steps || {};
+  const hasLegacyKeys = Object.keys(oldSteps).some((k) => k in LEGACY_MISSION3_STEP_MAP);
+  if (!hasLegacyKeys) return rawMission;
+
+  const nextSteps: Project['missions'][string]['steps'] = {};
+  for (const [oldId, state] of Object.entries(oldSteps)) {
+    const newId = LEGACY_MISSION3_STEP_MAP[oldId] || oldId;
+    const prev = nextSteps[newId];
+    if (!prev) {
+      nextSteps[newId] = {
+        ...state,
+        stepId: newId,
+        interactionData: { ...(state.interactionData || {}) },
+        completedChecklist: [...(state.completedChecklist || [])],
+      };
+    } else {
+      const prevRank = STEP_STATUS_PRIORITY[prev.status] ?? 0;
+      const nextRank = STEP_STATUS_PRIORITY[state.status] ?? 0;
+      nextSteps[newId] = {
+        stepId: newId,
+        status: nextRank >= prevRank ? state.status : prev.status,
+        completedChecklist: Array.from(
+          new Set([...(prev.completedChecklist || []), ...(state.completedChecklist || [])]),
+        ),
+        interactionData: {
+          ...(prev.interactionData || {}),
+          ...(state.interactionData || {}),
+        },
+        updatedAt:
+          (state.updatedAt || '') > (prev.updatedAt || '') ? state.updatedAt : prev.updatedAt,
+      };
+    }
+  }
+  return {
+    ...rawMission,
+    steps: nextSteps,
+  };
+}
+
 function repairCorruptedHeroBrief(
   brief: GameBrief,
   pipelineDesign?: Project['startScreenPipeline'],
@@ -1791,13 +1956,21 @@ export function normalizeLoadedProject(project: Project): Project {
     project.missions?.['mission-02'],
     migratedRules.gameSetupConfigured,
   );
-  const nextMissions = migratedMission2
-    ? { ...project.missions, 'mission-02': migratedMission2 }
-    : project.missions;
-  const nextActiveStepId =
-    project.activeMissionId === 'mission-02' && LEGACY_MISSION2_STEP_MAP[project.activeStepId]
-      ? LEGACY_MISSION2_STEP_MAP[project.activeStepId]
-      : project.activeStepId;
+  const migratedMission3 = migrateLegacyMission3Steps(project.missions?.['mission-03']);
+  const nextMissions = {
+    ...project.missions,
+    ...(migratedMission2 ? { 'mission-02': migratedMission2 } : {}),
+    ...(migratedMission3 ? { 'mission-03': migratedMission3 } : {}),
+  };
+  let nextActiveStepId = project.activeStepId;
+  if (project.activeMissionId === 'mission-02' && LEGACY_MISSION2_STEP_MAP[project.activeStepId]) {
+    nextActiveStepId = LEGACY_MISSION2_STEP_MAP[project.activeStepId];
+  } else if (
+    project.activeMissionId === 'mission-03' &&
+    LEGACY_MISSION3_STEP_MAP[project.activeStepId]
+  ) {
+    nextActiveStepId = LEGACY_MISSION3_STEP_MAP[project.activeStepId];
+  }
 
   const normalizedChar = normalizeCharacterPoseWorkflow(project.runnerGame?.character);
   const isSingleHeroClone = Boolean(

@@ -6,7 +6,9 @@ import {
   Eraser,
   ExternalLink,
   Film,
+  RotateCcw,
   Scissors,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   X,
@@ -22,14 +24,28 @@ import {
   appendBuildEvent,
   unlockAchievementOnce,
 } from '../../../storage/projectFactory';
-import type { PoseKey, Project } from '../../../types/project';
-import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
+import type {
+  CharacterPoseSlotKey,
+  CharacterStateKey,
+  PoseKey,
+  Project,
+  SpriteNormalizationMeta,
+} from '../../../types/project';
+import {
+  CHARACTER_STATE_LABELS,
+  SPRITE_SETTINGS_LIMITS,
+  analyzeUploadedCharacterSpriteFile,
+  clampCharacterSpriteSettings,
+  poseSlotToStateKey,
+  type SpriteUploadAnalysisResult,
+} from '../../../utils/characterSprites';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage } from '../../common/SpriteImage';
 import {
   CharacterScaleControl,
   clampCharacterScale,
 } from '../../common/CharacterScaleControl';
+import { SpriteNormalizationPreviewModal } from '../../common/SpriteNormalizationPreviewModal';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { VideoRunAnimationPanel } from '../../mission-runner/steps/VideoRunAnimationPanel';
 
@@ -39,6 +55,27 @@ export const POSE_SLOTS: Array<{ key: PoseKey; label: string; shortLabel: string
   { key: 'runB', label: 'Run B (шаг 2)', shortLabel: 'Run B' },
   { key: 'jump', label: 'Jump (прыжок)', shortLabel: 'Jump' },
   { key: 'fall', label: 'Fall (бонус)', shortLabel: 'Fall' },
+];
+
+export const LESSON3_COMBAT_POSE_SLOTS: Array<{
+  key: 'attack' | 'hit' | 'death';
+  label: string;
+  shortLabel: string;
+  hint: string;
+}> = [
+  { key: 'attack', label: 'Attack (атака)', shortLabel: 'Attack', hint: 'Удар или выстрел' },
+  { key: 'hit', label: 'Hit (получение урона)', shortLabel: 'Hit', hint: 'Краткая реакция' },
+  { key: 'death', label: 'Death (поражение)', shortLabel: 'Death', hint: 'Когда кончились жизни' },
+];
+
+const PREVIEW_STATES: CharacterStateKey[] = [
+  'idle',
+  'run',
+  'jump',
+  'fall',
+  'attack',
+  'hit',
+  'death',
 ];
 
 interface CharacterPoseEditorPanelProps {
@@ -62,24 +99,35 @@ export function CharacterPoseEditorPanel({
 }: CharacterPoseEditorPanelProps) {
   const cfg = project.runnerGame;
   const poseUploadRef = useRef<HTMLInputElement>(null);
-  const [uploadPoseTarget, setUploadPoseTarget] = useState<PoseKey>('idle');
+  const [uploadPoseTarget, setUploadPoseTarget] = useState<CharacterPoseSlotKey>('idle');
   const [runPreviewTick, setRunPreviewTick] = useState(0);
+  const [previewState, setPreviewState] = useState<CharacterStateKey>('run');
   const [alphaWarning, setAlphaWarning] = useState<string | null>(null);
   const [rejectedPoseFile, setRejectedPoseFile] = useState<File | null>(null);
   const [whiteBgOpen, setWhiteBgOpen] = useState(false);
+  const [pendingPreview, setPendingPreview] = useState<{
+    file: File;
+    targetSlot: CharacterPoseSlotKey;
+    analysis: SpriteUploadAnalysisResult;
+  } | null>(null);
   const [videoRunOpen, setVideoRunOpen] = useState(false);
   const [advancedSlotsOpen, setAdvancedSlotsOpen] = useState(() => project.experienceMode === 'pro' || !compact);
+  const [animSettingsOpen, setAnimSettingsOpen] = useState(false);
   const [localRasterUrls, setLocalRasterUrls] = useState<Record<string, string>>({});
 
   const rasterUrls = externalRasterUrls ?? localRasterUrls;
+  const spriteSettings = clampCharacterSpriteSettings(
+    cfg.character.spriteSettings,
+    cfg.character.runVideoMeta?.fps,
+  );
   const multiRunFrames = cfg.character.runFrames && cfg.character.runFrames.length >= 2
     ? cfg.character.runFrames
     : null;
-  const runFps = cfg.character.runVideoMeta?.fps || 10;
+  const runFps = spriteSettings.animFps || cfg.character.runVideoMeta?.fps || 10;
 
   useEffect(() => {
     const count = multiRunFrames ? multiRunFrames.length : 2;
-    const ms = multiRunFrames ? Math.max(60, Math.round(1000 / runFps)) : 280;
+    const ms = Math.max(45, Math.round(1000 / Math.max(4, runFps)));
     const id = window.setInterval(() => setRunPreviewTick((t) => (t + 1) % count), ms);
     return () => window.clearInterval(id);
   }, [multiRunFrames, runFps]);
@@ -113,78 +161,158 @@ export function CharacterPoseEditorPanel({
     return rasterUrls[ref] || (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : undefined) || undefined;
   };
 
-  const hasCustomPose = Object.values(cfg.character.poses).some((v) => v.startsWith('blob:'));
+  const hasCustomPose = Object.values(cfg.character.poses).some(
+    (v) => typeof v === 'string' && v.startsWith('blob:'),
+  );
+
+  const getSlotLabel = (slot: CharacterPoseSlotKey): string => {
+    const base = POSE_SLOTS.find((s) => s.key === slot);
+    if (base) return base.label;
+    const extra = LESSON3_COMBAT_POSE_SLOTS.find((s) => s.key === slot);
+    return extra ? extra.label : slot;
+  };
+
+  const updateSpriteSettings = (patch: Partial<typeof spriteSettings>) => {
+    onUpdateProject((prev) => {
+      const prevSettings = clampCharacterSpriteSettings(
+        prev.runnerGame.character.spriteSettings,
+        prev.runnerGame.character.runVideoMeta?.fps,
+      );
+      const nextSettings = clampCharacterSpriteSettings(
+        { ...prevSettings, ...patch },
+        patch.animFps ?? prev.runnerGame.character.runVideoMeta?.fps,
+      );
+      return {
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            spriteSettings: nextSettings,
+            ...(patch.animFps && prev.runnerGame.character.runVideoMeta
+              ? {
+                  runVideoMeta: {
+                    ...prev.runnerGame.character.runVideoMeta,
+                    fps: nextSettings.animFps,
+                  },
+                }
+              : {}),
+          },
+        },
+      };
+    });
+  };
 
   const saveValidatedPoseFile = async (
     file: File,
-    targetPose: PoseKey,
-    technicalCheck?: Awaited<ReturnType<typeof runTechnicalImageCheck>>,
+    targetPose: CharacterPoseSlotKey,
+    technicalCheck?: SpriteUploadAnalysisResult['technicalCheck'],
+    normalizationMeta?: SpriteNormalizationMeta,
   ) => {
     const assetId = `pose-${targetPose}-${Date.now()}`;
     await saveAssetBlob(project.projectId, assetId, file, file.name);
     const ref = `blob:${assetId}`;
     const now = new Date().toISOString();
-    onUpdateProject((prev) => ({
-      ...prev,
-      assets: [
-        {
-          assetId,
-          fileName: file.name,
-          mimeType: file.type || 'image/png',
-          size: file.size,
-          hasAlpha: technicalCheck?.hasAlpha,
-          alphaRatio: technicalCheck?.alphaRatio,
-          poseSlot: targetPose,
-          purpose: 'character',
-          label: `Поза ${targetPose}: ${file.name}`,
-          createdAt: now,
-        },
-        ...prev.assets,
-      ],
-      runnerGame: {
-        ...prev.runnerGame,
-        character: {
-          ...prev.runnerGame.character,
-          singlePoseMode: false,
-          poses: {
-            ...prev.runnerGame.character.poses,
-            [targetPose]: ref,
+    const stateKey = poseSlotToStateKey(targetPose);
+
+    onUpdateProject((prev) => {
+      const prevSettings = clampCharacterSpriteSettings(
+        prev.runnerGame.character.spriteSettings,
+        prev.runnerGame.character.runVideoMeta?.fps,
+      );
+      const nextSettings = normalizationMeta
+        ? clampCharacterSpriteSettings({
+            ...prevSettings,
+            perStateMeta: {
+              ...(prevSettings.perStateMeta || {}),
+              [stateKey]: normalizationMeta,
+            },
+          })
+        : prevSettings;
+
+      const extraArrayPatch =
+        targetPose === 'attack'
+          ? { attackFrames: [ref] }
+          : targetPose === 'hit'
+            ? { hitFrames: [ref] }
+            : targetPose === 'death'
+              ? { deathFrames: [ref] }
+              : {};
+
+      return {
+        ...prev,
+        assets: [
+          {
+            assetId,
+            fileName: file.name,
+            mimeType: file.type || 'image/png',
+            size: file.size,
+            width: normalizationMeta?.naturalWidth ?? technicalCheck?.width,
+            height: normalizationMeta?.naturalHeight ?? technicalCheck?.height,
+            hasAlpha: technicalCheck?.hasAlpha,
+            alphaRatio: technicalCheck?.alphaRatio,
+            poseSlot: targetPose,
+            purpose: 'character',
+            label: `Поза ${targetPose}: ${file.name}`,
+            createdAt: now,
           },
-          poseWorkflow: {
-            ...(prev.runnerGame.character.poseWorkflow || {}),
-            [targetPose]: {
-              status: 'verified',
-              technicalCheck,
-              updatedAt: now,
-              source: 'upload',
+          ...prev.assets,
+        ],
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            singlePoseMode: false,
+            spriteSettings: nextSettings,
+            ...extraArrayPatch,
+            poses: {
+              ...prev.runnerGame.character.poses,
+              [targetPose]: ref,
+            },
+            poseWorkflow: {
+              ...(prev.runnerGame.character.poseWorkflow || {}),
+              [targetPose]: {
+                status: 'verified',
+                technicalCheck,
+                updatedAt: now,
+                source: 'upload',
+              },
             },
           },
         },
-      },
-      achievements: unlockAchievementOnce(
-        unlockAchievementOnce(prev.achievements, 'my-hero', prev.activeMissionId),
-        'hero-alive',
-        'mission-02',
-      ),
-      buildEvents: appendBuildEvent(
-        prev.buildEvents,
-        `Обновлена поза ${targetPose}`,
-        `Загружен файл «${file.name}» для слота ${targetPose}.`,
-      ),
-    }));
+        achievements: unlockAchievementOnce(
+          unlockAchievementOnce(prev.achievements, 'my-hero', prev.activeMissionId),
+          'hero-alive',
+          'mission-02',
+        ),
+        buildEvents: appendBuildEvent(
+          prev.buildEvents,
+          `Обновлена поза ${targetPose}`,
+          `Загружен файл «${file.name}» для слота ${targetPose}.`,
+        ),
+      };
+    });
+    setPreviewState(stateKey);
     onPosesConfirmed?.();
     soundFx.playSuccess();
   };
 
   const handleSinglePoseUpload = async (file: File) => {
-    if (!file.type.startsWith('image/')) return;
-    const check = await runTechnicalImageCheck(file, 'character');
-    if (!check.passed) {
+    const existingBounds = Object.entries(cfg.character.poseWorkflow || {})
+      .filter(([slot, meta]) => slot !== uploadPoseTarget && Boolean(meta?.technicalCheck?.bounds))
+      .map(([, meta]) => meta!.technicalCheck!.bounds!);
+
+    const analysis = await analyzeUploadedCharacterSpriteFile(file, {
+      virtualSize: spriteSettings.virtualSize,
+      referenceBoundsList: existingBounds,
+    });
+
+    if (!analysis.passed) {
       soundFx.playError();
-      setRejectedPoseFile(file);
+      setRejectedPoseFile(analysis.needsBgRemoval ? file : null);
       const errText =
-        check.warnings[0] ||
-        `Файл «${file.name}» не прошёл проверку прозрачности/размера. Удали белый фон в PhotoRoom или нажми кнопку очистки ниже.`;
+        analysis.errorMessage ||
+        `Файл «${file.name}» не прошёл проверку. Используй PNG с прозрачным фоном без обрезанных краёв.`;
       setAlphaWarning(errText);
       onUpdateProject((prev) => ({
         ...prev,
@@ -196,8 +324,8 @@ export function CharacterPoseEditorPanel({
               ...(prev.runnerGame.character.poseWorkflow || {}),
               [uploadPoseTarget]: {
                 ...(prev.runnerGame.character.poseWorkflow?.[uploadPoseTarget] || {}),
-                status: !check.hasAlpha && !check.isClipped ? 'needs_bg_removal' : 'error',
-                technicalCheck: check,
+                status: analysis.needsBgRemoval ? 'needs_bg_removal' : 'error',
+                technicalCheck: analysis.technicalCheck,
                 errorMessage: errText,
                 updatedAt: new Date().toISOString(),
               },
@@ -207,9 +335,14 @@ export function CharacterPoseEditorPanel({
       }));
       return;
     }
+
     setAlphaWarning(null);
     setRejectedPoseFile(null);
-    await saveValidatedPoseFile(file, uploadPoseTarget, check);
+    setPendingPreview({
+      file,
+      targetSlot: uploadPoseTarget,
+      analysis,
+    });
   };
 
   const handleApplyIdleToAllPoses = () => {
@@ -227,6 +360,7 @@ export function CharacterPoseEditorPanel({
           runFrames: undefined,
           runVideoMeta: undefined,
           poses: {
+            ...prev.runnerGame.character.poses,
             idle: idleRef,
             runA: idleRef,
             runB: idleRef,
@@ -234,6 +368,7 @@ export function CharacterPoseEditorPanel({
             fall: idleRef,
           },
           poseWorkflow: {
+            ...(prev.runnerGame.character.poseWorkflow || {}),
             idle: { status: 'verified', identityConfirmed: true, source: 'single-pose', updatedAt: now },
             runA: { status: 'verified', identityConfirmed: true, source: 'single-pose', updatedAt: now },
             runB: { status: 'verified', identityConfirmed: true, source: 'single-pose', updatedAt: now },
@@ -252,7 +387,7 @@ export function CharacterPoseEditorPanel({
     onPosesConfirmed?.();
   };
 
-  const renderPoseImage = (ref: string, alt: string, className: string) => {
+  const renderPoseImage = (ref: string | undefined, alt: string, className: string) => {
     if (!ref) return <span className="text-[10px] text-[#667D82] self-center">—</span>;
     if (ref.startsWith('blob:')) {
       return (
@@ -278,9 +413,28 @@ export function CharacterPoseEditorPanel({
       ? cfg.character.poses.runA || cfg.character.poses.idle
       : cfg.character.poses.runB || cfg.character.poses.idle;
 
+  const activeStatePreviewRef = (() => {
+    switch (previewState) {
+      case 'idle':
+        return cfg.character.idleFrames?.[0] || cfg.character.poses.idle;
+      case 'run':
+        return activeRunRef;
+      case 'jump':
+        return cfg.character.jumpFrames?.[0] || cfg.character.poses.jump || cfg.character.poses.idle;
+      case 'fall':
+        return cfg.character.fallFrames?.[0] || cfg.character.poses.fall || cfg.character.poses.jump || cfg.character.poses.idle;
+      case 'attack':
+        return cfg.character.attackFrames?.[0] || cfg.character.poses.attack || cfg.character.poses.runA || cfg.character.poses.idle;
+      case 'hit':
+        return cfg.character.hitFrames?.[0] || cfg.character.poses.hit || cfg.character.poses.hurt || cfg.character.poses.fall || cfg.character.poses.idle;
+      case 'death':
+        return cfg.character.deathFrames?.[0] || cfg.character.poses.death || cfg.character.poses.hit || cfg.character.poses.fall || cfg.character.poses.idle;
+    }
+  })();
+
   return (
     <div className="space-y-4">
-      {/* 1. Kid-friendly run animation formula + live preview */}
+      {/* 1. Kid-friendly run & state machine live preview */}
       <div className="p-4 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -289,13 +443,8 @@ export function CharacterPoseEditorPanel({
             </div>
             <p className="text-xs text-[#667D82] mt-0.5">
               {multiRunFrames
-                ? `Подключена плавная анимация из ${multiRunFrames.length} кадров бега из видео.`
-                : (
-                  <>
-                    Когда кадры <strong className="text-[#263D45]">Шаг 1</strong> и{' '}
-                    <strong className="text-[#263D45]">Шаг 2</strong> быстро меняются, герой оживает и бежит по трассе!
-                  </>
-                )}
+                ? `Плавный бег из ${multiRunFrames.length} кадров (${runFps} FPS) · Единый контейнер ${spriteSettings.virtualSize}×${spriteSettings.virtualSize}.`
+                : `Все состояния героя выровнены по единой точке опоры на земле (${runFps} FPS).`}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -344,35 +493,62 @@ export function CharacterPoseEditorPanel({
           </div>
         </div>
 
-        {/* Visual Run Cycle + Align Poses Strip */}
+        {/* Visual State Preview + Align Poses Strip */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-          <div className="lg:col-span-4 rounded-xl bg-white border border-[#DFE9E7] p-3 flex items-center gap-3">
-            <div className="w-16 h-16 rounded-xl bg-[#EAF8F6] border-b-2 border-[#20B5A7] flex items-end justify-center p-1 shrink-0">
-              {renderPoseImage(activeRunRef, 'Живой бег героя', 'max-h-14 w-auto object-contain')}
+          <div className="lg:col-span-5 rounded-xl bg-white border border-[#DFE9E7] p-3 space-y-2.5">
+            <div className="flex items-center gap-3">
+              <div className="w-16 h-16 rounded-xl bg-[#EAF8F6] border-b-2 border-[#20B5A7] flex items-end justify-center p-1 shrink-0">
+                {renderPoseImage(
+                  activeStatePreviewRef,
+                  CHARACTER_STATE_LABELS[previewState].label,
+                  'max-h-14 w-auto object-contain',
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] font-extrabold text-[#168E86]">
+                  Предпросмотр: {CHARACTER_STATE_LABELS[previewState].label}
+                </div>
+                <div className="text-xs font-bold text-[#263D45]">
+                  {previewState === 'run'
+                    ? multiRunFrames
+                      ? `Кадр ${(runPreviewTick % multiRunFrames.length) + 1} из ${multiRunFrames.length}`
+                      : runPreviewTick % 2 === 0
+                        ? 'Кадр Run A (Шаг 1)'
+                        : 'Кадр Run B (Шаг 2)'
+                    : CHARACTER_STATE_LABELS[previewState].hint}
+                </div>
+                <p className="text-[11px] text-[#667D82] leading-snug mt-0.5">
+                  Выбери состояние, чтобы проверить единую линию земли.
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <div className="text-[11px] font-extrabold text-[#168E86]">
-                Живой цикл бега
-              </div>
-              <div className="text-xs font-bold text-[#263D45]">
-                {multiRunFrames
-                  ? `Видео-кадр ${(runPreviewTick % multiRunFrames.length) + 1} из ${multiRunFrames.length}`
-                  : runPreviewTick % 2 === 0
-                    ? 'Кадр Run A (Шаг 1)'
-                    : 'Кадр Run B (Шаг 2)'}
-              </div>
-              <p className="text-[11px] text-[#667D82] leading-snug mt-0.5">
-                Проверяй в Play Preview, как герой прыгает и не висит над землёй.
-              </p>
+            <div className="flex flex-wrap gap-1">
+              {PREVIEW_STATES.map((stKey) => (
+                <button
+                  key={stKey}
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setPreviewState(stKey);
+                  }}
+                  className={`px-2 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer transition-colors ${
+                    previewState === stKey
+                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]'
+                  }`}
+                >
+                  {CHARACTER_STATE_LABELS[stKey].short}
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="lg:col-span-8 rounded-xl bg-white border border-[#DFE9E7] p-2.5 space-y-1.5">
+          <div className="lg:col-span-7 rounded-xl bg-white border border-[#DFE9E7] p-2.5 space-y-1.5">
             <div className="flex items-center justify-between text-[11px] font-bold text-[#263D45]">
               <span>Align Poses (единая линия земли)</span>
-              <span className="text-[#667D82]">Покой · Шаг 1 · Шаг 2 · Прыжок · Падение</span>
+              <span className="text-[#667D82]">Покой · Бег · Прыжок · Падение · Атака</span>
             </div>
-            <div className="grid grid-cols-5 gap-1.5 items-end">
+            <div className="grid grid-cols-6 gap-1.5 items-end">
               {POSE_SLOTS.map((slot) => {
                 const ref = cfg.character.poses[slot.key];
                 return (
@@ -384,6 +560,16 @@ export function CharacterPoseEditorPanel({
                   </div>
                 );
               })}
+              <div className="text-center space-y-1">
+                <div className="h-14 flex items-end justify-center border-b-2 border-[#F28C69] bg-[#FFF8F5] rounded-t-lg p-1">
+                  {renderPoseImage(
+                    cfg.character.poses.attack || cfg.character.attackFrames?.[0],
+                    'Атака героя',
+                    'max-h-12 w-auto object-contain',
+                  )}
+                </div>
+                <div className="text-[10px] font-bold text-[#B54325]">Attack</div>
+              </div>
             </div>
           </div>
         </div>
@@ -498,7 +684,10 @@ export function CharacterPoseEditorPanel({
       />
 
       {alphaWarning && (
-        <div className="p-3 rounded-2xl bg-[#FFF8E6] border border-[#F3C54A] text-[11px] text-[#6E5109] space-y-2">
+        <div
+          data-testid="sprite-upload-error"
+          className="p-3 rounded-2xl bg-[#FFF8E6] border border-[#F3C54A] text-[11px] text-[#6E5109] space-y-2"
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2 font-semibold leading-relaxed">
               <AlertTriangle className="w-4 h-4 shrink-0 text-[#D98B14] mt-0.5" />
@@ -540,7 +729,123 @@ export function CharacterPoseEditorPanel({
         </div>
       )}
 
-      {/* 4. Collapsible Individual Slot Upload (Дополнительные настройки) */}
+      {/* 4. Animation & Display Settings (FPS, Attack Duration, Anchor Offset) */}
+      <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setAnimSettingsOpen((v) => !v)}
+          data-testid="toggle-sprite-settings"
+          className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-[#20B5A7]" />
+            <span>Настройки анимации и точки опоры ({spriteSettings.animFps} FPS)</span>
+          </span>
+          <ChevronDown
+            className={`w-4 h-4 text-[#667D82] transition-transform ${animSettingsOpen ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {animSettingsOpen && (
+          <div className="p-3.5 border-t border-[#EDF3F2] space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1 block">
+                <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
+                  <span>Скорость анимации (FPS)</span>
+                  <span className="text-[#168E86]">{spriteSettings.animFps} кадр/с</span>
+                </div>
+                <input
+                  type="range"
+                  min={SPRITE_SETTINGS_LIMITS.minAnimFps}
+                  max={SPRITE_SETTINGS_LIMITS.maxAnimFps}
+                  step={1}
+                  value={spriteSettings.animFps}
+                  onChange={(e) => updateSpriteSettings({ animFps: Number(e.target.value) })}
+                  className="w-full accent-[#20B5A7]"
+                />
+              </label>
+
+              <label className="space-y-1 block">
+                <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
+                  <span>Длительность позы атаки</span>
+                  <span className="text-[#B54325]">{spriteSettings.attackDurationSec.toFixed(2)} с</span>
+                </div>
+                <input
+                  type="range"
+                  min={SPRITE_SETTINGS_LIMITS.minAttackDurationSec}
+                  max={SPRITE_SETTINGS_LIMITS.maxAttackDurationSec}
+                  step={0.02}
+                  value={spriteSettings.attackDurationSec}
+                  onChange={(e) =>
+                    updateSpriteSettings({ attackDurationSec: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#F28C69]"
+                />
+              </label>
+
+              <label className="space-y-1 block">
+                <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
+                  <span>Смещение по горизонтали</span>
+                  <span className="text-[#168E86]">
+                    {spriteSettings.offsetX > 0 ? `+${spriteSettings.offsetX}` : spriteSettings.offsetX} px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={SPRITE_SETTINGS_LIMITS.minOffset}
+                  max={SPRITE_SETTINGS_LIMITS.maxOffset}
+                  step={1}
+                  value={spriteSettings.offsetX}
+                  onChange={(e) => updateSpriteSettings({ offsetX: Number(e.target.value) })}
+                  className="w-full accent-[#20B5A7]"
+                />
+              </label>
+
+              <label className="space-y-1 block">
+                <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
+                  <span>Смещение от земли (Y)</span>
+                  <span className="text-[#168E86]">
+                    {spriteSettings.offsetY > 0 ? `+${spriteSettings.offsetY}` : spriteSettings.offsetY} px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={SPRITE_SETTINGS_LIMITS.minOffset}
+                  max={SPRITE_SETTINGS_LIMITS.maxOffset}
+                  step={1}
+                  value={spriteSettings.offsetY}
+                  onChange={(e) => updateSpriteSettings({ offsetY: Number(e.target.value) })}
+                  className="w-full accent-[#20B5A7]"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] text-[#667D82]">
+                Размер рамки отображения: {spriteSettings.virtualSize}×{spriteSettings.virtualSize}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  updateSpriteSettings({
+                    animFps: 10,
+                    attackDurationSec: 0.28,
+                    offsetX: 0,
+                    offsetY: 0,
+                  });
+                }}
+                className="text-[11px] font-bold text-[#168E86] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Сбросить настройки анимации</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 5. Collapsible Individual Slot Upload (Base + Combat/Damage Slots) */}
       <input
         ref={poseUploadRef}
         type="file"
@@ -559,59 +864,148 @@ export function CharacterPoseEditorPanel({
           onClick={() => setAdvancedSlotsOpen((v) => !v)}
           className="w-full px-4 py-3 bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs font-extrabold text-[#263D45] cursor-pointer"
         >
-          <span>Дополнительные настройки: загрузить отдельные PNG по позам (5 слотов)</span>
+          <span>Загрузить свои PNG по состояниям (базовые + Атака / Урон / Поражение)</span>
           <ChevronDown
             className={`w-4 h-4 text-[#667D82] transition-transform ${advancedSlotsOpen ? 'rotate-180' : ''}`}
           />
         </button>
 
         {advancedSlotsOpen && (
-          <div className="p-3 space-y-1.5 border-t border-[#EDF3F2]">
-            {POSE_SLOTS.map((slot) => {
-              const ref = cfg.character.poses[slot.key];
-              const isCustom = ref.startsWith('blob:');
-              return (
-                <div
-                  key={slot.key}
-                  className="px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-7 h-7 rounded-lg bg-white border border-[#DFE9E7] flex items-center justify-center shrink-0">
-                      {renderPoseImage(ref, slot.label, 'max-h-6 w-auto object-contain')}
-                    </div>
-                    <span className="font-bold text-[#263D45]">{slot.label}</span>
-                    <span className="text-[11px] text-[#168E86]">
-                      {isCustom ? 'Свой PNG' : 'Готовая'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUploadPoseTarget(slot.key);
-                      poseUploadRef.current?.click();
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
+          <div className="p-3 space-y-3 border-t border-[#EDF3F2]">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-extrabold text-[#4C656C]">
+                Базовое движение
+              </div>
+              {POSE_SLOTS.map((slot) => {
+                const ref = cfg.character.poses[slot.key];
+                const isCustom = Boolean(ref && ref.startsWith('blob:'));
+                return (
+                  <div
+                    key={slot.key}
+                    className="px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs"
                   >
-                    <Upload className="w-3 h-3" />
-                    <span>Заменить</span>
-                  </button>
-                </div>
-              );
-            })}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-white border border-[#DFE9E7] flex items-center justify-center shrink-0">
+                        {renderPoseImage(ref, slot.label, 'max-h-6 w-auto object-contain')}
+                      </div>
+                      <span className="font-bold text-[#263D45]">{slot.label}</span>
+                      <span className="text-[11px] text-[#168E86]">
+                        {isCustom ? 'Свой PNG' : 'Готовая'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUploadPoseTarget(slot.key);
+                        poseUploadRef.current?.click();
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>Заменить</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-[#EDF3F2]">
+              <div className="text-[11px] font-extrabold text-[#4C656C]">
+                Бой и реакция (опционально)
+              </div>
+              {LESSON3_COMBAT_POSE_SLOTS.map((slot) => {
+                const ref =
+                  cfg.character.poses[slot.key] ||
+                  (slot.key === 'attack'
+                    ? cfg.character.attackFrames?.[0]
+                    : slot.key === 'hit'
+                      ? cfg.character.hitFrames?.[0] || cfg.character.hurtFrames?.[0]
+                      : cfg.character.deathFrames?.[0]) ||
+                  '';
+                const isCustom = Boolean(ref);
+                return (
+                  <div
+                    key={slot.key}
+                    className="px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-white border border-[#DFE9E7] flex items-center justify-center shrink-0">
+                        {renderPoseImage(ref, slot.label, 'max-h-6 w-auto object-contain')}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#263D45]">{slot.label}</div>
+                        <div className="text-[10px] text-[#667D82]">
+                          {isCustom ? 'Подключён отдельный спрайт' : `${slot.hint} · авто-резерв`}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUploadPoseTarget(slot.key);
+                        poseUploadRef.current?.click();
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>{isCustom ? 'Заменить' : 'Загрузить'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
+      <SpriteNormalizationPreviewModal
+        isOpen={Boolean(pendingPreview)}
+        file={pendingPreview?.file ?? null}
+        targetSlot={pendingPreview?.targetSlot ?? 'idle'}
+        slotLabel={getSlotLabel(pendingPreview?.targetSlot ?? 'idle')}
+        analysis={pendingPreview?.analysis ?? null}
+        idleReferenceUrl={resolveThumb(cfg.character.poses.idle)}
+        virtualSize={spriteSettings.virtualSize}
+        onCancel={() => {
+          soundFx.playClick();
+          setPendingPreview(null);
+        }}
+        onOpenBgRemover={() => {
+          if (!pendingPreview) return;
+          setRejectedPoseFile(pendingPreview.file);
+          setUploadPoseTarget(pendingPreview.targetSlot);
+          setPendingPreview(null);
+          setWhiteBgOpen(true);
+        }}
+        onConfirm={async (adjustedMeta) => {
+          if (!pendingPreview) return;
+          const { file, targetSlot, analysis } = pendingPreview;
+          setPendingPreview(null);
+          await saveValidatedPoseFile(file, targetSlot, analysis.technicalCheck, adjustedMeta);
+        }}
+      />
+
       <WhiteBgRemoverModal
         isOpen={whiteBgOpen}
         sourceFile={rejectedPoseFile}
-        title={`Убрать белый фон для позы «${uploadPoseTarget}»`}
+        title={`Убрать белый фон для позы «${getSlotLabel(uploadPoseTarget)}»`}
         onClose={() => setWhiteBgOpen(false)}
         onApply={async (cleanedFile) => {
           setWhiteBgOpen(false);
           setAlphaWarning(null);
           setRejectedPoseFile(null);
-          await saveValidatedPoseFile(cleanedFile, uploadPoseTarget);
+          const analysis = await analyzeUploadedCharacterSpriteFile(cleanedFile, {
+            virtualSize: spriteSettings.virtualSize,
+          });
+          if (analysis.passed) {
+            setPendingPreview({
+              file: cleanedFile,
+              targetSlot: uploadPoseTarget,
+              analysis,
+            });
+          } else {
+            await saveValidatedPoseFile(cleanedFile, uploadPoseTarget, analysis.technicalCheck, analysis.normalizationMeta);
+          }
         }}
       />
     </div>

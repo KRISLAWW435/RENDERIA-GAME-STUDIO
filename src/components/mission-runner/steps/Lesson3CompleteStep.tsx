@@ -266,15 +266,15 @@ export function Lesson3CompleteStep({
             </div>
           ))}
 
-          {/* Card 6: Level 2 + Intro Story */}
+          {/* Card 6: Level 2 + Game Intro Story */}
           <div className="rounded-2xl border border-[#20B5A7]/40 bg-[#F4FBF9] p-3 flex flex-col justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#168E86]">
               <Gamepad2 className="w-4 h-4 shrink-0" />
               <span className="truncate">{level2?.name || 'Уровень 2'}</span>
             </div>
             <p className="text-[11px] text-[#263D45] line-clamp-3 leading-snug">
-              {level2?.introStory?.enabled && level2.introStory.text
-                ? level2.introStory.text
+              {project.runnerGame.introStory?.enabled && project.runnerGame.introStory.text
+                ? project.runnerGame.introStory.text
                 : 'Уровень 2 готов к игре и сохраняет Уровень 1'}
             </p>
           </div>

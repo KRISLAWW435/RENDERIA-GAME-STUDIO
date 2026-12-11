@@ -78,14 +78,6 @@ export function Lesson3Level2Step({
       const ensured = ensureLesson3Level2FromLevel1(prev.runnerGame, {
         panoramaRef: prevM3.lesson3?.customPanoramaRef,
         panoramaAspect: prevM3.lesson3?.customPanoramaAspect,
-        introStory:
-          prevM3.lesson3?.storyText !== undefined
-            ? {
-                enabled: prevM3.lesson3?.storyEnabled ?? true,
-                text: prevM3.lesson3?.storyText || '',
-                presetId: prevM3.lesson3?.storyPresetId,
-              }
-            : undefined,
       });
       return {
         ...prev,
@@ -407,7 +399,7 @@ export function Lesson3Level2Step({
           ) : (
             <span className="inline-flex items-center gap-1 text-[#667D82]">
               <Sparkles className="w-3.5 h-3.5 text-[#6E52B8]" />
-              <span>Нажми Play в редакторе, чтобы проверить уровень</span>
+              <span>Запусти игру в редакторе и пройди уровень с атакой</span>
             </span>
           )}
         </div>

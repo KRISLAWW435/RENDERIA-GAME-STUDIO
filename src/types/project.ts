@@ -674,6 +674,15 @@ export interface LevelIntroStoryConfig {
   title?: string;
   text: string;
   presetId?: string;
+  backgroundAssetId?: string;
+}
+
+export interface GameIntroStoryConfig {
+  enabled: boolean;
+  title: string;
+  text: string;
+  backgroundAssetId?: string;
+  storyDirection?: string;
 }
 
 export interface RunnerLevelConfig {
@@ -779,6 +788,7 @@ export interface RunnerGameConfig {
   gameRules?: GameRulesConfig;
   objectSettings?: Record<string, ObjectItemSettings>;
   uiConfig?: GameUiConfig;
+  introStory?: GameIntroStoryConfig;
 }
 
 export interface BuildEventRecord {
@@ -913,8 +923,10 @@ export type Lesson3QuestId =
 
 export interface Lesson3ProgressState {
   storyEnabled?: boolean;
+  storyTitle?: string;
   storyText?: string;
   storyPresetId?: string;
+  storyBackgroundAssetId?: string;
   attackConfigured?: boolean;
   attackType?: 'melee' | 'ranged';
   attackTestedInSandbox?: boolean;

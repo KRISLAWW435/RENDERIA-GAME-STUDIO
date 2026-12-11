@@ -117,7 +117,7 @@ export function DirectorPanel({
             {taskTitle}
           </div>
         )}
-        <p className="text-xs sm:text-sm text-[#263D45] leading-relaxed">{message}</p>
+        <p className="text-xs sm:text-sm text-[#263D45] leading-relaxed whitespace-pre-line">{message}</p>
         {revisionFeedback && (
           <div className="rounded-xl bg-[#FFF3EF] border border-[#F28C69] p-2.5 text-xs text-[#9D371B] space-y-0.5">
             <div className="font-extrabold">Комментарий наставника (нужно доработать):</div>

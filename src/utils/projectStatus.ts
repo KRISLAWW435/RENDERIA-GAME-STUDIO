@@ -35,10 +35,29 @@ export function isLesson2Completed(project: Project): boolean {
   return false;
 }
 
+export function isMissionCompleted(project: Project, missionId: string): boolean {
+  const m = project.missions?.[missionId];
+  if (m?.status === 'completed') return true;
+  if (missionId === 'mission-01') {
+    return m?.steps?.['m1-s8-mentor']?.status === 'approved';
+  }
+  if (missionId === 'mission-02') {
+    return isLesson2Completed(project);
+  }
+  if (missionId === 'mission-03') {
+    const st = m?.steps?.['m3-s7-complete']?.status;
+    return st === 'self_checked' || st === 'approved';
+  }
+  if (missionId === 'mission-04') {
+    return m?.steps?.['m4-s6-mentor']?.status === 'approved';
+  }
+  return false;
+}
+
 export function isProjectGameCompleted(project: Project): boolean {
   if (isLesson2Completed(project)) return true;
-  if (project.missions?.['mission-03']?.status === 'completed') return true;
-  if (project.missions?.['mission-04']?.status === 'completed') return true;
+  if (isMissionCompleted(project, 'mission-03')) return true;
+  if (isMissionCompleted(project, 'mission-04')) return true;
   return false;
 }
 

@@ -1415,6 +1415,7 @@ export default function App() {
               onExportZip={() => void handleExportZip()}
               onContinueCreating={handleContinueCreating}
               onPlayGame={() => void handlePlayProject(project.projectId, 'mission')}
+              onOpenMission={handleOpenMission}
               onBackToDashboard={() => requestNavigateSection('studio')}
             />
           )}

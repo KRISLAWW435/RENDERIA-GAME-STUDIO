@@ -27,6 +27,7 @@ import {
   getStudioProjectStatusLabel,
   hasPlatformerWorkspace,
   isLesson2Completed,
+  isMissionCompleted,
   isProjectGameCompleted,
   upsertProjectRecordInList,
 } from '../src/utils/projectStatus';
@@ -340,17 +341,15 @@ test('Stage 3 UI Contracts: Completion Screen, Studio Hub, Standalone Player, Po
   assert.equal(appSrc.includes('isLesson2Completed'), true);
 });
 
-test('Stage 3D: Lesson 2 stays in Free Build on completion, Lesson 3 needs Mentor unlock, Standalone Play is edge-to-edge full-viewport', () => {
-  // 1. Completing Lesson 2 does NOT unlock Lesson 3 without mentor access
-  const completedM2 = completeAllMandatoryLesson2Quests(makeLesson2Project());
-  assert.equal(completedM2.missions['mission-02']?.status, 'completed');
-  assert.equal(isMissionUnlocked(completedM2, 'mission-03'), false);
+test('Stage 3D: Lesson 2 stays in Free Build on completion, unlocks Lesson 3, completed lessons earn stars, and Standalone Play is edge-to-edge', () => {
+  // 1. Before Lesson 2 is completed, Lesson 3 stays locked unless mentor unlocks it early
+  const incompleteM2 = makeLesson2Project();
+  assert.equal(isMissionUnlocked(incompleteM2, 'mission-03'), false);
 
-  // Unlocking Lesson 3 via mentor sets startedWithStarterKit: true
   const mentorUnlockedM3: Project = {
-    ...completedM2,
+    ...incompleteM2,
     missions: {
-      ...completedM2.missions,
+      ...incompleteM2.missions,
       'mission-03': {
         missionId: 'mission-03',
         status: 'in_progress',
@@ -360,6 +359,18 @@ test('Stage 3D: Lesson 2 stays in Free Build on completion, Lesson 3 needs Mento
     },
   };
   assert.equal(isMissionUnlocked(mentorUnlockedM3, 'mission-03'), true);
+
+  // Completing Lesson 2 automatically unlocks Lesson 3 without requiring mentor override
+  const completedM2 = completeAllMandatoryLesson2Quests(makeLesson2Project());
+  assert.equal(completedM2.missions['mission-02']?.status, 'completed');
+  assert.equal(isMissionUnlocked(completedM2, 'mission-03'), true);
+  assert.equal(isMissionCompleted(completedM2, 'mission-02'), true);
+  assert.equal(isMissionCompleted(completedM2, 'mission-03'), false);
+
+  // StudioDashboard places completion stars on every completed lesson (1..4)
+  const studioSrc = readSrc('src/components/studio/StudioDashboard.tsx');
+  assert.equal(studioSrc.includes('lesson-star-${mission.id}'), true);
+  assert.equal(studioSrc.includes('isMissionCompleted(project, mission.id)'), true);
 
   // 2. Lesson 2 completion exits fullscreen editor to Step 8 finish screen, and Continue Building returns to m2-s7-level-build Free Build
   const tilemapSrc = readSrc('src/components/game-builder/TilemapEditor.tsx');

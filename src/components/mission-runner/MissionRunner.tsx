@@ -20,6 +20,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   User,
   Wrench,
   X,
@@ -45,7 +46,7 @@ import type {
   SfxEvent,
   ThemeId,
 } from '../../types/project';
-import { isLesson2Completed } from '../../utils/projectStatus';
+import { isLesson2Completed, isMissionCompleted } from '../../utils/projectStatus';
 import { soundFx } from '../../utils/soundFx';
 import {
   evaluateFourMotionsReadiness,
@@ -109,6 +110,7 @@ interface MissionRunnerProps {
   onBackToDashboard: () => void;
   onContinueCreating?: () => void;
   onPlayGame?: () => void;
+  onOpenMission?: (missionId: string) => void;
 }
 
 export function MissionRunner({
@@ -120,6 +122,7 @@ export function MissionRunner({
   onBackToDashboard,
   onContinueCreating,
   onPlayGame,
+  onOpenMission,
 }: MissionRunnerProps) {
   const mission = getMissionById(project.activeMissionId);
   const steps = mission.steps;
@@ -825,8 +828,8 @@ export function MissionRunner({
   };
 
   const isCurrentMissionCompleted =
-    missionProgress?.status === 'completed' ||
-    (mission.id === 'mission-02' && isLesson2Completed(project));
+    (mission.id === 'mission-02' && isLesson2Completed(project)) ||
+    isMissionCompleted(project, mission.id);
   const pct = isCurrentMissionCompleted
     ? 100
     : Math.round(((activeIndex + 1) / steps.length) * 100);
@@ -926,9 +929,14 @@ export function MissionRunner({
                 {isCurrentMissionCompleted && (
                   <span
                     data-testid="mission-completed-badge"
-                    className="px-2 py-0.5 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/40 text-[11px] font-extrabold text-[#168E86]"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FFF3CC] border border-[#F3C54A] text-[11px] font-extrabold text-[#9A5B00]"
                   >
-                    Урок завершён · Свободное строительство
+                    <Star className="w-3.5 h-3.5 fill-[#F3C54A] text-[#D97706] shrink-0" />
+                    <span>
+                      {mission.id === 'mission-02'
+                        ? 'Урок завершён · Свободное строительство'
+                        : 'Урок завершён'}
+                    </span>
                   </span>
                 )}
               </div>
@@ -2333,6 +2341,7 @@ export function MissionRunner({
               }
             }}
             onGoToStudio={onBackToDashboard}
+            onStartLesson3={onOpenMission ? () => onOpenMission('mission-03') : undefined}
           />
         )}
 
@@ -2363,6 +2372,10 @@ export function MissionRunner({
           <Lesson3AttackStep
             project={project}
             onUpdateProject={onUpdateProject}
+            onOpenHeroWorkshop={() => {
+              setActiveTool('character');
+              setToolsModalOpen(true);
+            }}
           />
         )}
 

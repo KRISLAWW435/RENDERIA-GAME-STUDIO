@@ -17,6 +17,7 @@ import type {
   CoinWallet,
   GameBrief,
   GameGoalTemplateId,
+  GameIntroStoryConfig,
   GameRulesConfig,
   PlatformerDifficultyPreset,
   PoseKey,
@@ -783,7 +784,6 @@ export function ensureLesson3Level2FromLevel1(
             panoramicAspectPreset: options.panoramaAspect || prev2.panoramicAspectPreset || '4:1',
           }
         : {}),
-      ...(options?.introStory ? { introStory: { ...options.introStory } } : {}),
     };
     return [lvl1, next2, ...existing.slice(2)];
   }
@@ -811,7 +811,6 @@ export function ensureLesson3Level2FromLevel1(
     backgroundRef: options?.panoramaRef || lvl1.backgroundRef,
     backgroundScrollMode: options?.panoramaRef ? 'panorama' : lvl1.backgroundScrollMode,
     panoramicAspectPreset: options?.panoramaAspect || lvl1.panoramicAspectPreset,
-    ...(options?.introStory ? { introStory: { ...options.introStory } } : {}),
     obstacleRefs: [...(lvl1.obstacleRefs || [])],
     collectibleRefs: [...(lvl1.collectibleRefs || [])],
     enemyRefs: [...(lvl1.enemyRefs || [])],
@@ -1259,12 +1258,22 @@ export function isMissionUnlocked(project: Project, missionId: string): boolean 
   const progress = project.missions[missionId];
   if (progress?.startedWithStarterKit) return true;
   if (progress?.status === 'in_progress' || progress?.status === 'completed') return true;
-  // Урок 3 пока закрыт и открывается только по доступу от наставника.
-  if (missionId === 'mission-03') return false;
   const idx = MISSION_ORDER.indexOf(missionId as (typeof MISSION_ORDER)[number]);
   if (idx <= 0) return true;
   const prevMissionId = MISSION_ORDER[idx - 1];
-  return project.missions[prevMissionId]?.status === 'completed';
+  const prevProgress = project.missions[prevMissionId];
+  if (prevProgress?.status === 'completed') return true;
+  if (prevMissionId === 'mission-02' && prevProgress) {
+    const q = prevProgress.lesson2Quests;
+    const levelVerified = Boolean(
+      q?.playtestReachedFinish ||
+        prevProgress.steps?.['m2-s7-level-build']?.interactionData?.level1Victory ||
+        prevProgress.steps?.['m2-s8-finish-play']?.interactionData?.level1Victory ||
+        prevProgress.steps?.['m2-s8-finish-play']?.status === 'approved',
+    );
+    if (Boolean(q?.freeBuildUnlocked) && levelVerified) return true;
+  }
+  return false;
 }
 
 export function awardCoinsIdempotent(
@@ -1851,6 +1860,9 @@ export function getMaxColsForLevel(levelIndex: number): number {
 
 export function normalizeLoadedProject(project: Project): Project {
   const fallbackThemeId = project.runnerGame?.themeId || 'forest';
+  const legacyLevelStorySource = (project.runnerGame?.levels || []).find(
+    (l) => Boolean(l?.introStory && (l.introStory.text?.trim() || l.introStory.title?.trim() || l.introStory.enabled !== undefined)),
+  );
   const levels = (project.runnerGame?.levels || []).map((lvl, lvlIdx) => {
     const lvlTheme = lvl.themeId || fallbackThemeId;
     const hasScene = Boolean(lvl.backgroundRef || lvl.obstacleRefs?.length || lvl.collectibleRefs?.length);
@@ -1904,8 +1916,9 @@ export function normalizeLoadedProject(project: Project): Project {
           ...(lvl.tilemap.disableJump ? { disableJump: true } : {}),
         }
       : undefined;
+    const { introStory: _legacyLevelIntroStory, ...lvlWithoutIntro } = lvl;
     return {
-      ...lvl,
+      ...lvlWithoutIntro,
       gameplayMode: lvl.gameplayMode || (normalizedTilemap ? 'platformer' : 'auto-runner'),
       groundRef: lvl.groundRef || (hasScene ? getDefaultGroundRefForTheme(lvlTheme) : ''),
       portalRef: lvl.portalRef || (hasScene ? getDefaultPortalRefForTheme(lvlTheme) : ''),
@@ -2107,6 +2120,51 @@ export function normalizeLoadedProject(project: Project): Project {
         project.runnerGame?.uiConfig,
         project.runnerGame?.themeId,
       ),
+      ...(() => {
+        const existingIntro = project.runnerGame?.introStory;
+        const legacyL3 = nextMissions?.['mission-03']?.lesson3;
+        const legacyLvlStory = legacyLevelStorySource?.introStory;
+        let migratedIntroStory: GameIntroStoryConfig | undefined;
+        if (existingIntro) {
+          migratedIntroStory = {
+            enabled: Boolean(existingIntro.enabled),
+            title: existingIntro.title || '',
+            text: existingIntro.text || '',
+            ...(existingIntro.backgroundAssetId
+              ? { backgroundAssetId: existingIntro.backgroundAssetId }
+              : {}),
+            ...(existingIntro.storyDirection
+              ? { storyDirection: existingIntro.storyDirection }
+              : {}),
+          };
+        } else if (
+          legacyLvlStory ||
+          legacyL3?.storyText?.trim() ||
+          legacyL3?.storyTitle?.trim() ||
+          legacyL3?.storyEnabled !== undefined
+        ) {
+          const fallbackBg =
+            legacyLvlStory?.backgroundAssetId ||
+            legacyL3?.storyBackgroundAssetId ||
+            (legacyLevelStorySource?.backgroundRef &&
+            legacyLevelStorySource.backgroundRef !== levels[0]?.backgroundRef
+              ? legacyLevelStorySource.backgroundRef
+              : undefined);
+          migratedIntroStory = {
+            enabled: legacyLvlStory?.enabled ?? legacyL3?.storyEnabled ?? true,
+            title:
+              legacyLvlStory?.title?.trim() ||
+              legacyL3?.storyTitle?.trim() ||
+              'Начало приключения',
+            text: legacyLvlStory?.text || legacyL3?.storyText || '',
+            ...(fallbackBg ? { backgroundAssetId: fallbackBg } : {}),
+            ...(legacyLvlStory?.presetId || legacyL3?.storyPresetId
+              ? { storyDirection: legacyLvlStory?.presetId || legacyL3?.storyPresetId }
+              : {}),
+          };
+        }
+        return migratedIntroStory ? { introStory: migratedIntroStory } : {};
+      })(),
     },
     startScreenPipeline: {
       ...createDefaultStartScreenPipeline(),

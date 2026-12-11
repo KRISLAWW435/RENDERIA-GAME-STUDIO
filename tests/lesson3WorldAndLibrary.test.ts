@@ -21,12 +21,23 @@ import {
   createNewProject,
   ensureLesson3CampaignLevels,
   ensureLesson3Level2FromLevel1,
+  normalizeLoadedProject,
 } from '../src/storage/projectFactory.ts';
+import { resolveProjectHeroIdleCandidates } from '../src/utils/heroConfig.ts';
+import { buildStandaloneGameHtml } from '../src/storage/htmlExport.ts';
 import {
+  buildGameIntroStoryDraft,
   buildLesson3AttackPosePrompt,
+  buildLevel2StoryDraft,
   calculatePanoramaSizing,
   evaluatePanoramaDimensions,
+  generateLevel2StoryIntro,
+  getCreatureAttackIdeas,
   inferLocomotionProfileFromHero,
+  inferLocomotionProfileWithConfidence,
+  LESSON3_LOCOMOTION_CARDS,
+  resolveLesson3HeroDisplayName,
+  STORY_TONE_PRESETS,
   SUPPORTED_BONUS_EFFECTS,
 } from '../src/utils/lesson3Prompts.ts';
 
@@ -124,13 +135,9 @@ test('Lesson 3 Levels: Level 2 deep-clones Level 1 without mutating it, and Leve
     title: 'Уровень 2 · Запретный лес',
     panoramaRef: 'blob:l3-panorama-forest',
     panoramaAspect: '4:1',
-    introStory: {
-      enabled: true,
-      title: 'Глава 2',
-      text: 'Герой выходит на панорамную тропу.',
-    },
   });
   assert.equal(withLevel2.length, 2);
+  assert.equal(withLevel2[1].introStory, undefined, 'Level 2 must not get a separate introStory');
   assert.notEqual(withLevel2[0].id, withLevel2[1].id);
   assert.equal(withLevel2[1].backgroundRef, 'blob:l3-panorama-forest');
   assert.equal(withLevel2[1].backgroundScrollMode, 'panorama');
@@ -248,3 +255,397 @@ test('Unified 7-Category Library: CRUD, strict per-profile isolation, reload per
     setMemoryStoreForTests(null);
   }
 });
+
+test('Lesson 3 Stage 0: 5 concrete story directions build personalized game-opening story from real project data and migrate legacy Level 2 stories cleanly', () => {
+  assert.deepEqual(
+    STORY_TONE_PRESETS.map((p) => p.id),
+    ['explore', 'treasure', 'rescue', 'defend', 'escape'],
+  );
+
+  const proj = createNewProject('Даня', 'Соколов');
+  proj.gameBrief = {
+    ...proj.gameBrief,
+    title: 'Тайна хрустального леса',
+    hero: 'Смелый лисёнок Искринка',
+    world: 'Серебряный лес',
+    goal: 'Найти три лунных кристалла',
+  };
+  proj.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+  proj.runnerGame.levels[0] = {
+    ...proj.runnerGame.levels[0],
+    enemyRefs: ['preset:enemy:forest-slime'],
+    collectibleRefs: ['preset:obj:star-gold'],
+  };
+  proj.runnerGame.levels[1] = {
+    ...proj.runnerGame.levels[0],
+    id: 'lvl-2',
+    name: 'Уровень 2 · Новый мир',
+  };
+  proj.runnerGame.character.name = 'Искринка';
+
+  for (const dir of STORY_TONE_PRESETS) {
+    const draft0 = buildGameIntroStoryDraft({
+      brief: proj.gameBrief,
+      runnerGame: proj.runnerGame,
+      presetId: dir.id,
+      variantIndex: 0,
+    });
+    const draft1 = buildGameIntroStoryDraft({
+      brief: proj.gameBrief,
+      runnerGame: proj.runnerGame,
+      presetId: dir.id,
+      variantIndex: 1,
+    });
+    const draft2 = buildGameIntroStoryDraft({
+      brief: proj.gameBrief,
+      runnerGame: proj.runnerGame,
+      presetId: dir.id,
+      variantIndex: 2,
+    });
+    assert.ok(draft0.title.trim().length > 3);
+    assert.ok(draft0.text.trim().length > 20);
+    assert.notEqual(draft0.text, draft1.text);
+    assert.notEqual(draft1.text, draft2.text);
+    assert.ok(!draft0.text.includes('«»'), 'Story must never render empty quotes');
+    assert.ok(!draft0.title.includes('«»'), 'Story title must never render empty quotes');
+    assert.ok(!draft0.text.includes('Уровень 2'), 'Game intro must never mention Level 2');
+    assert.ok(!draft0.title.includes('Уровень 2'), 'Game intro title must never mention Level 2');
+    assert.ok(!draft0.text.toLowerCase().includes('оригинальный игровой герой'));
+  }
+
+  const exploreDraft = buildGameIntroStoryDraft({
+    brief: proj.gameBrief,
+    runnerGame: proj.runnerGame,
+    presetId: 'explore',
+    variantIndex: 0,
+  });
+  assert.ok(exploreDraft.text.includes('Искринка'));
+  assert.ok(exploreDraft.text.includes('Серебряный лес'));
+  assert.ok(!exploreDraft.text.includes('таинственный мир'));
+  assert.ok(!exploreDraft.text.includes('вглубь мира'));
+
+  // Unnamed hero uses natural phrasing ("твой герой"), never "оригинальный игровой герой"
+  const genericProj = createNewProject('Рома', 'Ильин');
+  genericProj.gameBrief = {
+    ...genericProj.gameBrief,
+    world: 'Таинственный мир',
+    hero: '',
+    heroAppearance: {
+      creatureType: 'оригинальный игровой герой',
+      roleTrait: '',
+      faceFeatures: [],
+      hairOrHead: '',
+      clothing: '',
+      accessories: [],
+      primaryColor: '',
+      secondaryColor: '',
+      palette: '',
+      standoutDetail: '',
+      moodExpression: '',
+    },
+  };
+  genericProj.runnerGame.character.name = 'оригинальный игровой герой';
+  genericProj.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+  const genericWithLvl2 = ensureLesson3Level2FromLevel1(genericProj.runnerGame, {
+    title: 'Уровень 2 · Новый мир',
+  });
+  assert.equal(genericWithLvl2[0].introStory, undefined, 'Level 1 must never auto-receive introStory');
+  assert.equal(genericWithLvl2[1].introStory, undefined, 'Level 2 must never auto-receive introStory');
+
+  const genericDraft = buildGameIntroStoryDraft({
+    brief: genericProj.gameBrief,
+    runnerGame: genericProj.runnerGame,
+    presetId: 'explore',
+  });
+  assert.ok(genericDraft.text.toLowerCase().includes('твой герой'));
+  assert.ok(!genericDraft.text.toLowerCase().includes('таинственный мир'));
+  assert.ok(!genericDraft.text.toLowerCase().includes('вглубь мира'));
+  assert.ok(!genericDraft.text.toLowerCase().includes('оригинальный игровой герой'));
+  assert.ok(!genericDraft.text.includes('«»'));
+
+  // Migration of legacy Level 2 story -> runnerGame.introStory preserves text/title/background and clears level-level introStory
+  const legacyProj = createNewProject('Катя', 'Белова');
+  legacyProj.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+  legacyProj.runnerGame.levels[1] = {
+    ...legacyProj.runnerGame.levels[0],
+    id: 'lvl-2-legacy',
+    name: 'Уровень 2 · Старый',
+    backgroundRef: 'blob:legacy-bg-custom',
+    introStory: {
+      enabled: true,
+      title: 'Древняя легенда',
+      text: 'Старинная история, написанная ребёнком ранее.',
+      presetId: 'treasure',
+    },
+  };
+  const migrated = normalizeLoadedProject(legacyProj);
+  assert.equal(migrated.runnerGame.introStory?.enabled, true);
+  assert.equal(migrated.runnerGame.introStory?.title, 'Древняя легенда');
+  assert.equal(
+    migrated.runnerGame.introStory?.text,
+    'Старинная история, написанная ребёнком ранее.',
+  );
+  assert.equal(migrated.runnerGame.introStory?.storyDirection, 'treasure');
+  assert.equal(migrated.runnerGame.introStory?.backgroundAssetId, 'blob:legacy-bg-custom');
+  assert.equal(migrated.runnerGame.levels[0].introStory, undefined);
+  assert.equal(migrated.runnerGame.levels[1].introStory, undefined);
+
+  // Legacy preset IDs & helper aliases remain backward compatible
+  const legacyText = generateLevel2StoryIntro(proj.gameBrief, 'adventure', {
+    runnerGame: proj.runnerGame,
+  });
+  assert.ok(legacyText.includes('Искринка'));
+  assert.equal(
+    typeof buildLevel2StoryDraft({ brief: proj.gameBrief, runnerGame: proj.runnerGame }).text,
+    'string',
+  );
+});
+
+test('Lesson 3 Attack Workshop: 6 locomotion cards, confidence gating, creature-specific ideas, and single explicit background color', () => {
+  assert.equal(LESSON3_LOCOMOTION_CARDS.length, 6);
+
+  const catRes = inferLocomotionProfileWithConfidence({ hero: 'Рыжий котёнок' });
+  assert.equal(catRes.profile, 'quadruped');
+  assert.equal(catRes.confident, true);
+
+  const ghostRes = inferLocomotionProfileWithConfidence({ hero: 'Добрый призрак' });
+  assert.equal(ghostRes.profile, 'hovering');
+  assert.equal(ghostRes.confident, true);
+
+  // Ambiguous description must NOT pretend high confidence
+  const ambiguousRes = inferLocomotionProfileWithConfidence({
+    hero: 'Искра',
+    heroAppearance: {
+      creatureType: 'фантастическое существо',
+      roleTrait: '',
+      faceFeatures: [],
+      hairOrHead: '',
+      clothing: '',
+      accessories: [],
+      primaryColor: '',
+      secondaryColor: '',
+      palette: '',
+      standoutDetail: '',
+      moodExpression: '',
+    },
+  });
+  assert.equal(ambiguousRes.confident, false);
+
+  // Quadruped kitten ideas must never propose human swords/hands
+  const kittenMelee = getCreatureAttackIdeas({
+    locomotionProfile: 'quadruped',
+    attackType: 'melee',
+    heroName: 'Мурзик',
+    brief: { hero: 'Пушистый котёнок' },
+  });
+  assert.ok(kittenMelee.some((idea) => idea.toLowerCase().includes('лап')));
+  assert.ok(!kittenMelee.some((idea) => /меч|рукой|ладонь/i.test(idea)));
+
+  // Robot gets robot-appropriate ideas, bird gets bird-appropriate ideas
+  const robotMelee = getCreatureAttackIdeas({
+    locomotionProfile: 'biped',
+    attackType: 'melee',
+    heroName: 'Бот-9',
+    brief: { hero: 'Металлический робот' },
+  });
+  assert.ok(robotMelee.some((idea) => /манипулятор|инструмент/i.test(idea)));
+
+  const owlRanged = getCreatureAttackIdeas({
+    locomotionProfile: 'flying',
+    attackType: 'ranged',
+    heroName: 'Сплюшка',
+    brief: { hero: 'Белая сова' },
+  });
+  assert.ok(owlRanged.some((idea) => /пер|клюв/i.test(idea)));
+
+  // Prompt contains strictly ONE background color (never "прозрачном или")
+  const darkHeroPrompt = buildLesson3AttackPosePrompt({
+    heroName: 'Уголёк',
+    brief: { hero: 'Чёрный кот', heroAppearance: { colors: 'чёрный и тёмно-синий' } as never },
+    locomotionProfile: 'quadruped',
+    attackType: 'melee',
+    attackActionIdea: 'Удар передней лапой вперёд',
+    sampledHeroColors: [[25, 25, 35]],
+  });
+  assert.ok(!darkHeroPrompt.includes('прозрачном или'));
+  assert.ok(darkHeroPrompt.includes('#FFFFFF'));
+
+  const whiteHeroPrompt = buildLesson3AttackPosePrompt({
+    heroName: 'Снежок',
+    brief: { hero: 'Белый котёнок', heroAppearance: { colors: 'белый и светло-серый' } as never },
+    locomotionProfile: 'quadruped',
+    attackType: 'melee',
+    attackActionIdea: 'Удар передней лапой вперёд',
+    sampledHeroColors: [[250, 250, 250]],
+  });
+  assert.ok(!whiteHeroPrompt.includes('прозрачном или'));
+  assert.ok(!whiteHeroPrompt.includes('(#FFFFFF)'));
+});
+
+test('Lesson 3 Idle Resolution: resolves Idle from poses.idle, idleFrames, lesson1HeroRef, project.assets, or preset without grabbing attack assets', () => {
+  const proj = createNewProject('Тимур', 'Волков');
+  proj.runnerGame.character.poses = {
+    ...proj.runnerGame.character.poses,
+    idle: '',
+  };
+  proj.runnerGame.character.idleFrames = ['blob:idle-from-frames'];
+  proj.runnerGame.character.lesson1HeroRef = 'blob:l1-hero-main';
+  proj.assets = [
+    {
+      assetId: 'l3-attack-123',
+      purpose: 'character',
+      poseSlot: 'attack',
+      label: 'Атака',
+      fileName: 'attack.png',
+      mimeType: 'image/png',
+      size: 1024,
+      width: 256,
+      height: 256,
+      hasAlpha: true,
+      createdAt: new Date().toISOString(),
+    },
+    {
+      assetId: 'l1-hero-extra',
+      purpose: 'character',
+      poseSlot: 'idle',
+      label: 'Герой Урок 1',
+      fileName: 'hero.png',
+      mimeType: 'image/png',
+      size: 1024,
+      width: 256,
+      height: 256,
+      hasAlpha: true,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
+  const resolved = resolveProjectHeroIdleCandidates(proj, 'preset:hero-default');
+  assert.deepEqual(
+    resolved.map((c) => c.ref),
+    ['blob:idle-from-frames', 'blob:l1-hero-main', 'blob:l1-hero-extra', 'preset:hero-default'],
+  );
+  assert.ok(!resolved.some((c) => c.ref.includes('l3-attack-123')));
+
+  const emptyProj = createNewProject('Пустой', 'Тест');
+  emptyProj.runnerGame.character.poses = {
+    ...emptyProj.runnerGame.character.poses,
+    idle: '',
+  };
+  emptyProj.runnerGame.character.idleFrames = [];
+  emptyProj.runnerGame.character.lesson1HeroRef = undefined;
+  emptyProj.assets = [];
+  assert.equal(resolveProjectHeroIdleCandidates(emptyProj).length, 0);
+});
+
+test('Lesson 3 Stage 1 Confidence & Display: custom blob upload keeps uncertain status without false biped assumption, and hero name avoids duplicate phrasing', () => {
+  const proj = createNewProject('Артём', 'Белов');
+  proj.gameBrief = {
+    ...proj.gameBrief,
+    hero: '',
+    heroAppearance: {
+      creatureType: 'оригинальный игровой герой',
+      roleTrait: '',
+      faceFeatures: [],
+      hairOrHead: '',
+      clothing: '',
+      accessories: [],
+      primaryColor: '',
+      secondaryColor: '',
+      palette: '',
+      standoutDetail: '',
+      moodExpression: '',
+    },
+  };
+  proj.runnerGame.character.name = 'оригинальный игровой герой';
+  proj.runnerGame.character.presetId = 'hero-knight';
+  proj.runnerGame.character.locomotionProfile = undefined;
+  proj.runnerGame.character.poses.idle = 'blob:custom-idle-123';
+
+  const customBlobRes = inferLocomotionProfileWithConfidence(
+    proj.gameBrief,
+    proj.runnerGame.character,
+  );
+  assert.equal(customBlobRes.confident, false);
+
+  const displayName = resolveLesson3HeroDisplayName(proj);
+  assert.ok(!displayName.toLowerCase().includes('оригинальный игровой герой'));
+
+  const promptNoDup = buildLesson3AttackPosePrompt({
+    heroName: 'оригинальный игровой герой',
+    brief: proj.gameBrief,
+    locomotionProfile: 'custom',
+    attackType: 'melee',
+    attackActionIdea: '',
+  });
+  assert.ok(!promptNoDup.includes('оригинальный игровой герой (оригинальный игровой герой)'));
+});
+
+test('Lesson 3 HTML Export: embeds game-opening introStory splash ("Начать приключение" / "Пропустить") without menuLevelPicker', async () => {
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  (globalThis as Record<string, unknown>).document = {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      toDataURL: () => 'data:image/png;base64,AA==',
+      getContext: () => ({
+        save: () => {},
+        restore: () => {},
+        clearRect: () => {},
+        fillRect: () => {},
+        strokeRect: () => {},
+        fillText: () => {},
+        beginPath: () => {},
+        closePath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        quadraticCurveTo: () => {},
+        arc: () => {},
+        ellipse: () => {},
+        fill: () => {},
+        stroke: () => {},
+        translate: () => {},
+        scale: () => {},
+        rotate: () => {},
+        clip: () => {},
+        rect: () => {},
+        drawImage: () => {},
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        measureText: (txt: string) => ({ width: (txt || '').length * 8 }),
+      }),
+    }),
+  };
+
+  try {
+    const proj = createNewProject('Лиза', 'Громова');
+    proj.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+    proj.runnerGame.introStory = {
+      enabled: true,
+      title: 'Тайна Волшебного леса',
+      text: 'В далёком Волшебном лесу исчезли светящиеся кристаллы, и твой герой отправляется на поиски.',
+      storyDirection: 'treasure',
+    };
+
+    const exported = await buildStandaloneGameHtml(proj);
+    assert.ok(exported.html.includes('storyIntroModal'));
+    assert.ok(exported.html.includes('commitStartFromIntro'));
+    assert.ok(exported.html.includes('launchLocked'));
+    assert.ok(!exported.html.includes('menuLevelPicker'));
+    assert.ok(exported.html.includes('Начать приключение'));
+    assert.ok(exported.html.includes('Пропустить'));
+    assert.ok(exported.html.includes('Тайна Волшебного леса'));
+
+    // Disabled story preserves toggle state cleanly in embedded JSON
+    proj.runnerGame.introStory = {
+      enabled: false,
+      title: 'Скрытая история',
+      text: 'Не показывается',
+    };
+    const exportedDisabled = await buildStandaloneGameHtml(proj);
+    assert.ok(exportedDisabled.html.includes('"enabled":false'));
+  } finally {
+    (globalThis as Record<string, unknown>).document = prevDoc;
+  }
+});
+
+

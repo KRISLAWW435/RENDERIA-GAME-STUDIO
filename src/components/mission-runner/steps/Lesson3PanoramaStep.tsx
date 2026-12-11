@@ -279,14 +279,14 @@ export function Lesson3PanoramaStep({
       {/* Aspect Preset + Sizing Calculator */}
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
         <div className="space-y-1">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
-            Этап 5 · Панорама без швов и растяжения
+          <div className="text-xs font-extrabold text-[#168E86]">
+            Шаг 6 · Широкий фон без растяжения
           </div>
           <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-            Выбери ширину панорамы для Уровня 2
+            Выбери ширину фона для Уровня 2
           </h3>
           <p className="text-xs text-[#667D82]">
-            Движок сохраняет высоту кадра 540 px и плавно сдвигает широкое полотно слева направо, пока герой бежит к порталу.
+            Фон сохраняет высоту игрового экрана и плавно движется за героем на всём пути до портала. Можно загрузить свою панораму или выбрать готовую в Библиотеке.
           </p>
         </div>
 

@@ -1,9 +1,19 @@
+import { CHARACTER_PRESETS, OBJECT_PRESETS, TILE_PRESETS } from '../assets/starterLibrary';
 import type {
   GameBrief,
   Lesson3QuestId,
   LocomotionProfile,
+  Project,
+  RunnerCharacterConfig,
+  RunnerGameConfig,
   RunnerLevelConfig,
 } from '../types/project';
+import {
+  analyzeVideoBgRecommendation,
+  cleanDuplicatedHeroText,
+  extractHeroPassport,
+  type VideoBgRecommendation,
+} from './heroPromptBuilder';
 
 export interface LocomotionProfileOption {
   id: LocomotionProfile;
@@ -18,11 +28,11 @@ export const LOCOMOTION_PROFILE_OPTIONS: LocomotionProfileOption[] = [
   {
     id: 'biped',
     title: 'На двух ногах',
-    shortDesc: 'Человек, робот, рыцарь или герой с руками',
+    shortDesc: 'Человек, робот, рыцарь',
     anatomyRule: 'Герой стоит на двух ногах, использует руки или оружие без лишних конечностей.',
     meleeIdeas: [
       'Взмах рукой или инструментом вперёд',
-      'Мощный толчок или выпад вперёд корпусом',
+      'Мощный выпад вперёд корпусом',
       'Атака лёгким мечом или посохом',
     ],
     rangedIdeas: [
@@ -33,43 +43,45 @@ export const LOCOMOTION_PROFILE_OPTIONS: LocomotionProfileOption[] = [
   {
     id: 'quadruped',
     title: 'На четырёх лапах',
-    shortDesc: 'Лис, кот, волк, лев, дракончик на 4 лапах',
+    shortDesc: 'Котёнок, волк, лис, лев',
     anatomyRule:
       'Строго на 4 лапах! Нельзя превращать животное в двуногого человека и нельзя рисовать человеческие руки.',
     meleeIdeas: [
-      'Стремительный рывок вперёд с оскалом или наклоном головы',
-      'Размашистый удар передней лапой с когтями вперёд',
-      'Толчок плечом или рогами в прыжке вперёд',
+      'Удар передней лапой вперёд',
+      'Быстрый укус или выпад головой вперёд',
+      'Стремительный рывок вперёд',
     ],
     rangedIdeas: [
-      'Выброс светящегося заряда или искры из пасти вперёд',
-      'Рык-волна энергии из головы вперёд',
+      'Выброс светящейся искры из пасти вперёд',
+      'Волна энергии от рыка вперёд',
     ],
   },
   {
     id: 'flying',
-    title: 'Летающий',
-    shortDesc: 'Птица, сова, бабочка, фея, крылатый герой',
+    title: 'На крыльях',
+    shortDesc: 'Птица, бабочка, крылатое существо (Летающий)',
     anatomyRule:
-      'Сохраняются крылья и форма тела в воздухе; без добавления человеческих рук или лишних ног.',
+      'Летающий герой с крыльями в воздухе; сохраняются крылья и форма тела без добавления человеческих рук или лишних ног.',
     meleeIdeas: [
-      'Пикирующий выпад клювом или крыльями вперёд',
-      'Широкий взмах крыльев с воздушным порывом вперёд',
+      'Удар клювом или рывок вперёд',
+      'Широкий взмах крылом вперёд',
+      'Быстрое пикирование вперёд',
     ],
     rangedIdeas: [
-      'Запуск светящегося пера или искры клювом/крылом вперёд',
-      'Выстрел солнечной сферой вперёд по полёту',
+      'Запуск светящегося пера вперёд',
+      'Выстрел солнечной искрой из клюва вперёд',
     ],
   },
   {
     id: 'crawling',
-    title: 'Ползающий',
-    shortDesc: 'Жук, краб, черепаха, паучок, ящерица',
+    title: 'Ползает',
+    shortDesc: 'Змея, червяк, жук, слизень',
     anatomyRule:
-      'Сохраняются лапки/панцирь/клешни и низкий силуэт у земли; без вертикальной человеческой стойки.',
+      'Ползучее тело без вертикальной человеческой стойки и без лишних рук! Атака выполняется изгибом корпуса, головой, клешнёй или хвостом.',
     meleeIdeas: [
-      'Резкий выпад клешнёй или передней частью тела вперёд',
-      'Удар панцирем в коротком рывке вперёд',
+      'Быстрый выпад головой вперёд',
+      'Удар передней частью тела или клешнёй вперёд',
+      'Хлёсткий удар хвостом вперёд',
     ],
     rangedIdeas: [
       'Выпуск светящегося сгустка энергии вперёд',
@@ -78,12 +90,12 @@ export const LOCOMOTION_PROFILE_OPTIONS: LocomotionProfileOption[] = [
   {
     id: 'serpentine',
     title: 'Змееподобный',
-    shortDesc: 'Змея, червячок, длинный угорь или дракон без лап',
+    shortDesc: 'Змея, червяк, длинный дракон без лап',
     anatomyRule:
       'Строго длинное гибкое тело без рук и ног! Атака выполняется изгибом корпуса, головой или хвостом.',
     meleeIdeas: [
-      'Молниеносный выпад головой вперёд с S-образным изгибом тела',
-      'Хлёсткий разворот и удар хвостом вперёд',
+      'Молниеносный выпад головой вперёд с изгибом тела',
+      'Хлёсткий удар хвостом вперёд',
     ],
     rangedIdeas: [
       'Выброс энергетического импульса изо рта вперёд',
@@ -91,65 +103,314 @@ export const LOCOMOTION_PROFILE_OPTIONS: LocomotionProfileOption[] = [
   },
   {
     id: 'hovering',
-    title: 'Парящий',
-    shortDesc: 'Призрак, дрон, магический дух, летающий кристалл',
+    title: 'Парит в воздухе',
+    shortDesc: 'Призрак, дух, дрон',
     anatomyRule:
-      'Парит над землёй без касания ногами; сохраняет свою форму (корпус/шар/плащ) без дорисованных ног.',
+      'Парит над землёй без касания ногами; сохраняет свою форму (корпус/шар/плащ) без дорисованных ног и рук.',
     meleeIdeas: [
-      'Энергетический толчок корпусом вперёд в наклоне',
-      'Вспышка свечения вокруг передней части силуэта',
+      'Энергетический рывок корпусом вперёд',
+      'Импульсный толчок вперёд с коротким свечением по контуру',
     ],
     rangedIdeas: [
-      'Выстрел энергетической сферой прямо из центра вперёд',
+      'Выстрел энергетическим зарядом прямо из центра вперёд',
     ],
   },
   {
     id: 'custom',
-    title: 'Свой тип',
-    shortDesc: 'Необычное существо со своими правилами движения',
+    title: 'Особенный способ движения',
+    shortDesc: 'Нестандартное фантастическое существо',
     anatomyRule: 'Точно сохраняет исходную анатомию и пропорции героя с базового изображения.',
     meleeIdeas: [
       'Направленный рывок или выпад вперёд в естественной для героя позе',
     ],
     rangedIdeas: [
-      'Выпуск заряда энергии вперёд в направлении взгляда',
+      'Выпуск заряда энергии вперёд в сторону цели',
     ],
   },
 ];
 
-export function inferLocomotionProfileFromHero(brief: Partial<GameBrief>): LocomotionProfile {
+/**
+ * Exactly 6 child-friendly locomotion cards shown in the Lesson 3 Attack UI.
+ * Legacy 'serpentine' projects cleanly highlight 'crawling' while preserving underlying semantics.
+ */
+export const LESSON3_LOCOMOTION_CARDS: Array<{
+  id: LocomotionProfile;
+  title: string;
+  examples: string;
+}> = [
+  { id: 'biped', title: 'На двух ногах', examples: 'человек, робот, рыцарь' },
+  { id: 'quadruped', title: 'На четырёх лапах', examples: 'котёнок, волк, лис, лев' },
+  { id: 'flying', title: 'На крыльях', examples: 'птица, бабочка, крылатое существо' },
+  { id: 'crawling', title: 'Ползает', examples: 'змея, червяк, слизень' },
+  { id: 'hovering', title: 'Парит в воздухе', examples: 'призрак, дух, дрон' },
+  { id: 'custom', title: 'Особенный способ движения', examples: 'нестандартное фантастическое существо' },
+];
+
+export interface LocomotionInferenceResult {
+  profile: LocomotionProfile;
+  confident: boolean;
+  reason: string;
+}
+
+export function inferLocomotionProfileWithConfidence(
+  brief: Partial<GameBrief>,
+  character?: Partial<RunnerCharacterConfig>,
+): LocomotionInferenceResult {
+  if (character?.locomotionProfile) {
+    return {
+      profile: character.locomotionProfile,
+      confident: true,
+      reason: 'Выбрано в настройках героя',
+    };
+  }
+
   const appearance = brief.heroAppearance;
   const raw = [
-    appearance?.creatureType,
+    appearance?.creatureType === 'Свой вариант'
+      ? appearance.customCreatureType
+      : appearance?.creatureType,
     appearance?.customCreatureType,
     brief.hero,
+    character?.name,
     appearance?.roleTrait,
+    appearance?.customNotes,
   ]
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
 
-  if (!raw.trim()) return 'biped';
-  if (/змея|удав|питон|черв|угорь|змейк|гусениц/.test(raw)) return 'serpentine';
-  if (/птиц|сов|ор[ёе]л|ворон|чайк|летуч|фея|пчел|бабоч|дракон\s*крыл|пегас|грифон/.test(raw)) {
-    return 'flying';
+  if (!raw.trim()) {
+    return {
+      profile: 'biped',
+      confident: false,
+      reason: 'В описании пока мало подсказок о способе передвижения',
+    };
   }
-  if (/лис|кот|кошк|собак|волк|тигр|лев|медвед|лошад|конь|олен|кролик|заяц|ёж|еж|хомяк|пес|пёс|щенок|звер/.test(raw)) {
-    return 'quadruped';
+
+  if (/змея|удав|питон|черв|угорь|змейк|гусениц/.test(raw)) {
+    return {
+      profile: 'serpentine',
+      confident: true,
+      reason: 'По описанию герой ползает с гибким телом',
+    };
   }
-  if (/краб|жук|паук|улитк|черепах|ящер|скорпион|мурав/.test(raw)) {
-    return 'crawling';
+  if (/слиз|краб|жук|паук|улитк|черепах|ящер|скорпион|мурав/.test(raw)) {
+    return {
+      profile: 'crawling',
+      confident: true,
+      reason: 'По описанию герой ползает у земли',
+    };
+  }
+  if (/птиц|сов|ор[ёе]л|ворон|чайк|летуч|фея|пчел|бабоч|дракон\s*крыл|крыл|пегас|грифон/.test(raw)) {
+    return {
+      profile: 'flying',
+      confident: true,
+      reason: 'По описанию у героя есть крылья',
+    };
+  }
+  if (/лис|кот|кот[ёе]нок|кошк|собак|волк|тигр|лев|медвед|лошад|конь|олен|кролик|заяц|ёж|еж|хомяк|п[ёе]с|щенок/.test(raw)) {
+    return {
+      profile: 'quadruped',
+      confident: true,
+      reason: 'По описанию герой передвигается на четырёх лапах',
+    };
   }
   if (/призрак|привид|дрон|сфер|облач|огон[ёе]к|дух|парящ|голограмм/.test(raw)) {
-    return 'hovering';
+    return {
+      profile: 'hovering',
+      confident: true,
+      reason: 'По описанию герой парит в воздухе',
+    };
   }
-  return 'biped';
+  if (/человек|девоч|мальч|рыцар|воин|маг|волшеб|робот|андроид|киборг|космонавт|пилот|ниндзя|самурай|исследователь|гуманоид/.test(raw)) {
+    return {
+      profile: 'biped',
+      confident: true,
+      reason: 'По описанию герой передвигается на двух ногах',
+    };
+  }
+
+  if (character?.presetId && (!character.poses?.idle || character.poses.idle.startsWith('preset:'))) {
+    const preset = CHARACTER_PRESETS.find((p) => p.id === character.presetId);
+    if (preset) {
+      return {
+        profile: 'biped',
+        confident: true,
+        reason: `Определено по базовому герою «${preset.name}»`,
+      };
+    }
+  }
+
+  // Generic words like "животное" or "фантастическое существо" are ambiguous -> ask the child explicitly
+  return {
+    profile: 'biped',
+    confident: false,
+    reason: 'По описанию нельзя однозначно понять, как герой двигается',
+  };
+}
+
+export function inferLocomotionProfileFromHero(
+  brief: Partial<GameBrief>,
+  character?: Partial<RunnerCharacterConfig>,
+): LocomotionProfile {
+  return inferLocomotionProfileWithConfidence(brief, character).profile;
 }
 
 export function getLocomotionOption(profile?: LocomotionProfile): LocomotionProfileOption {
   return (
     LOCOMOTION_PROFILE_OPTIONS.find((p) => p.id === (profile || 'biped')) ??
     LOCOMOTION_PROFILE_OPTIONS[0]
+  );
+}
+
+/**
+ * Filters and returns creature-specific attack action ideas matching both locomotion
+ * AND creature subtype (e.g. kitten vs robot vs wizard vs bird) without ever offering
+ * human hands/swords to quadrupeds or non-humanoids.
+ */
+export function getCreatureAttackIdeas(params: {
+  locomotionProfile: LocomotionProfile;
+  attackType: 'melee' | 'ranged';
+  brief?: Partial<GameBrief>;
+  heroName?: string;
+}): string[] {
+  const raw = [
+    params.heroName,
+    params.brief?.hero,
+    params.brief?.heroAppearance?.creatureType,
+    params.brief?.heroAppearance?.customCreatureType,
+    params.brief?.heroAppearance?.roleTrait,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  const isRobot = /робот|дрон|киборг|андроид|мех/.test(raw);
+  const isMage = /маг|волшеб|чароде|ведьм|фея|кристалл/.test(raw);
+  const isFelineOrCanine = /кот|кот[ёе]нок|кошк|лис|волк|собак|щенок|лев|тигр/.test(raw);
+  const isBird = /птиц|сов|ор[ёе]л|ворон|чайк|попуга/.test(raw);
+
+  if (params.locomotionProfile === 'quadruped') {
+    if (params.attackType === 'melee') {
+      return isFelineOrCanine
+        ? [
+            'Удар передней лапой вперёд',
+            'Быстрый укус в коротком рывке',
+            'Стремительный прыжок-рывок вперёд',
+          ]
+        : [
+            'Удар передней лапой вперёд',
+            'Толчок головой или плечом вперёд',
+            'Стремительный рывок вперёд на четырёх лапах',
+          ];
+    }
+    return [
+      'Выброс светящейся искры из пасти вперёд',
+      'Мощная звуковая волна или рык вперёд',
+      'Магический заряд от усов или лба вперёд',
+    ];
+  }
+
+  if (params.locomotionProfile === 'flying') {
+    if (params.attackType === 'melee') {
+      return isBird
+        ? [
+            'Быстрый удар клювом вперёд',
+            'Широкий взмах крылом вперёд',
+            'Стремительное пикирование вперёд',
+          ]
+        : [
+            'Широкий взмах крыльями вперёд',
+            'Стремительное пикирование вперёд',
+            'Рывок корпусом в полёте',
+          ];
+    }
+    return isBird
+      ? [
+          'Запуск светящегося пера вперёд',
+          'Выстрел солнечной искрой из клюва вперёд',
+        ]
+      : [
+          'Магический импульс взмахом крыльев вперёд',
+          'Выстрел светящейся сферой вперёд в полёте',
+        ];
+  }
+
+  if (params.locomotionProfile === 'crawling' || params.locomotionProfile === 'serpentine') {
+    if (params.attackType === 'melee') {
+      return [
+        'Быстрый выпад головой вперёд',
+        'Хлёсткий удар хвостом вперёд',
+        'Резкий выпад передней частью тела',
+      ];
+    }
+    return [
+      'Выпуск светящегося сгустка энергии вперёд',
+      'Импульс энергии изо рта вперёд',
+    ];
+  }
+
+  if (params.locomotionProfile === 'hovering') {
+    if (params.attackType === 'melee') {
+      return [
+        'Энергетический рывок корпусом вперёд',
+        'Импульсный толчок вперёд в парении',
+      ];
+    }
+    return [
+      'Выстрел энергетическим зарядом из центра вперёд',
+      'Запуск светящейся сферы вперёд',
+    ];
+  }
+
+  if (params.locomotionProfile === 'custom') {
+    if (params.attackType === 'melee') {
+      return [
+        'Рывок вперёд своей основной частью тела',
+        'Направленный выпад вперёд в естественной для героя позе',
+      ];
+    }
+    return ['Выпуск энергетического заряда вперёд в сторону цели'];
+  }
+
+  // biped
+  if (isRobot) {
+    return params.attackType === 'melee'
+      ? [
+          'Удар металлическим манипулятором вперёд',
+          'Выпад выдвижным инструментом или энерго-клинком',
+          'Мощный толчок корпусом вперёд',
+        ]
+      : [
+          'Выстрел лазерным импульсом из руки-пушки вперёд',
+          'Запуск энергетического заряда из ладони или визора',
+        ];
+  }
+
+  if (isMage) {
+    return params.attackType === 'melee'
+      ? [
+          'Взмах волшебным посохом или палочкой вперёд',
+          'Энергетический удар ладонью вперёд',
+          'Рывок с защитным движением вперёд',
+        ]
+      : [
+          'Направленный магический жест рукой вперёд',
+          'Выпуск светящегося заклинания с кончика посоха',
+        ];
+  }
+
+  return getLocomotionOption('biped')[params.attackType === 'ranged' ? 'rangedIdeas' : 'meleeIdeas'];
+}
+
+export function getAttackPromptBackgroundRecommendation(
+  brief: Partial<GameBrief>,
+  sampledHeroColors?: Array<[number, number, number]>,
+): VideoBgRecommendation {
+  return analyzeVideoBgRecommendation(
+    brief.heroAppearance,
+    brief as GameBrief,
+    sampledHeroColors,
   );
 }
 
@@ -160,28 +421,73 @@ export function buildLesson3AttackPosePrompt(params: {
   customLocomotionLabel?: string;
   attackType: 'melee' | 'ranged';
   attackActionIdea: string;
+  sampledHeroColors?: Array<[number, number, number]>;
 }): string {
   const opt = getLocomotionOption(params.locomotionProfile);
-  const heroDesc =
-    [params.heroName, params.brief.hero].filter(Boolean).join(' — ') ||
-    'главный герой игры';
-  const styleDesc = params.brief.visualStyle || 'яркий стилизованный 2D-арт для игры';
-  const actionLine =
-    params.attackActionIdea.trim() ||
-    (params.attackType === 'ranged' ? opt.rangedIdeas[0] : opt.meleeIdeas[0]);
+  const fullBrief = params.brief as GameBrief;
+  const passport = extractHeroPassport(fullBrief, params.brief.heroAppearance);
+  const bgRec = analyzeVideoBgRecommendation(
+    params.brief.heroAppearance,
+    fullBrief,
+    params.sampledHeroColors,
+  );
+
+  const cleanHeroName = cleanDuplicatedHeroText(params.heroName || '');
+  const isGenericName =
+    !cleanHeroName ||
+    cleanHeroName.toLowerCase() === 'герой' ||
+    cleanHeroName.toLowerCase() === 'твой герой' ||
+    cleanHeroName.toLowerCase() === 'главный герой' ||
+    cleanHeroName.toLowerCase() === 'оригинальный игровой герой';
+  const hasRealHeroTraits =
+    !isGenericName ||
+    Boolean(params.brief.hero?.trim()) ||
+    Boolean(params.brief.heroAppearance?.creatureType?.trim());
+
+  const subjectLine = hasRealHeroTraits
+    ? `${!isGenericName ? `${cleanHeroName} — ` : ''}${passport.summary}`
+    : 'героя с прикреплённого базового изображения (Idle)';
+
+  const creatureDetailsLabel =
+    passport.creatureType && passport.creatureType !== 'оригинальный игровой герой'
+      ? passport.creatureType.toLowerCase()
+      : opt.title.toLowerCase();
+
+  const traitsDetails = [
+    `существо: ${creatureDetailsLabel}`,
+    `роль: ${passport.roleTrait.toLowerCase()}`,
+    `приметы и детали: ${passport.faceAndTraits.toLowerCase()}`,
+    `одежда или покров: ${passport.clothing.toLowerCase()}`,
+    `аксессуары: ${passport.accessories.toLowerCase()}`,
+    `цвета: ${passport.colors.toLowerCase()}`,
+  ].join('; ');
+
+  const defaultIdeas = getCreatureAttackIdeas({
+    locomotionProfile: params.locomotionProfile,
+    attackType: params.attackType,
+    brief: params.brief,
+    heroName: params.heroName,
+  });
+  const actionLine = params.attackActionIdea.trim() || defaultIdeas[0] || opt.meleeIdeas[0];
   const anatomyCustomNote =
     params.locomotionProfile === 'custom' && params.customLocomotionLabel?.trim()
-      ? `Тип передвижения и тела: ${params.customLocomotionLabel.trim()}. `
+      ? `Особенность движения: ${params.customLocomotionLabel.trim()}. `
       : '';
 
+  const singleBgLine =
+    bgRec.recommended.id === 'clean-white'
+      ? 'Фон: один чистый однотонный белый фон (#FFFFFF) без градиентов, теней и рисунка.'
+      : `Фон: один чистый однотонный ${bgRec.recommended.promptDesc} (${bgRec.recommended.hex}) без градиентов и теней, чтобы светлые детали героя чётко выделялись.`;
+
   return [
-    `Создай ОДНО статичное 2D-изображение в позе атаки для того же самого персонажа: ${heroDesc}.`,
-    `Возьми за основу внешность, пропорции, цвета, одежду и детали из уже готового спрайта героя без изменений дизайна.`,
-    `Тип персонажа: ${opt.title}. ${anatomyCustomNote}${opt.anatomyRule}`,
-    `Поза на картинке: ${actionLine}. Персонаж повернут строго вправо (вид сбоку для 2D-платформера), стоит в полный рост с отступом 12% от краёв кадра.`,
-    `Стиль: ${styleDesc}.`,
-    `СТРОГО ЗАПРЕЩЕНО: не превращай животное/птицу/змею в двуногого человека; не рисуй человеческие руки там, где их нет; не добавляй вылетающие снаряды, взрывы, вспышки магии, линии движения, фон, рамки, сетку спрайт-листа или текст.`,
-    `Один персонаж строго на прозрачном или чистом однотонном белом фоне #FFFFFF.`,
+    `Создай ОДНУ статичную позу атаки (один PNG-кадр) для того же самого героя с прикреплённого базового изображения (Idle): ${subjectLine}.`,
+    `Внешность сохраняется строго без изменений (${traitsDetails}).`,
+    `Способ передвижения и строение тела (${opt.title}): ${anatomyCustomNote}${opt.anatomyRule}`,
+    `Движение на картинке: ${actionLine}.`,
+    `Ракурс и кадр: строго вид сбоку (2D side-view), герой смотрит и атакует вправо, показан целиком от головы и ушей до лап, ног или хвоста с отступом около 12% от краёв, стоит на той же линии земли и в том же масштабе, что и на базовой позе.`,
+    `Стиль: ${passport.visualStyle}.`,
+    `СТРОГО ЗАПРЕЩЕНО: не превращай животное/птицу/змею в двуногого человека; не рисуй человеческие руки там, где их нет; не добавляй вылетающие снаряды, взрывы, вспышки магии, линии скорости, других персонажей, рамки, коллаж, сетку спрайт-листа или текст.`,
+    singleBgLine,
   ].join(' ');
 }
 
@@ -192,39 +498,321 @@ export function buildLesson3ProjectilePrompt(params: {
 }): string {
   const idea = params.idea.trim() || 'энергетический заряд';
   const style = params.brief.visualStyle || 'яркий стилизованный 2D-спрайт';
-  return `Маленький 2D-снаряд для игры («${idea}») для героя «${params.heroName || 'Герой'}», летящий слева направо. Стиль: ${style}. Один компактный чёткий объект в центре с отступом 18% от краёв, без героя, без фона (прозрачный или чистый #FFFFFF), без текста.`;
+  const heroLabel = cleanDuplicatedHeroText(params.heroName || '') || 'главного героя';
+  return `Маленький 2D-снаряд для игры («${idea}») для героя «${heroLabel}», летящий слева направо. Стиль: ${style}. Один компактный чёткий объект в центре с отступом 18% от краёв, без героя, на одном чистом однотонном белом фоне (#FFFFFF), без рамки и без текста.`;
 }
 
 // ============================================================
-// Stage 0: Level 2 Story Intro Presets & Generator
+// Stage 0: Game Opening Story Directions & Natural Generator
 // ============================================================
 
 export interface StoryTonePreset {
   id: string;
   label: string;
+  hint: string;
+  spriteKey: string;
 }
 
 export const STORY_TONE_PRESETS: StoryTonePreset[] = [
-  { id: 'adventure', label: 'Новое приключение' },
-  { id: 'mystery', label: 'Тайна новой локации' },
-  { id: 'challenge', label: 'Решающий путь вперёд' },
+  {
+    id: 'explore',
+    label: 'Исследование нового мира',
+    hint: 'Герой отправляется в неизвестный мир, чтобы узнать, какие тайны он скрывает.',
+    spriteKey: 'world-forest',
+  },
+  {
+    id: 'treasure',
+    label: 'Поиск сокровищ',
+    hint: 'Герой узнаёт о древнем сокровище и отправляется на его поиски.',
+    spriteKey: 'scene-env-artifact',
+  },
+  {
+    id: 'rescue',
+    label: 'Спасение',
+    hint: 'Миру или его жителям грозит опасность. Герой должен им помочь.',
+    spriteKey: 'scene-env-portal',
+  },
+  {
+    id: 'defend',
+    label: 'Защита мира',
+    hint: 'Неизвестная сила угрожает родному миру героя.',
+    spriteKey: 'scene-emotion-brave',
+  },
+  {
+    id: 'escape',
+    label: 'Побег',
+    hint: 'Герой оказывается в опасном месте и должен найти путь к свободе.',
+    spriteKey: 'backup-cave',
+  },
 ];
+
+function normalizeStoryDirectionId(raw?: string): string {
+  if (!raw) return 'explore';
+  if (raw === 'adventure') return 'explore';
+  if (raw === 'mystery') return 'treasure';
+  if (raw === 'challenge') return 'defend';
+  return STORY_TONE_PRESETS.some((p) => p.id === raw) ? raw : 'explore';
+}
+
+function resolveFriendlyTileName(ref: string, runner?: Partial<RunnerGameConfig>): string {
+  if (!ref) return '';
+  const fromSettings = runner?.objectSettings?.[ref]?.title?.trim();
+  if (fromSettings) return fromSettings;
+  const fromTile = TILE_PRESETS.find((t) => t.ref === ref)?.title;
+  if (fromTile) return fromTile;
+  const fromObj = OBJECT_PRESETS.find((o) => o.ref === ref)?.title;
+  if (fromObj) return fromObj;
+  return '';
+}
+
+function isGenericWorldFallback(val: string): boolean {
+  const lower = val.trim().toLowerCase();
+  return (
+    !lower ||
+    lower === 'игровой мир' ||
+    lower === 'приключенческий игровой мир' ||
+    lower === 'таинственный мир' ||
+    lower === 'неизвестный мир' ||
+    lower === 'новый мир' ||
+    lower === 'мир игры' ||
+    /^уровень\s*\d+/i.test(lower)
+  );
+}
+
+function isGenericHeroFallback(val: string): boolean {
+  const lower = val.trim().toLowerCase();
+  return (
+    !lower ||
+    lower === 'герой' ||
+    lower === 'твой герой' ||
+    lower === 'наш герой' ||
+    lower === 'главный герой' ||
+    lower === 'оригинальный игровой герой'
+  );
+}
+
+function lcFirst(text: string): string {
+  if (!text) return '';
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+function ucFirst(text: string): string {
+  if (!text) return '';
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export interface GeneratedStoryIntro {
+  title: string;
+  text: string;
+}
+
+export function buildGameIntroStoryDraft(params: {
+  brief: Partial<GameBrief>;
+  runnerGame?: Partial<RunnerGameConfig>;
+  presetId?: string;
+  variantIndex?: number;
+}): GeneratedStoryIntro {
+  const dir = normalizeStoryDirectionId(params.presetId);
+  const variant = Math.abs(params.variantIndex || 0) % 3;
+  const runner = params.runnerGame;
+  const brief = params.brief;
+
+  const passport = extractHeroPassport(brief as GameBrief, brief.heroAppearance);
+  const rawCharName = cleanDuplicatedHeroText(runner?.character?.name || '');
+  const rawBriefHero = cleanDuplicatedHeroText(brief.hero || '');
+  const cleanCreature =
+    passport.creatureType && !isGenericHeroFallback(passport.creatureType)
+      ? cleanDuplicatedHeroText(passport.creatureType)
+      : '';
+  const cleanRole =
+    passport.roleTrait &&
+    passport.roleTrait.toLowerCase() !== 'искатель приключений' &&
+    !isGenericHeroFallback(passport.roleTrait)
+      ? cleanDuplicatedHeroText(passport.roleTrait)
+      : '';
+
+  // Distinguish character proper name vs natural hero phrase ("твой герой")
+  const namedHero = !isGenericHeroFallback(rawCharName) ? rawCharName : '';
+  const heroDesc =
+    !isGenericHeroFallback(rawBriefHero)
+      ? rawBriefHero
+      : cleanCreature || '';
+
+  // Hero display subject at sentence start vs mid-sentence
+  const heroSubject =
+    namedHero && heroDesc && !heroDesc.toLowerCase().includes(namedHero.toLowerCase())
+      ? `${lcFirst(heroDesc)} по имени ${namedHero}`
+      : namedHero || (heroDesc ? lcFirst(heroDesc) : 'твой герой');
+  const heroShort = namedHero || (heroDesc ? lcFirst(heroDesc) : 'твой герой');
+  const heroCap = ucFirst(heroShort);
+
+  const standoutNote =
+    brief.heroAppearance?.standoutDetail &&
+    brief.heroAppearance.standoutDetail.trim() &&
+    brief.heroAppearance.standoutDetail.trim().toLowerCase() !== 'нет'
+      ? lcFirst(brief.heroAppearance.standoutDetail.trim())
+      : cleanRole
+        ? lcFirst(cleanRole)
+        : '';
+
+  // Separate world vs game title (NEVER use Level 2 / level names as world!)
+  const rawWorld = cleanDuplicatedHeroText(brief.world || '');
+  const worldName = !isGenericWorldFallback(rawWorld) ? rawWorld : '';
+
+  const rawGameTitle = cleanDuplicatedHeroText(brief.title || runner?.startScreen?.title || '');
+  const gameTitle =
+    rawGameTitle && rawGameTitle.toLowerCase() !== 'моя игра' ? rawGameTitle : '';
+
+  const level1 = runner?.levels?.[0];
+  const level1Enemies = (level1?.enemyRefs || [])
+    .map((r) => resolveFriendlyTileName(r, runner))
+    .filter(Boolean);
+  const level1Collectibles = (level1?.collectibleRefs || [])
+    .map((r) => resolveFriendlyTileName(r, runner))
+    .filter(Boolean);
+
+  const briefItem =
+    brief.item &&
+    brief.item.trim() &&
+    brief.item.trim().toLowerCase() !== 'награды' &&
+    brief.item.trim().toLowerCase() !== 'предметы'
+      ? lcFirst(brief.item.trim())
+      : '';
+  const collectibleSample = level1Collectibles[0]
+    ? lcFirst(level1Collectibles[0])
+    : briefItem;
+
+  const briefObstacle =
+    brief.obstacle &&
+    brief.obstacle.trim() &&
+    brief.obstacle.trim().toLowerCase() !== 'препятствия'
+      ? lcFirst(brief.obstacle.trim())
+      : '';
+  const enemySample = level1Enemies[0]
+    ? lcFirst(level1Enemies[0])
+    : briefObstacle;
+
+  const rawGoal = cleanDuplicatedHeroText(brief.goal || '');
+  const goalPhrase = rawGoal ? lcFirst(rawGoal) : '';
+
+  const wherePhrase = worldName
+    ? `края «${worldName}»`
+    : gameTitle
+      ? `истории «${gameTitle}»`
+      : 'удивительного края';
+  const inWorldPhrase = worldName
+    ? `В краю «${worldName}»`
+    : gameTitle
+      ? `В мире игры «${gameTitle}»`
+      : 'Далеко за горизонтом';
+
+  const heroIntroTag = standoutNote ? `${heroCap} (${standoutNote})` : heroCap;
+
+  if (dir === 'treasure') {
+    const titles = [
+      worldName ? `Тайна сокровищ: ${worldName}` : gameTitle ? `${gameTitle}: Поиск сокровищ` : 'Тайна древних сокровищ',
+      collectibleSample ? `След редкой находки` : 'Легенда о потерянном кладе',
+      'Зов забытых сокровищ',
+    ];
+    const relicText = collectibleSample
+      ? `удивительные сокровища (${collectibleSample})`
+      : 'древние реликвии, которые дарили этим землям свет';
+    const dangerNote = enemySample
+      ? `Но путь туда охраняют опасные противники (${enemySample}).`
+      : 'Но дорога к ним давно заросла и скрыта за крутыми уступами.';
+    const texts = [
+      `${inWorldPhrase} когда-то хранились ${relicText}. Однажды они исчезли, и земли начали терять свою силу. Теперь ${heroSubject} отправляется в путь, чтобы вернуть утраченное и ${goalPhrase || 'раскрыть главную тайну'}.`,
+      `Старая карта привела туда, где спрятаны ${relicText}. ${dangerNote} Собрать все награды и ${goalPhrase || 'отыскать клад'} по силам только тому, кто не боится трудностей — ${heroShort} уже выходит в дорогу!`,
+      `${heroIntroTag} узнаёт старинную легенду ${wherePhrase}. Говорят, далеко впереди скрыты ${relicText}, о которых все забыли. Пора отправиться на поиски и доказать, что ни одна преграда не остановит отважного искателя!`,
+    ];
+    return { title: titles[variant], text: texts[variant] };
+  }
+
+  if (dir === 'rescue') {
+    const titles = [
+      worldName ? `Спасение края «${worldName}»` : gameTitle ? `${gameTitle}: Время помочь` : 'Сигнал о помощи',
+      'Дорога к спасению',
+      'Надежда для друзей',
+    ];
+    const threatNote = enemySample
+      ? `Тропы перекрыли недруги (${enemySample}), и жители остались без защиты.`
+      : 'На привычных дорогах появились опасные ловушки, и выбраться из беды в одиночку невозможно.';
+    const texts = [
+      `${inWorldPhrase} всегда царили мир и согласие, пока однажды не прозвучал тревожный зов. ${threatNote} Лишь ${heroSubject} решается шагнуть вперёд, чтобы выручить друзей и вернуть спокойствие!`,
+      `Беда пришла внезапно: кто-то в ${wherePhrase} ждёт скорой помощи за закрытыми тропами. ${heroIntroTag} не оставит своих в трудную минуту. Время собраться с духом, пройти испытания и ${goalPhrase || 'спасти тех, кому нужна поддержка'}!`,
+      `Горизонт ${wherePhrase} потемнел от тревожных новостей. На пути встали суровые преграды, но ${heroShort} уже в пути — впереди опасное путешествие ради спасения мира и его обитателей.`,
+    ];
+    return { title: titles[variant], text: texts[variant] };
+  }
+
+  if (dir === 'defend') {
+    const titles = [
+      worldName ? `На страже «${worldName}»` : gameTitle ? `${gameTitle}: Защита мира` : 'На защите родного мира',
+      'Тень над горизонтом',
+      'Хранитель мирных земель',
+    ];
+    const invaderLine = enemySample
+      ? `Неизвестная сила привела в движение опасных врагов (${enemySample}).`
+      : 'Неизвестная тень спустилась на спокойные земли и нарушила их равновесие.';
+    const texts = [
+      `${inWorldPhrase} долгие годы никто не знал тревог. Но недавно случилось невероятное: ${lcFirst(invaderLine)} ${heroCap} встаёт на защиту родного дома, чтобы остановить угрозу и ${goalPhrase || 'вернуть миру покой'}!`,
+      `Родные просторы ${wherePhrase} оказались в опасности — привычные тропы стали испытанием. ${heroIntroTag} не собирается отступать перед угрозой. Впереди смелый поход, в котором решится судьба всего мира!`,
+      `Когда спокойствие ${wherePhrase} пошатнулось, надежда осталась только на одного защитника. ${heroCap} выходит навстречу испытаниям, чтобы дать отпор незваным гостям и защитить то, что дорого.`,
+    ];
+    return { title: titles[variant], text: texts[variant] };
+  }
+
+  if (dir === 'escape') {
+    const titles = [
+      worldName ? `Выход из «${worldName}»` : gameTitle ? `${gameTitle}: Путь к свободе` : 'Дорога к свободе',
+      'Прорыв через преграды',
+      'В поисках открытого неба',
+    ];
+    const obstacleLine = enemySample
+      ? `На каждом шагу подстерегают преграды и ${enemySample}, не дающие замедлить шаг.`
+      : 'Позади захлопнулись тяжёлые ворота, а впереди тянется запутанный лабиринт.';
+    const bonusNote = collectibleSample
+      ? ` По пути могут пригодиться редкие находки (${collectibleSample}).`
+      : '';
+    const texts = [
+      `${heroIntroTag} оказывается в ловушке там, откуда ещё никто не возвращался. ${obstacleLine}${bonusNote} Единственный шанс — собраться с силами и прорваться к свободе!`,
+      `${inWorldPhrase} сгустились сумерки, и обратный путь исчез. Чтобы вырваться на волю, ${heroShort} должен проявить ловкость, перепрыгнуть все обрывы и ${goalPhrase || 'отыскать выход'}!`,
+      `Кругом чужие стены и опасные уступы, а время не ждёт. ${heroCap} делает глубокий вдох и начинает свой рывок — впереди долгая дорога к свободному горизонту.`,
+    ];
+    return { title: titles[variant], text: texts[variant] };
+  }
+
+  // explore (default)
+  const titles = [
+    worldName ? `Тайны края «${worldName}»` : gameTitle ? `${gameTitle}: Начало пути` : 'За горизонтом приключений',
+    'Дальняя дорога',
+    'Зов неизведанных земель',
+  ];
+  const bonusDetail = collectibleSample
+    ? ` Говорят, среди древних троп встречаются редкие находки (${collectibleSample}).`
+    : '';
+  const texts = [
+    `${inWorldPhrase} ходили легенды о далёких землях, куда ещё не ступала нога путника. Однажды ${heroSubject} решает проверить, какие чудеса и загадки прячутся за горизонтом.${bonusDetail} Так начинается большое путешествие!`,
+    `${heroIntroTag} всегда мечтал узнать, что скрывается за краем знакомой карты. ${inWorldPhrase} открылся древний путь, полный тайн и неожиданных встреч. Вперёд — туда, где ждёт настоящее приключение и нужно ${goalPhrase || 'раскрыть секреты нового мира'}!`,
+    `Утренний ветер приносит загадочные знаки из дальних земель. ${heroCap} берёт с собой смелость и выходит на неизведанную тропу, чтобы исследовать этот мир и увидеть всё своими глазами.`,
+  ];
+  return { title: titles[variant], text: texts[variant] };
+}
+
+/** @deprecated Use buildGameIntroStoryDraft */
+export const buildLevel2StoryDraft = buildGameIntroStoryDraft;
 
 export function generateLevel2StoryIntro(
   brief: Partial<GameBrief>,
-  presetId = 'adventure',
+  presetId = 'explore',
+  options?: { runnerGame?: Partial<RunnerGameConfig>; variantIndex?: number },
 ): string {
-  const hero = (brief.hero || 'Наш герой').trim();
-  const world = (brief.world || 'таинственный мир').trim();
-  const goal = (brief.goal || 'добраться до портала').trim();
-
-  if (presetId === 'mystery') {
-    return `${hero} открывает новую область мира «${world}». Здесь ждут необычные платформы и скрытые награды — пора исследовать путь и ${goal.toLowerCase()}!`;
-  }
-  if (presetId === 'challenge') {
-    return `Первый этап пройден! На Уровне 2 герою пригодится новая атака, чтобы преодолеть ловушки мира «${world}» и дойти до финиша.`;
-  }
-  return `Путь ведёт дальше в глубь локации «${world}»! Собери ценные бонусы, испытай новую способность героя и открой дорогу к следующему порталу.`;
+  return buildGameIntroStoryDraft({
+    brief,
+    runnerGame: options?.runnerGame,
+    presetId,
+    variantIndex: options?.variantIndex,
+  }).text;
 }
 
 // ============================================================
@@ -262,7 +850,7 @@ export function buildLesson3PlatformPrompt(params: {
     `Ракурс: строго прямой вид сбоку (2D side-view без 3D-перспективы сверху).`,
     `Верхняя кромка должна быть горизонтальной и ровной прямо под ногами персонажа, левый и правый края аккуратные для стыковки блоков в ряд.`,
     `Мир: ${world}, графика: ${visualStyle}.`,
-    `Один квадратный блок 1:1 на прозрачном или чистом однотонном белом фоне #FFFFFF, без персонажа, без неба, без теней на фоне и без текста.`,
+    `Один квадратный блок 1:1 на чистом однотонном белом фоне (#FFFFFF) без градиентов, без персонажа, без неба, без теней на фоне и без текста.`,
   ].join(' ');
 }
 
@@ -344,7 +932,7 @@ export function buildLesson3BonusPrompt(params: {
     `Игровой 2D собираемый предмет-бонус (1:1): «${idea}» (${dirTitle}).`,
     `Крупный читаемый силуэт в центре с мягким отступом 12% от краёв, яркие цвета.`,
     `Стиль: ${visualStyle}, мир: ${params.brief.world || 'приключение'}.`,
-    `Один изолированный объект на прозрачном или чистом белом фоне #FFFFFF, без рук, без пола, без текста и рамок.`,
+    `Один изолированный объект на чистом однотонном белом фоне (#FFFFFF) без теней, без рук, без пола, без текста и рамок.`,
   ].join(' ');
 }
 
@@ -375,7 +963,7 @@ export function buildLesson3DecorPrompt(params: {
     `Декоративный 2D-объект окружения для фона платформера: «${idea}» (${dirTitle}).`,
     `Вид строго сбоку (2D side-view), чистый выразительный силуэт, объект НЕ является преградой и НЕ мешает бегу героя.`,
     `Стиль: ${visualStyle}, мир: ${params.brief.world || 'игровой мир'}.`,
-    `Один изолированный объект на прозрачном или чистом белом фоне #FFFFFF, без земли снизу и без текста.`,
+    `Один изолированный объект на чистом однотонном белом фоне (#FFFFFF) без теней, без земли снизу и без текста.`,
   ].join(' ');
 }
 
@@ -502,7 +1090,7 @@ export function evaluatePanoramaDimensions(
     ok: true,
     isNarrowWarning: false,
     aspectRatio: ratio,
-    message: `Отличная широкая панорама ${width}×${height} (${ratio}:1)! Плавный обзор мира без склеек и растяжения.`,
+    message: `Отличная широкая панома ${width}×${height} (${ratio}:1)! Плавный обзор мира без склеек и растяжения.`.replace('панома', 'панорама'),
   };
 }
 
@@ -513,15 +1101,15 @@ export function buildLesson3PanoramaPrompt(params: {
 }): string {
   const spec =
     PANORAMA_ASPECT_PRESETS.find((p) => p.id === params.presetId) ?? PANORAMA_ASPECT_PRESETS[1];
-  const world = params.brief.world || 'волшебный мир';
+  const world = params.brief.world || 'игровой мир';
   const style = params.brief.visualStyle || 'яркий стилизованный 2D-арт для игры';
-  const palette = params.brief.moodPalette || 'атмосферное дневное/сказочное освещение';
+  const palette = params.brief.moodPalette || 'атмосферное дневное или сказочное освещение';
   const scene = params.customScene.trim() || `панорамный пейзаж локации «${world}»`;
   return [
     `Создай ОДНУ цельную широкую бесшовную 2D-панораму фона для 2D-платформера: ${scene}.`,
     `Формат кадра: сверхширокое полотно ${params.presetId} (соотношение сторон примерно ${spec.ratio.toFixed(1)}:1, например ${Math.round(540 * spec.ratio)}×540 px).`,
     `Стиль: ${style}. Палитра: ${palette}.`,
-    `Изображение должно быть единым непрерывным пейзажем слева направо с мягкой глубиной фона (дальние силуэты, небо/свет, атмосфера), БЕЗ разрезов, БЕЗ коллажей, БЕЗ персонажей, БЕЗ платформ переднего плана и БЕЗ текста.`,
+    `Изображение должно быть единым непрерывным пейзажем слева направо с мягкой глубиной фона (дальние силуэты, небо и свет, атмосфера), БЕЗ разрезов, БЕЗ коллажей, БЕЗ персонажей, БЕЗ платформ переднего плана и БЕЗ текста.`,
   ].join(' ');
 }
 
@@ -543,41 +1131,70 @@ export const LESSON3_LEVEL2_QUESTS: Lesson3QuestDefinition[] = [
     order: 1,
     title: 'Поставь свою платформу',
     markPrompt: 'Выбери свою новую платформу и поставь хотя бы несколько блоков на Уровень 2.',
-    hint: 'Нажми на свою платформу в палитре или открой «Мои ассеты» и нарисуй путь на сетке.',
+    hint: 'Нажми на свою платформу в палитре или открой Библиотеку и нарисуй путь на сетке.',
   },
   {
     id: 'l3_q2_bonus',
     order: 2,
     title: 'Размести свой бонус',
-    markPrompt: 'Добавь свой новый бонусный предмет на Уровень 2, чтобы его можно было подобрать.',
+    markPrompt: 'Добавь свой новый бонус на Уровень 2, чтобы герой мог его подобрать.',
     hint: 'Поставь бонус над платформой или на пути героя.',
   },
   {
     id: 'l3_q3_decor',
     order: 3,
     title: 'Укрась уровень декором',
-    markPrompt: 'Добавь декорацию на слой декора — она украсит мир и не будет мешать герою.',
-    hint: 'Декор ставится на отдельный слой, через который герой свободно пробегает.',
+    markPrompt: 'Добавь украшение на слой декора — оно оживит мир и не будет мешать бегу.',
+    hint: 'Декор ставится на отдельный слой, через который герой пробегает свободно.',
   },
   {
     id: 'l3_q4_panorama',
     order: 4,
-    title: 'Подключи панорамный фон',
+    title: 'Подключи широкий фон',
     markPrompt: 'Выбери свою широкую панораму фоном Уровня 2.',
-    hint: 'Панорама плавно движется за камерой при беге по уровню.',
+    hint: 'Широкий фон плавно движется за камерой при беге по уровню.',
   },
   {
     id: 'l3_q5_route',
     order: 5,
-    title: 'Проверь путь до финиша',
+    title: 'Проверь путь до выхода',
     markPrompt: 'Убедись, что от старта можно допрыгать до финишного портала.',
-    hint: 'Если есть ямы или высокие уступы, проверь расстояние прыжка героя.',
+    hint: 'Если есть большие пропасти или высокие уступы, поправь расстояние между платформами.',
   },
   {
     id: 'l3_q6_playtest',
     order: 6,
     title: 'Сыграй и проверь Уровень 2',
-    markPrompt: 'Нажми «Проверить уровень»: пробеги по платформе, подбери бонус, нажми атаку (J/X) и пройди до финиша!',
-    hint: 'После живой проверки этот шаг засчитается автоматически.',
+    markPrompt: 'Запусти проверку уровня: пробеги по платформе, подбери бонус, попробуй атаку и дойди до финиша!',
+    hint: 'После прохождения в окне проверки этот шаг засчитается сам.',
   },
 ];
+
+/**
+ * Convenience helper resolving a real hero description for display/prompts across Lesson 3.
+ */
+const GENERIC_HERO_DISPLAY_LABELS = new Set([
+  'герой',
+  'твой герой',
+  'главный герой',
+  'оригинальный игровой герой',
+]);
+
+export function resolveLesson3HeroDisplayName(project: Pick<Project, 'gameBrief' | 'runnerGame'>): string {
+  const charName = cleanDuplicatedHeroText(project.runnerGame?.character?.name || '');
+  if (charName && !GENERIC_HERO_DISPLAY_LABELS.has(charName.toLowerCase())) {
+    return charName;
+  }
+  const briefHero = cleanDuplicatedHeroText(project.gameBrief?.hero || '');
+  if (briefHero && !GENERIC_HERO_DISPLAY_LABELS.has(briefHero.toLowerCase())) {
+    return briefHero;
+  }
+  const passport = extractHeroPassport(project.gameBrief, project.gameBrief?.heroAppearance);
+  if (
+    passport.creatureType &&
+    !GENERIC_HERO_DISPLAY_LABELS.has(passport.creatureType.toLowerCase())
+  ) {
+    return passport.creatureType;
+  }
+  return 'Твой герой';
+}

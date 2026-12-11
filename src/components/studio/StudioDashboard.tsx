@@ -17,6 +17,7 @@ import {
   Play,
   Plus,
   ShieldCheck,
+  Star,
   Trash2,
   User,
   X,
@@ -35,6 +36,7 @@ import {
   getStudioProjectStatusLabel,
   hasPlatformerWorkspace,
   isLesson2Completed,
+  isMissionCompleted,
   upsertProjectRecordInList,
 } from '../../utils/projectStatus';
 import { soundFx } from '../../utils/soundFx';
@@ -138,8 +140,8 @@ export function StudioDashboard({
     ALL_MISSIONS.find((m) => m.id === project.activeMissionId) ?? ALL_MISSIONS[0];
   const activeMissionProgress = project.missions[activeMission.id];
   const activeMissionCompleted =
-    activeMissionProgress?.status === 'completed' ||
-    (activeMission.id === 'mission-02' && isLesson2Completed(project));
+    (activeMission.id === 'mission-02' && isLesson2Completed(project)) ||
+    isMissionCompleted(project, activeMission.id);
   const totalSteps = activeMission.steps.length;
   const completedSteps = activeMission.steps.filter((s) => {
     const st = activeMissionProgress?.steps?.[s.id]?.status;
@@ -842,9 +844,20 @@ export function StudioDashboard({
             <div className="xl:col-span-7 rounded-3xl border border-[#20B5A7]/45 bg-white shadow-[0_8px_24px_rgba(38,61,69,0.05)] p-5 flex flex-col justify-between gap-4">
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-xl bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/30">
-                    Текущий заказ · {activeMission.numberLabel}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-xl bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/30">
+                      Текущий заказ · {activeMission.numberLabel}
+                    </span>
+                    {activeMissionCompleted && (
+                      <span
+                        title="Урок завершён"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl bg-[#FFF3CC] border border-[#F3C54A] text-[11px] font-extrabold text-[#9A5B00]"
+                      >
+                        <Star className="w-3.5 h-3.5 fill-[#F3C54A] text-[#D97706] shrink-0" />
+                        <span>Звезда получена</span>
+                      </span>
+                    )}
+                  </div>
                   <span className="text-xs font-bold text-[#667D82] tabular-nums">
                     {activeMissionCompleted
                       ? activeMission.id === 'mission-02'
@@ -1021,7 +1034,7 @@ export function StudioDashboard({
             Карта из 4 уроков
           </h2>
           <span className="text-xs text-[#667D82]">
-            Новые уроки открываются по очереди после завершения и приёмки предыдущего урока
+            Новые уроки открываются по очереди после завершения предыдущего урока
           </span>
         </div>
 
@@ -1029,9 +1042,7 @@ export function StudioDashboard({
           {ALL_MISSIONS.map((mission, idx) => {
             const progress = project.missions[mission.id];
             const isUnlocked = isMissionUnlocked(project, mission.id);
-            const isCompleted =
-              progress?.status === 'completed' ||
-              (mission.id === 'mission-02' && isLesson2Completed(project));
+            const isCompleted = isMissionCompleted(project, mission.id);
             const isActive = project.activeMissionId === mission.id && isUnlocked;
 
             const doneCount = mission.steps.filter((s) => {
@@ -1044,6 +1055,7 @@ export function StudioDashboard({
             return (
               <div
                 key={mission.id}
+                data-testid={`lesson-card-${mission.id}`}
                 className={`rounded-3xl border overflow-hidden flex flex-col justify-between transition-all ${
                   !isUnlocked
                     ? 'bg-[#F7FAF9] border-[#DFE9E7] opacity-85'
@@ -1060,6 +1072,16 @@ export function StudioDashboard({
                     className={`w-full h-full object-cover ${!isUnlocked ? 'grayscale opacity-50' : ''}`}
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#183037]/75 via-[#183037]/20 to-transparent" />
+                  {isCompleted && (
+                    <div
+                      data-testid={`lesson-star-${mission.id}`}
+                      title="Урок завершён"
+                      aria-label="Урок завершён — звезда"
+                      className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-[#FFF3CC] border-2 border-[#F3C54A] shadow-md flex items-center justify-center text-[#D97706]"
+                    >
+                      <Star className="w-4 h-4 fill-[#F3C54A] text-[#D97706]" />
+                    </div>
+                  )}
                   <div className="absolute bottom-2.5 left-3.5 right-3.5 flex items-center justify-between gap-2 text-white">
                     <span className="text-xs font-extrabold tracking-wide uppercase">
                       {mission.numberLabel}
@@ -1085,21 +1107,22 @@ export function StudioDashboard({
                     <p className="text-xs text-[#667D82] leading-relaxed">
                       {isUnlocked
                         ? mission.subtitle
-                        : mission.id === 'mission-03'
-                          ? 'Урок 3 пока закрыт — его может открыть только наставник в режиме доступа наставника.'
-                          : `Откроется после завершения Урока ${idx} и приёмки.`}
+                        : `Откроется после завершения Урока ${idx}.`}
                     </p>
                   </div>
 
                   <div className="pt-3 border-t border-[#EDF3F2] flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#667D82] tabular-nums">
-                      {!isUnlocked
-                        ? mission.id === 'mission-03'
-                          ? 'Доступ наставника'
-                          : 'Ожидает открытия'
-                        : isCompleted
-                          ? 'Урок завершён'
-                          : `${doneCount} / ${mission.steps.length} шагов`}
+                    <span className="text-xs font-semibold text-[#667D82] tabular-nums inline-flex items-center gap-1">
+                      {!isUnlocked ? (
+                        'Ожидает открытия'
+                      ) : isCompleted ? (
+                        <>
+                          <Star className="w-3.5 h-3.5 fill-[#F3C54A] text-[#D97706] shrink-0" />
+                          <span className="text-[#9A5B00] font-bold">Урок завершён</span>
+                        </>
+                      ) : (
+                        `${doneCount} / ${mission.steps.length} шагов`
+                      )}
                     </span>
 
                     {isUnlocked ? (
@@ -1113,7 +1136,13 @@ export function StudioDashboard({
                           isActive ? 'btn-game-primary' : 'btn-game-ghost'
                         }`}
                       >
-                        <span>{isCompleted ? 'Открыть' : 'Продолжить'}</span>
+                        <span>
+                          {isCompleted
+                            ? 'Открыть'
+                            : doneCount === 0 && progress?.status !== 'in_progress'
+                              ? 'Начать'
+                              : 'Продолжить'}
+                        </span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     ) : (
@@ -1268,17 +1297,13 @@ export function StudioDashboard({
                   {lockedModalMission.childTitle}
                 </h3>
                 <p className="text-sm text-[#667D82] mt-1 leading-relaxed">
-                  {lockedModalMission.id === 'mission-03'
-                    ? 'Урок 3 пока закрыт. Открыть этот урок может только наставник через доступ наставника.'
-                    : 'Этот урок откроется автоматически, когда ты закончишь предыдущий урок и пройдёшь приёмку.'}
+                  Этот урок откроется автоматически, когда ты закончишь предыдущий урок.
                 </p>
               </div>
             </div>
 
             <div className="rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 p-4 text-xs text-[#168E86] leading-relaxed">
-              {lockedModalMission.id === 'mission-03'
-                ? 'После завершения Урока 2 ты можешь продолжать развивать свою игру в свободном строительстве внутри Урока 2 или играть в неё на весь экран из студии.'
-                : 'Заверши все шаги активного урока, проверь игру в предпросмотре и передай её наставнику — следующий урок сразу станет доступен.'}
+              Заверши все шаги активного урока и проверь игру в предпросмотре — следующий урок сразу станет доступен.
             </div>
           </div>
         </div>
@@ -1349,14 +1374,18 @@ export function StudioDashboard({
                 <div className="space-y-2">
                   {ALL_MISSIONS.map((m) => {
                     const unlocked = isMissionUnlocked(project, m.id);
+                    const completed = isMissionCompleted(project, m.id);
                     return (
                       <div
                         key={m.id}
                         className="p-3 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] flex items-center justify-between gap-3"
                       >
                         <div>
-                          <div className="text-[11px] font-bold text-[#667D82] uppercase">
-                            {m.numberLabel}
+                          <div className="text-[11px] font-bold text-[#667D82] uppercase flex items-center gap-1.5">
+                            <span>{m.numberLabel}</span>
+                            {completed && (
+                              <Star className="w-3.5 h-3.5 fill-[#F3C54A] text-[#D97706]" />
+                            )}
                           </div>
                           <div className="text-xs font-extrabold text-[#263D45]">
                             {m.childTitle}

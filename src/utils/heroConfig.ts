@@ -246,3 +246,54 @@ export function computeHeroWorldMetrics(
     drawMaxW: Math.round(clampNumber(ts * wCells * 1.48 * s, Math.round(ts * 0.7), 240)),
   };
 }
+
+export interface HeroIdleCandidate {
+  ref: string;
+  source: 'poses.idle' | 'idleFrames' | 'lesson1HeroRef' | 'project.assets' | 'preset';
+}
+
+export function resolveProjectHeroIdleCandidates(
+  project: Pick<Project, 'runnerGame' | 'assets'>,
+  presetIdleRef?: string,
+): HeroIdleCandidate[] {
+  const char = project.runnerGame?.character;
+  const seen = new Set<string>();
+  const out: HeroIdleCandidate[] = [];
+
+  const push = (ref: string | undefined, source: HeroIdleCandidate['source']) => {
+    const clean = (ref || '').trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push({ ref: clean, source });
+  };
+
+  push(char?.poses?.idle, 'poses.idle');
+  push(char?.idleFrames?.[0], 'idleFrames');
+  push(char?.lesson1HeroRef, 'lesson1HeroRef');
+
+  const assets = project.assets || [];
+  for (const a of assets) {
+    if (a.poseSlot === 'idle') {
+      push(`blob:${a.assetId}`, 'project.assets');
+    }
+  }
+  for (const a of assets) {
+    if (a.assetId.startsWith('l1-hero-')) {
+      push(`blob:${a.assetId}`, 'project.assets');
+    }
+  }
+  for (const a of assets) {
+    if (
+      a.purpose === 'character' &&
+      (!a.poseSlot || a.poseSlot === 'idle') &&
+      !a.assetId.startsWith('l3-attack-') &&
+      !a.assetId.startsWith('l3-projectile-')
+    ) {
+      push(`blob:${a.assetId}`, 'project.assets');
+    }
+  }
+
+  push(presetIdleRef, 'preset');
+  return out;
+}
+

@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   CheckCircle2,
   Coins,
   Gamepad2,
@@ -12,6 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { LESSON2_MAX_COINS } from '../../../data/rewardsConfig';
+import { isMissionUnlocked } from '../../../storage/projectFactory';
 import type { Project } from '../../../types/project';
 import { getMission2CoinsEarned } from '../../../utils/lesson2MarkQuests';
 import { buildProjectSummaryHighlights } from '../../../utils/projectStatus';
@@ -24,6 +26,7 @@ interface Lesson2FinishStepProps {
   onPlayGame: () => void;
   onContinueEditing: () => void;
   onGoToStudio: () => void;
+  onStartLesson3?: () => void;
 }
 
 export function Lesson2FinishStep({
@@ -31,7 +34,9 @@ export function Lesson2FinishStep({
   onPlayGame,
   onContinueEditing,
   onGoToStudio,
+  onStartLesson3,
 }: Lesson2FinishStepProps) {
+  const lesson3Unlocked = isMissionUnlocked(project, 'mission-03');
   const summary = buildProjectSummaryHighlights(project);
   const earnedLessonCoins = getMission2CoinsEarned(project.coins);
   const heroRef =
@@ -212,6 +217,21 @@ export function Lesson2FinishStep({
         </button>
 
         <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
+          {lesson3Unlocked && onStartLesson3 && (
+            <button
+              type="button"
+              data-testid="lesson2-finish-lesson3-btn"
+              onClick={() => {
+                soundFx.playSuccess();
+                onStartLesson3();
+              }}
+              className="btn-game btn-game-lavender min-h-[48px] px-5 py-2 text-sm justify-center"
+            >
+              <span>Перейти к Уроку 3</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="lesson2-finish-continue-btn"

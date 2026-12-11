@@ -29,6 +29,7 @@ import {
 } from '../../engine/startScreenLayout';
 import { getAllProjectBlobs } from '../../storage/indexeddb';
 import type { Project } from '../../types/project';
+import { GameIntroOverlay } from './GameIntroOverlay';
 import { GameUiStageOverlay } from './GameUiStageOverlay';
 
 interface PlayPreviewStageProps {
@@ -43,6 +44,9 @@ interface PlayPreviewStageProps {
   fullscreenOnly?: boolean;
   editorPlaytestMinimal?: boolean;
   standaloneFullscreen?: boolean;
+  hideToolbarControls?: boolean;
+  previewPhaseCommand?: { phase: 'menu' | 'intro' | 'level'; nonce: number } | null;
+  onLaunchPhaseChange?: (phase: 'menu' | 'intro' | 'level') => void;
   onExitEditorPlaytest?: () => void;
   onCloseFullscreen?: () => void;
   onModeChange?: (isPlaying: boolean) => void;
@@ -84,6 +88,9 @@ export function PlayPreviewStage({
   fullscreenOnly = false,
   editorPlaytestMinimal = false,
   standaloneFullscreen = false,
+  hideToolbarControls = false,
+  previewPhaseCommand = null,
+  onLaunchPhaseChange,
   onExitEditorPlaytest,
   onCloseFullscreen,
   onModeChange,
@@ -101,10 +108,13 @@ export function PlayPreviewStage({
   onLevelCompletedRef.current = onLevelCompleted;
   const onPlayProgressRef = useRef(onPlayProgress);
   onPlayProgressRef.current = onPlayProgress;
+  const onLaunchPhaseChangeRef = useRef(onLaunchPhaseChange);
+  onLaunchPhaseChangeRef.current = onLaunchPhaseChange;
   const levelCompletedFiredRef = useRef(false);
   const lastProgressKeyRef = useRef('');
-  const seenStoryIdsRef = useRef<Set<string>>(new Set());
-  const [storyLevelIdx, setStoryLevelIdx] = useState<number | null>(null);
+  const launchInProgressRef = useRef(false);
+  const lastLaunchAtRef = useRef(0);
+  const [introScreenOpen, setIntroScreenOpen] = useState(false);
 
   const [stageScale, setStageScale] = useState(1);
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(fullscreenOnly);
@@ -247,6 +257,7 @@ export function PlayPreviewStage({
     const rawRefs = [
       cfg.startScreen.startScreenArtworkRef,
       cfg.startScreen.backgroundRef,
+      cfg.introStory?.backgroundAssetId,
       cfg.character.gameplay?.projectileSpriteRef,
       ...Object.values(cfg.character.poses),
       ...(cfg.character.idleFrames || []),
@@ -310,6 +321,7 @@ export function PlayPreviewStage({
     const rawRefs = [
       cfg.startScreen.startScreenArtworkRef,
       cfg.startScreen.backgroundRef,
+      cfg.introStory?.backgroundAssetId,
       cfg.character.gameplay?.projectileSpriteRef,
       ...Object.values(cfg.character.poses),
       ...(cfg.character.idleFrames || []),
@@ -497,29 +509,43 @@ export function PlayPreviewStage({
     engineRef.current?.setShowHitboxes(showHitboxes);
   }, [showHitboxes]);
 
-  // Trigger optional skippable level intro story when entering a level during play
+  // Sync launch phase & reset rapid-click lock when mode changes
   useEffect(() => {
-    if (!showIntroStory || neutralTestMode) return;
     if (snap.mode === 'menu') {
-      seenStoryIdsRef.current.clear();
-      if (storyLevelIdx !== null) setStoryLevelIdx(null);
+      launchInProgressRef.current = false;
+      onLaunchPhaseChangeRef.current?.(introScreenOpen ? 'intro' : 'menu');
+    } else {
+      if (introScreenOpen) setIntroScreenOpen(false);
+      onLaunchPhaseChangeRef.current?.('level');
+    }
+  }, [snap.mode, introScreenOpen]);
+
+  // Allow Lesson 3 Launch Sequence Preview to jump to Menu / Intro / Level 1 on demand
+  useEffect(() => {
+    if (!previewPhaseCommand) return;
+    if (previewPhaseCommand.phase === 'menu') {
+      setIntroScreenOpen(false);
+      launchInProgressRef.current = false;
+      if (snap.mode !== 'menu') {
+        engineRef.current?.returnToMenu();
+      }
       return;
     }
-    if (snap.mode === 'playing') {
-      const lvl = project.runnerGame.levels[snap.levelIndex];
-      const story = lvl?.introStory;
-      if (
-        lvl &&
-        story?.enabled &&
-        (story.text?.trim() || story.title?.trim()) &&
-        !seenStoryIdsRef.current.has(lvl.id)
-      ) {
-        seenStoryIdsRef.current.add(lvl.id);
-        setStoryLevelIdx(snap.levelIndex);
-        engineRef.current?.togglePause();
+    if (previewPhaseCommand.phase === 'intro') {
+      launchInProgressRef.current = false;
+      if (snap.mode !== 'menu') {
+        engineRef.current?.returnToMenu();
       }
+      setIntroScreenOpen(true);
+      return;
     }
-  }, [snap.mode, snap.levelIndex, project.runnerGame.levels, showIntroStory, neutralTestMode, storyLevelIdx]);
+    if (previewPhaseCommand.phase === 'level') {
+      setIntroScreenOpen(false);
+      launchInProgressRef.current = false;
+      engineRef.current?.startGame(0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewPhaseCommand?.nonce]);
 
   const cfg = project.runnerGame;
   const sc = cfg.startScreen;
@@ -551,11 +577,39 @@ export function PlayPreviewStage({
     engineRef.current?.reloadAssets();
   };
 
-  const handleLaunch = (levelIdx = 0) => {
+  const commitStartLevel = (levelIdx = 0) => {
+    const now = Date.now();
+    if (snap.mode === 'menu') {
+      if (launchInProgressRef.current) return;
+      launchInProgressRef.current = true;
+    } else if (now - lastLaunchAtRef.current < 250) {
+      return;
+    }
+    lastLaunchAtRef.current = now;
+    setIntroScreenOpen(false);
     tryLockLandscapeOrientation();
     onPlayTested?.();
     engineRef.current?.startGame(levelIdx);
     canvasRef.current?.focus({ preventScroll: true });
+  };
+
+  const handleLaunch = (levelIdx = 0) => {
+    const isFromMenu = snap.mode === 'menu';
+    const intro = cfg.introStory;
+    const hasEnabledIntro = Boolean(
+      showIntroStory &&
+        !neutralTestMode &&
+        !autoStartLevel &&
+        intro?.enabled &&
+        (intro.text?.trim() || intro.title?.trim()),
+    );
+    if (isFromMenu && previewTarget === 'menu' && levelIdx === 0 && hasEnabledIntro) {
+      if (introScreenOpen || launchInProgressRef.current) return;
+      tryLockLandscapeOrientation();
+      setIntroScreenOpen(true);
+      return;
+    }
+    commitStartLevel(levelIdx);
   };
 
   const enterFullscreenTest = () => {
@@ -652,8 +706,8 @@ export function PlayPreviewStage({
         </div>
       )}
 
-      {/* Stage Controls (hidden in minimal editor playtest or standalone fullscreen mode) */}
-      {!editorPlaytestMinimal && !standaloneFullscreen && (
+      {/* Stage Controls (hidden in minimal editor playtest, standalone fullscreen, or embedded Lesson 3 launch preview) */}
+      {!editorPlaytestMinimal && !standaloneFullscreen && !hideToolbarControls && (
       <div
         className={
           isFullscreenPlay
@@ -904,7 +958,7 @@ export function PlayPreviewStage({
             uiConfig={project.runnerGame.uiConfig}
             snap={snap}
             stageScale={stageScale}
-            suppressPauseOverlay={storyLevelIdx !== null}
+            suppressPauseOverlay={introScreenOpen}
             onTogglePause={() => {
               engineRef.current?.togglePause();
               canvasRef.current?.focus({ preventScroll: true });
@@ -930,58 +984,22 @@ export function PlayPreviewStage({
               canvasRef.current?.focus({ preventScroll: true });
             }}
             onReturnToMenu={() => {
+              setIntroScreenOpen(false);
+              launchInProgressRef.current = false;
               engineRef.current?.returnToMenu();
             }}
             onExitEditorPlaytest={onExitEditorPlaytest}
           />
         )}
 
-        {/* Skippable Level Story Intro Overlay */}
-        {storyLevelIdx !== null &&
-          project.runnerGame.levels[storyLevelIdx]?.introStory && (
-            <div
-              className="absolute inset-0 z-35 bg-[#102026]/80 backdrop-blur-[2px] flex items-center justify-center p-4"
-              data-testid="level-intro-story-overlay"
-            >
-              <div className="w-full max-w-md rounded-2xl bg-white border border-[#D4E6E3] shadow-2xl p-5 space-y-3 text-left">
-                <div className="text-xs font-semibold text-[#168E86]">
-                  {project.runnerGame.levels[storyLevelIdx]?.name || `Уровень ${storyLevelIdx + 1}`}
-                  {' · '}История уровня
-                </div>
-                <h3 className="font-display font-extrabold text-lg text-[#1F373F]">
-                  {project.runnerGame.levels[storyLevelIdx]?.introStory?.title ||
-                    'Новое приключение'}
-                </h3>
-                <p className="text-sm leading-relaxed text-[#355059] whitespace-pre-line">
-                  {project.runnerGame.levels[storyLevelIdx]?.introStory?.text}
-                </p>
-                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoryLevelIdx(null);
-                      if (snap.mode === 'paused') engineRef.current?.togglePause();
-                      canvasRef.current?.focus({ preventScroll: true });
-                    }}
-                    className="min-h-[40px] px-4 py-2 rounded-xl border border-[#D4E6E3] bg-[#F4F8F7] hover:bg-[#EAF4F2] text-[#355059] text-xs font-bold cursor-pointer"
-                  >
-                    Пропустить
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoryLevelIdx(null);
-                      if (snap.mode === 'paused') engineRef.current?.togglePause();
-                      canvasRef.current?.focus({ preventScroll: true });
-                    }}
-                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer shadow-sm"
-                  >
-                    Начать уровень
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+        {/* Cinematic Game Opening Story Screen (Main Menu PLAY -> Intro -> Level 1) */}
+        {introScreenOpen && snap.mode === 'menu' && (
+          <GameIntroOverlay
+            project={project}
+            onSkip={() => commitStartLevel(0)}
+            onStartAdventure={() => commitStartLevel(0)}
+          />
+        )}
       </div>
 
       {/* Touch & Keyboard Controls (hidden in minimal editor playtest or standalone fullscreen mode) */}

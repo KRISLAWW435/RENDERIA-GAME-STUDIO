@@ -671,6 +671,8 @@ export function evaluateStepRequirements(
     const done = Boolean(
       stepState?.status === 'self_checked' ||
         stepState?.status === 'approved' ||
+        Boolean(project.runnerGame.introStory) ||
+        l3?.storyText !== undefined ||
         l3?.level2Created ||
         project.runnerGame.levels.length >= 2,
     );
@@ -680,7 +682,7 @@ export function evaluateStepRequirements(
       checklistItems: [
         {
           id: 'l3-intro-story',
-          label: 'План Урока 3 и мини-история Уровня 2 настроены',
+          label: 'План Урока 3 и история перед началом игры настроены',
           done,
         },
       ],
@@ -710,7 +712,7 @@ export function evaluateStepRequirements(
       },
       {
         id: 'l3-attack-test',
-        label: 'Атака проверена в живой песочнице (клавиша J / X)',
+        label: 'Атака проверена в тренировке (J / X / F или кнопка Атака)',
         done: testedAttack,
       },
     ];

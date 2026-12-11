@@ -1,61 +1,277 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
   Eraser,
+  Eye,
   FolderOpen,
+  RefreshCw,
   Sparkles,
   Swords,
   Upload,
+  Wrench,
   Zap,
 } from 'lucide-react';
-import { saveAssetBlob } from '../../../storage/indexeddb';
+import {
+  CHARACTER_PRESETS,
+  resolvePresetAssetDataUrl,
+  resolvePresetAssetDataUrlAsync,
+} from '../../../assets/starterLibrary';
+import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
 import { saveCustomAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import { appendBuildEvent } from '../../../storage/projectFactory';
 import {
   UNASSIGNED_PROFILE_ID,
+  type AssetRecord,
   type LocomotionProfile,
   type Project,
   type RunnerLevelConfig,
+  type SpriteNormalizationMeta,
 } from '../../../types/project';
-import { resolveEffectiveHeroConfig } from '../../../utils/heroConfig';
+import {
+  DEFAULT_CHARACTER_SPRITE_SETTINGS,
+  analyzeUploadedCharacterSpriteFile,
+  type SpriteUploadAnalysisResult,
+} from '../../../utils/characterSprites';
+import {
+  resolveEffectiveHeroConfig,
+  resolveProjectHeroIdleCandidates,
+} from '../../../utils/heroConfig';
+import { extractHeroPassport } from '../../../utils/heroPromptBuilder';
 import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import {
-  LOCOMOTION_PROFILE_OPTIONS,
+  LESSON3_LOCOMOTION_CARDS,
   buildLesson3AttackPosePrompt,
   buildLesson3ProjectilePrompt,
+  getAttackPromptBackgroundRecommendation,
+  getCreatureAttackIdeas,
   getLocomotionOption,
-  inferLocomotionProfileFromHero,
+  inferLocomotionProfileWithConfidence,
+  resolveLesson3HeroDisplayName,
 } from '../../../utils/lesson3Prompts';
 import { soundFx } from '../../../utils/soundFx';
+import { getMarkSpriteKey } from '../../../utils/spriteAssets';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
+import { SpriteNormalizationPreviewModal } from '../../common/SpriteNormalizationPreviewModal';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
+import {
+  AttackSideBySideModal,
+  type IdleAttackCompareMetrics,
+  LocomotionThumbnail,
+  NormalizedPoseStageCanvas,
+  compareIdleAndAttackImages,
+  sampleHeroColorsFromImageUrl,
+} from './Lesson3AttackVisuals';
 
 interface Lesson3AttackStepProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
+  onOpenHeroWorkshop?: () => void;
+}
+
+interface PendingAttackCandidate {
+  sourceKind: 'upload' | 'library';
+  file?: File;
+  libraryRef?: string;
+  libraryAssetRecord?: AssetRecord;
+  previewUrl: string;
+  normMeta?: SpriteNormalizationMeta;
+  technicalCheck?: SpriteUploadAnalysisResult['technicalCheck'];
+  title?: string;
+}
+
+async function resolveRefToDisplayUrl(
+  projectId: string,
+  ref: string,
+): Promise<{ url: string; isObjectUrl: boolean } | null> {
+  if (!ref) return null;
+  if (ref.startsWith('blob:')) {
+    const rec = await getAssetBlob(projectId, ref.slice(5));
+    if (!rec) return null;
+    return { url: URL.createObjectURL(rec.blob), isObjectUrl: true };
+  }
+  if (ref.startsWith('preset:')) {
+    const url = (await resolvePresetAssetDataUrlAsync(ref)) || resolvePresetAssetDataUrl(ref);
+    return url ? { url, isObjectUrl: false } : null;
+  }
+  return { url: ref, isObjectUrl: false };
 }
 
 export function Lesson3AttackStep({
   project,
   onUpdateProject,
+  onOpenHeroWorkshop,
 }: Lesson3AttackStepProps) {
   const char = project.runnerGame.character;
   const lesson3State = project.missions?.['mission-03']?.lesson3;
-  const inferredProfile = useMemo(
-    () => inferLocomotionProfileFromHero(project.gameBrief),
+  const heroDisplayName = resolveLesson3HeroDisplayName(project);
+  const heroPassport = useMemo(
+    () => extractHeroPassport(project.gameBrief, project.gameBrief.heroAppearance),
     [project.gameBrief],
   );
+  const hasRealHeroTraits = Boolean(
+    (char.name && char.name.trim().toLowerCase() !== 'герой') ||
+      project.gameBrief.hero?.trim() ||
+      project.gameBrief.heroAppearance?.creatureType?.trim(),
+  );
+
+  // ---- Idle Resolution & Self-Repair ----
+  const [idleCheckDone, setIdleCheckDone] = useState(false);
+  const [resolvedIdleRef, setResolvedIdleRef] = useState<string>(char.poses.idle || '');
+  const [resolvedIdleUrl, setResolvedIdleUrl] = useState<string>('');
+  const [sampledHeroColors, setSampledHeroColors] = useState<Array<[number, number, number]>>([]);
+  const syncedIdleRef = useRef<string>('');
+
+  const presetIdleFallback = useMemo(() => {
+    if (!char.presetId) return '';
+    return CHARACTER_PRESETS.find((p) => p.id === char.presetId)?.poses?.idle || '';
+  }, [char.presetId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const objectUrls: string[] = [];
+
+    async function checkIdleCandidates() {
+      const candidates = resolveProjectHeroIdleCandidates(project, presetIdleFallback);
+      let foundRef = '';
+      let foundUrl = '';
+      let foundSource: string = 'none';
+
+      for (const cand of candidates) {
+        const res = await resolveRefToDisplayUrl(project.projectId, cand.ref);
+        if (res) {
+          if (res.isObjectUrl) objectUrls.push(res.url);
+          foundRef = cand.ref;
+          foundUrl = res.url;
+          foundSource = cand.source;
+          break;
+        }
+      }
+
+      if (cancelled) {
+        objectUrls.forEach((u) => URL.revokeObjectURL(u));
+        return;
+      }
+
+      setResolvedIdleRef(foundRef);
+      setResolvedIdleUrl(foundUrl);
+      setIdleCheckDone(true);
+
+      if (foundUrl) {
+        const colors = await sampleHeroColorsFromImageUrl(foundUrl);
+        if (!cancelled) setSampledHeroColors(colors);
+      } else {
+        setSampledHeroColors([]);
+      }
+
+      // Auto-sync poses.idle if we recovered a valid Idle source outside poses.idle
+      if (
+        foundRef &&
+        foundSource !== 'poses.idle' &&
+        char.poses.idle !== foundRef &&
+        syncedIdleRef.current !== foundRef
+      ) {
+        syncedIdleRef.current = foundRef;
+        onUpdateProject((prev) => ({
+          ...prev,
+          runnerGame: {
+            ...prev.runnerGame,
+            character: {
+              ...prev.runnerGame.character,
+              poses: {
+                ...prev.runnerGame.character.poses,
+                idle: foundRef,
+              },
+              idleFrames:
+                prev.runnerGame.character.idleFrames &&
+                prev.runnerGame.character.idleFrames.length > 0
+                  ? prev.runnerGame.character.idleFrames
+                  : [foundRef],
+            },
+          },
+        }));
+      }
+    }
+
+    void checkIdleCandidates();
+
+    return () => {
+      cancelled = true;
+      objectUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    project.projectId,
+    char.poses.idle,
+    char.lesson1HeroRef,
+    char.idleFrames,
+    char.presetId,
+    project.assets.length,
+    presetIdleFallback,
+  ]);
+
+  // ---- Active Attack Pose Display URL ----
+  const [savedAttackUrl, setSavedAttackUrl] = useState<string>('');
+  useEffect(() => {
+    let cancelled = false;
+    let objUrl = '';
+    async function loadSavedAttack() {
+      const ref = char.poses.attack || '';
+      if (!ref) {
+        setSavedAttackUrl('');
+        return;
+      }
+      const res = await resolveRefToDisplayUrl(project.projectId, ref);
+      if (cancelled) {
+        if (res?.isObjectUrl) URL.revokeObjectURL(res.url);
+        return;
+      }
+      if (res?.isObjectUrl) objUrl = res.url;
+      setSavedAttackUrl(res?.url || '');
+    }
+    void loadSavedAttack();
+    return () => {
+      cancelled = true;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [project.projectId, char.poses.attack, project.assets.length]);
+
+  // ---- Locomotion Detection & Confirmation ----
+  const inference = useMemo(
+    () => inferLocomotionProfileWithConfidence(project.gameBrief, char),
+    [project.gameBrief, char],
+  );
   const locomotionProfile: LocomotionProfile =
-    char.locomotionProfile || inferredProfile;
+    char.locomotionProfile || inference.profile;
   const locomotionOpt = useMemo(
     () => getLocomotionOption(locomotionProfile),
     [locomotionProfile],
   );
+
+  // Normalize legacy 'serpentine' highlight onto 'crawling' card in the 6-card grid
+  const activeCardId: LocomotionProfile | null =
+    !char.locomotionProfile && !inference.confident
+      ? null
+      : locomotionProfile === 'serpentine'
+        ? 'crawling'
+        : locomotionProfile;
+
+  const [locomotionPickerOpen, setLocomotionPickerOpen] = useState<boolean>(
+    !char.locomotionProfile && !inference.confident,
+  );
+  const [locomotionConfirmed, setLocomotionConfirmed] = useState<boolean>(
+    Boolean(char.locomotionProfile),
+  );
+
+  useEffect(() => {
+    if (!char.locomotionProfile && !inference.confident) {
+      setLocomotionPickerOpen(true);
+    }
+  }, [char.locomotionProfile, inference.confident]);
 
   const currentAttacks =
     char.gameplay?.attacks && char.gameplay.attacks.length > 0
@@ -67,14 +283,34 @@ export function Lesson3AttackStep({
       ? 'ranged'
       : 'melee');
 
+  const creatureIdeas = useMemo(
+    () =>
+      getCreatureAttackIdeas({
+        locomotionProfile,
+        attackType: activeAttackType,
+        brief: project.gameBrief,
+        heroName: heroDisplayName,
+      }),
+    [locomotionProfile, activeAttackType, project.gameBrief, heroDisplayName],
+  );
+
   const [customLocomotionLabel, setCustomLocomotionLabel] = useState(
     char.customLocomotionLabel || '',
   );
-  const [attackActionIdea, setAttackActionIdea] = useState(
-    activeAttackType === 'ranged'
-      ? locomotionOpt.rangedIdeas[0] || ''
-      : locomotionOpt.meleeIdeas[0] || '',
+  const [attackActionIdea, setAttackActionIdea] = useState<string>(
+    creatureIdeas[0] || '',
   );
+
+  // Sync action idea if the current idea came from a previous locomotion/mode list
+  useEffect(() => {
+    setAttackActionIdea((prev) => {
+      if (!prev.trim()) return creatureIdeas[0] || '';
+      if (creatureIdeas.includes(prev)) return prev;
+      // Keep user's custom text if they typed something not in any preset list, otherwise swap to new creature-appropriate idea
+      return creatureIdeas[0] || prev;
+    });
+  }, [creatureIdeas]);
+
   const [projectileIdea, setProjectileIdea] = useState(
     char.gameplay?.projectileTitle || 'энергетический заряд',
   );
@@ -82,47 +318,109 @@ export function Lesson3AttackStep({
   const [uploadError, setUploadError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const [bgModalTarget, setBgModalTarget] = useState<'attack' | 'projectile' | null>(null);
+  // Normalization + Bg Removal state (reuses SpriteNormalizationPreviewModal + WhiteBgRemoverModal)
+  const [normModalTarget, setNormModalTarget] = useState<'attack' | 'idle' | null>(null);
+  const [normFile, setNormFile] = useState<File | null>(null);
+  const [normAnalysis, setNormAnalysis] = useState<SpriteUploadAnalysisResult | null>(null);
+
+  const [bgModalTarget, setBgModalTarget] = useState<'attack' | 'idle' | 'projectile' | null>(
+    null,
+  );
   const [bgModalFile, setBgModalFile] = useState<File | null>(null);
-  const [lastAttackFile, setLastAttackFile] = useState<File | null>(null);
   const [lastProjectileFile, setLastProjectileFile] = useState<File | null>(null);
 
-  const [libraryOpenFor, setLibraryOpenFor] = useState<'attacks' | null>(null);
+  // Pending Attack Candidate (safe preview before overwriting working Attack pose)
+  const [pendingCandidate, setPendingCandidate] = useState<PendingAttackCandidate | null>(null);
+  const [compareMetrics, setCompareMetrics] = useState<IdleAttackCompareMetrics | null>(null);
+  const [sideBySideOpen, setSideBySideOpen] = useState(false);
+
+  const [libraryOpenFor, setLibraryOpenFor] = useState<'attacks' | 'characters' | null>(null);
 
   const attackFileInputRef = useRef<HTMLInputElement>(null);
+  const idleRecoveryInputRef = useRef<HTMLInputElement>(null);
   const projectileFileInputRef = useRef<HTMLInputElement>(null);
 
-  const attackPrompt = useMemo(
-    () =>
-      buildLesson3AttackPosePrompt({
-        heroName: char.name || project.gameBrief.hero || 'Герой',
-        brief: project.gameBrief,
-        locomotionProfile,
-        customLocomotionLabel,
-        attackType: activeAttackType,
-        attackActionIdea,
-      }),
-    [
-      char.name,
-      project.gameBrief,
+  // Cleanup pendingCandidate object URL when replaced/unmounted
+  useEffect(() => {
+    const url = pendingCandidate?.previewUrl;
+    return () => {
+      if (url && url.startsWith('blob:')) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [pendingCandidate?.previewUrl]);
+
+  const displayedAttackUrl = pendingCandidate?.previewUrl || savedAttackUrl;
+  const displayedAttackMeta =
+    pendingCandidate?.normMeta || char.spriteSettings?.perStateMeta?.attack;
+  const idleNormMeta = char.spriteSettings?.perStateMeta?.idle;
+  const virtualSize =
+    char.spriteSettings?.virtualSize || DEFAULT_CHARACTER_SPRITE_SETTINGS.virtualSize;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!resolvedIdleUrl || !displayedAttackUrl) {
+      setCompareMetrics(null);
+      return;
+    }
+    compareIdleAndAttackImages(
+      resolvedIdleUrl,
+      displayedAttackUrl,
+      idleNormMeta,
+      displayedAttackMeta,
+    )
+      .then((metrics) => {
+        if (!cancelled) setCompareMetrics(metrics);
+      })
+      .catch(() => {
+        if (!cancelled) setCompareMetrics(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedIdleUrl, displayedAttackUrl, idleNormMeta, displayedAttackMeta]);
+
+  const bgRecommendation = useMemo(
+    () => getAttackPromptBackgroundRecommendation(project.gameBrief, sampledHeroColors),
+    [project.gameBrief, sampledHeroColors],
+  );
+
+  const canBuildValidPrompt = Boolean(resolvedIdleRef || hasRealHeroTraits);
+
+  const attackPrompt = useMemo(() => {
+    if (!canBuildValidPrompt) return '';
+    return buildLesson3AttackPosePrompt({
+      heroName: heroDisplayName,
+      brief: project.gameBrief,
       locomotionProfile,
       customLocomotionLabel,
-      activeAttackType,
+      attackType: activeAttackType,
       attackActionIdea,
-    ],
-  );
+      sampledHeroColors,
+    });
+  }, [
+    canBuildValidPrompt,
+    heroDisplayName,
+    project.gameBrief,
+    locomotionProfile,
+    customLocomotionLabel,
+    activeAttackType,
+    attackActionIdea,
+    sampledHeroColors,
+  ]);
 
   const projectilePrompt = useMemo(
     () =>
       buildLesson3ProjectilePrompt({
-        heroName: char.name || 'Герой',
+        heroName: heroDisplayName,
         brief: project.gameBrief,
         idea: projectileIdea,
       }),
-    [char.name, project.gameBrief, projectileIdea],
+    [heroDisplayName, project.gameBrief, projectileIdea],
   );
 
   const handleCopyPrompt = async (key: string, text: string) => {
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
@@ -177,62 +475,308 @@ export function Lesson3AttackStep({
     });
   };
 
-  const persistAttackSpriteFile = async (
-    file: File,
-    target: 'attack' | 'projectile',
-    skipBgCheck = false,
-  ) => {
+  // Start SpriteNormalizationPreviewModal for Idle recovery or Attack upload
+  const startSpriteNormalization = async (file: File, target: 'attack' | 'idle') => {
+    setBusy(true);
+    setUploadError('');
+    try {
+      const refBounds = idleNormMeta ? [idleNormMeta.bounds] : [];
+      const analysis = await analyzeUploadedCharacterSpriteFile(file, {
+        virtualSize,
+        referenceBoundsList: refBounds,
+      });
+      if (!analysis.passed && analysis.errorMessage && !analysis.previewDataUrl) {
+        setUploadError(analysis.errorMessage);
+        soundFx.playError();
+        return;
+      }
+      setNormFile(file);
+      setNormAnalysis(analysis);
+      setNormModalTarget(target);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Не удалось проверить изображение',
+      );
+      soundFx.playError();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Commit confirmed Idle recovery sprite
+  const commitIdleSprite = async (file: File, adjustedMeta: SpriteNormalizationMeta) => {
+    setBusy(true);
+    try {
+      const check = await runTechnicalImageCheck(file, 'character');
+      const id = `l1-hero-${Date.now()}`;
+      const ref = `blob:${id}`;
+      await saveAssetBlob(project.projectId, id, file, file.name);
+      await saveCustomAssetToLibrary({
+        ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
+        category: 'characters',
+        title: heroDisplayName || 'Герой',
+        tags: ['Герой', 'Idle'],
+        purpose: 'character',
+        blob: file,
+        fileName: file.name,
+        width: check.width,
+        height: check.height,
+        hasAlpha: check.hasAlpha,
+        source: 'user-upload',
+      });
+      const now = new Date().toISOString();
+      onUpdateProject((prev) => ({
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            lesson1HeroRef: ref,
+            poses: {
+              ...prev.runnerGame.character.poses,
+              idle: ref,
+            },
+            idleFrames: [ref],
+            spriteSettings: {
+              ...(prev.runnerGame.character.spriteSettings || DEFAULT_CHARACTER_SPRITE_SETTINGS),
+              perStateMeta: {
+                ...(prev.runnerGame.character.spriteSettings?.perStateMeta || {}),
+                idle: adjustedMeta,
+              },
+            },
+          },
+        },
+        assets: [
+          ...prev.assets.filter((a) => a.assetId !== id),
+          {
+            assetId: id,
+            fileName: file.name,
+            mimeType: file.type || 'image/png',
+            size: file.size,
+            width: check.width,
+            height: check.height,
+            hasAlpha: check.hasAlpha,
+            alphaRatio: check.alphaRatio,
+            poseSlot: 'idle',
+            purpose: 'character',
+            label: `Базовый спрайт (${heroDisplayName})`,
+            createdAt: now,
+          },
+        ],
+      }));
+      soundFx.playSuccess();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Commit pending Attack candidate (user explicitly clicked "Использовать эту позу")
+  const confirmPendingAttackCandidate = async () => {
+    if (!pendingCandidate) return;
+    setBusy(true);
+    setUploadError('');
+    try {
+      const now = new Date().toISOString();
+      if (pendingCandidate.sourceKind === 'upload' && pendingCandidate.file) {
+        const file = pendingCandidate.file;
+        const check =
+          pendingCandidate.technicalCheck || (await runTechnicalImageCheck(file, 'character'));
+        const id = `l3-attack-${Date.now()}`;
+        const ref = `blob:${id}`;
+        await saveAssetBlob(project.projectId, id, file, file.name);
+        await saveCustomAssetToLibrary({
+          ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
+          category: 'attacks',
+          title: `Атака: ${heroDisplayName}`,
+          tags: [locomotionOpt.title, activeAttackType === 'melee' ? 'Ближний удар' : 'Выстрел'],
+          purpose: 'character',
+          materialRole: 'attack',
+          blob: file,
+          fileName: file.name,
+          width: check.width,
+          height: check.height,
+          hasAlpha: check.hasAlpha,
+          source: 'lesson3-wizard',
+          attackType: activeAttackType,
+        });
+
+        onUpdateProject((prev) => {
+          const prevM3 = prev.missions['mission-03'] ?? {
+            missionId: 'mission-03',
+            status: 'in_progress' as const,
+            steps: {},
+          };
+          const baseGameplay = resolveEffectiveHeroConfig(prev.runnerGame, 0);
+          return {
+            ...prev,
+            runnerGame: {
+              ...prev.runnerGame,
+              character: {
+                ...prev.runnerGame.character,
+                locomotionProfile,
+                poses: {
+                  ...prev.runnerGame.character.poses,
+                  attack: ref,
+                },
+                attackFrames: [ref],
+                gameplay: {
+                  ...baseGameplay,
+                  attacks: ['stomp', activeAttackType],
+                },
+                spriteSettings: {
+                  ...(prev.runnerGame.character.spriteSettings || DEFAULT_CHARACTER_SPRITE_SETTINGS),
+                  perStateMeta: {
+                    ...(prev.runnerGame.character.spriteSettings?.perStateMeta || {}),
+                    ...(pendingCandidate.normMeta ? { attack: pendingCandidate.normMeta } : {}),
+                  },
+                },
+                poseWorkflow: {
+                  ...(prev.runnerGame.character.poseWorkflow || {}),
+                  attack: {
+                    status: 'verified',
+                    identityConfirmed: true,
+                    technicalCheck: check,
+                    updatedAt: now,
+                    source: 'upload',
+                  },
+                },
+              },
+            },
+            assets: [
+              ...prev.assets.filter((a) => a.assetId !== id),
+              {
+                assetId: id,
+                fileName: file.name,
+                mimeType: file.type || 'image/png',
+                size: file.size,
+                width: check.width,
+                height: check.height,
+                hasAlpha: check.hasAlpha,
+                alphaRatio: check.alphaRatio,
+                poseSlot: 'attack',
+                purpose: 'character',
+                internalWorkshopOnly: true,
+                label: `Поза атаки (${heroDisplayName})`,
+                createdAt: now,
+              },
+            ],
+            buildEvents: appendBuildEvent(
+              prev.buildEvents,
+              'Добавлена поза атаки героя',
+              `${check.width}×${check.height} px`,
+            ),
+            missions: {
+              ...prev.missions,
+              'mission-03': {
+                ...prevM3,
+                lesson3: {
+                  ...(prevM3.lesson3 || {}),
+                  attackType: activeAttackType,
+                  attackConfigured: true,
+                },
+              },
+            },
+          };
+        });
+      } else if (pendingCandidate.libraryRef) {
+        const ref = pendingCandidate.libraryRef;
+        const assetRecord = pendingCandidate.libraryAssetRecord;
+        onUpdateProject((prev) => {
+          const prevM3 = prev.missions['mission-03'] ?? {
+            missionId: 'mission-03',
+            status: 'in_progress' as const,
+            steps: {},
+          };
+          const baseGameplay = resolveEffectiveHeroConfig(prev.runnerGame, 0);
+          return {
+            ...prev,
+            runnerGame: {
+              ...prev.runnerGame,
+              character: {
+                ...prev.runnerGame.character,
+                locomotionProfile,
+                poses: {
+                  ...prev.runnerGame.character.poses,
+                  attack: ref,
+                },
+                attackFrames: [ref],
+                gameplay: {
+                  ...baseGameplay,
+                  attacks: ['stomp', activeAttackType],
+                },
+                poseWorkflow: {
+                  ...(prev.runnerGame.character.poseWorkflow || {}),
+                  attack: {
+                    status: 'verified',
+                    identityConfirmed: true,
+                    updatedAt: now,
+                    source: 'upload',
+                  },
+                },
+              },
+            },
+            assets: assetRecord
+              ? [...prev.assets.filter((a) => a.assetId !== assetRecord.assetId), assetRecord]
+              : prev.assets,
+            missions: {
+              ...prev.missions,
+              'mission-03': {
+                ...prevM3,
+                lesson3: {
+                  ...(prevM3.lesson3 || {}),
+                  attackConfigured: true,
+                  attackType: activeAttackType,
+                },
+              },
+            },
+          };
+        });
+      }
+      setPendingCandidate(null);
+      soundFx.playSuccess();
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Не удалось сохранить позу атаки',
+      );
+      soundFx.playError();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const persistProjectileFile = async (file: File, skipBgCheck = false) => {
     setBusy(true);
     setUploadError('');
     try {
       const check = await runTechnicalImageCheck(file, 'character');
       if (!skipBgCheck && !check.hasAlpha && check.passed !== false) {
         setBgModalFile(file);
-        setBgModalTarget(target);
+        setBgModalTarget('projectile');
         setBusy(false);
         return;
       }
 
-      const id =
-        target === 'attack'
-          ? `l3-attack-${Date.now()}`
-          : `l3-projectile-${Date.now()}`;
+      const id = `l3-projectile-${Date.now()}`;
       const ref = `blob:${id}`;
       await saveAssetBlob(project.projectId, id, file, file.name);
-
-      const ownerProfileId = project.ownerProfileId || UNASSIGNED_PROFILE_ID;
       await saveCustomAssetToLibrary({
-        ownerProfileId,
+        ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
         category: 'attacks',
-        title:
-          target === 'attack'
-            ? `Атака: ${char.name || 'Герой'}`
-            : `Снаряд: ${projectileIdea || 'Заряд'}`,
-        tags: [locomotionOpt.title, activeAttackType === 'melee' ? 'Ближний удар' : 'Выстрел'],
+        title: `Снаряд: ${projectileIdea || 'Заряд'}`,
+        tags: [locomotionOpt.title, 'Выстрел'],
         purpose: 'character',
-        materialRole: target === 'attack' ? 'attack' : 'projectile',
+        materialRole: 'projectile',
         blob: file,
         fileName: file.name,
         width: check.width,
         height: check.height,
         hasAlpha: check.hasAlpha,
         source: 'lesson3-wizard',
-        attackType: activeAttackType,
+        attackType: 'ranged',
       });
-
-      if (target === 'attack') {
-        setLastAttackFile(file);
-      } else {
-        setLastProjectileFile(file);
-      }
-
+      setLastProjectileFile(file);
       const now = new Date().toISOString();
       onUpdateProject((prev) => {
-        const prevM3 = prev.missions['mission-03'] ?? {
-          missionId: 'mission-03',
-          status: 'in_progress' as const,
-          steps: {},
-        };
         const baseGameplay = resolveEffectiveHeroConfig(prev.runnerGame, 0);
         return {
           ...prev,
@@ -240,33 +784,12 @@ export function Lesson3AttackStep({
             ...prev.runnerGame,
             character: {
               ...prev.runnerGame.character,
-              locomotionProfile,
-              ...(target === 'attack'
-                ? {
-                    poses: {
-                      ...prev.runnerGame.character.poses,
-                      attack: ref,
-                    },
-                    attackFrames: [ref],
-                    poseWorkflow: {
-                      ...(prev.runnerGame.character.poseWorkflow || {}),
-                      attack: {
-                        status: 'verified',
-                        identityConfirmed: true,
-                        technicalCheck: check,
-                        updatedAt: now,
-                        source: 'upload',
-                      },
-                    },
-                  }
-                : {
-                    gameplay: {
-                      ...baseGameplay,
-                      attacks: ['stomp', activeAttackType],
-                      projectileSpriteRef: ref,
-                      projectileTitle: projectileIdea.trim() || 'Снаряд героя',
-                    },
-                  }),
+              gameplay: {
+                ...baseGameplay,
+                attacks: ['stomp', activeAttackType],
+                projectileSpriteRef: ref,
+                projectileTitle: projectileIdea.trim() || 'Снаряд героя',
+              },
             },
           },
           assets: [
@@ -280,53 +803,34 @@ export function Lesson3AttackStep({
               height: check.height,
               hasAlpha: check.hasAlpha,
               alphaRatio: check.alphaRatio,
-              ...(target === 'attack' ? { poseSlot: 'attack' as const } : {}),
-              purpose: target === 'attack' ? ('character' as const) : ('other' as const),
+              purpose: 'other',
               internalWorkshopOnly: true,
-              label:
-                target === 'attack'
-                  ? `Поза атаки (${char.name || 'Герой'})`
-                  : `Снаряд (${projectileIdea || 'Выстрел'})`,
+              label: `Снаряд (${projectileIdea || 'Выстрел'})`,
               createdAt: now,
             },
           ],
           buildEvents: appendBuildEvent(
             prev.buildEvents,
-            target === 'attack' ? 'Добавлена поза атаки героя' : 'Добавлен снаряд героя',
+            'Добавлен снаряд героя',
             `${check.width}×${check.height} px`,
           ),
-          missions: {
-            ...prev.missions,
-            'mission-03': {
-              ...prevM3,
-              lesson3: {
-                ...(prevM3.lesson3 || {}),
-                attackType: activeAttackType,
-                attackConfigured:
-                  target === 'attack' ? true : Boolean(prev.runnerGame.character.poses.attack),
-              },
-            },
-          },
         };
       });
       soundFx.playSuccess();
     } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : 'Не удалось загрузить изображение',
-      );
+      setUploadError(err instanceof Error ? err.message : 'Не удалось загрузить снаряд');
       soundFx.playError();
     } finally {
       setBusy(false);
     }
   };
 
-  // Dedicated safe in-memory sandbox project for live Attack verification
+  // Dedicated training sandbox with nearby targets so melee & ranged hits verify smoothly
   const sandboxProject = useMemo<Project>(() => {
     const baseLevel = project.runnerGame.levels[0];
     const themeId = project.runnerGame.themeId || 'forest';
     const groundRef = baseLevel?.groundRef || 'preset:tile:forest-ground';
-    const enemyRef =
-      baseLevel?.enemyRefs?.[0] || 'preset:enemy:forest-slime';
+    const enemyRef = baseLevel?.enemyRefs?.[0] || 'preset:enemy:forest-slime';
     const cells = [];
     for (let c = 0; c < 20; c++) {
       cells.push({
@@ -338,28 +842,28 @@ export function Lesson3AttackStep({
       });
     }
     cells.push({
-      col: 10,
+      col: 7,
       row: 9,
       ref: enemyRef,
       category: 'object' as const,
       kind: 'enemy' as const,
       enemyConfig: {
         hp: 2,
-        speed: 55,
-        patrolSpan: 2,
+        speed: 35,
+        patrolSpan: 1,
         behavior: 'patrol' as const,
         movementType: 'ground' as const,
       },
     });
     cells.push({
-      col: 14,
+      col: 12,
       row: 9,
       ref: enemyRef,
       category: 'object' as const,
       kind: 'enemy' as const,
       enemyConfig: {
         hp: 2,
-        speed: 65,
+        speed: 45,
         patrolSpan: 2,
         behavior: 'patrol' as const,
         movementType: 'ground' as const,
@@ -394,65 +898,253 @@ export function Lesson3AttackStep({
         portal: { col: 18, row: 9 },
       },
     };
+    const baseGameplay = resolveEffectiveHeroConfig(project.runnerGame, 0);
     return {
       ...project,
       runnerGame: {
         ...project.runnerGame,
+        character: {
+          ...project.runnerGame.character,
+          poses: {
+            ...project.runnerGame.character.poses,
+            ...(resolvedIdleRef ? { idle: resolvedIdleRef } : {}),
+          },
+          gameplay: {
+            ...baseGameplay,
+            attacks: ['stomp', activeAttackType],
+          },
+        },
         levels: [sandboxLevel],
       },
     };
-  }, [project]);
+  }, [project, resolvedIdleRef, activeAttackType]);
 
   const hasAttackPose = Boolean(char.poses.attack);
   const testedAttack = Boolean(lesson3State?.attackTestedInSandbox);
   const enemyHit = Boolean(lesson3State?.attackEnemyHitInSandbox);
+  const idleMissingOrBroken = idleCheckDone && !resolvedIdleUrl;
+  const rawCreatureType = heroPassport.creatureType?.trim() || '';
+  const showCreatureSuffix =
+    Boolean(rawCreatureType) &&
+    rawCreatureType.toLowerCase() !== 'оригинальный игровой герой' &&
+    rawCreatureType.toLowerCase() !== heroDisplayName.toLowerCase();
 
   return (
     <div className="space-y-6" data-testid="lesson3-attack-step">
-      {/* 1A. Locomotion & Anatomy Rule */}
-      <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
-        <div className="space-y-1">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
-            Шаг 1 · Форма тела и движение героя
+
+      {/* Hidden inputs for Idle recovery & Attack upload */}
+      <input
+        ref={idleRecoveryInputRef}
+        type="file"
+        accept="image/png,image/webp,image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void startSpriteNormalization(file, 'idle');
+        }}
+      />
+      <input
+        ref={attackFileInputRef}
+        type="file"
+        accept="image/png,image/webp,image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void startSpriteNormalization(file, 'attack');
+        }}
+      />
+
+      {/* Idle Missing / Corrupted Recovery Banner */}
+      {idleMissingOrBroken && (
+        <div
+          data-testid="idle-missing-recovery-banner"
+          className="rounded-3xl border-2 border-[#F28C69] bg-[#FFF4F0] p-5 space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-[#C64528] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-display font-extrabold text-sm sm:text-base text-[#8E351B]">
+                Базовый спрайт героя (обычная поза) не найден или повреждён
+              </div>
+              <p className="text-xs sm:text-sm text-[#6E2D1A] leading-relaxed">
+                Чтобы поза атаки получилась того же персонажа и такого же роста, сначала выбери или загрузи обычный спрайт своего героя.
+              </p>
+            </div>
           </div>
-          <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-            Как устроен твой герой?
-          </h3>
-          <p className="text-xs text-[#667D82]">
-            Мы подставили вариант из твоего описания («{project.gameBrief.hero || char.name}»). Если нужно, выбери точнее — это защитит позу атаки от лишних рук или превращения в человека.
-          </p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => idleRecoveryInputRef.current?.click()}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Загрузить спрайт героя</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLibraryOpenFor('characters')}
+              className="min-h-[42px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FolderOpen className="w-4 h-4 text-[#168E86]" />
+              <span>Выбрать из Библиотеки</span>
+            </button>
+            {onOpenHeroWorkshop && (
+              <button
+                type="button"
+                onClick={onOpenHeroWorkshop}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#F28C69] bg-white hover:bg-[#FFF9F6] text-xs font-bold text-[#B54325] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Wrench className="w-4 h-4" />
+                <span>Открыть редактор героя</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 1. Locomotion Selection (6 Kid-Friendly Cards + Bespoke Illustrations) */}
+      <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="text-xs font-extrabold text-[#168E86]">
+              Этап мастерской 1 из 4
+            </div>
+            <h3 className="font-display font-extrabold text-lg text-[#263D45]">
+              Как передвигается твой герой?
+            </h3>
+            <p className="text-xs text-[#667D82]">
+              Герой:{' '}
+              <strong className="text-[#263D45]" data-testid="lesson3-hero-identity">
+                {heroDisplayName}
+              </strong>
+              {showCreatureSuffix ? ` (${rawCreatureType.toLowerCase()})` : ''}. От способа движения зависит, как выглядит поза атаки.
+            </p>
+          </div>
+          {resolvedIdleUrl && (
+            <div className="flex items-center gap-2 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] px-2.5 py-1.5 shrink-0">
+              <img
+                src={resolvedIdleUrl}
+                alt={heroDisplayName}
+                referrerPolicy="no-referrer"
+                className="w-10 h-10 object-contain"
+              />
+              <span className="text-[11px] font-bold text-[#4C656C] pr-1">
+                Твой герой
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {LOCOMOTION_PROFILE_OPTIONS.map((opt) => {
-            const active = locomotionProfile === opt.id;
-            return (
+        {/* Auto-detected confirmation card when confident and not editing */}
+        {!locomotionPickerOpen && activeCardId && (
+          <div className="rounded-2xl border border-[#20B5A7]/45 bg-[#F4FBF9] p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-28 rounded-xl bg-white border border-[#DFE9E7] p-1 shrink-0">
+                <LocomotionThumbnail profile={locomotionProfile} active />
+              </div>
+              <div className="space-y-0.5">
+                <div className="text-xs font-bold text-[#168E86]">
+                  {locomotionConfirmed ? 'Выбран способ движения:' : 'Мы определили по герою:'}
+                </div>
+                <div className="font-display font-extrabold text-base text-[#263D45]">
+                  {locomotionOpt.title}
+                </div>
+                <p className="text-xs text-[#4C656C]">{locomotionOpt.shortDesc}</p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!locomotionConfirmed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playSuccess();
+                    setLocomotionConfirmed(true);
+                    updateAttackConfig(locomotionProfile, activeAttackType, customLocomotionLabel);
+                  }}
+                  className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Да, всё верно</span>
+                </button>
+              )}
               <button
-                key={opt.id}
                 type="button"
                 onClick={() => {
                   soundFx.playClick();
-                  const nextIdea =
-                    activeAttackType === 'ranged'
-                      ? opt.rangedIdeas[0] || ''
-                      : opt.meleeIdeas[0] || '';
-                  setAttackActionIdea(nextIdea);
-                  updateAttackConfig(opt.id, activeAttackType, customLocomotionLabel);
+                  setLocomotionPickerOpen(true);
                 }}
-                className={`p-3 rounded-2xl border text-left space-y-1 cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[#EAF8F6] border-[#20B5A7]'
-                    : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
-                }`}
+                className="min-h-[40px] px-4 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#263D45] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <div className="font-display font-extrabold text-sm text-[#263D45]">
-                  {opt.title}
-                </div>
-                <p className="text-[11px] text-[#667D82] leading-snug">{opt.shortDesc}</p>
+                Изменить
               </button>
-            );
-          })}
-        </div>
+            </div>
+          </div>
+        )}
+
+        {/* 6 Visual Locomotion Cards Grid */}
+        {locomotionPickerOpen && (
+          <div className="space-y-3">
+            {!activeCardId && (
+              <div
+                data-testid="locomotion-uncertain-notice"
+                className="p-3.5 rounded-2xl bg-[#FFF9E8] border border-[#F3C54A]/70 text-xs sm:text-sm font-semibold text-[#6E5109]"
+              >
+                Я пока не понял, как передвигается твой герой. Посмотри на примеры и выбери подходящий вариант
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {LESSON3_LOCOMOTION_CARDS.map((card) => {
+                const active = activeCardId === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    data-testid={`locomotion-card-${card.id}`}
+                    onClick={() => {
+                      soundFx.playClick();
+                      setLocomotionConfirmed(true);
+                      updateAttackConfig(card.id, activeAttackType, customLocomotionLabel);
+                    }}
+                    className={`p-3 rounded-2xl border-2 text-left space-y-2.5 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#EAF8F6] border-[#20B5A7] shadow-xs'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
+                    }`}
+                  >
+                    <LocomotionThumbnail profile={card.id} active={active} />
+                    <div className="flex items-start justify-between gap-2 px-0.5">
+                      <div>
+                        <div className="font-display font-extrabold text-sm text-[#263D45]">
+                          {card.title}
+                        </div>
+                        <p className="text-[11px] text-[#667D82] leading-snug mt-0.5">
+                          {card.examples}
+                        </p>
+                      </div>
+                      {active && <CheckCircle2 className="w-4 h-4 text-[#168E86] shrink-0 mt-0.5" />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {locomotionConfirmed && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setLocomotionPickerOpen(false)}
+                  className="text-xs font-bold text-[#168E86] hover:underline cursor-pointer"
+                >
+                  Свернуть список
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {locomotionProfile === 'custom' && (
           <input
@@ -468,18 +1160,18 @@ export function Lesson3AttackStep({
         )}
 
         <div className="rounded-2xl bg-[#F5F2FC] border border-[#9679DD]/35 px-4 py-3 text-xs text-[#43346D]">
-          <strong>Правило анатомии для промпта:</strong> {locomotionOpt.anatomyRule}
+          <strong>Как сохраним образ героя:</strong> {locomotionOpt.anatomyRule}
         </div>
       </div>
 
-      {/* 1B. Variant A (Melee) vs Variant B (Ranged) */}
+      {/* 2. Attack Mode Selection + Creature-Specific Ideas */}
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
         <div className="space-y-1">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
-            Шаг 2 · Вариант атаки в игре
+          <div className="text-xs font-extrabold text-[#168E86]">
+            Этап мастерской 2 из 4
           </div>
           <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-            Выбери способ атаки
+            Как твой герой будет атаковать?
           </h3>
         </div>
 
@@ -488,7 +1180,6 @@ export function Lesson3AttackStep({
             type="button"
             onClick={() => {
               soundFx.playClick();
-              setAttackActionIdea(locomotionOpt.meleeIdeas[0] || '');
               updateAttackConfig(locomotionProfile, 'melee');
             }}
             className={`p-4 rounded-2xl border-2 text-left flex items-start gap-3 cursor-pointer transition-colors ${
@@ -497,15 +1188,15 @@ export function Lesson3AttackStep({
                 : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#E06B47]/60'
             }`}
           >
-            <div className="w-10 h-10 rounded-xl bg-white border border-[#F28C69]/50 text-[#B54325] flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-white border border-[#F28C69]/50 text-[#B54325] flex items-center justify-center shrink-0">
               <Swords className="w-5 h-5" />
             </div>
             <div className="space-y-1">
               <div className="font-display font-extrabold text-sm text-[#263D45]">
-                Вариант А · Ближний удар
+                Атака вблизи
               </div>
-              <p className="text-xs text-[#667D82]">
-                Рывок или взмах прямо перед героем — сбивает врагов вблизи по клавише J / X.
+              <p className="text-xs text-[#4C656C] leading-snug">
+                Герой бьёт врага прямо перед собой — например, ударом лапой, клювом, взмахом меча или быстрым рывком.
               </p>
             </div>
           </button>
@@ -514,7 +1205,6 @@ export function Lesson3AttackStep({
             type="button"
             onClick={() => {
               soundFx.playClick();
-              setAttackActionIdea(locomotionOpt.rangedIdeas[0] || '');
               updateAttackConfig(locomotionProfile, 'ranged');
             }}
             className={`p-4 rounded-2xl border-2 text-left flex items-start gap-3 cursor-pointer transition-colors ${
@@ -523,30 +1213,27 @@ export function Lesson3AttackStep({
                 : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#9679DD]/60'
             }`}
           >
-            <div className="w-10 h-10 rounded-xl bg-white border border-[#9679DD]/40 text-[#6E52B8] flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-white border border-[#9679DD]/40 text-[#6E52B8] flex items-center justify-center shrink-0">
               <Zap className="w-5 h-5" />
             </div>
             <div className="space-y-1">
               <div className="font-display font-extrabold text-sm text-[#263D45]">
-                Вариант Б · Дальний выстрел
+                Атака на расстоянии
               </div>
-              <p className="text-xs text-[#667D82]">
-                Запускает летящий снаряд вперёд по клавише J / X (и подходит для врагов на расстоянии).
+              <p className="text-xs text-[#4C656C] leading-snug">
+                Герой запускает снаряд во врага издалека — например, лазерный луч, магическую искру или светящееся перо.
               </p>
             </div>
           </button>
         </div>
 
-        {/* Action Idea Chips */}
+        {/* Creature-Aware Action Idea Chips */}
         <div className="space-y-2">
           <div className="text-xs font-bold text-[#263D45]">
-            Как выглядит движение атаки на картинке?
+            Какое движение покажем на картинке? (подобрано под твоего героя)
           </div>
           <div className="flex flex-wrap gap-2">
-            {(activeAttackType === 'ranged'
-              ? locomotionOpt.rangedIdeas
-              : locomotionOpt.meleeIdeas
-            ).map((idea) => (
+            {creatureIdeas.map((idea) => (
               <button
                 key={idea}
                 type="button"
@@ -568,126 +1255,224 @@ export function Lesson3AttackStep({
             type="text"
             value={attackActionIdea}
             onChange={(e) => setAttackActionIdea(e.target.value)}
-            placeholder="Или напиши свою идею позы атаки..."
+            placeholder="Или опиши движение атаки своими словами..."
             className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs sm:text-sm text-[#263D45]"
           />
         </div>
       </div>
 
-      {/* 1C. Attack Sprite Prompt, Upload & Side-by-Side Comparison */}
+      {/* 3. Prompt + Normalized Upload + Side-by-Side Comparison */}
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
-              Шаг 3 · Поза атаки (один статичный PNG)
+            <div className="text-xs font-extrabold text-[#168E86]">
+              Этап мастерской 3 из 4
             </div>
             <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-              Создай и сравни позу атаки с базовой позой
+              Создай позу атаки и сравни с обычной позой
             </h3>
           </div>
           <button
             type="button"
+            disabled={!canBuildValidPrompt}
             onClick={() => void handleCopyPrompt('attack', attackPrompt)}
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/50 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] disabled:opacity-45 border border-[#20B5A7]/50 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {copiedKey === 'attack' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-            <span>{copiedKey === 'attack' ? 'Промпт скопирован!' : 'Скопировать промпт'}</span>
+            <span>{copiedKey === 'attack' ? 'Подсказка скопирована!' : 'Скопировать подсказку'}</span>
           </button>
         </div>
 
-        <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 text-xs text-[#263D45] leading-relaxed select-all">
-          {attackPrompt}
-        </div>
+        {canBuildValidPrompt ? (
+          <div className="space-y-2">
+            <div className="text-xs text-[#4C656C] flex items-center gap-2">
+              <span
+                className="w-3.5 h-3.5 rounded-sm border border-[#BBD0CC] inline-block shrink-0"
+                style={{ backgroundColor: bgRecommendation.recommended.hex }}
+              />
+              <span>
+                Фон в подсказке: <strong>{bgRecommendation.recommended.label}</strong> ({bgRecommendation.reason})
+              </span>
+            </div>
+            <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 text-xs text-[#263D45] leading-relaxed select-all">
+              {attackPrompt}
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-[#F3C54A] bg-[#FFFDF4] p-3.5 text-xs text-[#6E5109]">
+            Сначала подключи базовый спрайт героя выше, чтобы подсказка знала, как выглядит твой персонаж.
+          </div>
+        )}
 
-        {/* Side-by-Side Comparison: Idle vs Attack */}
+        {/* Pending Confirmation Banner */}
+        {pendingCandidate && (
+          <div
+            data-testid="pending-attack-confirm-bar"
+            className="rounded-2xl border-2 border-[#20B5A7] bg-[#EAF8F6] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+          >
+            <div className="space-y-0.5">
+              <div className="font-display font-extrabold text-sm text-[#116E67]">
+                Проверь новую позу рядом с обычным героем!
+              </div>
+              <p className="text-xs text-[#264D53]">
+                Прежний спрайт атаки пока не заменён. Нажми «Использовать эту позу», если новый вариант подходит.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSideBySideOpen(true)}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#20B5A7]/50 bg-white text-xs font-bold text-[#116E67] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Eye className="w-4 h-4" />
+                <span>Посмотреть рядом</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingCandidate(null)}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#667D82] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Отменить
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-use-attack-pose-btn"
+                disabled={busy}
+                onClick={() => void confirmPendingAttackCandidate()}
+                className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>Использовать эту позу</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Side-by-Side Comparison: Idle vs Attack inside identical virtual frame */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-2">
-            <div className="text-xs font-extrabold text-[#667D82]">
-              Базовая поза (Idle) · образец внешности
-            </div>
-            <div className="h-44 rounded-xl bg-white border border-[#DFE9E7] flex items-center justify-center p-3">
-              {char.poses.idle ? (
-                char.poses.idle.startsWith('blob:') ? (
-                  <AssetBlobImage
-                    projectId={project.projectId}
-                    assetId={char.poses.idle.slice(5)}
-                    alt="Idle героя"
-                    className="max-h-full w-auto object-contain"
-                  />
-                ) : (
-                  <SpriteImage
-                    spriteKey={char.poses.idle.replace('preset:', '')}
-                    alt="Idle героя"
-                    className="max-h-full w-auto object-contain"
-                  />
-                )
-              ) : (
-                <span className="text-xs text-[#667D82]">Базовый спрайт не выбран</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[#4C656C]">
+                Обычная поза (Idle)
+              </span>
+              {resolvedIdleRef && (
+                <button
+                  type="button"
+                  onClick={() => idleRecoveryInputRef.current?.click()}
+                  className="text-[11px] font-bold text-[#168E86] hover:underline cursor-pointer"
+                >
+                  Заменить
+                </button>
               )}
             </div>
+            {resolvedIdleUrl ? (
+              <NormalizedPoseStageCanvas
+                imageUrl={resolvedIdleUrl}
+                animState="idle"
+                normMeta={idleNormMeta}
+                virtualSize={virtualSize}
+              />
+            ) : (
+              <div className="h-[180px] rounded-xl bg-white border border-dashed border-[#B7D1CD] flex flex-col items-center justify-center p-4 text-center gap-2">
+                <span className="text-xs text-[#667D82]">
+                  {idleCheckDone ? 'Базовый спрайт не выбран' : 'Загружаем базовый спрайт...'}
+                </span>
+                {idleCheckDone && (
+                  <button
+                    type="button"
+                    onClick={() => idleRecoveryInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-lg bg-[#EAF8F6] text-xs font-bold text-[#168E86] cursor-pointer"
+                  >
+                    Загрузить Idle
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="rounded-2xl border border-[#20B5A7]/50 bg-[#F4FBF9] p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-extrabold text-[#168E86]">
-                Поза атаки (Attack)
+                {pendingCandidate ? 'Новый вариант позы атаки' : 'Поза атаки (Attack)'}
               </span>
-              {hasAttackPose && (
+              {pendingCandidate ? (
+                <span className="text-[11px] font-extrabold text-[#8A6108]">
+                  Ожидает подтверждения
+                </span>
+              ) : hasAttackPose ? (
                 <span className="text-[11px] font-bold text-[#168E86] inline-flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Загружена</span>
+                  <span>Подключена</span>
                 </span>
-              )}
+              ) : null}
             </div>
-            <div
-              className="h-44 rounded-xl bg-white border border-[#DFE9E7] flex items-center justify-center p-3"
-              style={{
-                backgroundImage:
-                  'linear-gradient(45deg, #f3f7f6 25%, transparent 25%), linear-gradient(-45deg, #f3f7f6 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #f3f7f6 75%), linear-gradient(-45deg, transparent 75%, #f3f7f6 75%)',
-                backgroundSize: '14px 14px',
-                backgroundPosition: '0 0, 0 7px, 7px -7px, -7px 0px',
-              }}
-            >
-              {char.poses.attack ? (
-                char.poses.attack.startsWith('blob:') ? (
-                  <AssetBlobImage
-                    projectId={project.projectId}
-                    assetId={char.poses.attack.slice(5)}
-                    alt="Поза атаки героя"
-                    className="max-h-full w-auto object-contain"
-                  />
-                ) : (
-                  <SpriteImage
-                    spriteKey={char.poses.attack.replace('preset:', '')}
-                    alt="Поза атаки героя"
-                    className="max-h-full w-auto object-contain"
-                  />
-                )
-              ) : (
-                <div className="text-center space-y-1 px-4">
-                  <Sparkles className="w-6 h-6 text-[#20B5A7] mx-auto" />
-                  <div className="text-xs font-bold text-[#4C656C]">
-                    Загрузи PNG позы атаки
-                  </div>
+            {displayedAttackUrl ? (
+              <NormalizedPoseStageCanvas
+                imageUrl={displayedAttackUrl}
+                animState="attack"
+                normMeta={displayedAttackMeta}
+                virtualSize={virtualSize}
+              />
+            ) : (
+              <div className="h-[180px] rounded-xl bg-white border border-dashed border-[#20B5A7]/40 flex flex-col items-center justify-center p-4 text-center gap-1.5">
+                <Sparkles className="w-6 h-6 text-[#20B5A7]" />
+                <div className="text-xs font-bold text-[#4C656C]">
+                  Загрузи картинку позы атаки (PNG)
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Upload / Bg Removal / Library Controls */}
-        <input
-          ref={attackFileInputRef}
-          type="file"
-          accept="image/png,image/webp,image/*"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (file) void persistAttackSpriteFile(file, 'attack');
-          }}
-        />
+        {/* Comparison Quality Checks */}
+        {compareMetrics && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+            <div
+              className={`px-3 py-2 rounded-xl border flex items-center gap-2 ${
+                compareMetrics.scaleStatus === 'ok'
+                  ? 'bg-[#EAF8F6] border-[#20B5A7]/35 text-[#116E67]'
+                  : 'bg-[#FFF8E6] border-[#F3C54A] text-[#6E5109]'
+              }`}
+            >
+              {compareMetrics.scaleStatus === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-[#D98B14]" />
+              )}
+              <span>{compareMetrics.scaleMessage}</span>
+            </div>
+            <div
+              className={`px-3 py-2 rounded-xl border flex items-center gap-2 ${
+                compareMetrics.differsFromIdle
+                  ? 'bg-[#EAF8F6] border-[#20B5A7]/35 text-[#116E67]'
+                  : 'bg-[#FFF8E6] border-[#F3C54A] text-[#6E5109]'
+              }`}
+            >
+              {compareMetrics.differsFromIdle ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-[#D98B14]" />
+              )}
+              <span>{compareMetrics.diffMessage}</span>
+            </div>
+            <div
+              className={`px-3 py-2 rounded-xl border flex items-center gap-2 ${
+                compareMetrics.attackHasAlpha
+                  ? 'bg-[#EAF8F6] border-[#20B5A7]/35 text-[#116E67]'
+                  : 'bg-[#FFF8E6] border-[#F3C54A] text-[#6E5109]'
+              }`}
+            >
+              {compareMetrics.attackHasAlpha ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-[#D98B14]" />
+              )}
+              <span>{compareMetrics.alphaMessage}</span>
+            </div>
+          </div>
+        )}
 
+        {/* Upload / Library / Side-by-Side Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
@@ -697,7 +1482,9 @@ export function Lesson3AttackStep({
             className="min-h-[44px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-display font-bold text-xs sm:text-sm inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Upload className="w-4 h-4" />
-            <span>{char.poses.attack ? 'Заменить позу атаки PNG' : 'Загрузить позу атаки PNG'}</span>
+            <span>
+              {displayedAttackUrl ? 'Загрузить другой вариант' : 'Загрузить позу атаки PNG'}
+            </span>
           </button>
 
           <button
@@ -712,17 +1499,17 @@ export function Lesson3AttackStep({
             <span>Выбрать из библиотеки</span>
           </button>
 
-          {lastAttackFile && (
+          {resolvedIdleUrl && displayedAttackUrl && (
             <button
               type="button"
               onClick={() => {
-                setBgModalFile(lastAttackFile);
-                setBgModalTarget('attack');
+                soundFx.playClick();
+                setSideBySideOpen(true);
               }}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#F3C54A] bg-[#FFFDF4] text-xs font-bold text-[#8A6108] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#9679DD]/50 bg-[#F8F5FD] hover:bg-[#EFE8FC] text-xs sm:text-sm font-bold text-[#6E52B8] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Eraser className="w-4 h-4" />
-              <span>Очистить белый фон</span>
+              <Eye className="w-4 h-4" />
+              <span>Посмотреть рядом</span>
             </button>
           )}
         </div>
@@ -735,13 +1522,13 @@ export function Lesson3AttackStep({
         )}
       </div>
 
-      {/* 1D. Optional Ranged Projectile */}
+      {/* Optional Ranged Projectile */}
       {activeAttackType === 'ranged' && (
         <div className="rounded-3xl border border-[#9679DD]/45 bg-[#F9F7FE] p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8]">
-                Снаряд для выстрела (по желанию)
+              <div className="text-xs font-extrabold text-[#6E52B8]">
+                Картинка снаряда для выстрела (по желанию)
               </div>
               <p className="text-xs text-[#43346D]">
                 Можешь загрузить свой PNG снаряда или оставить встроенный энергетический заряд.
@@ -753,7 +1540,7 @@ export function Lesson3AttackStep({
               className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#9679DD]/40 text-xs font-bold text-[#6E52B8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {copiedKey === 'projectile' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedKey === 'projectile' ? 'Скопировано' : 'Промпт снаряда'}</span>
+              <span>{copiedKey === 'projectile' ? 'Скопировано' : 'Подсказка для снаряда'}</span>
             </button>
           </div>
 
@@ -774,7 +1561,7 @@ export function Lesson3AttackStep({
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
-                if (file) void persistAttackSpriteFile(file, 'projectile');
+                if (file) void persistProjectileFile(file);
               }}
             />
 
@@ -813,30 +1600,36 @@ export function Lesson3AttackStep({
                 />
               </div>
               <span className="text-xs font-bold text-[#168E86]">
-                Свой снаряд подключён к дальнему выстрелу ✓
+                Свой снаряд подключён к атаке на расстоянии ✓
               </span>
             </div>
           )}
         </div>
       )}
 
-      {/* 1E. Live Attack Sandbox Test */}
-      <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
-              Шаг 4 · Живая проверка атаки
+      {/* 4. Live Attack Verification */}
+      <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-1">
+            <div className="text-xs font-extrabold text-[#168E86]">
+              Этап мастерской 4 из 4
             </div>
-            <h3 className="font-display font-extrabold text-base text-[#263D45]">
-              Попробуй ударить или выстрелить по цели (клавиши J / X / F или кнопка Атака)
+            <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+              Попробуй атаковать тренировочную цель!
             </h3>
+            <p className="text-xs text-[#4C656C]">
+              Подойди к противнику и нажми кнопку Атака. Посмотри, как работает твоя новая способность.
+            </p>
+            <div className="text-[11px] font-semibold text-[#667D82]">
+              Управление: <strong>← / →</strong> или <strong>A / D</strong> — движение · <strong>J / X / F</strong> или кнопка <strong>«АТАКА»</strong>
+            </div>
           </div>
-          <div className="text-xs font-bold text-[#168E86] tabular-nums">
-            {enemyHit
-              ? 'Цель поражена ✓'
+          <div className="text-xs font-bold text-[#168E86] tabular-nums shrink-0">
+            {testedAttack && enemyHit
+              ? 'Атака проверена ✓'
               : testedAttack
-                ? 'Атака нажата ✓ · попади по врагу для бонуса'
-                : 'Запусти окно и нажми атаку'}
+                ? 'Удар есть · попади в цель'
+                : 'Нажми Play'}
           </div>
         </div>
 
@@ -882,12 +1675,83 @@ export function Lesson3AttackStep({
             });
           }}
         />
+
+        {testedAttack && enemyHit && (
+          <div
+            data-testid="mark-attack-success-note"
+            className="rounded-2xl border border-[#20B5A7]/45 bg-[#EAF8F6] p-3.5 flex items-center gap-3"
+          >
+            <div className="w-12 h-12 rounded-xl bg-white border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-end justify-center">
+              <SpriteImage
+                spriteKey={getMarkSpriteKey('celebrating')}
+                alt="Марк поздравляет с атакой"
+                className="w-full h-full object-contain object-bottom"
+              />
+            </div>
+            <div className="text-xs sm:text-sm text-[#116E67] font-semibold leading-snug">
+              Отлично! Твой герой переходит в позу атаки,{' '}
+              {activeAttackType === 'ranged'
+                ? 'выпускает снаряд вперёд'
+                : 'бьёт перед собой'}{' '}
+              и уверенно поражает цель. Теперь он готов ко второму уровню!
+            </div>
+          </div>
+        )}
       </div>
 
+      {/* Existing SpriteNormalizationPreviewModal (single unified normalization flow) */}
+      <SpriteNormalizationPreviewModal
+        isOpen={Boolean(normModalTarget && normFile && normAnalysis)}
+        file={normFile}
+        targetSlot={normModalTarget === 'idle' ? 'idle' : 'attack'}
+        slotLabel={normModalTarget === 'idle' ? 'Базовый герой (Idle)' : 'Поза атаки (Attack)'}
+        analysis={normAnalysis}
+        idleReferenceUrl={normModalTarget === 'attack' ? resolvedIdleUrl : undefined}
+        virtualSize={virtualSize}
+        onCancel={() => {
+          setNormModalTarget(null);
+          setNormFile(null);
+          setNormAnalysis(null);
+        }}
+        onOpenBgRemover={
+          normFile
+            ? () => {
+                setBgModalTarget(normModalTarget || 'attack');
+                setBgModalFile(normFile);
+                setNormModalTarget(null);
+              }
+            : undefined
+        }
+        onConfirm={async (adjustedMeta) => {
+          const target = normModalTarget;
+          const file = normFile;
+          const analysis = normAnalysis;
+          setNormModalTarget(null);
+          setNormFile(null);
+          setNormAnalysis(null);
+          if (!file || !target) return;
+          if (target === 'idle') {
+            await commitIdleSprite(file, adjustedMeta);
+            return;
+          }
+          // Stage in pendingCandidate for side-by-side comparison before overwriting working Attack
+          const previewUrl = URL.createObjectURL(file);
+          setPendingCandidate({
+            sourceKind: 'upload',
+            file,
+            previewUrl,
+            normMeta: adjustedMeta,
+            technicalCheck: analysis?.technicalCheck,
+          });
+          setSideBySideOpen(true);
+        }}
+      />
+
+      {/* Existing WhiteBgRemoverModal */}
       <WhiteBgRemoverModal
         isOpen={Boolean(bgModalTarget && bgModalFile)}
         sourceFile={bgModalFile}
-        title="Удаление белого фона"
+        title="Удаление фона вокруг спрайта"
         onClose={() => {
           setBgModalTarget(null);
           setBgModalFile(null);
@@ -896,64 +1760,75 @@ export function Lesson3AttackStep({
           const target = bgModalTarget || 'attack';
           setBgModalTarget(null);
           setBgModalFile(null);
-          await persistAttackSpriteFile(cleanedFile, target, true);
+          if (target === 'projectile') {
+            await persistProjectileFile(cleanedFile, true);
+          } else {
+            await startSpriteNormalization(cleanedFile, target);
+          }
         }}
       />
 
+      {/* Side-by-Side Idle vs Attack Modal */}
+      <AttackSideBySideModal
+        isOpen={sideBySideOpen && Boolean(resolvedIdleUrl && displayedAttackUrl)}
+        idleUrl={resolvedIdleUrl}
+        attackUrl={displayedAttackUrl}
+        idleMeta={idleNormMeta}
+        attackMeta={displayedAttackMeta}
+        virtualSize={virtualSize}
+        metrics={compareMetrics}
+        isPendingCandidate={Boolean(pendingCandidate)}
+        onClose={() => setSideBySideOpen(false)}
+        onConfirmUsePose={() => void confirmPendingAttackCandidate()}
+        onChooseAnother={() => {
+          setPendingCandidate(null);
+          attackFileInputRef.current?.click();
+        }}
+      />
+
+      {/* Library Picker for Attacks or Idle Characters */}
       <UnifiedAssetLibraryModal
         isOpen={libraryOpenFor !== null}
         project={project}
-        initialCategory="attacks"
+        initialCategory={libraryOpenFor === 'characters' ? 'characters' : 'attacks'}
         selectionMode
-        selectionButtonLabel="Выбрать позу атаки"
+        selectionButtonLabel={
+          libraryOpenFor === 'characters' ? 'Выбрать базового героя' : 'Сравнить и выбрать позу'
+        }
         onClose={() => setLibraryOpenFor(null)}
-        onSelectEntry={({ ref, assetRecord }) => {
+        onSelectEntry={async ({ ref, assetRecord, entry }) => {
+          const kind = libraryOpenFor;
           setLibraryOpenFor(null);
-          const now = new Date().toISOString();
-          onUpdateProject((prev) => {
-            const prevM3 = prev.missions['mission-03'] ?? {
-              missionId: 'mission-03',
-              status: 'in_progress' as const,
-              steps: {},
-            };
-            return {
+          if (kind === 'characters') {
+            onUpdateProject((prev) => ({
               ...prev,
               runnerGame: {
                 ...prev.runnerGame,
                 character: {
                   ...prev.runnerGame.character,
+                  lesson1HeroRef: ref,
                   poses: {
                     ...prev.runnerGame.character.poses,
-                    attack: ref,
+                    idle: ref,
                   },
-                  attackFrames: [ref],
-                  poseWorkflow: {
-                    ...(prev.runnerGame.character.poseWorkflow || {}),
-                    attack: {
-                      status: 'verified',
-                      identityConfirmed: true,
-                      updatedAt: now,
-                      source: 'upload',
-                    },
-                  },
+                  idleFrames: [ref],
                 },
               },
               assets: assetRecord
                 ? [...prev.assets.filter((a) => a.assetId !== assetRecord.assetId), assetRecord]
                 : prev.assets,
-              missions: {
-                ...prev.missions,
-                'mission-03': {
-                  ...prevM3,
-                  lesson3: {
-                    ...(prevM3.lesson3 || {}),
-                    attackConfigured: true,
-                    attackType: activeAttackType,
-                  },
-                },
-              },
-            };
+            }));
+            return;
+          }
+          const resolved = await resolveRefToDisplayUrl(project.projectId, ref);
+          setPendingCandidate({
+            sourceKind: 'library',
+            libraryRef: ref,
+            libraryAssetRecord: assetRecord,
+            previewUrl: resolved?.url || '',
+            title: entry.title,
           });
+          setSideBySideOpen(true);
         }}
       />
     </div>

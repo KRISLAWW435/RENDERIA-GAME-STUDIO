@@ -8,6 +8,7 @@ import {
 } from '../engine/startScreenLayout';
 import type { Project } from '../types/project';
 import { getBuiltinEnemyFrameRefs } from '../utils/enemySprites';
+import { resolveGameIntroVisualStyle } from '../utils/gameIntroTheme';
 import { buildExportedGameUiBundle } from '../utils/gameUiExportHtml';
 import { resolveEffectiveHeroConfig } from '../utils/heroConfig';
 import { getAllProjectBlobs } from './indexeddb';
@@ -46,6 +47,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     refs.add(cfg.startScreen.startScreenArtworkRef);
   }
   refs.add(cfg.startScreen.backgroundRef);
+  if (cfg.introStory?.backgroundAssetId) {
+    refs.add(cfg.introStory.backgroundAssetId);
+  }
   if (cfg.character.gameplay?.projectileSpriteRef) {
     refs.add(cfg.character.gameplay.projectileSpriteRef);
   }
@@ -166,6 +170,15 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   const safeTitle = escapeHtml(cfg.startScreen.title || 'Моя игра');
   const safeAuthor = escapeHtml(project.studentDisplayName);
   const exportedUi = buildExportedGameUiBundle(cfg.uiConfig);
+  const introVisual = resolveGameIntroVisualStyle(
+    cfg.uiConfig,
+    cfg.levels[0]?.themeId || cfg.themeId || 'forest',
+  );
+  const resolvedIntroBgRef =
+    cfg.introStory?.backgroundAssetId ||
+    cfg.levels[0]?.backgroundRef ||
+    cfg.startScreen.backgroundRef ||
+    'preset:bg:forest';
 
   const html = `<!doctype html>
 <html lang="ru">
@@ -319,6 +332,16 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       border-radius: 16px; touch-action: manipulation; user-select: none;
     }
     .attack-btn:active { background: #DD724F; }
+    @keyframes rgsMotePulse {
+      0%, 100% { opacity: 0.35; transform: scale(0.95); }
+      50% { opacity: 0.72; transform: scale(1.15); }
+    }
+    .rgs-intro-mote {
+      position: absolute;
+      border-radius: 9999px;
+      pointer-events: none;
+      animation: rgsMotePulse 2.8s ease-in-out infinite;
+    }
     @media (max-height: 540px) and (orientation: landscape) {
       .shell { padding: 4px 8px; gap: 6px; }
       .topbar { padding: 4px 10px; border-radius: 12px; }
@@ -353,14 +376,21 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         </div>
         ${exportedUi.markupHtml}
       </div>
-      <div id="storyIntroModal" style="display:none;position:absolute;inset:0;z-index:35;background:rgba(16,32,38,0.82);align-items:center;justify-content:center;padding:16px;">
-        <div style="width:100%;max-width:440px;background:#FFFFFF;border:1px solid #D4E6E3;border-radius:18px;padding:20px;box-shadow:0 20px 44px rgba(0,0,0,0.28);text-align:left;">
-          <div id="storyIntroMeta" style="font-size:12px;font-weight:700;color:#168E86;margin-bottom:6px;"></div>
-          <h3 id="storyIntroTitle" style="margin:0 0 8px 0;font-size:18px;font-weight:800;color:#1F373F;"></h3>
-          <p id="storyIntroText" style="margin:0 0 14px 0;font-size:14px;line-height:1.5;color:#355059;white-space:pre-line;"></p>
-          <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
-            <button id="storySkipBtn" type="button" style="min-height:40px;padding:8px 14px;border-radius:12px;background:#F4F8F7;color:#355059;border:1px solid #D4E6E3;font-size:12px;font-weight:700;">Пропустить</button>
-            <button id="storyStartBtn" type="button" style="min-height:40px;padding:8px 18px;border-radius:12px;background:#20B5A7;color:#FFFFFF;font-size:12px;font-weight:800;">Начать уровень</button>
+      <div id="storyIntroModal" role="dialog" aria-modal="true" style="display:none;position:absolute;inset:0;z-index:35;overflow:hidden;align-items:center;justify-content:center;padding:16px;font-family:${escapeHtml(introVisual.fontFamilyCss)};">
+        <img id="storyIntroBg" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scale(1.03);display:none;" />
+        <div style="position:absolute;inset:0;background:${escapeHtml(introVisual.scrimGradientCss)};"></div>
+        <span class="rgs-intro-mote" style="top:14%;left:12%;width:10px;height:10px;background:${escapeHtml(introVisual.moteColor)};filter:blur(1px);"></span>
+        <span class="rgs-intro-mote" style="top:22%;right:16%;width:8px;height:8px;background:${escapeHtml(introVisual.moteColor)};animation-delay:0.5s;"></span>
+        <span class="rgs-intro-mote" style="bottom:18%;left:20%;width:8px;height:8px;background:${escapeHtml(introVisual.moteColor)};animation-delay:1s;"></span>
+        <span class="rgs-intro-mote" style="bottom:20%;right:14%;width:12px;height:12px;background:${escapeHtml(introVisual.moteColor)};filter:blur(1px);animation-delay:1.4s;"></span>
+        <div style="position:relative;z-index:10;width:100%;max-width:580px;max-height:100%;overflow-y:auto;backdrop-filter:blur(10px);background:${escapeHtml(introVisual.panelBgCss)};border:${escapeHtml(introVisual.panelBorderCss)};border-radius:${escapeHtml(introVisual.panelRadiusCss)};box-shadow:${escapeHtml(introVisual.panelShadowCss)};padding:20px 24px;text-align:left;">
+          <div id="storyIntroMeta" style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:11px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;color:${escapeHtml(introVisual.eyebrowColor)};background:${escapeHtml(introVisual.eyebrowBgCss)};border:${escapeHtml(introVisual.eyebrowBorderCss)};margin-bottom:10px;"></div>
+          <h3 id="storyIntroTitle" style="margin:0 0 8px 0;font-family:${escapeHtml(introVisual.displayFontCss)};font-size:clamp(17px,2.5vw,23px);line-height:1.2;font-weight:800;color:${escapeHtml(introVisual.titleColor)};"></h3>
+          <div style="height:2px;width:92px;border-radius:9999px;background:${escapeHtml(introVisual.dividerCss)};margin-bottom:12px;"></div>
+          <p id="storyIntroText" style="margin:0 0 16px 0;font-size:clamp(12px,1.65vw,15px);line-height:1.55;font-weight:500;color:${escapeHtml(introVisual.textColor)};white-space:pre-line;"></p>
+          <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+            <button id="storySkipBtn" type="button" style="min-height:40px;padding:8px 16px;border-radius:12px;background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:12px;font-weight:800;">Пропустить</button>
+            <button id="storyStartBtn" type="button" style="min-height:42px;padding:8px 20px;border-radius:12px;background:${escapeHtml(introVisual.ctaBgCss)};color:${escapeHtml(introVisual.ctaFgColor)};border:${escapeHtml(introVisual.ctaBorderCss)};box-shadow:${escapeHtml(introVisual.ctaShadowCss)};font-size:13px;font-weight:800;">Начать приключение</button>
           </div>
         </div>
       </div>
@@ -478,14 +508,15 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       });
 
       var storyIntroModal = document.getElementById('storyIntroModal');
+      var storyIntroBg = document.getElementById('storyIntroBg');
       var storyIntroMeta = document.getElementById('storyIntroMeta');
       var storyIntroTitle = document.getElementById('storyIntroTitle');
       var storyIntroText = document.getElementById('storyIntroText');
       var storySkipBtn = document.getElementById('storySkipBtn');
       var storyStartBtn = document.getElementById('storyStartBtn');
-      var seenStoryIds = {};
+      var INTRO_BG_REF = ${JSON.stringify(resolvedIntroBgRef).replace(/</g, '\\u003c')};
       var storyOpen = false;
-      var currentMode = 'menu';
+      var launchLocked = false;
       var prevLives = -1;
       var prevCoins = 0;
       var prevScoreTarget = 0;
@@ -536,7 +567,6 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         initialState: 'menu',
         useExternalThemedHud: true,
         onStateChange: function(snap) {
-          currentMode = snap.mode;
           if (dpadWrap && controlsHint) {
             var isPlat = snap.gameplayMode === 'platformer';
             dpadWrap.style.display = isPlat ? 'flex' : 'none';
@@ -552,7 +582,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             rgsUiRoot.style.display = (snap.mode === 'menu' || snap.mode === 'ready') ? 'none' : 'block';
           }
           if (snap.mode === 'menu' || snap.mode === 'ready') {
-            seenStoryIds = {};
+            launchLocked = false;
             storyOpen = false;
             if (storyIntroModal) storyIntroModal.style.display = 'none';
             prevLives = snap.lives;
@@ -561,20 +591,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             prevScoreTarget = snap.score;
             return;
           }
-
-          if (snap.mode === 'playing' && GAME_CONFIG.levels && GAME_CONFIG.levels[snap.levelIndex]) {
-            var curLvl = GAME_CONFIG.levels[snap.levelIndex];
-            var st = curLvl && curLvl.introStory;
-            if (curLvl && st && st.enabled && (st.text || st.title) && !seenStoryIds[curLvl.id]) {
-              seenStoryIds[curLvl.id] = true;
-              storyOpen = true;
-              if (storyIntroMeta) storyIntroMeta.textContent = (curLvl.name || ('Уровень ' + (snap.levelIndex + 1))) + ' · История уровня';
-              if (storyIntroTitle) storyIntroTitle.textContent = st.title || 'Новое приключение';
-              if (storyIntroText) storyIntroText.textContent = st.text || '';
-              if (storyIntroModal) storyIntroModal.style.display = 'flex';
-              engine.togglePause();
-              return;
-            }
+          if (storyOpen) {
+            storyOpen = false;
+            if (storyIntroModal) storyIntroModal.style.display = 'none';
           }
 
           var vis = UI_CFG.visibility || {};
@@ -782,21 +801,45 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         }
       });
 
+      function commitStartFromIntro() {
+        if (launchLocked) return;
+        launchLocked = true;
+        storyOpen = false;
+        if (storyIntroModal) storyIntroModal.style.display = 'none';
+        engine.startGame(0);
+      }
+
       menuPlayBtn.addEventListener('click', function() {
         try {
           if (screen.orientation && typeof screen.orientation.lock === 'function') {
             screen.orientation.lock('landscape').catch(function(){});
           }
         } catch(e) {}
-        engine.startGame(0);
+        var intro = GAME_CONFIG.introStory;
+        var hasIntro = Boolean(intro && intro.enabled && (String(intro.text || '').trim() || String(intro.title || '').trim()));
+        if (hasIntro && storyIntroModal) {
+          if (storyOpen || launchLocked) return;
+          storyOpen = true;
+          var gameTitle = (GAME_CONFIG.startScreen && GAME_CONFIG.startScreen.title) ? GAME_CONFIG.startScreen.title : 'Начало приключения';
+          var bgRef = (intro && intro.backgroundAssetId) || INTRO_BG_REF;
+          if (storyIntroBg) {
+            if (bgRef && ASSET_URLS[bgRef]) {
+              storyIntroBg.src = ASSET_URLS[bgRef];
+              storyIntroBg.style.display = 'block';
+            } else {
+              storyIntroBg.style.display = 'none';
+            }
+          }
+          if (storyIntroMeta) storyIntroMeta.textContent = gameTitle;
+          if (storyIntroTitle) storyIntroTitle.textContent = (intro && intro.title) ? intro.title : gameTitle;
+          if (storyIntroText) storyIntroText.textContent = (intro && intro.text) ? intro.text : '';
+          storyIntroModal.style.display = 'flex';
+          return;
+        }
+        commitStartFromIntro();
       });
-      function dismissStory() {
-        storyOpen = false;
-        if (storyIntroModal) storyIntroModal.style.display = 'none';
-        if (currentMode === 'paused') engine.togglePause();
-      }
-      if (storySkipBtn) storySkipBtn.addEventListener('click', dismissStory);
-      if (storyStartBtn) storyStartBtn.addEventListener('click', dismissStory);
+      if (storySkipBtn) storySkipBtn.addEventListener('click', commitStartFromIntro);
+      if (storyStartBtn) storyStartBtn.addEventListener('click', commitStartFromIntro);
       if (rgsHudPauseBtn) {
         rgsHudPauseBtn.addEventListener('click', function() { engine.togglePause(); });
       }

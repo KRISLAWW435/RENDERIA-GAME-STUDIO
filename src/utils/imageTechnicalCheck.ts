@@ -201,12 +201,23 @@ export function analyzeCharacterRasterPixels(
     ? naturalWidth >= minReqWidth && naturalHeight >= minReqHeight && ratio >= 0.5 && ratio <= 4.5
     : naturalWidth >= minReqWidth && naturalHeight >= minReqHeight && ratio >= 0.35 && ratio <= 2.4;
 
-  if (isPlatform && hasAlpha && options.expectedPlatformSize === '2x1' && ratio < 1.3) {
+  const effectiveRatio =
+    isPlatform && hasAlpha && bounds && bounds.widthRatio > 0 && bounds.heightRatio > 0
+      ? (naturalWidth * bounds.widthRatio) / Math.max(1, naturalHeight * bounds.heightRatio)
+      : ratio;
+
+  if (isPlatform && hasAlpha && options.expectedPlatformSize === '1x1' && effectiveRatio > 1.45) {
     qualityWarning =
-      'Ты выбрал широкую платформу 2×1, а картинка почти квадратная. В игре она лучше смотрится, когда ширина примерно в 2 раза больше высоты.';
-  } else if (isPlatform && hasAlpha && options.expectedPlatformSize === '3x1' && ratio < 1.8) {
+      'Ты выбрал маленький блок 1×1, а картинка получилась вытянутой. Проверь превью на сетке — для блока 1×1 лучше подходит формат 1:1 «Профиль».';
+  } else if (isPlatform && hasAlpha && options.expectedPlatformSize === '2x1' && effectiveRatio < 1.35) {
     qualityWarning =
-      'Ты выбрал длинную платформу 3×1, а картинка узкая. Для длинной платформы лучше подходит вытянутая картинка (примерно 3:1).';
+      'Ты выбрал широкую платформу 2×1, а картинка почти квадратная. Проверь превью на сетке — для платформы 2×1 лучше выбрать формат 16:9 «Широкий экран».';
+  } else if (isPlatform && hasAlpha && options.expectedPlatformSize === '2x1' && effectiveRatio > 2.95) {
+    qualityWarning =
+      'Ты выбрал платформу 2×1, а картинка очень длинная. Проверь превью на сетке — возможно, для такой дороги лучше подойдёт размер 3×1.';
+  } else if (isPlatform && hasAlpha && options.expectedPlatformSize === '3x1' && effectiveRatio < 2.1) {
+    qualityWarning =
+      'Ты выбрал длинную платформу 3×1, а картинка недостаточно вытянутая. Проверь превью на сетке — для длинной платформы лучше подходит формат 4:1 «Панорама».';
   }
 
   const passed =

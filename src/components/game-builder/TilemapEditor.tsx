@@ -103,6 +103,7 @@ import {
   computeJumpVelocityForCells,
   resolveEffectiveHeroConfig,
 } from '../../utils/heroConfig';
+import { computeProportionalPlatformFit } from '../../utils/platformNormalization';
 import {
   LEVEL_EDITOR_TABS,
   buildLevelEditorCatalog,
@@ -1960,12 +1961,21 @@ export function TilemapEditor({
         const img = getCachedCanvasImg(src);
         if (img && img.complete && img.naturalWidth > 0) {
           const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
-          const aspectH = spanW * (b.sh / Math.max(1, b.sw));
-          const drawH = Math.max(cellPx * 0.72, Math.min(cellPx * 1.18, aspectH));
+          const fit = computeProportionalPlatformFit(b.sw, b.sh, spanW, cellPx);
           ctx.save();
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, x, y, spanW + 0.6, drawH);
+          ctx.drawImage(
+            img,
+            b.sx,
+            b.sy,
+            b.sw,
+            b.sh,
+            x + fit.offsetX,
+            y + fit.offsetY,
+            fit.drawW + 0.6,
+            fit.drawH,
+          );
           ctx.restore();
         } else {
           ctx.fillStyle = '#3E6B48';
@@ -1987,7 +1997,18 @@ export function TilemapEditor({
           const img = getCachedCanvasImg(src);
           if (img && img.complete && img.naturalWidth > 0) {
             const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
-            ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, x, y, cellPx + 0.6, cellPx + 0.6);
+            const fit = computeProportionalPlatformFit(b.sw, b.sh, cellPx, cellPx);
+            ctx.drawImage(
+              img,
+              b.sx,
+              b.sy,
+              b.sw,
+              b.sh,
+              x + fit.offsetX,
+              y + fit.offsetY,
+              fit.drawW + 0.6,
+              fit.drawH + 0.6,
+            );
           } else {
             ctx.fillStyle = '#3E6B48';
             ctx.fillRect(x, y, cellPx + 0.6, cellPx + 0.6);
@@ -2236,9 +2257,18 @@ export function TilemapEditor({
         const img = getCachedCanvasImg(src);
         if (img && img.complete && img.naturalWidth > 0) {
           const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
-          const aspectH = spanW * (b.sh / Math.max(1, b.sw));
-          const drawH = Math.max(cellPx * 0.72, Math.min(cellPx * 1.18, aspectH));
-          ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, hx, hy, spanW, drawH);
+          const fit = computeProportionalPlatformFit(b.sw, b.sh, spanW, cellPx);
+          ctx.drawImage(
+            img,
+            b.sx,
+            b.sy,
+            b.sw,
+            b.sh,
+            hx + fit.offsetX,
+            hy + fit.offsetY,
+            fit.drawW,
+            fit.drawH,
+          );
         } else {
           ctx.fillStyle = '#0F766E';
           ctx.fillRect(hx + 1, hy + 1, spanW - 2, cellPx - 2);
@@ -2394,9 +2424,18 @@ export function TilemapEditor({
           const img = getCachedCanvasImg(src);
           if (img && img.complete && img.naturalWidth > 0) {
             const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
-            const aspectH = dw * (b.sh / Math.max(1, b.sw));
-            const drawH = Math.max(cellPx * 0.72, Math.min(cellPx * 1.18, aspectH));
-            ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, dx, dy, dw, drawH);
+            const fit = computeProportionalPlatformFit(b.sw, b.sh, dw, cellPx);
+            ctx.drawImage(
+              img,
+              b.sx,
+              b.sy,
+              b.sw,
+              b.sh,
+              dx + fit.offsetX,
+              dy + fit.offsetY,
+              fit.drawW,
+              fit.drawH,
+            );
           } else {
             ctx.fillStyle = '#0F766E';
             ctx.fillRect(dx + 1, dy + 1, dw - 2, cellPx - 2);

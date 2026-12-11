@@ -4913,9 +4913,11 @@ export const STANDALONE_RUNNER_JS = `
               var srcY = sbW && sbW.h > 0 ? sbW.y : 0;
               var srcW = sbW && sbW.w > 0 ? sbW.w : sImgWide.naturalWidth;
               var srcH = sbW && sbW.h > 0 ? sbW.h : sImgWide.naturalHeight;
-              var idealH = spanW * (srcH / Math.max(1, srcW));
-              var drawSpanH = Math.max(stile.h * 0.72, Math.min(stile.h * 1.18, idealH));
-              ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, tx, stile.y, spanW + 0.6, drawSpanH);
+              var fitScaleW = Math.min(spanW / Math.max(1, srcW), stile.h / Math.max(1, srcH));
+              var drawSpanW = srcW * fitScaleW;
+              var drawSpanH = srcH * fitScaleW;
+              var drawSpanX = tx + (spanW - drawSpanW) * 0.5;
+              ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, drawSpanX, stile.y, drawSpanW + 0.6, drawSpanH);
             } else {
               ctx.fillStyle = stile.category === 'platform'
                 ? (lvl.groundAccentColor || '#66B05E')
@@ -4951,7 +4953,15 @@ export const STANDALONE_RUNNER_JS = `
               if (sImg && sImg.complete && sImg.naturalWidth > 0) {
                 var sb = getSpriteContentBounds(sImg);
                 if (sb && sb.w > 0 && sb.h > 0) {
-                  ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+                  var fit1Scale = Math.min(stile.w / Math.max(1, sb.w), stile.h / Math.max(1, sb.h));
+                  var fit1W = sb.w * fit1Scale;
+                  var fit1H = sb.h * fit1Scale;
+                  var fit1X = tx + (stile.w - fit1W) * 0.5;
+                  if (Math.abs(fit1W - stile.w) < 0.5 && Math.abs(fit1H - stile.h) < 0.5) {
+                    ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+                  } else {
+                    ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, fit1X, stile.y, fit1W, fit1H);
+                  }
                 } else {
                   ctx.drawImage(sImg, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
                 }
@@ -5036,9 +5046,11 @@ export const STANDALONE_RUNNER_JS = `
               if (mpImg && mpImg.complete && mpImg.naturalWidth > 0) {
                 var sbMp = getSpriteContentBounds(mpImg);
                 if (sbMp && sbMp.w > 0 && sbMp.h > 0) {
-                  var idealMpH = mCellSpan > 1 ? mCellW * (sbMp.h / Math.max(1, sbMp.w)) : mCellH;
-                  var drawMpH = mCellSpan > 1 ? Math.max(mCellH * 0.72, Math.min(mCellH * 1.18, idealMpH)) : mCellH;
-                  ctx.drawImage(mpImg, sbMp.x, sbMp.y, sbMp.w, sbMp.h, mCellX, mCellY, mCellW, drawMpH);
+                  var fitMpScale = Math.min(mCellW / Math.max(1, sbMp.w), mCellH / Math.max(1, sbMp.h));
+                  var drawMpW = sbMp.w * fitMpScale;
+                  var drawMpH = sbMp.h * fitMpScale;
+                  var drawMpX = mCellX + (mCellW - drawMpW) * 0.5;
+                  ctx.drawImage(mpImg, sbMp.x, sbMp.y, sbMp.w, sbMp.h, drawMpX, mCellY, drawMpW, drawMpH);
                 } else {
                   ctx.drawImage(mpImg, mCellX, mCellY, mCellW, mCellH);
                 }

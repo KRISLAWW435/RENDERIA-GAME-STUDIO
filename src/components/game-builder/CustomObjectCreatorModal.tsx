@@ -6,6 +6,7 @@ import {
   Eraser,
   ExternalLink,
   Film,
+  HelpCircle,
   Plus,
   Scissors,
   Sparkles,
@@ -51,8 +52,10 @@ import {
   getPlatformShapeSvgDataUrl,
   getPlatformSizeSvgDataUrl,
 } from '../../utils/platformVisuals';
+import { normalizePlatformImageFile } from '../../utils/platformNormalization';
 import { soundFx } from '../../utils/soundFx';
 import { AssetBackgroundHelp } from '../common/AssetBackgroundHelp';
+import { PlatformFormatGuideModal } from '../common/PlatformFormatGuideModal';
 import { WhiteBgRemoverModal } from '../common/WhiteBgRemoverModal';
 import { PlatformPreviewPanel } from './PlatformPreviewPanel';
 
@@ -455,6 +458,15 @@ export function CustomObjectCreatorModal({
   const [previewPose, setPreviewPose] = useState<EnemyPoseSlot>('run');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [formatGuideOpen, setFormatGuideOpen] = useState(false);
+  const [normalizedBlockFile, setNormalizedBlockFile] = useState<File | null>(null);
+  const [normalizedBlockUrl, setNormalizedBlockUrl] = useState('');
+  const [normalizedBlockDims, setNormalizedBlockDims] = useState<{
+    width: number;
+    height: number;
+    note: string;
+    aspectWarning?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -467,25 +479,60 @@ export function CustomObjectCreatorModal({
     if (!mainFile) {
       setMainPreviewUrl('');
       setQualityReport(null);
+      setNormalizedBlockFile(null);
+      setNormalizedBlockUrl('');
+      setNormalizedBlockDims(null);
       return;
     }
     const url = URL.createObjectURL(mainFile);
     setMainPreviewUrl(url);
     let active = true;
-    void analyzeCustomObjectImage(
-      mainFile,
-      category,
-      category === 'block' ? platformSize : undefined,
-    )
-      .then((rep) => {
-        if (active) setQualityReport(rep);
-      })
-      .catch(() => {
-        if (active) setQualityReport(null);
-      });
+    let createdNormUrl = '';
+
+    void (async () => {
+      try {
+        const rep = await analyzeCustomObjectImage(
+          mainFile,
+          category,
+          category === 'block' ? platformSize : undefined,
+        );
+        if (!active) return;
+        setQualityReport(rep);
+        if (category === 'block' && !rep.isJpeg && rep.hasAlpha) {
+          const norm = await normalizePlatformImageFile(mainFile, platformSize);
+          if (!active) return;
+          createdNormUrl = URL.createObjectURL(norm.file);
+          setNormalizedBlockFile(norm.file);
+          setNormalizedBlockUrl(createdNormUrl);
+          const curSpec = getPlatformSizeSpec(platformSize);
+          setNormalizedBlockDims({
+            width: norm.normalizedWidth,
+            height: norm.normalizedHeight,
+            note:
+              norm.trimmedMarginPercent > 3
+                ? `Лишние прозрачные поля обрезаны (−${norm.trimmedMarginPercent}%), пропорции сохранены (${norm.normalizedWidth}×${norm.normalizedHeight} px под ${curSpec.ratioLabel}).`
+                : `Платформа нормализована с сохранением пропорций (${norm.normalizedWidth}×${norm.normalizedHeight} px под ${curSpec.ratioLabel}).`,
+            aspectWarning: norm.aspectEvaluation.warning,
+          });
+        } else {
+          setNormalizedBlockFile(null);
+          setNormalizedBlockUrl('');
+          setNormalizedBlockDims(null);
+        }
+      } catch {
+        if (active) {
+          setQualityReport(null);
+          setNormalizedBlockFile(null);
+          setNormalizedBlockUrl('');
+          setNormalizedBlockDims(null);
+        }
+      }
+    })();
+
     return () => {
       active = false;
       URL.revokeObjectURL(url);
+      if (createdNormUrl) URL.revokeObjectURL(createdNormUrl);
     };
   }, [mainFile, category, platformSize]);
 
@@ -643,19 +690,39 @@ export function CustomObjectCreatorModal({
         setSaving(false);
         return;
       }
-      const dims =
+      let fileToSave = mainFile;
+      let dims =
         qualityReport ??
         (await analyzeCustomObjectImage(
           mainFile,
           category,
           category === 'block' ? platformSize : undefined,
         ));
+      if (category === 'block') {
+        if (normalizedBlockFile && normalizedBlockDims) {
+          fileToSave = normalizedBlockFile;
+          dims = {
+            ...dims,
+            width: normalizedBlockDims.width,
+            height: normalizedBlockDims.height,
+          };
+        } else {
+          const norm = await normalizePlatformImageFile(mainFile, platformSize);
+          fileToSave = norm.file;
+          dims = {
+            ...dims,
+            width: norm.normalizedWidth,
+            height: norm.normalizedHeight,
+            hasAlpha: norm.hasAlpha || dims.hasAlpha,
+          };
+        }
+      }
       const assetId = `custom-${category}-${Date.now()}`;
       const selectedMeta = CATEGORY_CARDS.find((c) => c.id === category)!;
       const label = name.trim() || mainFile.name.replace(/\.[^.]+$/, '') || selectedMeta.title;
 
-      await saveAssetBlob(project.projectId, assetId, mainFile, mainFile.name);
-      const objectUrl = URL.createObjectURL(mainFile);
+      await saveAssetBlob(project.projectId, assetId, fileToSave, fileToSave.name);
+      const objectUrl = URL.createObjectURL(fileToSave);
       const ref = `blob:${assetId}`;
       const extraObjectUrls: Record<string, string> = {};
       let enemyProfile: Partial<EnemyProfileConfig> | undefined;
@@ -761,8 +828,8 @@ export function CustomObjectCreatorModal({
           ].filter(Boolean),
           purpose: selectedMeta.purpose,
           materialRole: category,
-          blob: mainFile,
-          fileName: mainFile.name,
+          blob: fileToSave,
+          fileName: fileToSave.name,
           width: dims.width,
           height: dims.height,
           hasAlpha: dims.hasAlpha,
@@ -878,13 +945,26 @@ export function CustomObjectCreatorModal({
           {/* Platform Size, Shape & Material (when creating a platform) */}
           {category === 'block' && (
             <div className="space-y-4 bg-[#15202C] border border-[#25374A] rounded-2xl p-4">
-              <div>
-                <p className="text-xs font-extrabold uppercase tracking-wider text-[#FBBF24]">
-                  Размер, форма и материал платформы
-                </p>
-                <p className="text-[11px] text-[#94A3B8]">
-                  Выбери 1×1 (модульный блок), 2×1 (широкая цельная платформа) или 3×1 (длинный мост).
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#FBBF24]">
+                    Размер, форма и материал платформы
+                  </p>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Выбери 1×1 (модульный блок), 2×1 (широкая цельная платформа) или 3×1 (длинный мост).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setFormatGuideOpen(true);
+                  }}
+                  className="min-h-[32px] px-3 py-1 rounded-xl border border-[#20B5A7]/50 bg-[#12232B] hover:border-[#20B5A7] text-[11px] font-extrabold text-[#5EEAD4] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                  <span>Как выбрать формат?</span>
+                </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -898,20 +978,30 @@ export function CustomObjectCreatorModal({
                         soundFx.playClick();
                         setPlatformSize(opt.id);
                       }}
-                      className={`rounded-xl p-2.5 border text-left transition-all cursor-pointer flex items-center gap-2.5 ${
+                      className={`rounded-xl p-2.5 border text-left transition-all cursor-pointer flex flex-col gap-2 ${
                         active
                           ? 'bg-[#20B5A7]/15 border-[#20B5A7] text-white'
                           : 'bg-[#0D1620] border-[#2C4157] text-[#CBD5E1] hover:border-[#3B556E]'
                       }`}
                     >
-                      <img
-                        src={getPlatformSizeSvgDataUrl(opt.id)}
-                        alt={opt.title}
-                        className="w-16 h-12 rounded-lg bg-white/95 p-1 object-contain shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-extrabold leading-tight">{opt.title}</div>
-                        <div className="text-[10px] text-[#5EEAD4] mt-0.5">{opt.placementLabel}</div>
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={getPlatformSizeSvgDataUrl(opt.id)}
+                          alt={opt.title}
+                          className="w-16 h-12 rounded-lg bg-white/95 p-1 object-contain shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold leading-tight">
+                            {opt.title} — {opt.ratioLabel}
+                          </div>
+                          <div className="text-[10px] text-[#5EEAD4] mt-0.5">{opt.placementLabel}</div>
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-[#0B1218]/75 border border-[#25374A] px-2 py-1.5 text-[10px] leading-snug space-y-0.5">
+                        <div className="font-extrabold text-[#5EEAD4]">
+                          {opt.generationFormatHint}
+                        </div>
+                        <div className="text-[#94A3B8]">{opt.generationFormatExplanation}</div>
                       </div>
                     </button>
                   );
@@ -1115,6 +1205,20 @@ export function CustomObjectCreatorModal({
                         : 'твоя декорация'
               }
               onOpenBuiltInRemover={mainFile ? () => setBgModalTarget('main') : undefined}
+              platformFormatInfo={
+                category === 'block'
+                  ? {
+                      sizeLabel: sizeSpec.ratioLabel,
+                      formatRatio: sizeSpec.generationFormatRatio,
+                      formatName: sizeSpec.generationFormatName,
+                      explanation: sizeSpec.generationFormatExplanation,
+                      onOpenFormatGuide: () => {
+                        soundFx.playClick();
+                        setFormatGuideOpen(true);
+                      },
+                    }
+                  : undefined
+              }
             />
 
             <div className="flex flex-wrap items-center gap-4">
@@ -1180,14 +1284,16 @@ export function CustomObjectCreatorModal({
             {category === 'block' && (
               <PlatformPreviewPanel
                 project={project}
-                previewSrc={mainPreviewUrl || undefined}
+                previewSrc={(normalizedBlockUrl || mainPreviewUrl) || undefined}
                 sizeId={platformSize}
                 hasAlpha={qualityReport?.hasAlpha}
-                width={qualityReport?.width}
-                height={qualityReport?.height}
+                width={normalizedBlockDims?.width ?? qualityReport?.width}
+                height={normalizedBlockDims?.height ?? qualityReport?.height}
                 themeId={activeThemeId}
                 variant="dark"
-                defaultTab="ingame"
+                defaultTab="grid"
+                normalizationNote={normalizedBlockDims?.note}
+                aspectWarning={normalizedBlockDims?.aspectWarning}
               />
             )}
 
@@ -1647,6 +1753,12 @@ export function CustomObjectCreatorModal({
           }
           setBgModalTarget(null);
         }}
+      />
+      <PlatformFormatGuideModal
+        isOpen={formatGuideOpen}
+        selectedSizeId={platformSize}
+        variant="dark"
+        onClose={() => setFormatGuideOpen(false)}
       />
     </div>
   );

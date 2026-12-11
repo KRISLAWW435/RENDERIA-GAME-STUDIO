@@ -1,5 +1,13 @@
 import { Eraser, ExternalLink, Info, Sparkles } from 'lucide-react';
 
+export interface PlatformFormatHelpInfo {
+  sizeLabel: string;
+  formatRatio: string;
+  formatName: string;
+  explanation: string;
+  onOpenFormatGuide?: () => void;
+}
+
 export interface AssetBackgroundHelpProps {
   /** Subject label tailored subtly to context while keeping unified wording */
   objectLabel?: string;
@@ -9,6 +17,8 @@ export interface AssetBackgroundHelpProps {
   compact?: boolean;
   /** Optional click handler to open built-in white background remover as backup */
   onOpenBuiltInRemover?: () => void;
+  /** Optional platform format guidance shown inside the Google Flow card & steps */
+  platformFormatInfo?: PlatformFormatHelpInfo;
 }
 
 export const GOOGLE_FLOW_URL = 'https://labs.google/fx/tools/flow';
@@ -30,6 +40,7 @@ export function AssetBackgroundHelp({
   variant = 'light',
   compact = false,
   onOpenBuiltInRemover,
+  platformFormatInfo,
 }: AssetBackgroundHelpProps) {
   const isDark = variant === 'dark';
 
@@ -87,7 +98,7 @@ export function AssetBackgroundHelp({
               : 'bg-white border-[#DFE9E7]'
           }`}
         >
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div
               className={`text-xs font-extrabold ${
                 isDark ? 'text-[#5EEAD4]' : 'text-[#168E86]'
@@ -102,6 +113,33 @@ export function AssetBackgroundHelp({
             >
               Google Flow создаёт изображение по твоему промпту на чистом однотонном фоне.
             </div>
+            {platformFormatInfo && (
+              <div
+                data-testid="asset-help-platform-format"
+                className={`rounded-lg border px-2.5 py-2 text-[11px] leading-snug space-y-1 ${
+                  isDark
+                    ? 'bg-[#12232B] border-[#20B5A7]/40 text-[#CCFBF1]'
+                    : 'bg-[#F4FBF9] border-[#20B5A7]/35 text-[#263D45]'
+                }`}
+              >
+                <div className="font-extrabold text-[#168E86]">
+                  Формат в Nano Banana для {platformFormatInfo.sizeLabel}:{' '}
+                  {platformFormatInfo.formatRatio} · {platformFormatInfo.formatName}
+                </div>
+                <div>{platformFormatInfo.explanation}</div>
+                {platformFormatInfo.onOpenFormatGuide && (
+                  <button
+                    type="button"
+                    onClick={platformFormatInfo.onOpenFormatGuide}
+                    className={`font-extrabold underline cursor-pointer ${
+                      isDark ? 'text-[#5EEAD4]' : 'text-[#168E86]'
+                    }`}
+                  >
+                    Как выбрать формат?
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <a
             href={GOOGLE_FLOW_URL}
@@ -175,27 +213,33 @@ export function AssetBackgroundHelp({
               : 'grid-cols-[repeat(auto-fit,minmax(240px,1fr))]'
           }`}
         >
-          {BACKGROUND_REMOVAL_STEPS.map((stepText, idx) => (
-            <li
-              key={stepText}
-              className={`p-2.5 rounded-xl border leading-snug flex items-start gap-2.5 ${
-                isDark
-                  ? 'bg-[#131F2D] border-[#263C52] text-slate-200'
-                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
-              }`}
-            >
-              <span
-                className={`w-6 h-6 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center shrink-0 tabular-nums ${
+          {BACKGROUND_REMOVAL_STEPS.map((stepText, idx) => {
+            const displayStepText =
+              idx === 1 && platformFormatInfo
+                ? `Открой Google Flow, выбери формат ${platformFormatInfo.formatRatio} «${platformFormatInfo.formatName}» и создай изображение.`
+                : stepText;
+            return (
+              <li
+                key={stepText}
+                className={`p-2.5 rounded-xl border leading-snug flex items-start gap-2.5 ${
                   isDark
-                    ? 'bg-[#7C3AED]/30 text-[#DDD6FE]'
-                    : 'bg-[#EDE6FA] text-[#5B3FA8]'
+                    ? 'bg-[#131F2D] border-[#263C52] text-slate-200'
+                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
                 }`}
               >
-                {idx + 1}
-              </span>
-              <span className="font-semibold pt-0.5">{stepText}</span>
-            </li>
-          ))}
+                <span
+                  className={`w-6 h-6 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center shrink-0 tabular-nums ${
+                    isDark
+                      ? 'bg-[#7C3AED]/30 text-[#DDD6FE]'
+                      : 'bg-[#EDE6FA] text-[#5B3FA8]'
+                  }`}
+                >
+                  {idx + 1}
+                </span>
+                <span className="font-semibold pt-0.5">{displayStepText}</span>
+              </li>
+            );
+          })}
         </ol>
 
         {onOpenBuiltInRemover && (

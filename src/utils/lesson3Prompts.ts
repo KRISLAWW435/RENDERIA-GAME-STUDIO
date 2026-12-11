@@ -998,6 +998,13 @@ export interface PlatformSizeSpec {
   summary: string;
   recommendedPxLabel: string;
   promptAspectText: string;
+  generationFormatRatio: '1:1' | '16:9' | '4:1';
+  generationFormatName: string;
+  generationFormatHint: string;
+  generationFormatExplanation: string;
+  promptFormatRequirement: string;
+  virtualWidthPx: number;
+  virtualHeightPx: number;
   recommended?: boolean;
 }
 
@@ -1013,6 +1020,15 @@ export const PLATFORM_SIZE_OPTIONS: PlatformSizeSpec[] = [
     summary: 'Одна клетка — легко соединять в дорожки, лестницы и опоры.',
     recommendedPxLabel: 'квадрат 1:1 (например 256×256 px)',
     promptAspectText: 'квадратный модульный блок 1×1 с ровными левым и правым краями для стыковки в ряд',
+    generationFormatRatio: '1:1',
+    generationFormatName: 'Профиль',
+    generationFormatHint: 'Формат для генерации: 1:1 · Профиль',
+    generationFormatExplanation:
+      'Выбери квадратный формат. Он подходит для небольшого блока на одну клетку.',
+    promptFormatRequirement:
+      'один компактный квадратный объект, без пустых полей, с небольшим отступом от краёв',
+    virtualWidthPx: 256,
+    virtualHeightPx: 256,
   },
   {
     id: '2x1',
@@ -1025,6 +1041,15 @@ export const PLATFORM_SIZE_OPTIONS: PlatformSizeSpec[] = [
     summary: 'Широкий уступ или мини-остров — ставится целиком и сразу готов к прыжкам.',
     recommendedPxLabel: 'широкая 2:1 (например 512×256 px)',
     promptAspectText: 'одна цельная горизонтальная широкая платформа формата 2:1 (ширина в 2 раза больше высоты)',
+    generationFormatRatio: '16:9',
+    generationFormatName: 'Широкий экран',
+    generationFormatHint: 'Формат для генерации: 16:9 · Широкий экран',
+    generationFormatExplanation:
+      'Выбери широкий формат 16:9. Он подходит для платформы на две клетки.',
+    promptFormatRequirement:
+      'цельная горизонтальная платформа, занимающая большую часть ширины изображения. Не квадратный блок и не два отдельных блока рядом',
+    virtualWidthPx: 512,
+    virtualHeightPx: 256,
     recommended: true,
   },
   {
@@ -1038,6 +1063,15 @@ export const PLATFORM_SIZE_OPTIONS: PlatformSizeSpec[] = [
     summary: 'Длинный мост, балкон или площадка на 3 клетки в одном рисунке.',
     recommendedPxLabel: 'длинная 3:1 (например 768×256 px)',
     promptAspectText: 'одна цельная вытянутая длинная платформа или мост формата 3:1 (ширина в 3 раза больше высоты)',
+    generationFormatRatio: '4:1',
+    generationFormatName: 'Панорама',
+    generationFormatHint: 'Формат для генерации: 4:1 · Панорама',
+    generationFormatExplanation:
+      'Выбери формат 4:1. Он поможет создать длинную платформу на три клетки.',
+    promptFormatRequirement:
+      'единая длинная горизонтальная конструкция, занимающая почти всю ширину изображения. Не создавать повторяющиеся отдельные квадратные блоки',
+    virtualWidthPx: 768,
+    virtualHeightPx: 256,
   },
 ];
 
@@ -1265,14 +1299,16 @@ export function buildLesson3PlatformPrompt(params: {
 
   return [
     `Создай отдельный игровой ассет платформы для 2D-платформера.`,
-    `Размер и формат: ${sizeSpec.promptAspectText}.`,
+    `Размер на игровой сетке: ${sizeSpec.promptAspectText}.`,
+    `Рекомендуемый формат изображения в Google Flow / Nano Banana: ${sizeSpec.generationFormatRatio} «${sizeSpec.generationFormatName}» (${sizeSpec.generationFormatExplanation}).`,
+    `Требование к заполнению кадра: ${sizeSpec.promptFormatRequirement}.`,
     `Силуэт: ${shapeClause}.`,
     `Материал и фактура: ${materialSpec.promptDetail}.`,
     detailSentence,
     `Мир игры: «${world}», стиль графики: ${visualStyle}${palette ? `, цвета: ${palette}` : ''}.`,
     `Ракурс: строго прямой 2D вид сбоку (2D side-view) — никакой 3D-перспективы сверху или изометрии. Верхняя кромка должна быть горизонтальной, ровной и понятной — именно по ней будет бегать и прыгать герой.`,
     edgeRule,
-    `Объект полностью помещается внутри кадра с чистым отступом, без персонажа, без фона неба или комнаты, на ровном контрастном однотонном белом фоне (#FFFFFF) для лёгкого удаления фона. Без текста и логотипов.`,
+    `Объект полностью помещается внутри кадра с небольшим отступом, без лишних пустых полей, без персонажа, без фона неба или комнаты, на ровном контрастном однотонном белом фоне (#FFFFFF) для лёгкого удаления фона. Без текста и логотипов.`,
   ].join(' ');
 }
 

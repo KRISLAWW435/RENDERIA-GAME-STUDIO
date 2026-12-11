@@ -5,6 +5,7 @@ import type { PlatformSizeId, Project, ThemeId } from '../../types/project';
 import { getPlatformSizeSpec } from '../../utils/lesson3Prompts';
 import { inferThemeIdFromWorld } from '../../utils/levelEditorLibrary';
 import { BACKGROUND_PRESETS, resolvePresetAssetDataUrl } from '../../assets/starterLibrary';
+import { computeProportionalPlatformFit } from '../../utils/platformNormalization';
 import { soundFx } from '../../utils/soundFx';
 
 export type PlatformPreviewTab = 'transparency' | 'grid' | 'ingame';
@@ -22,6 +23,8 @@ interface PlatformPreviewPanelProps {
   defaultTab?: PlatformPreviewTab;
   title?: string;
   large?: boolean;
+  normalizationNote?: string;
+  aspectWarning?: string;
 }
 
 const WORLD_SKY_COLORS: Record<ThemeId, [string, string]> = {
@@ -123,6 +126,8 @@ export function PlatformPreviewPanel({
   defaultTab = 'transparency',
   title,
   large = false,
+  normalizationNote,
+  aspectWarning,
 }: PlatformPreviewPanelProps) {
   const isDark = variant === 'dark';
   const sizeSpec = useMemo(() => getPlatformSizeSpec(sizeId), [sizeId]);
@@ -288,40 +293,29 @@ export function PlatformPreviewPanel({
         drawNeighborBlock(leftPlatX, leftPlatY, 2);
         drawNeighborBlock(rightPlatX, rightPlatY, 2);
 
-        // 3. Created Platform (exact cohesive spanCols * cellPx width or 1x1 modular blocks)
+        // 3. Created Platform (proportional top-aligned fit inside exact spanCols * cellPx grid box)
         if (platRes.img && platBounds) {
-          if (spanCols === 1) {
-            // Draw 1x1 modular block + optional neighbor tile preview
-            ctx.drawImage(
-              platRes.img,
-              platBounds.sx,
-              platBounds.sy,
-              platBounds.sw,
-              platBounds.sh,
-              platX,
-              platY,
-              cellPx,
-              cellPx,
-            );
-          } else {
-            const aspectH = platColsTotalW * (platBounds.sh / Math.max(1, platBounds.sw));
-            const drawH = Math.max(cellPx * 0.72, Math.min(cellPx * 1.18, aspectH));
-            ctx.save();
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
-            ctx.drawImage(
-              platRes.img,
-              platBounds.sx,
-              platBounds.sy,
-              platBounds.sw,
-              platBounds.sh,
-              platX,
-              platY,
-              platColsTotalW,
-              drawH,
-            );
-            ctx.restore();
-          }
+          const fit = computeProportionalPlatformFit(
+            platBounds.sw,
+            platBounds.sh,
+            platColsTotalW,
+            cellPx,
+          );
+          ctx.save();
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(
+            platRes.img,
+            platBounds.sx,
+            platBounds.sy,
+            platBounds.sw,
+            platBounds.sh,
+            platX + fit.offsetX,
+            platY + fit.offsetY,
+            fit.drawW,
+            fit.drawH,
+          );
+          ctx.restore();
         } else {
           // Placeholder cohesive platform silhouette when user hasn't uploaded yet
           ctx.save();
@@ -587,7 +581,7 @@ export function PlatformPreviewPanel({
                         <img
                           src={resolvedPlatformSrc}
                           alt={`Блок ${idx + 1}`}
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-contain object-top"
                         />
                       ) : (
                         <span className="text-[10px] font-bold text-[#667D82]">1×1</span>
@@ -598,7 +592,7 @@ export function PlatformPreviewPanel({
               ) : (
                 <div
                   className={`relative ${large ? 'h-20' : 'h-14'} border border-[#20B5A7]/45 bg-white/30 flex items-center justify-center overflow-hidden`}
-                  style={{ width: `${sizeSpec.widthCells * (large ? 88 : 64)}px` }}
+                  style={{ width: `${sizeSpec.widthCells * (large ? 80 : 56)}px` }}
                 >
                   {/* Column grid lines inside cohesive platform */}
                   <div className="absolute inset-0 grid pointer-events-none"
@@ -662,6 +656,30 @@ export function PlatformPreviewPanel({
               <span>{jumpDemoActive ? 'Остановить тест' : 'Проверить прыжок'}</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {normalizationNote && (
+        <div
+          className={`rounded-xl border px-3 py-2 text-[11px] font-semibold ${
+            isDark
+              ? 'bg-[#12232B] border-[#20B5A7]/40 text-[#CCFBF1]'
+              : 'bg-[#EAF8F6] border-[#20B5A7]/40 text-[#168E86]'
+          }`}
+        >
+          {normalizationNote}
+        </div>
+      )}
+
+      {aspectWarning && (
+        <div
+          className={`rounded-xl border px-3 py-2 text-[11px] font-semibold ${
+            isDark
+              ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+              : 'bg-[#FFFDF4] border-[#F3C54A] text-[#8A6108]'
+          }`}
+        >
+          {aspectWarning}
         </div>
       )}
     </div>

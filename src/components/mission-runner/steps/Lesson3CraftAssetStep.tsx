@@ -7,6 +7,7 @@ import {
   Copy,
   Eraser,
   FolderOpen,
+  HelpCircle,
   Lightbulb,
   Sparkles,
   Upload,
@@ -46,8 +47,13 @@ import {
   getPlatformShapeSvgDataUrl,
   getPlatformSizeSvgDataUrl,
 } from '../../../utils/platformVisuals';
+import {
+  evaluatePlatformAspectMismatch,
+  normalizePlatformImageFile,
+} from '../../../utils/platformNormalization';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBackgroundHelp } from '../../common/AssetBackgroundHelp';
+import { PlatformFormatGuideModal } from '../../common/PlatformFormatGuideModal';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { PlatformPreviewPanel } from '../../game-builder/PlatformPreviewPanel';
@@ -182,6 +188,9 @@ export function Lesson3CraftAssetStep({
   const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string>('');
   const [bgModalFile, setBgModalFile] = useState<File | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [formatGuideOpen, setFormatGuideOpen] = useState(false);
+  const [normalizationNote, setNormalizationNote] = useState('');
+  const [aspectWarning, setAspectWarning] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastSavedLibSigRef = useRef<string>('');
 
@@ -340,6 +349,32 @@ export function Lesson3CraftAssetStep({
         setUploadWarning(check.warnings[0]);
       }
 
+      let storedFile = file;
+      let storedWidth = check.width;
+      let storedHeight = check.height;
+      let storedHasAlpha = check.hasAlpha;
+      let nextNormalizationNote = '';
+      let nextAspectWarning = check.qualityWarning || '';
+
+      if (craftKind === 'platform') {
+        const norm = await normalizePlatformImageFile(file, platformSize);
+        storedFile = norm.file;
+        storedWidth = norm.normalizedWidth;
+        storedHeight = norm.normalizedHeight;
+        storedHasAlpha = norm.hasAlpha || check.hasAlpha;
+        nextNormalizationNote =
+          norm.trimmedMarginPercent > 3
+            ? `Лишние прозрачные поля обрезаны (−${norm.trimmedMarginPercent}%), объект пропорционально нормализован до ${norm.normalizedWidth}×${norm.normalizedHeight} px под сетку ${sizeSpec.ratioLabel}.`
+            : `Платформа пропорционально нормализована до ${norm.normalizedWidth}×${norm.normalizedHeight} px под сетку ${sizeSpec.ratioLabel}.`;
+        nextAspectWarning = norm.aspectEvaluation.warning || check.qualityWarning || '';
+        if (nextAspectWarning) {
+          setUploadWarning(nextAspectWarning);
+        }
+      }
+
+      setNormalizationNote(nextNormalizationNote);
+      setAspectWarning(nextAspectWarning);
+
       const id = `l3-${craftKind}-${Date.now()}`;
       const ref = `blob:${id}`;
       const cleanTitle =
@@ -350,7 +385,7 @@ export function Lesson3CraftAssetStep({
             directions.find((d) => d.id === directionId)?.title ||
             'Мой предмет';
 
-      await saveAssetBlob(project.projectId, id, file, file.name);
+      await saveAssetBlob(project.projectId, id, storedFile, storedFile.name);
       await saveCustomAssetToLibrary({
         ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
         category: cfg.libraryCategory,
@@ -368,11 +403,11 @@ export function Lesson3CraftAssetStep({
               ].filter(Boolean),
         purpose: cfg.purpose,
         materialRole: cfg.materialRole,
-        blob: file,
-        fileName: file.name,
-        width: check.width,
-        height: check.height,
-        hasAlpha: check.hasAlpha,
+        blob: storedFile,
+        fileName: storedFile.name,
+        width: storedWidth,
+        height: storedHeight,
+        hasAlpha: storedHasAlpha,
         source: 'lesson3-wizard',
         ...(craftKind === 'platform'
           ? {
@@ -399,11 +434,11 @@ export function Lesson3CraftAssetStep({
       }
       setLastFile(file);
       setLastDims({
-        width: check.width ?? 0,
-        height: check.height ?? 0,
-        hasAlpha: Boolean(check.hasAlpha),
+        width: storedWidth ?? 0,
+        height: storedHeight ?? 0,
+        hasAlpha: Boolean(storedHasAlpha),
       });
-      const objUrl = URL.createObjectURL(file);
+      const objUrl = URL.createObjectURL(storedFile);
       setStagedPreviewUrl((prevUrl) => {
         if (prevUrl) URL.revokeObjectURL(prevUrl);
         return objUrl;
@@ -455,12 +490,12 @@ export function Lesson3CraftAssetStep({
             {
               assetId: id,
               ref,
-              fileName: file.name,
-              mimeType: file.type || 'image/png',
-              size: file.size,
-              width: check.width,
-              height: check.height,
-              hasAlpha: check.hasAlpha,
+              fileName: storedFile.name,
+              mimeType: storedFile.type || 'image/png',
+              size: storedFile.size,
+              width: storedWidth,
+              height: storedHeight,
+              hasAlpha: storedHasAlpha,
               alphaRatio: check.alphaRatio,
               purpose: cfg.purpose,
               label: cleanTitle,
@@ -485,8 +520,8 @@ export function Lesson3CraftAssetStep({
             prev.buildEvents,
             `Создан свой ассет (${cleanTitle})`,
             craftKind === 'platform'
-              ? `${sizeSpec.ratioLabel} · ${sizeSpec.placementLabel} · ${check.width}×${check.height} px`
-              : `${check.width}×${check.height} px`,
+              ? `${sizeSpec.ratioLabel} · ${sizeSpec.placementLabel} · ${storedWidth}×${storedHeight} px`
+              : `${storedWidth}×${storedHeight} px`,
           ),
           missions: {
             ...prev.missions,
@@ -524,7 +559,21 @@ export function Lesson3CraftAssetStep({
     try {
       const cleanTitle = resolvePlatformTitle();
       const libSig = `${existingRef}|${cleanTitle}|${platformSize}|${platformShape}|${platformMaterial}`;
+      let blobToSave: File = lastFile as File;
+      let widthToSave = lastDims?.width ?? existingAssetMeta?.width;
+      let heightToSave = lastDims?.height ?? existingAssetMeta?.height;
+      let hasAlphaToSave = lastDims?.hasAlpha ?? existingAssetMeta?.hasAlpha ?? true;
+
       if (lastFile && lastSavedLibSigRef.current !== libSig) {
+        const norm = await normalizePlatformImageFile(lastFile, platformSize);
+        blobToSave = norm.file;
+        widthToSave = norm.normalizedWidth;
+        heightToSave = norm.normalizedHeight;
+        hasAlphaToSave = norm.hasAlpha || hasAlphaToSave;
+        const targetId =
+          project.missions['mission-03']?.lesson3?.customPlatformAssetId ||
+          existingRef.replace(/^blob:/, '');
+        await saveAssetBlob(project.projectId, targetId, blobToSave, blobToSave.name);
         await saveCustomAssetToLibrary({
           ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
           category: 'platforms',
@@ -536,11 +585,11 @@ export function Lesson3CraftAssetStep({
           ].filter(Boolean),
           purpose: 'other',
           materialRole: 'block',
-          blob: lastFile,
-          fileName: lastFile.name,
-          width: lastDims?.width ?? existingAssetMeta?.width,
-          height: lastDims?.height ?? existingAssetMeta?.height,
-          hasAlpha: lastDims?.hasAlpha ?? existingAssetMeta?.hasAlpha ?? true,
+          blob: blobToSave,
+          fileName: blobToSave.name,
+          width: widthToSave,
+          height: heightToSave,
+          hasAlpha: hasAlphaToSave,
           source: 'lesson3-wizard',
           platformStyle: platformMaterial,
           platformSize,
@@ -571,6 +620,9 @@ export function Lesson3CraftAssetStep({
                     label: cleanTitle,
                     userLevelMaterial: true,
                     materialRole: 'block' as const,
+                    width: widthToSave ?? a.width,
+                    height: heightToSave ?? a.height,
+                    hasAlpha: hasAlphaToSave,
                     platformSize,
                     spanCols: sizeSpec.widthCells,
                     widthCells: sizeSpec.widthCells,
@@ -589,9 +641,9 @@ export function Lesson3CraftAssetStep({
                 fileName: `${targetId}.png`,
                 mimeType: 'image/png',
                 size: 0,
-                width: lastDims?.width,
-                height: lastDims?.height,
-                hasAlpha: true,
+                width: widthToSave,
+                height: heightToSave,
+                hasAlpha: hasAlphaToSave,
                 purpose: 'other' as const,
                 label: cleanTitle,
                 userLevelMaterial: true,
@@ -705,9 +757,23 @@ export function Lesson3CraftAssetStep({
                 Какого размера будет платформа на сетке уровня?
               </h4>
             </div>
-            <span className="text-xs font-bold text-[#667D82]">
-              Размер на сетке: {sizeSpec.ratioLabel} ({sizeSpec.placementLabel})
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-[#667D82]">
+                Размер на сетке: {sizeSpec.ratioLabel} ({sizeSpec.placementLabel})
+              </span>
+              <button
+                type="button"
+                data-testid="platform-format-guide-btn"
+                onClick={() => {
+                  soundFx.playClick();
+                  setFormatGuideOpen(true);
+                }}
+                className="min-h-[34px] px-3 py-1.5 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F2EE] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Как выбрать формат?</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -721,6 +787,43 @@ export function Lesson3CraftAssetStep({
                   onClick={() => {
                     soundFx.playClick();
                     setPlatformSize(opt.id);
+                    setSavedNotice('');
+                    if (lastFile) {
+                      void normalizePlatformImageFile(lastFile, opt.id)
+                        .then((norm) => {
+                          const objUrl = URL.createObjectURL(norm.file);
+                          setStagedPreviewUrl((prevUrl) => {
+                            if (prevUrl) URL.revokeObjectURL(prevUrl);
+                            return objUrl;
+                          });
+                          setLastDims({
+                            width: norm.normalizedWidth,
+                            height: norm.normalizedHeight,
+                            hasAlpha: norm.hasAlpha,
+                          });
+                          setNormalizationNote(
+                            norm.trimmedMarginPercent > 3
+                              ? `Лишние прозрачные поля обрезаны (−${norm.trimmedMarginPercent}%), объект пропорционально нормализован до ${norm.normalizedWidth}×${norm.normalizedHeight} px под сетку ${opt.ratioLabel}.`
+                              : `Платформа пропорционально нормализована до ${norm.normalizedWidth}×${norm.normalizedHeight} px под сетку ${opt.ratioLabel}.`,
+                          );
+                          const nextWarning = norm.aspectEvaluation.warning || '';
+                          setAspectWarning(nextWarning);
+                          setUploadWarning(nextWarning);
+                        })
+                        .catch(() => {});
+                    } else {
+                      const curW = lastDims?.width ?? existingAssetMeta?.width;
+                      const curH = lastDims?.height ?? existingAssetMeta?.height;
+                      if (curW && curH) {
+                        const nextCheck = evaluatePlatformAspectMismatch({
+                          trimmedWidth: curW,
+                          trimmedHeight: curH,
+                          expectedSize: opt.id,
+                        });
+                        setAspectWarning(nextCheck.warning || '');
+                        setUploadWarning(nextCheck.warning || '');
+                      }
+                    }
                   }}
                   className={`rounded-2xl border-2 p-3.5 text-left transition-all cursor-pointer flex flex-col gap-2.5 ${
                     active
@@ -738,7 +841,7 @@ export function Lesson3CraftAssetStep({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="font-display font-extrabold text-sm text-[#263D45]">
-                        {opt.title}
+                        {opt.title} — {opt.ratioLabel}
                       </div>
                       <div className="text-[11px] font-bold text-[#168E86]">
                         {opt.placementLabel}
@@ -753,6 +856,21 @@ export function Lesson3CraftAssetStep({
                   <p className="text-[11px] text-[#4C656C] leading-snug">
                     {opt.summary}
                   </p>
+                  <div
+                    data-testid={`platform-size-format-hint-${opt.id}`}
+                    className={`rounded-xl border px-2.5 py-2 text-[11px] leading-snug space-y-1 mt-auto ${
+                      active
+                        ? 'bg-white border-[#20B5A7]/45 text-[#263D45]'
+                        : 'bg-white border-[#DFE9E7] text-[#4C656C]'
+                    }`}
+                  >
+                    <div className="font-extrabold text-[#168E86]">
+                      {opt.generationFormatHint}
+                    </div>
+                    <div className="text-[10px] text-[#4C656C]">
+                      {opt.generationFormatExplanation}
+                    </div>
+                  </div>
                 </button>
               );
             })}
@@ -927,6 +1045,16 @@ export function Lesson3CraftAssetStep({
             variant="light"
             objectLabel="твоя платформа"
             onOpenBuiltInRemover={lastFile ? () => setBgModalFile(lastFile) : undefined}
+            platformFormatInfo={{
+              sizeLabel: sizeSpec.ratioLabel,
+              formatRatio: sizeSpec.generationFormatRatio,
+              formatName: sizeSpec.generationFormatName,
+              explanation: sizeSpec.generationFormatExplanation,
+              onOpenFormatGuide: () => {
+                soundFx.playClick();
+                setFormatGuideOpen(true);
+              },
+            }}
           />
 
           {/* 2. Ниже промпт под 1 пунктом "Скопируй промпт для своего объекта." */}
@@ -941,7 +1069,7 @@ export function Lesson3CraftAssetStep({
                     1. Скопируй промпт для своего объекта.
                   </h4>
                   <p className="text-xs text-[#667D82]">
-                    Размер: {sizeSpec.ratioLabel} ({sizeSpec.placementLabel})
+                    Размер: {sizeSpec.ratioLabel} ({sizeSpec.placementLabel}) · {sizeSpec.generationFormatHint}
                   </p>
                 </div>
               </div>
@@ -1130,11 +1258,20 @@ export function Lesson3CraftAssetStep({
             height={lastDims?.height ?? existingAssetMeta?.height}
             themeId={activeThemeId}
             variant="light"
-            defaultTab="ingame"
-            title={`Предпросмотр в игре (${sizeSpec.ratioLabel})`}
+            defaultTab="grid"
+            title={`Реальное превью на сетке и в игре (${sizeSpec.ratioLabel})`}
+            normalizationNote={normalizationNote || undefined}
+            aspectWarning={aspectWarning || undefined}
             large
           />
         </div>
+
+        <PlatformFormatGuideModal
+          isOpen={formatGuideOpen}
+          selectedSizeId={platformSize}
+          variant="light"
+          onClose={() => setFormatGuideOpen(false)}
+        />
 
         <WhiteBgRemoverModal
           isOpen={Boolean(bgModalFile)}

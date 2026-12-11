@@ -64,6 +64,7 @@ export const MP4_EXTRACTION_ERROR_MESSAGES: Record<Mp4AudioExtractionErrorCode, 
 
 const MAX_BROWSER_VIDEO_BYTES = 220 * 1024 * 1024;
 const SUPPORTED_VIDEO_EXTS = ['mp4', 'm4v', 'mov', 'webm'];
+const SUPPORTED_DIRECT_AUDIO_EXTS = ['mp3', 'm4a', 'wav', 'ogg', 'aac'];
 
 export class Mp4AudioExtractionError extends Error {
   readonly code: Mp4AudioExtractionErrorCode;
@@ -280,14 +281,30 @@ export async function verifyPlayableAudioBlob(
         const audio = document.createElement('audio');
         audio.preload = 'metadata';
 
+        const finishSuccess = () => {
+          const rawDur =
+            Number.isFinite(audio.duration) && audio.duration > 0
+              ? audio.duration
+              : decodedDuration;
+          if ((!Number.isFinite(rawDur) || rawDur <= 0) && audio.readyState < 2) {
+            return;
+          }
+          clearTimeout(timer);
+          cleanup();
+          resolve(rawDur > 0 ? rawDur : 1);
+        };
+
         const cleanup = () => {
           audio.onloadedmetadata = null;
+          audio.ondurationchange = null;
           audio.oncanplay = null;
+          audio.oncanplaythrough = null;
           audio.onerror = null;
           signal?.removeEventListener('abort', onAbort);
         };
 
         const onAbort = () => {
+          clearTimeout(timer);
           cleanup();
           reject(new Mp4AudioExtractionError('cancelled'));
         };
@@ -307,22 +324,18 @@ export async function verifyPlayableAudioBlob(
           }
         }, 6000);
 
-        const finishSuccess = () => {
-          clearTimeout(timer);
-          cleanup();
-          const dur =
-            Number.isFinite(audio.duration) && audio.duration > 0
-              ? audio.duration
-              : decodedDuration;
-          resolve(dur);
-        };
-
         audio.onloadedmetadata = finishSuccess;
+        audio.ondurationchange = finishSuccess;
         audio.oncanplay = finishSuccess;
+        audio.oncanplaythrough = finishSuccess;
         audio.onerror = () => {
           clearTimeout(timer);
           cleanup();
-          reject(new Mp4AudioExtractionError('corrupted'));
+          if (decodedDuration >= 0.05) {
+            resolve(decodedDuration);
+          } else {
+            reject(new Mp4AudioExtractionError('corrupted'));
+          }
         };
         audio.src = tempUrl;
         audio.load();
@@ -360,6 +373,37 @@ function resolveLocalFfmpegAssetUrls(): { coreURL: string; wasmURL: string } {
   };
 }
 
+async function fetchValidatedBlobUrl(
+  url: string,
+  mimeType: string,
+  kind: 'js' | 'wasm',
+): Promise<string> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`FFmpeg asset fetch failed (${res.status}): ${url}`);
+  }
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('text/html')) {
+    throw new Error(`FFmpeg asset returned HTML fallback instead of ${kind}: ${url}`);
+  }
+  const buf = await res.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (kind === 'wasm') {
+    const isWasmMagic =
+      bytes.byteLength >= 8 &&
+      bytes[0] === 0x00 &&
+      bytes[1] === 0x61 &&
+      bytes[2] === 0x73 &&
+      bytes[3] === 0x6d;
+    if (!isWasmMagic) {
+      throw new Error(`Invalid WASM magic bytes from ${url}`);
+    }
+  } else if (bytes.byteLength < 64) {
+    throw new Error(`Invalid FFmpeg core script from ${url}`);
+  }
+  return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+}
+
 async function getLoadedFfmpeg(signal?: AbortSignal): Promise<import('@ffmpeg/ffmpeg').FFmpeg> {
   if (signal?.aborted) {
     throw new Mp4AudioExtractionError('cancelled');
@@ -369,20 +413,22 @@ async function getLoadedFfmpeg(signal?: AbortSignal): Promise<import('@ffmpeg/ff
   }
   if (!cachedFfmpegPromise) {
     cachedFfmpegPromise = (async () => {
-      const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
-        import('@ffmpeg/ffmpeg'),
-        import('@ffmpeg/util'),
-      ]);
+      const { FFmpeg } = await import('@ffmpeg/ffmpeg');
       const ffmpeg = new FFmpeg();
       const { coreURL, wasmURL } = resolveLocalFfmpegAssetUrls();
       const [blobCoreUrl, blobWasmUrl] = await Promise.all([
-        toBlobURL(coreURL, 'text/javascript'),
-        toBlobURL(wasmURL, 'application/wasm'),
+        fetchValidatedBlobUrl(coreURL, 'text/javascript', 'js'),
+        fetchValidatedBlobUrl(wasmURL, 'application/wasm', 'wasm'),
       ]);
-      await ffmpeg.load({
-        coreURL: blobCoreUrl,
-        wasmURL: blobWasmUrl,
-      });
+      try {
+        await ffmpeg.load({
+          coreURL: blobCoreUrl,
+          wasmURL: blobWasmUrl,
+        });
+      } finally {
+        URL.revokeObjectURL(blobCoreUrl);
+        URL.revokeObjectURL(blobWasmUrl);
+      }
       cachedFfmpegInstance = ffmpeg;
       return ffmpeg;
     })().catch((err) => {
@@ -392,6 +438,89 @@ async function getLoadedFfmpeg(signal?: AbortSignal): Promise<import('@ffmpeg/ff
     });
   }
   return cachedFfmpegPromise;
+}
+
+function encodeAudioBufferToWavBlob(audioBuffer: AudioBuffer): Blob {
+  const numChannels = Math.min(2, Math.max(1, audioBuffer.numberOfChannels || 1));
+  const sampleRate = audioBuffer.sampleRate || 44100;
+  const length = audioBuffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const byteRate = sampleRate * blockAlign;
+  const dataSize = length * blockAlign;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  const channels: Float32Array[] = [];
+  for (let ch = 0; ch < numChannels; ch++) {
+    channels.push(audioBuffer.getChannelData(ch));
+  }
+
+  let offset = 44;
+  for (let i = 0; i < length; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      const sample = Math.max(-1, Math.min(1, channels[ch][i] || 0));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += 2;
+    }
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+async function tryDecodeAudioViaWebAudio(
+  inputArrayBuffer: ArrayBuffer,
+  signal?: AbortSignal,
+): Promise<Blob | null> {
+  if (signal?.aborted) {
+    throw new Mp4AudioExtractionError('cancelled');
+  }
+  const AudioCtx =
+    typeof window !== 'undefined'
+      ? window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      : undefined;
+  if (!AudioCtx) return null;
+
+  let ctx: AudioContext | null = null;
+  try {
+    ctx = new AudioCtx();
+    const decoded = await ctx.decodeAudioData(inputArrayBuffer.slice(0));
+    if (signal?.aborted) {
+      throw new Mp4AudioExtractionError('cancelled');
+    }
+    if (!decoded || !Number.isFinite(decoded.duration) || decoded.duration < 0.05) {
+      return null;
+    }
+    return encodeAudioBufferToWavBlob(decoded);
+  } catch (err) {
+    if (err instanceof Mp4AudioExtractionError) throw err;
+    return null;
+  } finally {
+    if (ctx) {
+      await ctx.close().catch(() => {});
+    }
+  }
 }
 
 function resetCachedFfmpeg(): void {
@@ -527,6 +656,43 @@ export async function extractAudioFromVideoFile(
     checkCancelled();
     emit('checking', 12);
 
+    if (!file || file.size < 12) {
+      throw new Mp4AudioExtractionError('corrupted');
+    }
+    if (file.size > MAX_BROWSER_VIDEO_BYTES) {
+      throw new Mp4AudioExtractionError('too-large');
+    }
+
+    const rawExt = getFileExtension(file.name);
+    const rawMime = (file.type || '').toLowerCase();
+    const isDirectAudio =
+      rawMime.startsWith('audio/') ||
+      (SUPPORTED_DIRECT_AUDIO_EXTS.includes(rawExt) && !rawMime.startsWith('video/'));
+
+    if (isDirectAudio) {
+      emit('preparing', 78);
+      const { durationSec } = await verifyFn(file, signal);
+      checkCancelled();
+      emit('done', 100);
+      const outMime =
+        rawMime ||
+        (rawExt === 'wav'
+          ? 'audio/wav'
+          : rawExt === 'ogg'
+            ? 'audio/ogg'
+            : rawExt === 'm4a' || rawExt === 'aac'
+              ? 'audio/mp4'
+              : 'audio/mpeg');
+      return {
+        blob: file,
+        fileName: file.name || `${stripExtension(file.name)}.${rawExt || 'mp3'}`,
+        mimeType: outMime,
+        durationSec,
+        sizeBytes: file.size,
+        extractionMode: 'copy',
+      };
+    }
+
     const { ext } = await validateVideoFileForAudioExtraction(file);
     checkCancelled();
     emit('checking', 24);
@@ -547,13 +713,43 @@ export async function extractAudioFromVideoFile(
     let outputExt = 'mp3';
     let extractionMode: 'copy' | 'transcode' = 'transcode';
 
-    let mp3Res = await runner.extractAudio({
-      inputBytes,
-      inputExt: ext,
-      mode: 'transcode-mp3',
-      signal,
-      onRatio: (ratio) => emit('extracting', 32 + ratio * 38),
-    });
+    let mp3Res: Mp4FfmpegExecResult | null = null;
+    try {
+      mp3Res = await runner.extractAudio({
+        inputBytes,
+        inputExt: ext,
+        mode: 'transcode-mp3',
+        signal,
+        onRatio: (ratio) => emit('extracting', 32 + ratio * 38),
+      });
+    } catch (ffmpegRunErr) {
+      if (ffmpegRunErr instanceof Mp4AudioExtractionError) {
+        throw ffmpegRunErr;
+      }
+      if (signal?.aborted) {
+        throw new Mp4AudioExtractionError('cancelled');
+      }
+      // Browser FFmpeg WASM failed to initialize or execute — try native Web Audio decode fallback
+      if (!options.runner) {
+        emit('extracting', 64);
+        const wavBlob = await tryDecodeAudioViaWebAudio(inputArrayBuffer, signal);
+        if (wavBlob) {
+          emit('preparing', 85);
+          const { durationSec } = await verifyFn(wavBlob, signal);
+          checkCancelled();
+          emit('done', 100);
+          return {
+            blob: wavBlob,
+            fileName: `${stripExtension(file.name)}.wav`,
+            mimeType: 'audio/wav',
+            durationSec,
+            sizeBytes: wavBlob.size,
+            extractionMode: 'transcode',
+          };
+        }
+      }
+      throw ffmpegRunErr;
+    }
     checkCancelled();
 
     const detectedAudioStreams = countAudioStreamsInFfmpegLogs(mp3Res.logs);
@@ -578,7 +774,7 @@ export async function extractAudioFromVideoFile(
       finalBytes = mp3Res.outputData;
     } else {
       const classified = classifyFfmpegLogsAndError(mp3Res.logs);
-      if (classified === 'no-audio' || classified === 'corrupted' || classified === 'too-large') {
+      if (classified === 'no-audio' || classified === 'too-large') {
         throw new Mp4AudioExtractionError(classified);
       }
 
@@ -600,7 +796,7 @@ export async function extractAudioFromVideoFile(
         outputExt = 'm4a';
       } else {
         const aacErr = classifyFfmpegLogsAndError(aacRes.logs);
-        if (aacErr === 'no-audio' || aacErr === 'corrupted' || aacErr === 'too-large') {
+        if (aacErr === 'no-audio' || aacErr === 'too-large') {
           throw new Mp4AudioExtractionError(aacErr);
         }
 
@@ -621,7 +817,25 @@ export async function extractAudioFromVideoFile(
           outputExt = 'm4a';
         } else {
           const copyErr = classifyFfmpegLogsAndError(copyRes.logs);
-          throw new Mp4AudioExtractionError(copyErr ?? 'corrupted');
+          if (!options.runner && copyErr !== 'no-audio' && copyErr !== 'too-large') {
+            emit('extracting', 80);
+            const wavBlob = await tryDecodeAudioViaWebAudio(inputArrayBuffer, signal);
+            if (wavBlob) {
+              emit('preparing', 88);
+              const { durationSec } = await verifyFn(wavBlob, signal);
+              checkCancelled();
+              emit('done', 100);
+              return {
+                blob: wavBlob,
+                fileName: `${stripExtension(file.name)}.wav`,
+                mimeType: 'audio/wav',
+                durationSec,
+                sizeBytes: wavBlob.size,
+                extractionMode: 'transcode',
+              };
+            }
+          }
+          throw new Mp4AudioExtractionError(copyErr ?? classified ?? 'corrupted');
         }
       }
     }

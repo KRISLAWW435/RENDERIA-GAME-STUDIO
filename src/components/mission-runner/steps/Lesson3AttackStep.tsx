@@ -11,10 +11,13 @@ import {
   RefreshCw,
   Sparkles,
   Swords,
+  Trash2,
   Upload,
+  Volume2,
   Wrench,
   Zap,
 } from 'lucide-react';
+import { studioAudio } from '../../../audio/audioEngine';
 import {
   CHARACTER_PRESETS,
   resolvePresetAssetDataUrl,
@@ -42,6 +45,8 @@ import {
   type SpriteUploadAnalysisResult,
 } from '../../../utils/characterSprites';
 import {
+  HERO_LIMITS,
+  clampNumber,
   resolveEffectiveHeroConfig,
   resolveProjectHeroIdleCandidates,
 } from '../../../utils/heroConfig';
@@ -54,7 +59,6 @@ import {
   getAttackPromptBackgroundRecommendation,
   getCreatureAttackIdeas,
   getLocomotionOption,
-  inferLocomotionProfileWithConfidence,
   resolveLesson3HeroDisplayName,
 } from '../../../utils/lesson3Prompts';
 import { soundFx } from '../../../utils/soundFx';
@@ -246,38 +250,20 @@ export function Lesson3AttackStep({
     };
   }, [project.projectId, char.poses.attack, project.assets.length]);
 
-  // ---- Locomotion Detection & Confirmation ----
-  const inference = useMemo(
-    () => inferLocomotionProfileWithConfidence(project.gameBrief, char),
-    [project.gameBrief, char],
-  );
-  const locomotionProfile: LocomotionProfile =
-    char.locomotionProfile || inference.profile;
+  // ---- Locomotion Selection (All 6 options always open, no auto-detection) ----
+  const savedLocomotion = char.locomotionProfile;
+  const locomotionProfile: LocomotionProfile = savedLocomotion || 'biped';
   const locomotionOpt = useMemo(
     () => getLocomotionOption(locomotionProfile),
     [locomotionProfile],
   );
 
   // Normalize legacy 'serpentine' highlight onto 'crawling' card in the 6-card grid
-  const activeCardId: LocomotionProfile | null =
-    !char.locomotionProfile && !inference.confident
-      ? null
-      : locomotionProfile === 'serpentine'
-        ? 'crawling'
-        : locomotionProfile;
-
-  const [locomotionPickerOpen, setLocomotionPickerOpen] = useState<boolean>(
-    !char.locomotionProfile && !inference.confident,
-  );
-  const [locomotionConfirmed, setLocomotionConfirmed] = useState<boolean>(
-    Boolean(char.locomotionProfile),
-  );
-
-  useEffect(() => {
-    if (!char.locomotionProfile && !inference.confident) {
-      setLocomotionPickerOpen(true);
-    }
-  }, [char.locomotionProfile, inference.confident]);
+  const activeCardId: LocomotionProfile | null = savedLocomotion
+    ? savedLocomotion === 'serpentine'
+      ? 'crawling'
+      : savedLocomotion
+    : null;
 
   const currentAttacks =
     char.gameplay?.attacks && char.gameplay.attacks.length > 0
@@ -1043,114 +1029,43 @@ export function Lesson3AttackStep({
           )}
         </div>
 
-        {/* Auto-detected confirmation card when confident and not editing */}
-        {!locomotionPickerOpen && activeCardId && (
-          <div className="rounded-2xl border border-[#20B5A7]/45 bg-[#F4FBF9] p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <div className="w-28 rounded-xl bg-white border border-[#DFE9E7] p-1 shrink-0">
-                <LocomotionThumbnail profile={locomotionProfile} active />
-              </div>
-              <div className="space-y-0.5">
-                <div className="text-xs font-bold text-[#168E86]">
-                  {locomotionConfirmed ? 'Выбран способ движения:' : 'Мы определили по герою:'}
-                </div>
-                <div className="font-display font-extrabold text-base text-[#263D45]">
-                  {locomotionOpt.title}
-                </div>
-                <p className="text-xs text-[#4C656C]">{locomotionOpt.shortDesc}</p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {!locomotionConfirmed && (
+        {/* 6 Visual Locomotion Cards Grid — Always Open */}
+        <div className="space-y-3" data-testid="locomotion-cards-grid">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {LESSON3_LOCOMOTION_CARDS.map((card) => {
+              const active = activeCardId === card.id;
+              return (
                 <button
+                  key={card.id}
                   type="button"
+                  data-testid={`locomotion-card-${card.id}`}
                   onClick={() => {
-                    soundFx.playSuccess();
-                    setLocomotionConfirmed(true);
-                    updateAttackConfig(locomotionProfile, activeAttackType, customLocomotionLabel);
+                    soundFx.playClick();
+                    updateAttackConfig(card.id, activeAttackType, customLocomotionLabel);
                   }}
-                  className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className={`p-3 rounded-2xl border-2 text-left space-y-2.5 cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] shadow-xs'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
+                  }`}
                 >
-                  <Check className="w-4 h-4" />
-                  <span>Да, всё верно</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  setLocomotionPickerOpen(true);
-                }}
-                className="min-h-[40px] px-4 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#263D45] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Изменить
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 6 Visual Locomotion Cards Grid */}
-        {locomotionPickerOpen && (
-          <div className="space-y-3">
-            {!activeCardId && (
-              <div
-                data-testid="locomotion-uncertain-notice"
-                className="p-3.5 rounded-2xl bg-[#FFF9E8] border border-[#F3C54A]/70 text-xs sm:text-sm font-semibold text-[#6E5109]"
-              >
-                Я пока не понял, как передвигается твой герой. Посмотри на примеры и выбери подходящий вариант
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {LESSON3_LOCOMOTION_CARDS.map((card) => {
-                const active = activeCardId === card.id;
-                return (
-                  <button
-                    key={card.id}
-                    type="button"
-                    data-testid={`locomotion-card-${card.id}`}
-                    onClick={() => {
-                      soundFx.playClick();
-                      setLocomotionConfirmed(true);
-                      updateAttackConfig(card.id, activeAttackType, customLocomotionLabel);
-                    }}
-                    className={`p-3 rounded-2xl border-2 text-left space-y-2.5 cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#EAF8F6] border-[#20B5A7] shadow-xs'
-                        : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
-                    }`}
-                  >
-                    <LocomotionThumbnail profile={card.id} active={active} />
-                    <div className="flex items-start justify-between gap-2 px-0.5">
-                      <div>
-                        <div className="font-display font-extrabold text-sm text-[#263D45]">
-                          {card.title}
-                        </div>
-                        <p className="text-[11px] text-[#667D82] leading-snug mt-0.5">
-                          {card.examples}
-                        </p>
+                  <LocomotionThumbnail profile={card.id} active={active} />
+                  <div className="flex items-start justify-between gap-2 px-0.5">
+                    <div>
+                      <div className="font-display font-extrabold text-sm text-[#263D45]">
+                        {card.title}
                       </div>
-                      {active && <CheckCircle2 className="w-4 h-4 text-[#168E86] shrink-0 mt-0.5" />}
+                      <p className="text-[11px] text-[#667D82] leading-snug mt-0.5">
+                        {card.examples}
+                      </p>
                     </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {locomotionConfirmed && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setLocomotionPickerOpen(false)}
-                  className="text-xs font-bold text-[#168E86] hover:underline cursor-pointer"
-                >
-                  Свернуть список
+                    {active && <CheckCircle2 className="w-4 h-4 text-[#168E86] shrink-0 mt-0.5" />}
+                  </div>
                 </button>
-              </div>
-            )}
+              );
+            })}
           </div>
-        )}
+        </div>
 
         {locomotionProfile === 'custom' && (
           <input
@@ -1166,7 +1081,10 @@ export function Lesson3AttackStep({
         )}
 
         <div className="rounded-2xl bg-[#F5F2FC] border border-[#9679DD]/35 px-4 py-3 text-xs text-[#43346D]">
-          <strong>Как сохраним образ героя:</strong> {locomotionOpt.anatomyRule}
+          <strong>Как сохраним образ героя:</strong>{' '}
+          {activeCardId
+            ? locomotionOpt.anatomyRule
+            : 'Выбери подходящий способ движения выше — от него зависит подсказка для позы атаки.'}
         </div>
       </div>
 
@@ -1628,89 +1546,401 @@ export function Lesson3AttackStep({
       </div>
 
       {/* Optional Ranged Projectile */}
-      {activeAttackType === 'ranged' && (
-        <div className="rounded-3xl border border-[#9679DD]/45 bg-[#F9F7FE] p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-extrabold text-[#6E52B8]">
-                Картинка снаряда для выстрела (по желанию)
+      {activeAttackType === 'ranged' &&
+        (() => {
+          const effGameplay = resolveEffectiveHeroConfig(project.runnerGame, 0);
+          const projSize = clampNumber(
+            Number(effGameplay.projectileSize) || 1,
+            HERO_LIMITS.minProjectileSize,
+            HERO_LIMITS.maxProjectileSize,
+          );
+          const projGlow = effGameplay.projectileGlow !== false;
+          const projGlowColor =
+            effGameplay.projectileGlowColor || effGameplay.projectileColor || '#38BDF8';
+          const projSound = effGameplay.projectileSoundPreset || 'shoot-laser';
+          const projPreviewPx = Math.max(16, Math.round(30 * projSize));
+
+          const updateProjectileGameplay = (patch: Partial<typeof effGameplay>) => {
+            onUpdateProject((prev) => {
+              const baseGameplay = resolveEffectiveHeroConfig(prev.runnerGame, 0);
+              const nextSound = patch.projectileSoundPreset;
+              return {
+                ...prev,
+                runnerGame: {
+                  ...prev.runnerGame,
+                  audio:
+                    nextSound && nextSound !== 'none'
+                      ? {
+                          ...prev.runnerGame.audio,
+                          sfxPresets: {
+                            ...prev.runnerGame.audio.sfxPresets,
+                            shoot: nextSound,
+                          },
+                        }
+                      : prev.runnerGame.audio,
+                  character: {
+                    ...prev.runnerGame.character,
+                    gameplay: {
+                      ...baseGameplay,
+                      attacks: ['stomp', activeAttackType],
+                      ...patch,
+                    },
+                  },
+                },
+              };
+            });
+          };
+
+          const playProjectileSound = (presetId: string) => {
+            if (presetId === 'none') return;
+            studioAudio.updateConfig({
+              ...project.runnerGame.audio,
+              enabled: true,
+            });
+            studioAudio.playSfx('shoot', presetId);
+          };
+
+          const SIZE_PRESETS = [
+            { id: 'sm', label: 'Мелкий', value: 0.7 },
+            { id: 'md', label: 'Обычный', value: 1.0 },
+            { id: 'lg', label: 'Крупный', value: 1.5 },
+            { id: 'xl', label: 'Большой', value: 2.0 },
+          ];
+
+          const GLOW_COLORS = [
+            { id: 'cyan', label: 'Голубое', hex: '#38BDF8' },
+            { id: 'gold', label: 'Золотое', hex: '#FACC15' },
+            { id: 'violet', label: 'Фиолетовое', hex: '#A855F7' },
+            { id: 'fire', label: 'Огненное', hex: '#F97316' },
+            { id: 'emerald', label: 'Изумрудное', hex: '#34D399' },
+            { id: 'rose', label: 'Розовое', hex: '#FB7185' },
+          ];
+
+          const SOUND_PRESETS = [
+            { id: 'shoot-laser', label: 'Лазер' },
+            { id: 'shoot-magic', label: 'Магия' },
+            { id: 'shoot-fire', label: 'Огонь' },
+            { id: 'shoot-plasma', label: 'Импульс' },
+            { id: 'shoot-whoosh', label: 'Свист' },
+            { id: 'none', label: 'Без звука' },
+          ];
+
+          return (
+            <div
+              data-testid="lesson3-projectile-card"
+              className="rounded-3xl border border-[#9679DD]/45 bg-[#F9F7FE] p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-[#6E52B8]">
+                    Картинка снаряда для выстрела (по желанию)
+                  </div>
+                  <p className="text-xs text-[#43346D]">
+                    Можешь загрузить свой PNG снаряда или оставить встроенный энергетический заряд, настроить размер, сияние и звук выстрела.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPrompt('projectile', projectilePrompt)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#9679DD]/40 text-xs font-bold text-[#6E52B8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedKey === 'projectile' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedKey === 'projectile' ? 'Скопировано' : 'Подсказка для снаряда'}</span>
+                </button>
               </div>
-              <p className="text-xs text-[#43346D]">
-                Можешь загрузить свой PNG снаряда или оставить встроенный энергетический заряд.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleCopyPrompt('projectile', projectilePrompt)}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#9679DD]/40 text-xs font-bold text-[#6E52B8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {copiedKey === 'projectile' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedKey === 'projectile' ? 'Скопировано' : 'Подсказка для снаряда'}</span>
-            </button>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <input
-              type="text"
-              value={projectileIdea}
-              onChange={(e) => setProjectileIdea(e.target.value)}
-              placeholder="Например: огненная искра или ледяная звезда"
-              className="flex-1 min-w-[220px] min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-white text-xs sm:text-sm text-[#263D45]"
-            />
-
-            <input
-              ref={projectileFileInputRef}
-              type="file"
-              accept="image/png,image/webp,image/*"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) void persistProjectileFile(file);
-              }}
-            />
-
-            <button
-              type="button"
-              onClick={() => projectileFileInputRef.current?.click()}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#6E52B8] hover:bg-[#5B40A0] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>{char.gameplay?.projectileSpriteRef ? 'Заменить снаряд PNG' : 'Загрузить снаряд PNG'}</span>
-            </button>
-
-            {lastProjectileFile && (
-              <button
-                type="button"
-                onClick={() => {
-                  setBgModalFile(lastProjectileFile);
-                  setBgModalTarget('projectile');
-                }}
-                className="min-h-[42px] px-3 py-2 rounded-xl border border-[#F3C54A] bg-white text-xs font-bold text-[#8A6108] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Eraser className="w-4 h-4" />
-                <span>Убрать фон</span>
-              </button>
-            )}
-          </div>
-
-          {char.gameplay?.projectileSpriteRef?.startsWith('blob:') && (
-            <div className="flex items-center gap-3 pt-1">
-              <div className="w-12 h-12 rounded-xl bg-white border border-[#DFE9E7] flex items-center justify-center p-1">
-                <AssetBlobImage
-                  projectId={project.projectId}
-                  assetId={char.gameplay.projectileSpriteRef.slice(5)}
-                  alt="Снаряд героя"
-                  className="max-h-full max-w-full object-contain"
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="text"
+                  value={projectileIdea}
+                  onChange={(e) => setProjectileIdea(e.target.value)}
+                  placeholder="Например: огненная искра или ледяная звезда"
+                  className="flex-1 min-w-[220px] min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-white text-xs sm:text-sm text-[#263D45]"
                 />
+
+                <input
+                  ref={projectileFileInputRef}
+                  type="file"
+                  accept="image/png,image/webp,image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void persistProjectileFile(file);
+                  }}
+                />
+
+                <button
+                  type="button"
+                  onClick={() => projectileFileInputRef.current?.click()}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#6E52B8] hover:bg-[#5B40A0] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>
+                    {char.gameplay?.projectileSpriteRef
+                      ? 'Заменить снаряд PNG'
+                      : 'Загрузить снаряд PNG'}
+                  </span>
+                </button>
+
+                {lastProjectileFile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBgModalFile(lastProjectileFile);
+                      setBgModalTarget('projectile');
+                    }}
+                    className="min-h-[42px] px-3 py-2 rounded-xl border border-[#F3C54A] bg-white text-xs font-bold text-[#8A6108] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Eraser className="w-4 h-4" />
+                    <span>Убрать фон</span>
+                  </button>
+                )}
+
+                {char.gameplay?.projectileSpriteRef && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      setLastProjectileFile(null);
+                      updateProjectileGameplay({ projectileSpriteRef: undefined });
+                    }}
+                    className="min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#D95D39] text-xs font-bold text-[#667D82] hover:text-[#8E351B] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Обычный заряд</span>
+                  </button>
+                )}
               </div>
-              <span className="text-xs font-bold text-[#168E86]">
-                Свой снаряд подключён к атаке на расстоянии ✓
-              </span>
+
+              {/* Live Projectile Preview + Size, Glow & Sound Controls */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
+                {/* Preview Stage */}
+                <div className="lg:col-span-4 rounded-2xl border border-[#9679DD]/30 bg-[#1B2436] p-4 flex flex-col items-center justify-between gap-3 min-h-[156px]">
+                  <div className="w-full flex items-center justify-between text-[11px] font-bold text-[#CBD5E1]">
+                    <span>Превью снаряда</span>
+                    <span className="tabular-nums text-[#7DD3FC]">
+                      {projSize.toFixed(1)}× ({projPreviewPx} px)
+                    </span>
+                  </div>
+
+                  <div className="relative flex items-center justify-center w-24 h-24">
+                    {projGlow && (
+                      <div
+                        className="absolute rounded-full pointer-events-none animate-pulse"
+                        style={{
+                          width: `${Math.round(projPreviewPx * 1.95)}px`,
+                          height: `${Math.round(projPreviewPx * 1.95)}px`,
+                          background: `radial-gradient(circle, ${projGlowColor}88 0%, ${projGlowColor}33 50%, transparent 75%)`,
+                        }}
+                      />
+                    )}
+                    {char.gameplay?.projectileSpriteRef?.startsWith('blob:') ? (
+                      <div
+                        className="relative flex items-center justify-center"
+                        style={{
+                          width: `${projPreviewPx}px`,
+                          height: `${projPreviewPx}px`,
+                          filter: projGlow
+                            ? `drop-shadow(0 0 ${Math.round(10 * projSize)}px ${projGlowColor})`
+                            : undefined,
+                        }}
+                      >
+                        <AssetBlobImage
+                          projectId={project.projectId}
+                          assetId={char.gameplay.projectileSpriteRef.slice(5)}
+                          alt="Снаряд героя"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        className="relative rounded-full flex items-center justify-center"
+                        style={{
+                          width: `${Math.round(18 * projSize)}px`,
+                          height: `${Math.round(18 * projSize)}px`,
+                          backgroundColor: projGlow ? projGlowColor : effGameplay.projectileColor || '#38BDF8',
+                          boxShadow: projGlow
+                            ? `0 0 ${Math.round(16 * projSize)}px ${projGlowColor}, 0 0 ${Math.round(6 * projSize)}px #ffffff`
+                            : undefined,
+                        }}
+                      >
+                        <div
+                          className="rounded-full bg-white"
+                          style={{
+                            width: `${Math.max(4, Math.round(7 * projSize))}px`,
+                            height: `${Math.max(4, Math.round(7 * projSize))}px`,
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="projectile-test-sound-btn"
+                    onClick={() => playProjectileSound(projSound)}
+                    className="w-full min-h-[34px] px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Volume2 className="w-3.5 h-3.5 text-[#7DD3FC]" />
+                    <span>{projSound === 'none' ? 'Звук выключен' : 'Проверить звук выстрела'}</span>
+                  </button>
+                </div>
+
+                {/* Controls: Size + Glow + Sound */}
+                <div className="lg:col-span-8 space-y-3 rounded-2xl border border-[#DFE9E7] bg-white p-4">
+                  {/* Size */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#263D45]">
+                        Размер снаряда
+                      </span>
+                      <span className="text-[11px] font-bold text-[#6E52B8] tabular-nums">
+                        {projSize.toFixed(1)}× · ~{projPreviewPx} px
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {SIZE_PRESETS.map((preset) => {
+                        const active = Math.abs(projSize - preset.value) < 0.08;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            data-testid={`projectile-size-${preset.id}`}
+                            onClick={() => {
+                              soundFx.playClick();
+                              updateProjectileGameplay({ projectileSize: preset.value });
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                              active
+                                ? 'bg-[#6E52B8] border-[#6E52B8] text-white'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#6E52B8]'
+                            }`}
+                          >
+                            {preset.label} ({preset.value.toFixed(1)}×)
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Размер снаряда"
+                      data-testid="projectile-size-slider"
+                      min={HERO_LIMITS.minProjectileSize}
+                      max={HERO_LIMITS.maxProjectileSize}
+                      step={0.1}
+                      value={projSize}
+                      onChange={(e) =>
+                        updateProjectileGameplay({ projectileSize: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#6E52B8] cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Glow Effect */}
+                  <div className="pt-2 border-t border-[#EDF3F2] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#263D45]">
+                        Эффект сияния
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="projectile-glow-toggle"
+                        onClick={() => {
+                          soundFx.playClick();
+                          updateProjectileGameplay({ projectileGlow: !projGlow });
+                        }}
+                        className={`min-h-[30px] px-3 py-1 rounded-lg border text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
+                          projGlow
+                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                            : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#667D82]'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{projGlow ? 'Сияние включено ✓' : 'Без сияния'}</span>
+                      </button>
+                    </div>
+
+                    {projGlow && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {GLOW_COLORS.map((col) => {
+                          const active =
+                            projGlowColor.toLowerCase() === col.hex.toLowerCase();
+                          return (
+                            <button
+                              key={col.id}
+                              type="button"
+                              data-testid={`projectile-glow-color-${col.id}`}
+                              onClick={() => {
+                                soundFx.playClick();
+                                updateProjectileGameplay({
+                                  projectileGlow: true,
+                                  projectileGlowColor: col.hex,
+                                  projectileColor: col.hex,
+                                });
+                              }}
+                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                                active
+                                  ? 'bg-[#F5F2FC] border-[#6E52B8] text-[#263D45]'
+                                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#6E52B8]'
+                              }`}
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full border border-black/15 shrink-0"
+                                style={{ backgroundColor: col.hex }}
+                              />
+                              <span>{col.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sound Effect */}
+                  <div className="pt-2 border-t border-[#EDF3F2] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#263D45]">
+                        Звук выстрела
+                      </span>
+                      <span className="text-[11px] text-[#667D82]">
+                        Нажми, чтобы выбрать и услышать
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SOUND_PRESETS.map((snd) => {
+                        const active = projSound === snd.id;
+                        return (
+                          <button
+                            key={snd.id}
+                            type="button"
+                            data-testid={`projectile-sound-${snd.id}`}
+                            onClick={() => {
+                              updateProjectileGameplay({ projectileSoundPreset: snd.id });
+                              playProjectileSound(snd.id);
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                              active
+                                ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                            }`}
+                          >
+                            {snd.id !== 'none' && <Volume2 className="w-3 h-3 shrink-0" />}
+                            <span>{snd.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-          )}
-        </div>
-      )}
+          );
+        })()}
 
       {/* 4. Live Attack Verification */}
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-3.5">

@@ -161,10 +161,39 @@ test('Google Vids 5-step guide assets & local FFmpeg WASM runtime files exist of
     fs.existsSync(path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.js')),
     'Missing local ffmpeg-core.js',
   );
-  assert.ok(
-    fs.existsSync(path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.wasm')),
-    'Missing local ffmpeg-core.wasm',
+  const wasmPath = path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.wasm');
+  assert.ok(fs.existsSync(wasmPath), 'Missing local ffmpeg-core.wasm');
+  const wasmHead = fs.readFileSync(wasmPath).subarray(0, 4);
+  assert.deepEqual(
+    Array.from(wasmHead),
+    [0x00, 0x61, 0x73, 0x6d],
+    'ffmpeg-core.wasm must start with valid WASM magic bytes',
   );
+});
+
+test('Direct audio upload (mp3/m4a/wav/ogg) works without running FFmpeg video extraction', async () => {
+  const mp3File = new File(
+    [new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07])],
+    'custom_voice.mp3',
+    { type: 'audio/mpeg' },
+  );
+  let runnerCalled = false;
+  const dummyRunner: Mp4FfmpegRunner = {
+    async extractAudio() {
+      runnerCalled = true;
+      return { exitCode: 1, logs: [] };
+    },
+    terminate() {},
+  };
+  const res = await extractAudioFromVideoFile(mp3File, {
+    runner: dummyRunner,
+    verifyPlayable: async () => ({ durationSec: 5.5 }),
+  });
+  assert.equal(runnerCalled, false);
+  assert.equal(res.extractionMode, 'copy');
+  assert.equal(res.fileName, 'custom_voice.mp3');
+  assert.equal(res.mimeType, 'audio/mpeg');
+  assert.equal(res.durationSec, 5.5);
 });
 
 test('MP4 audio extraction: extracts audio-only from real AAC+H264 MP4, rejects silent MP4 & corrupted files, and supports cancellation + fallback', async () => {

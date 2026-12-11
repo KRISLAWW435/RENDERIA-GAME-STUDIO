@@ -30,6 +30,7 @@ import {
 import { getAllProjectBlobs } from '../../storage/indexeddb';
 import type { Project } from '../../types/project';
 import { introVoice } from '../../audio/introVoiceEngine';
+import { getBuiltinShootAudioMap } from '../../audio/audioEngine';
 import { GameIntroOverlay } from './GameIntroOverlay';
 import { GameUiStageOverlay } from './GameUiStageOverlay';
 
@@ -467,6 +468,14 @@ export function PlayPreviewStage({
     project.runnerGame.character.gameplay?.projectileSpriteRef,
   ]);
 
+  const engineAudioMap = useMemo(
+    () => ({
+      ...getBuiltinShootAudioMap(),
+      ...blobUrls,
+    }),
+    [blobUrls],
+  );
+
   // Mount Canvas 2D engine once per project
   useEffect(() => {
     if (!canvasRef.current) return;
@@ -474,7 +483,7 @@ export function PlayPreviewStage({
       canvas: canvasRef.current,
       config: project.runnerGame,
       assetUrls: assetUrlMap,
-      customAudioData: blobUrls,
+      customAudioData: engineAudioMap,
       initialState: autoStartLevel ? 'playing' : 'menu',
       initialLevelIndex: activeLevelIndex,
       showHitboxes,
@@ -524,8 +533,8 @@ export function PlayPreviewStage({
 
   // Sync live config changes without restarting loop
   useEffect(() => {
-    engineRef.current?.updateConfig(project.runnerGame, assetUrlMap, blobUrls);
-  }, [project.runnerGame, assetUrlMap, blobUrls]);
+    engineRef.current?.updateConfig(project.runnerGame, assetUrlMap, engineAudioMap);
+  }, [project.runnerGame, assetUrlMap, engineAudioMap]);
 
   useEffect(() => {
     if (snap.mode === 'menu') {

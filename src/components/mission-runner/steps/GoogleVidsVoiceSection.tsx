@@ -257,12 +257,12 @@ export function GoogleVidsVoiceSection({
       data-testid="intro-voice-panel"
       className="rounded-2xl border border-[#DFE9E7] bg-white p-5 space-y-5"
     >
-      {/* Hidden MP4 File Input (shared for initial upload and replace) */}
+      {/* Hidden MP4 / Audio File Input (shared for initial upload and replace) */}
       <input
         ref={fileInputRef}
         type="file"
         data-testid="google-vids-mp4-input"
-        accept=".mp4,video/mp4,.m4v,.mov,.webm,video/quicktime,video/webm"
+        accept=".mp4,video/mp4,.m4v,.mov,.webm,video/quicktime,video/webm,.mp3,.m4a,.wav,.ogg,audio/*"
         disabled={isProcessing}
         className="hidden"
         onChange={(e) => {
@@ -683,7 +683,7 @@ export function GoogleVidsVoiceSection({
                   Загрузи видео с готовым голосом
                 </h5>
                 <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-                  Выбери MP4, который ты только что скачал из Google Vids. Мы оставим только звуковую дорожку, а картинка из видео нам не понадобится.
+                  Выбери MP4 (или MOV / WebM / готовое аудио MP3 / M4A / WAV), которое ты только что скачал из Google Vids. Мы оставим только звуковую дорожку, а картинка из видео нам не понадобится.
                 </p>
               </div>
 
@@ -767,10 +767,23 @@ export function GoogleVidsVoiceSection({
             {extractionError && !isProcessing && (
               <div
                 data-testid="mp4-extraction-error"
-                className="rounded-xl border border-[#E57352]/50 bg-[#FFF4F0] p-3.5 flex items-start gap-2.5 text-xs sm:text-sm text-[#8E351B]"
+                className="rounded-xl border border-[#E57352]/50 bg-[#FFF4F0] p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-[#8E351B]"
               >
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{extractionError}</span>
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{extractionError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setExtractionError(null);
+                    fileInputRef.current?.click();
+                  }}
+                  className="min-h-[34px] px-3 py-1 rounded-lg border border-[#E57352]/60 bg-white hover:bg-[#FFF9F7] text-xs font-extrabold text-[#8E351B] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Выбрать другой файл
+                </button>
               </div>
             )}
           </div>

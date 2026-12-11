@@ -26,6 +26,8 @@ export const HERO_LIMITS = {
   maxAttackDamage: 3,
   minAttackCooldown: 0.25,
   maxAttackCooldown: 1.6,
+  minProjectileSize: 0.5,
+  maxProjectileSize: 2.5,
 } as const;
 
 export function clampNumber(v: number, min: number, max: number): number {
@@ -183,6 +185,17 @@ export function clampHeroGameplayConfig(
     ).toFixed(2),
   );
 
+  const projectileSize = Number(
+    clampNumber(
+      Number(raw?.projectileSize) || 1,
+      HERO_LIMITS.minProjectileSize,
+      HERO_LIMITS.maxProjectileSize,
+    ).toFixed(2),
+  );
+  const projectileGlow = raw?.projectileGlow !== undefined ? Boolean(raw.projectileGlow) : true;
+  const projectileGlowColor = raw?.projectileGlowColor || raw?.projectileColor || '#38BDF8';
+  const projectileSoundPreset = raw?.projectileSoundPreset || 'shoot-laser';
+
   return {
     widthCells,
     heightCells,
@@ -194,6 +207,10 @@ export function clampHeroGameplayConfig(
     attackDamage,
     attackCooldown,
     projectileColor: raw?.projectileColor || '#38BDF8',
+    projectileSize,
+    projectileGlow,
+    projectileGlowColor,
+    projectileSoundPreset,
     ...(raw?.projectileSpriteRef ? { projectileSpriteRef: raw.projectileSpriteRef } : {}),
     ...(raw?.projectileTitle ? { projectileTitle: raw.projectileTitle } : {}),
   };

@@ -9,6 +9,7 @@ import {
 import { deleteAssetBlob, saveAssetBlob } from '../../storage/indexeddb';
 import { appendBuildEvent } from '../../storage/projectFactory';
 import type { Project, SfxEvent } from '../../types/project';
+import { resolveEffectiveHeroConfig } from '../../utils/heroConfig';
 
 interface SoundLabPanelProps {
   project: Project;
@@ -22,6 +23,7 @@ const SFX_ORDER: SfxEvent[] = [
   'ui_click',
   'game_start',
   'jump',
+  'shoot',
   'collect',
   'coin_collect',
   'obstacle_hit',
@@ -593,6 +595,36 @@ export function SoundLabPanel({
                         value={selected}
                         onChange={(e) => {
                           const val = e.target.value;
+                          if (evt === 'shoot') {
+                            onUpdateProject((prev) => {
+                              const nextAudio = {
+                                ...prev.runnerGame.audio,
+                                sfxPresets: { ...prev.runnerGame.audio.sfxPresets, shoot: val },
+                              };
+                              studioAudio.updateConfig(nextAudio);
+                              return {
+                                ...prev,
+                                runnerGame: {
+                                  ...prev.runnerGame,
+                                  audio: nextAudio,
+                                  character: {
+                                    ...prev.runnerGame.character,
+                                    gameplay: {
+                                      ...resolveEffectiveHeroConfig(prev.runnerGame, 0),
+                                      projectileSoundPreset: val,
+                                    },
+                                  },
+                                },
+                                buildEvents: appendBuildEvent(
+                                  prev.buildEvents,
+                                  'SOUND LAB обновлён',
+                                  `SFX «${SFX_LABELS[evt]}» изменён`,
+                                ),
+                              };
+                            });
+                            onInteracted?.();
+                            return;
+                          }
                           updateAudio(
                             {
                               sfxPresets: { ...audio.sfxPresets, [evt]: val },

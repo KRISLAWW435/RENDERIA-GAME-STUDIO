@@ -1,4 +1,8 @@
 import { resolvePresetAssetDataUrlAsync } from '../assets/starterLibrary';
+import {
+  BUILTIN_SHOOT_AUDIO_PATHS,
+  getBuiltinShootAudioUrl,
+} from '../audio/audioEngine';
 import { STANDALONE_RUNNER_JS } from '../engine/runnerRuntimeScript';
 import {
   LOGICAL_STAGE_HEIGHT,
@@ -162,6 +166,28 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       if (rec) {
         customAudioData[aid] = await blobToDataUrl(rec.blob);
       }
+    }
+  }
+
+  const effectiveHero = resolveEffectiveHeroConfig(cfg, 0);
+  const shootPresetsToEmbed = new Set<string>([
+    effectiveHero.projectileSoundPreset || 'shoot-laser',
+    cfg.audio.sfxPresets?.shoot || 'shoot-laser',
+    ...(hasHeroAttack ? ['shoot-whoosh'] : []),
+  ]);
+  for (const presetId of shootPresetsToEmbed) {
+    if (!presetId || presetId === 'none' || customAudioData[presetId]) continue;
+    if (!BUILTIN_SHOOT_AUDIO_PATHS[presetId]) continue;
+    const url = getBuiltinShootAudioUrl(presetId);
+    if (!url || typeof fetch !== 'function') continue;
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        const blob = await res.blob();
+        customAudioData[presetId] = await blobToDataUrl(blob);
+      }
+    } catch {
+      // Ignore fetch errors in non-browser/test environments without HTTP server
     }
   }
 

@@ -49,6 +49,7 @@ export const SFX_LABELS: Record<SfxEvent, string> = {
   ui_click: 'Нажатие кнопки',
   game_start: 'Старт игры',
   jump: 'Прыжок героя',
+  shoot: 'Выстрел / атака героя',
   collect: 'Сбор предмета',
   coin_collect: 'Сбор монеты',
   obstacle_hit: 'Столкновение с препятствием',
@@ -75,6 +76,13 @@ export const SFX_ALTERNATIVES: Record<SfxEvent, SfxOptionMeta[]> = {
     { id: 'jump-retro', title: 'Аркадный прыжок', event: 'jump' },
     { id: 'jump-air', title: 'Воздушный рывок', event: 'jump' },
   ],
+  shoot: [
+    { id: 'shoot-laser', title: 'Лазерный луч', event: 'shoot' },
+    { id: 'shoot-magic', title: 'Магическая искра', event: 'shoot' },
+    { id: 'shoot-fire', title: 'Огненный залп', event: 'shoot' },
+    { id: 'shoot-plasma', title: 'Энерго-импульс', event: 'shoot' },
+    { id: 'shoot-whoosh', title: 'Свист броска', event: 'shoot' },
+  ],
   collect: [
     { id: 'collect-coin', title: 'Звон монеты', event: 'collect' },
     { id: 'collect-crystal', title: 'Искры кристалла', event: 'collect' },
@@ -100,12 +108,45 @@ export const SFX_ALTERNATIVES: Record<SfxEvent, SfxOptionMeta[]> = {
   game_over: [{ id: 'gameover-soft', title: 'Мягкий финал', event: 'game_over' }],
 };
 
+export const BUILTIN_SHOOT_AUDIO_PATHS: Record<string, string> = {
+  'shoot-laser': 'assets/aistudio/lasershot_709be124.mp3',
+  'shoot-magic': 'assets/aistudio/mag_21ee8a0c.mp3',
+  'shoot-fire': 'assets/aistudio/f2_9438cd1c.MP3',
+  'shoot-plasma': 'assets/aistudio/im_bef35575.mp3',
+  'shoot-whoosh': 'assets/aistudio/s_965af022.mp3',
+};
+
+export function resolvePublicAudioUrl(relativePath: string): string {
+  const baseUrl =
+    (typeof import.meta !== 'undefined' &&
+      (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
+    '/';
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  const cleanRel = relativePath.replace(/^\/+/, '');
+  return `${normalizedBase}${cleanRel}`;
+}
+
+export function getBuiltinShootAudioUrl(presetId: string): string | null {
+  const rel = BUILTIN_SHOOT_AUDIO_PATHS[presetId];
+  return rel ? resolvePublicAudioUrl(rel) : null;
+}
+
+export function getBuiltinShootAudioMap(): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const [presetId, rel] of Object.entries(BUILTIN_SHOOT_AUDIO_PATHS)) {
+    map[presetId] = resolvePublicAudioUrl(rel);
+  }
+  return map;
+}
+
 class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private bgmTimer: number | null = null;
   private bgmStep = 0;
   private currentMusicId: string | null = null;
   private customAudioEl: HTMLAudioElement | null = null;
+  private decodedBuffers = new Map<string, AudioBuffer>();
+  private decodingUrls = new Set<string>();
   private config: AudioConfig = {
     enabled: true,
     musicVolume: 0.45,
@@ -116,6 +157,7 @@ class StudioAudioEngine {
       ui_click: 'click-pop',
       game_start: 'start-chime',
       jump: 'jump-boing',
+      shoot: 'shoot-laser',
       collect: 'collect-coin',
       coin_collect: 'coin-sparkle',
       obstacle_hit: 'hit-thud',
@@ -166,6 +208,54 @@ class StudioAudioEngine {
     return this.ctx;
   }
 
+  private playAudioUrl(url: string, volume: number): boolean {
+    if (typeof window === 'undefined' || !url) return false;
+    const ctx = this.ensureContext();
+    const cached = this.decodedBuffers.get(url);
+    if (ctx && cached) {
+      try {
+        const src = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        src.buffer = cached;
+        gain.gain.setValueAtTime(Math.max(0.001, Math.min(1, volume)), ctx.currentTime);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(0);
+        return true;
+      } catch {
+        // fallback to HTMLAudioElement below
+      }
+    }
+
+    if (ctx && !this.decodingUrls.has(url) && typeof fetch === 'function') {
+      this.decodingUrls.add(url);
+      void fetch(url)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+        .then((decoded) => {
+          if (decoded) {
+            this.decodedBuffers.set(url, decoded);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.decodingUrls.delete(url);
+        });
+    }
+
+    if (typeof Audio !== 'undefined') {
+      try {
+        const a = new Audio(url);
+        a.volume = Math.max(0, Math.min(1, volume));
+        void a.play().catch(() => {});
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
   private playTone(
     freq: number,
     duration: number,
@@ -205,9 +295,7 @@ class StudioAudioEngine {
     const preset = overridePresetId || this.config.sfxPresets[event];
     // Custom uploaded audio blob for SFX
     if (preset?.startsWith('blob:') && this.customAudioUrls[preset]) {
-      const a = new Audio(this.customAudioUrls[preset]);
-      a.volume = vol;
-      void a.play().catch(() => {});
+      this.playAudioUrl(this.customAudioUrls[preset], vol);
       return;
     }
 
@@ -234,6 +322,31 @@ class StudioAudioEngine {
           this.playTone(300, 0.16, 0, v, 'triangle', 680);
         }
         break;
+      case 'shoot': {
+        if (preset === 'none') {
+          break;
+        }
+        const shootUrl = getBuiltinShootAudioUrl(preset || 'shoot-laser');
+        if (shootUrl && this.playAudioUrl(shootUrl, vol)) {
+          break;
+        }
+        if (preset === 'shoot-magic') {
+          this.playTone(720, 0.11, 0, v * 0.9, 'sine', 1360);
+          this.playTone(1080, 0.14, 0.04, v * 0.65, 'triangle', 1620);
+        } else if (preset === 'shoot-fire') {
+          this.playTone(320, 0.18, 0, v * 1.15, 'sawtooth', 90);
+          this.playTone(220, 0.15, 0.02, v * 0.85, 'triangle', 75);
+        } else if (preset === 'shoot-plasma') {
+          this.playTone(540, 0.14, 0, v * 0.95, 'square', 210);
+          this.playTone(860, 0.09, 0.02, v * 0.6, 'sine', 420);
+        } else if (preset === 'shoot-whoosh') {
+          this.playTone(620, 0.12, 0, v * 0.85, 'triangle', 260);
+        } else {
+          this.playTone(920, 0.14, 0, v * 0.95, 'triangle', 240);
+          this.playTone(680, 0.1, 0.02, v * 0.55, 'sawtooth', 200);
+        }
+        break;
+      }
       case 'collect':
         if (preset === 'collect-crystal') {
           this.playTone(880, 0.09, 0, v, 'sine');

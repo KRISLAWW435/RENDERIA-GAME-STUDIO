@@ -6,6 +6,8 @@ export const STANDALONE_RUNNER_JS = `
     var bgmStep = 0;
     var activeMusicId = null;
     var customEl = null;
+    var audioBufferCache = {};
+    var audioBufferLoading = {};
 
     var MUSIC_MAP = {
       adventure: { bpm: 124, notes: [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880, 783.99] },
@@ -31,6 +33,40 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
+    function playCustomUrl(url, sv) {
+      if (!url) return false;
+      var c = ensureCtx();
+      if (c && audioBufferCache[url]) {
+        try {
+          var src = c.createBufferSource();
+          var gain = c.createGain();
+          src.buffer = audioBufferCache[url];
+          gain.gain.value = Math.max(0.001, Math.min(1, sv));
+          src.connect(gain);
+          gain.connect(c.destination);
+          src.start(0);
+          return true;
+        } catch (e) {}
+      }
+      if (c && !audioBufferLoading[url] && typeof fetch === 'function') {
+        audioBufferLoading[url] = true;
+        fetch(url)
+          .then(function(r) { return r && r.ok ? r.arrayBuffer() : null; })
+          .then(function(buf) { return buf ? c.decodeAudioData(buf) : null; })
+          .then(function(decoded) { if (decoded) audioBufferCache[url] = decoded; })
+          .catch(function() {})
+          .finally(function() { delete audioBufferLoading[url]; });
+      }
+      try {
+        var a = new Audio(url);
+        a.volume = Math.max(0, Math.min(1, sv));
+        a.play().catch(function(){});
+        return true;
+      } catch(e) {
+        return false;
+      }
+    }
+
     function playTone(freq, dur, delay, vol, type, endFreq) {
       var c = ensureCtx();
       if (!c) return;
@@ -51,26 +87,41 @@ export const STANDALONE_RUNNER_JS = `
       } catch (e) {}
     }
 
-    function playSfx(eventName) {
+    function playSfx(eventName, overridePresetId) {
       if (!audioConfig || !audioConfig.enabled) return;
       var sv = typeof audioConfig.sfxVolume === 'number' ? audioConfig.sfxVolume : 0.7;
       if (sv <= 0.01) return;
       if (onSfx) {
         try { onSfx(eventName); } catch (e) {}
       }
-      var preset = (audioConfig.sfxPresets && audioConfig.sfxPresets[eventName]) || '';
+      var preset = overridePresetId || (audioConfig.sfxPresets && audioConfig.sfxPresets[eventName]) || '';
+      if (preset === 'none') return;
       if (preset && customAudioData && customAudioData[preset]) {
-        try {
-          var a = new Audio(customAudioData[preset]);
-          a.volume = sv;
-          a.play().catch(function(){});
-          return;
-        } catch(e) {}
+        if (playCustomUrl(customAudioData[preset], sv)) return;
       }
       var v = 0.16 * sv;
       if (eventName === 'ui_click') playTone(preset === 'click-wood' ? 340 : 580, 0.06, 0, v * 0.8, 'triangle', preset === 'click-wood' ? 220 : 740);
       else if (eventName === 'game_start') { playTone(440, 0.1, 0, v); playTone(554, 0.1, 0.07, v); playTone(659, 0.18, 0.14, v); }
       else if (eventName === 'jump') playTone(preset === 'jump-retro' ? 260 : preset === 'jump-air' ? 380 : 300, 0.16, 0, v, preset === 'jump-retro' ? 'square' : 'triangle', preset === 'jump-air' ? 820 : 660);
+      else if (eventName === 'shoot') {
+        if (preset === 'none') {
+          return;
+        } else if (preset === 'shoot-magic') {
+          playTone(720, 0.11, 0, v * 0.9, 'sine', 1360);
+          playTone(1080, 0.14, 0.04, v * 0.65, 'triangle', 1620);
+        } else if (preset === 'shoot-fire') {
+          playTone(320, 0.18, 0, v * 1.15, 'sawtooth', 90);
+          playTone(220, 0.15, 0.02, v * 0.85, 'triangle', 75);
+        } else if (preset === 'shoot-plasma') {
+          playTone(540, 0.14, 0, v * 0.95, 'square', 210);
+          playTone(860, 0.09, 0.02, v * 0.6, 'sine', 420);
+        } else if (preset === 'shoot-whoosh') {
+          playTone(620, 0.12, 0, v * 0.85, 'triangle', 260);
+        } else {
+          playTone(920, 0.14, 0, v * 0.95, 'triangle', 240);
+          playTone(680, 0.1, 0.02, v * 0.55, 'sawtooth', 200);
+        }
+      }
       else if (eventName === 'collect') {
         if (preset === 'collect-crystal') { playTone(880, 0.09, 0, v, 'sine'); playTone(1318, 0.14, 0.06, v, 'sine'); }
         else if (preset === 'collect-berry') { playTone(520, 0.08, 0, v, 'triangle', 780); }
@@ -523,7 +574,11 @@ export const STANDALONE_RUNNER_JS = `
         attackDamage: Math.round(clampNum(Number(g.attackDamage) || 1, 1, 3)),
         attackCooldown: clampNum(Number(g.attackCooldown) || 0.45, 0.25, 1.6),
         projectileColor: g.projectileColor || '#38BDF8',
-        projectileSpriteRef: g.projectileSpriteRef || ''
+        projectileSpriteRef: g.projectileSpriteRef || '',
+        projectileSize: clampNum(Number(g.projectileSize) || 1, 0.5, 2.5),
+        projectileGlow: g.projectileGlow !== false,
+        projectileGlowColor: g.projectileGlowColor || g.projectileColor || '#38BDF8',
+        projectileSoundPreset: g.projectileSoundPreset || 'shoot-laser'
       };
     }
 
@@ -1694,20 +1749,28 @@ export const STANDALONE_RUNNER_JS = `
       }
       if (gp.hasRanged) {
         var projX = state.gameplayMode === 'platformer' ? state.playerX : (state.scrollX + PLAYER_X);
+        var projScale = clampNum(Number(gp.projectileSize) || 1, 0.5, 2.5);
         state.heroProjectiles.push({
           x: projX + state.facing * (pBox.w * 0.55),
           y: pBox.y + pBox.h * 0.45,
           vx: state.facing * 480,
           vy: 0,
           facing: state.facing,
-          r: 8,
+          r: Math.max(5, Math.round(9 * projScale)),
+          sizeScale: projScale,
+          glow: gp.projectileGlow !== false,
+          glowColor: gp.projectileGlowColor || gp.projectileColor || '#38BDF8',
           damage: gp.attackDamage || 1,
           color: gp.projectileColor || '#38BDF8',
           spriteRef: gp.projectileSpriteRef || '',
           life: 1.5
         });
+        if (gp.projectileSoundPreset !== 'none') {
+          audio.playSfx('shoot', gp.projectileSoundPreset || 'shoot-laser');
+        }
+      } else {
+        audio.playSfx('shoot', 'shoot-whoosh');
       }
-      audio.playSfx('ui_click');
       notifyState();
     }
 
@@ -5465,11 +5528,35 @@ export const STANDALONE_RUNNER_JS = `
       for (var hpDrawIdx = 0; hpDrawIdx < state.heroProjectiles.length; hpDrawIdx++) {
         var hpD = state.heroProjectiles[hpDrawIdx];
         var hpx = worldToScreenX(hpD.x);
-        if (hpx < -40 || hpx > W + 40) continue;
+        if (hpx < -80 || hpx > W + 80) continue;
         var pSprImg = hpD.spriteRef ? getImg(hpD.spriteRef) : null;
-        if (pSprImg && pSprImg.complete && pSprImg.naturalWidth > 0) {
-          var prSize = Math.max(24, (hpD.r || 8) * 3.2);
+        var pScale = hpD.sizeScale || 1;
+        var prSize = Math.max(16, Math.round(30 * pScale));
+        var pGlowOn = hpD.glow !== false;
+        var pGlowCol = hpD.glowColor || hpD.color || '#38BDF8';
+        var glowPulse = 1 + 0.14 * Math.sin((state.clock || 0) * 14 + hpDrawIdx);
+
+        if (pGlowOn) {
+          var auraR = Math.max(prSize * 0.85, (hpD.r || 9) * 2.3) * glowPulse;
           ctx.save();
+          var auraGrad = ctx.createRadialGradient(hpx, hpD.y, 1, hpx, hpD.y, auraR);
+          auraGrad.addColorStop(0, pGlowCol);
+          auraGrad.addColorStop(0.45, pGlowCol);
+          auraGrad.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.globalAlpha = 0.42;
+          ctx.fillStyle = auraGrad;
+          ctx.beginPath();
+          ctx.arc(hpx, hpD.y, auraR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        if (pSprImg && pSprImg.complete && pSprImg.naturalWidth > 0) {
+          ctx.save();
+          if (pGlowOn) {
+            ctx.shadowColor = pGlowCol;
+            ctx.shadowBlur = Math.round(14 * pScale);
+          }
           if (hpD.facing === -1) {
             ctx.translate(hpx, hpD.y);
             ctx.scale(-1, 1);
@@ -5480,9 +5567,13 @@ export const STANDALONE_RUNNER_JS = `
           ctx.restore();
         } else {
           ctx.save();
-          ctx.fillStyle = hpD.color || '#38BDF8';
+          if (pGlowOn) {
+            ctx.shadowColor = pGlowCol;
+            ctx.shadowBlur = Math.round(14 * pScale);
+          }
+          ctx.fillStyle = pGlowOn ? pGlowCol : (hpD.color || '#38BDF8');
           ctx.beginPath();
-          ctx.arc(hpx, hpD.y, hpD.r + 3, 0, Math.PI * 2);
+          ctx.arc(hpx, hpD.y, hpD.r + 3 * pScale, 0, Math.PI * 2);
           ctx.globalAlpha = 0.35;
           ctx.fill();
           ctx.globalAlpha = 1;

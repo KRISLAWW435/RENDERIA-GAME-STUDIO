@@ -737,4 +737,73 @@ test('Lesson 3 HTML Export: embeds game-opening introStory splash, Lower Story P
   }
 });
 
+test('Lesson 3 Projectile Customization & Always-Open Locomotion Cards: clamps size, preserves glow & shoot SFX in project & standalone runtime', async () => {
+  const { clampHeroGameplayConfig, HERO_LIMITS } = await import('../src/utils/heroConfig.ts');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  const clamped = clampHeroGameplayConfig({
+    attacks: ['stomp', 'ranged'],
+    projectileSize: 9.5,
+    projectileGlow: true,
+    projectileGlowColor: '#A855F7',
+    projectileSoundPreset: 'shoot-magic',
+  });
+  assert.equal(clamped.projectileSize, HERO_LIMITS.maxProjectileSize);
+  assert.equal(clamped.projectileGlow, true);
+  assert.equal(clamped.projectileGlowColor, '#A855F7');
+  assert.equal(clamped.projectileSoundPreset, 'shoot-magic');
+
+  const minClamped = clampHeroGameplayConfig({
+    projectileSize: 0.1,
+    projectileGlow: false,
+  });
+  assert.equal(minClamped.projectileSize, HERO_LIMITS.minProjectileSize);
+  assert.equal(minClamped.projectileGlow, false);
+
+  const proj = createNewProject('Аня', 'Волкова');
+  proj.runnerGame.character.gameplay = clamped;
+  const normalized = normalizeLoadedProject(proj);
+  assert.equal(normalized.runnerGame.character.gameplay?.projectileSize, HERO_LIMITS.maxProjectileSize);
+  assert.equal(normalized.runnerGame.character.gameplay?.projectileGlowColor, '#A855F7');
+  assert.equal(normalized.runnerGame.character.gameplay?.projectileSoundPreset, 'shoot-magic');
+  assert.equal(normalized.runnerGame.audio?.sfxPresets?.shoot, 'shoot-laser');
+
+  assert.ok(STANDALONE_RUNNER_JS.includes('projectileSize'));
+  assert.ok(STANDALONE_RUNNER_JS.includes('projectileGlow'));
+  assert.ok(STANDALONE_RUNNER_JS.includes('projectileGlowColor'));
+  assert.ok(STANDALONE_RUNNER_JS.includes('projectileSoundPreset'));
+  assert.ok(STANDALONE_RUNNER_JS.includes("playSfx('shoot'"));
+
+  const attackStepSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3AttackStep.tsx'),
+    'utf8',
+  );
+  assert.ok(!attackStepSrc.includes('inferLocomotionProfileWithConfidence'));
+  assert.ok(attackStepSrc.includes('data-testid="locomotion-cards-grid"'));
+  assert.ok(attackStepSrc.includes('data-testid="projectile-size-slider"'));
+  assert.ok(attackStepSrc.includes('data-testid="projectile-glow-toggle"'));
+  assert.ok(attackStepSrc.includes('data-testid="projectile-test-sound-btn"'));
+
+  const { BUILTIN_SHOOT_AUDIO_PATHS, getBuiltinShootAudioMap } = await import(
+    '../src/audio/audioEngine.ts'
+  );
+  assert.deepEqual(BUILTIN_SHOOT_AUDIO_PATHS, {
+    'shoot-laser': 'assets/aistudio/lasershot_709be124.mp3',
+    'shoot-magic': 'assets/aistudio/mag_21ee8a0c.mp3',
+    'shoot-fire': 'assets/aistudio/f2_9438cd1c.MP3',
+    'shoot-plasma': 'assets/aistudio/im_bef35575.mp3',
+    'shoot-whoosh': 'assets/aistudio/s_965af022.mp3',
+  });
+  for (const relPath of Object.values(BUILTIN_SHOOT_AUDIO_PATHS)) {
+    assert.ok(
+      fs.existsSync(path.resolve(process.cwd(), 'public', relPath)),
+      `Missing shoot sound file: ${relPath}`,
+    );
+  }
+  const shootMap = getBuiltinShootAudioMap();
+  assert.equal(Object.keys(shootMap).length, 5);
+});
+
+
 

@@ -342,6 +342,7 @@ export type SfxEvent =
   | 'ui_click'
   | 'game_start'
   | 'jump'
+  | 'shoot'
   | 'collect'
   | 'coin_collect'
   | 'obstacle_hit'
@@ -533,6 +534,10 @@ export interface HeroGameplayConfig {
   projectileColor?: string;
   projectileSpriteRef?: string;
   projectileTitle?: string;
+  projectileSize?: number;
+  projectileGlow?: boolean;
+  projectileGlowColor?: string;
+  projectileSoundPreset?: string;
 }
 
 export interface SpriteNormalizationMeta {

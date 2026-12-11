@@ -101,12 +101,26 @@ export async function inspectVideoContainerSignature(
     return { looksLikeContainer: false, detectedKind: 'too_small' };
   }
   try {
-    const headerBuf = await file.slice(0, 16).arrayBuffer();
+    const headerBuf = await file.slice(0, 32).arrayBuffer();
     const bytes = new Uint8Array(headerBuf);
-    // ISO Base Media File Format (MP4 / MOV / M4V): "ftyp" at offset 4..7
-    const isFtyp =
-      bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
-    if (isFtyp) return { looksLikeContainer: true, detectedKind: 'mp4/isobmff' };
+    // ISO Base Media File Format (MP4 / MOV / M4V): "ftyp", "moov", "mdat", "wide", "free", "skip", "pnot" at offset 4..7
+    const atomTag = String.fromCharCode(
+      bytes[4] || 0,
+      bytes[5] || 0,
+      bytes[6] || 0,
+      bytes[7] || 0,
+    );
+    if (
+      atomTag === 'ftyp' ||
+      atomTag === 'moov' ||
+      atomTag === 'mdat' ||
+      atomTag === 'wide' ||
+      atomTag === 'free' ||
+      atomTag === 'skip' ||
+      atomTag === 'pnot'
+    ) {
+      return { looksLikeContainer: true, detectedKind: 'mp4/isobmff' };
+    }
     // EBML header (WebM / MKV): 0x1A 0x45 0xDF 0xA3
     const isEbml =
       bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;

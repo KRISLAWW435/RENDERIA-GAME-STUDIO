@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="Кнопка Сгенерировать и готовая аудиодорожка на сцене Google Vids">
+  <rect width="640" height="360" rx="16" fill="#F8FAFC"/>
+  <rect x="16" y="16" width="608" height="328" rx="12" fill="#FFFFFF" stroke="#DCE5E8" stroke-width="2"/>
+  <!-- Right panel button highlight -->
+  <rect x="44" y="42" width="256" height="148" rx="14" fill="#F5F2FC" stroke="#DDD6FE" stroke-width="2"/>
+  <text x="64" y="70" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="800" fill="#4B3687">Закадровая речь от ИИ</text>
+  <rect x="64" y="96" width="216" height="52" rx="12" fill="#6E52B8" stroke="#E11D48" stroke-width="3.5"/>
+  <text x="172" y="127" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="800" fill="#FFFFFF">Сгенерировать</text>
+  <!-- Arrow from Generate to Timeline Track -->
+  <path d="M312 122 C354 122, 368 158, 368 192" fill="none" stroke="#E11D48" stroke-width="3.5" stroke-linecap="round"/>
+  <polygon points="368,204 359,188 377,188" fill="#E11D48"/>
+  <rect x="334" y="74" width="254" height="38" rx="10" fill="#EAF8F6" stroke="#20B5A7" stroke-width="2"/>
+  <text x="461" y="98" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#116E67">Хватит одной сцены 1/1</text>
+  <!-- Generated Audio Track on Scene 1/1 -->
+  <rect x="44" y="216" width="552" height="102" rx="14" fill="#F1F5F9" stroke="#DCE5E8" stroke-width="2"/>
+  <text x="64" y="242" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#334155">Сцена 1/1 — готовая озвучка</text>
+  <rect x="64" y="256" width="512" height="44" rx="10" fill="#EAF8F6" stroke="#20B5A7" stroke-width="3"/>
+  <circle cx="92" cy="278" r="13" fill="#20B5A7"/>
+  <polygon points="89,272 89,284 99,278" fill="#FFFFFF"/>
+  <!-- Clean waveform bars -->
+  <g fill="#168E86">
+    <rect x="122" y="272" width="5" height="12" rx="2"/>
+    <rect x="134" y="266" width="5" height="24" rx="2"/>
+    <rect x="146" y="269" width="5" height="18" rx="2"/>
+    <rect x="158" y="264" width="5" height="28" rx="2"/>
+    <rect x="170" y="270" width="5" height="16" rx="2"/>
+    <rect x="182" y="265" width="5" height="26" rx="2"/>
+    <rect x="194" y="271" width="5" height="14" rx="2"/>
+    <rect x="206" y="267" width="5" height="22" rx="2"/>
+    <rect x="218" y="272" width="5" height="12" rx="2"/>
+    <rect x="230" y="266" width="5" height="24" rx="2"/>
+  </g>
+  <text x="556" y="283" text-anchor="end" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#116E67">Аудиодорожка готова</text>
+</svg>

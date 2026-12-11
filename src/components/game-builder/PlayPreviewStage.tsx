@@ -29,6 +29,7 @@ import {
 } from '../../engine/startScreenLayout';
 import { getAllProjectBlobs } from '../../storage/indexeddb';
 import type { Project } from '../../types/project';
+import { introVoice } from '../../audio/introVoiceEngine';
 import { GameIntroOverlay } from './GameIntroOverlay';
 import { GameUiStageOverlay } from './GameUiStageOverlay';
 
@@ -61,6 +62,7 @@ interface PlayPreviewStageProps {
   }) => void;
   onReturnToArtwork?: () => void;
   showIntroStory?: boolean;
+  introVoicePreviewEnabled?: boolean;
 }
 
 function tryLockLandscapeOrientation() {
@@ -99,6 +101,7 @@ export function PlayPreviewStage({
   onPlayProgress,
   onReturnToArtwork,
   showIntroStory = true,
+  introVoicePreviewEnabled = true,
 }: PlayPreviewStageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -223,21 +226,39 @@ export function PlayPreviewStage({
     };
   }, []);
 
-  // Load Blob object URLs from IndexedDB when assets change or retry triggered
+  const assetIdsSignature = project.assets.map((a) => a.assetId).join('|');
+  const introAudioAssetId = project.runnerGame.introStory?.audioAssetId || '';
+  const blobUrlCacheRef = useRef<{ projectId: string; map: Record<string, string> }>({
+    projectId: '',
+    map: {},
+  });
+
+  // Load Blob object URLs from IndexedDB when assets change or retry triggered, preserving existing URLs
   useEffect(() => {
     let active = true;
-    const created: string[] = [];
     setBlobsLoaded(false);
+    if (blobUrlCacheRef.current.projectId !== project.projectId) {
+      Object.values(blobUrlCacheRef.current.map).forEach((u) => URL.revokeObjectURL(u));
+      blobUrlCacheRef.current = { projectId: project.projectId, map: {} };
+    }
     getAllProjectBlobs(project.projectId)
       .then((records) => {
         if (!active) return;
-        const map: Record<string, string> = {};
+        const prevMap = blobUrlCacheRef.current.map;
+        const nextMap: Record<string, string> = {};
+        const keepKeys = new Set<string>();
         for (const r of records) {
-          const url = URL.createObjectURL(r.blob);
-          created.push(url);
-          map[`blob:${r.assetId}`] = url;
+          const key = `blob:${r.assetId}`;
+          keepKeys.add(key);
+          nextMap[key] = prevMap[key] || URL.createObjectURL(r.blob);
         }
-        setBlobUrls(map);
+        for (const [oldKey, oldUrl] of Object.entries(prevMap)) {
+          if (!keepKeys.has(oldKey)) {
+            URL.revokeObjectURL(oldUrl);
+          }
+        }
+        blobUrlCacheRef.current = { projectId: project.projectId, map: nextMap };
+        setBlobUrls(nextMap);
         setBlobsLoaded(true);
       })
       .catch(() => {
@@ -246,9 +267,15 @@ export function PlayPreviewStage({
 
     return () => {
       active = false;
-      created.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [project.projectId, project.assets.length, blobReloadNonce]);
+  }, [project.projectId, assetIdsSignature, introAudioAssetId, blobReloadNonce]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(blobUrlCacheRef.current.map).forEach((u) => URL.revokeObjectURL(u));
+      blobUrlCacheRef.current = { projectId: '', map: {} };
+    };
+  }, []);
 
   // Resolve high-resolution raster preset URLs asynchronously
   useEffect(() => {
@@ -488,6 +515,7 @@ export function PlayPreviewStage({
     });
     engineRef.current = engine;
     return () => {
+      introVoice.stop();
       engine.destroy();
       engineRef.current = null;
     };
@@ -524,6 +552,7 @@ export function PlayPreviewStage({
   useEffect(() => {
     if (!previewPhaseCommand) return;
     if (previewPhaseCommand.phase === 'menu') {
+      introVoice.stop();
       setIntroScreenOpen(false);
       launchInProgressRef.current = false;
       if (snap.mode !== 'menu') {
@@ -540,6 +569,7 @@ export function PlayPreviewStage({
       return;
     }
     if (previewPhaseCommand.phase === 'level') {
+      introVoice.stop();
       setIntroScreenOpen(false);
       launchInProgressRef.current = false;
       engineRef.current?.startGame(0);
@@ -586,6 +616,7 @@ export function PlayPreviewStage({
       return;
     }
     lastLaunchAtRef.current = now;
+    introVoice.stop();
     setIntroScreenOpen(false);
     tryLockLandscapeOrientation();
     onPlayTested?.();
@@ -984,6 +1015,7 @@ export function PlayPreviewStage({
               canvasRef.current?.focus({ preventScroll: true });
             }}
             onReturnToMenu={() => {
+              introVoice.stop();
               setIntroScreenOpen(false);
               launchInProgressRef.current = false;
               engineRef.current?.returnToMenu();
@@ -996,6 +1028,9 @@ export function PlayPreviewStage({
         {introScreenOpen && snap.mode === 'menu' && (
           <GameIntroOverlay
             project={project}
+            stageScale={stageScale}
+            audioUrlMap={blobUrls}
+            voicePreviewEnabled={introVoicePreviewEnabled}
             onSkip={() => commitStartLevel(0)}
             onStartAdventure={() => commitStartLevel(0)}
           />

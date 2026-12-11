@@ -2136,6 +2136,42 @@ export function normalizeLoadedProject(project: Project): Project {
             ...(existingIntro.storyDirection
               ? { storyDirection: existingIntro.storyDirection }
               : {}),
+            ...(existingIntro.voiceEnabled !== undefined
+              ? { voiceEnabled: Boolean(existingIntro.voiceEnabled) }
+              : {}),
+            ...(existingIntro.voiceSource
+              ? { voiceSource: existingIntro.voiceSource }
+              : {}),
+            ...(existingIntro.voiceName
+              ? { voiceName: existingIntro.voiceName }
+              : {}),
+            ...(existingIntro.voiceLang
+              ? { voiceLang: existingIntro.voiceLang }
+              : {}),
+            ...(typeof existingIntro.voiceRate === 'number' && Number.isFinite(existingIntro.voiceRate)
+              ? { voiceRate: Math.max(0.75, Math.min(1.25, existingIntro.voiceRate)) }
+              : {}),
+            ...(existingIntro.audioAssetId
+              ? { audioAssetId: existingIntro.audioAssetId }
+              : {}),
+            ...(existingIntro.audioFileName
+              ? { audioFileName: existingIntro.audioFileName }
+              : {}),
+            ...(typeof existingIntro.audioDurationSec === 'number' && Number.isFinite(existingIntro.audioDurationSec)
+              ? { audioDurationSec: existingIntro.audioDurationSec }
+              : {}),
+            ...(typeof existingIntro.audioSizeBytes === 'number' && Number.isFinite(existingIntro.audioSizeBytes)
+              ? { audioSizeBytes: existingIntro.audioSizeBytes }
+              : {}),
+            ...(existingIntro.audioMimeType
+              ? { audioMimeType: existingIntro.audioMimeType }
+              : {}),
+            ...(existingIntro.audioUpdatedAt
+              ? { audioUpdatedAt: existingIntro.audioUpdatedAt }
+              : {}),
+            ...(existingIntro.audioStoryTextSnapshot !== undefined
+              ? { audioStoryTextSnapshot: existingIntro.audioStoryTextSnapshot }
+              : {}),
           };
         } else if (
           legacyLvlStory ||
@@ -2160,6 +2196,42 @@ export function normalizeLoadedProject(project: Project): Project {
             ...(fallbackBg ? { backgroundAssetId: fallbackBg } : {}),
             ...(legacyLvlStory?.presetId || legacyL3?.storyPresetId
               ? { storyDirection: legacyLvlStory?.presetId || legacyL3?.storyPresetId }
+              : {}),
+            ...(legacyL3?.storyVoiceEnabled !== undefined
+              ? { voiceEnabled: Boolean(legacyL3.storyVoiceEnabled) }
+              : {}),
+            ...(legacyL3?.storyVoiceSource
+              ? { voiceSource: legacyL3.storyVoiceSource }
+              : {}),
+            ...(legacyL3?.storyVoiceName
+              ? { voiceName: legacyL3.storyVoiceName }
+              : {}),
+            ...(legacyL3?.storyVoiceLang
+              ? { voiceLang: legacyL3.storyVoiceLang }
+              : {}),
+            ...(typeof legacyL3?.storyVoiceRate === 'number' && Number.isFinite(legacyL3.storyVoiceRate)
+              ? { voiceRate: Math.max(0.75, Math.min(1.25, legacyL3.storyVoiceRate)) }
+              : {}),
+            ...(legacyL3?.storyAudioAssetId
+              ? { audioAssetId: legacyL3.storyAudioAssetId }
+              : {}),
+            ...(legacyL3?.storyAudioFileName
+              ? { audioFileName: legacyL3.storyAudioFileName }
+              : {}),
+            ...(typeof legacyL3?.storyAudioDurationSec === 'number' && Number.isFinite(legacyL3.storyAudioDurationSec)
+              ? { audioDurationSec: legacyL3.storyAudioDurationSec }
+              : {}),
+            ...(typeof legacyL3?.storyAudioSizeBytes === 'number' && Number.isFinite(legacyL3.storyAudioSizeBytes)
+              ? { audioSizeBytes: legacyL3.storyAudioSizeBytes }
+              : {}),
+            ...(legacyL3?.storyAudioMimeType
+              ? { audioMimeType: legacyL3.storyAudioMimeType }
+              : {}),
+            ...(legacyL3?.storyAudioUpdatedAt
+              ? { audioUpdatedAt: legacyL3.storyAudioUpdatedAt }
+              : {}),
+            ...(legacyL3?.storyAudioTextSnapshot !== undefined
+              ? { audioStoryTextSnapshot: legacyL3.storyAudioTextSnapshot }
               : {}),
           };
         }

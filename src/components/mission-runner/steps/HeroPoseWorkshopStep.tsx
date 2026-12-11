@@ -23,7 +23,11 @@ import {
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
-import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
+import { saveAssetBlob } from '../../../storage/indexeddb';
+import {
+  downloadCharacterSpriteRef,
+  sanitizeDownloadBaseName,
+} from '../../../utils/assetDownload';
 import {
   appendBuildEvent,
   unlockAchievementOnce,
@@ -340,17 +344,13 @@ export function HeroPoseWorkshopStep({
 
   const handleDownloadReferencePng = async () => {
     const idleRef = cfg.character.poses.idle;
-    if (!idleRef || !idleRef.startsWith('blob:')) return;
-    const stored = await getAssetBlob(project.projectId, idleRef.slice(5));
-    if (!stored) return;
-    const url = URL.createObjectURL(stored.blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = stored.fileName || 'hero_reference.png';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!idleRef) return;
+    soundFx.playClick();
+    await downloadCharacterSpriteRef(
+      project.projectId,
+      idleRef,
+      `${sanitizeDownloadBaseName(cfg.character.name)}_reference.png`,
+    );
   };
 
   const collectSiblingBounds = (
@@ -666,9 +666,10 @@ export function HeroPoseWorkshopStep({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              {cfg.character.poses.idle.startsWith('blob:') && (
+              {cfg.character.poses.idle && (
                 <button
                   type="button"
+                  data-testid="workshop-download-reference-btn"
                   onClick={() => void handleDownloadReferencePng()}
                   className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
@@ -1034,6 +1035,25 @@ export function HeroPoseWorkshopStep({
                       </button>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {currentRef && (
+                          <button
+                            type="button"
+                            data-testid={`download-pose-${poseKey}-btn`}
+                            onClick={() => {
+                              soundFx.playClick();
+                              void downloadCharacterSpriteRef(
+                                project.projectId,
+                                currentRef,
+                                `${sanitizeDownloadBaseName(cfg.character.name)}_${poseKey}.png`,
+                              );
+                            }}
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5 text-[#168E86]" />
+                            <span>Скачать PNG</span>
+                          </button>
+                        )}
+
                         {poseKey === 'idle' &&
                           currentRef.startsWith('blob:') &&
                           status !== 'verified' && (

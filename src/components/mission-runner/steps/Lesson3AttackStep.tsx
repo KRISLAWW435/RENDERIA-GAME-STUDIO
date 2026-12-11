@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   Eraser,
   Eye,
   FolderOpen,
@@ -22,6 +23,11 @@ import {
 import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
 import { saveCustomAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import { appendBuildEvent } from '../../../storage/projectFactory';
+import { triggerBlobDownload } from '../../../storage/zipExport';
+import {
+  downloadCharacterSpriteRef,
+  sanitizeDownloadBaseName,
+} from '../../../utils/assetDownload';
 import {
   UNASSIGNED_PROFILE_ID,
   type AssetRecord,
@@ -1272,15 +1278,35 @@ export function Lesson3AttackStep({
               Создай позу атаки и сравни с обычной позой
             </h3>
           </div>
-          <button
-            type="button"
-            disabled={!canBuildValidPrompt}
-            onClick={() => void handleCopyPrompt('attack', attackPrompt)}
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] disabled:opacity-45 border border-[#20B5A7]/50 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {copiedKey === 'attack' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-            <span>{copiedKey === 'attack' ? 'Подсказка скопирована!' : 'Скопировать подсказку'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {resolvedIdleRef && (
+              <button
+                type="button"
+                data-testid="lesson3-download-idle-btn"
+                onClick={() => {
+                  soundFx.playClick();
+                  void downloadCharacterSpriteRef(
+                    project.projectId,
+                    resolvedIdleRef,
+                    `${sanitizeDownloadBaseName(heroDisplayName)}_idle.png`,
+                  );
+                }}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white hover:bg-[#F4F8F7] border border-[#DFE9E7] hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-[#168E86]" />
+                <span>Скачать позу (Idle)</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!canBuildValidPrompt}
+              onClick={() => void handleCopyPrompt('attack', attackPrompt)}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] disabled:opacity-45 border border-[#20B5A7]/50 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {copiedKey === 'attack' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              <span>{copiedKey === 'attack' ? 'Подсказка скопирована!' : 'Скопировать подсказку'}</span>
+            </button>
+          </div>
         </div>
 
         {canBuildValidPrompt ? (
@@ -1356,13 +1382,31 @@ export function Lesson3AttackStep({
                 Обычная поза (Idle)
               </span>
               {resolvedIdleRef && (
-                <button
-                  type="button"
-                  onClick={() => idleRecoveryInputRef.current?.click()}
-                  className="text-[11px] font-bold text-[#168E86] hover:underline cursor-pointer"
-                >
-                  Заменить
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="lesson3-card-download-idle-btn"
+                    onClick={() => {
+                      soundFx.playClick();
+                      void downloadCharacterSpriteRef(
+                        project.projectId,
+                        resolvedIdleRef,
+                        `${sanitizeDownloadBaseName(heroDisplayName)}_idle.png`,
+                      );
+                    }}
+                    className="text-[11px] font-bold text-[#168E86] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>Скачать</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => idleRecoveryInputRef.current?.click()}
+                    className="text-[11px] font-bold text-[#168E86] hover:underline cursor-pointer"
+                  >
+                    Заменить
+                  </button>
+                </div>
               )}
             </div>
             {resolvedIdleUrl ? (
@@ -1395,16 +1439,47 @@ export function Lesson3AttackStep({
               <span className="text-xs font-extrabold text-[#168E86]">
                 {pendingCandidate ? 'Новый вариант позы атаки' : 'Поза атаки (Attack)'}
               </span>
-              {pendingCandidate ? (
-                <span className="text-[11px] font-extrabold text-[#8A6108]">
-                  Ожидает подтверждения
-                </span>
-              ) : hasAttackPose ? (
-                <span className="text-[11px] font-bold text-[#168E86] inline-flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Подключена</span>
-                </span>
-              ) : null}
+              <div className="flex items-center gap-2">
+                {(pendingCandidate?.file || pendingCandidate?.libraryRef || char.poses.attack) && (
+                  <button
+                    type="button"
+                    data-testid="lesson3-card-download-attack-btn"
+                    onClick={() => {
+                      soundFx.playClick();
+                      if (pendingCandidate?.file) {
+                        triggerBlobDownload(
+                          pendingCandidate.file,
+                          pendingCandidate.file.name ||
+                            `${sanitizeDownloadBaseName(heroDisplayName)}_attack.png`,
+                        );
+                        return;
+                      }
+                      const attackRef = pendingCandidate?.libraryRef || char.poses.attack || '';
+                      if (attackRef) {
+                        void downloadCharacterSpriteRef(
+                          project.projectId,
+                          attackRef,
+                          `${sanitizeDownloadBaseName(heroDisplayName)}_attack.png`,
+                        );
+                      }
+                    }}
+                    className="text-[11px] font-bold text-[#168E86] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>Скачать</span>
+                  </button>
+                )}
+                {pendingCandidate ? (
+                  <span className="text-[11px] font-extrabold text-[#8A6108]">
+                    Ожидает подтверждения
+                  </span>
+                ) : hasAttackPose ? (
+                  <span className="text-[11px] font-bold text-[#168E86] inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Подключена</span>
+                  </span>
+                ) : null}
+              </div>
             </div>
             {displayedAttackUrl ? (
               <NormalizedPoseStageCanvas
@@ -1510,6 +1585,36 @@ export function Lesson3AttackStep({
             >
               <Eye className="w-4 h-4" />
               <span>Посмотреть рядом</span>
+            </button>
+          )}
+
+          {(pendingCandidate?.file || pendingCandidate?.libraryRef || char.poses.attack) && (
+            <button
+              type="button"
+              data-testid="lesson3-download-attack-btn"
+              onClick={() => {
+                soundFx.playClick();
+                if (pendingCandidate?.file) {
+                  triggerBlobDownload(
+                    pendingCandidate.file,
+                    pendingCandidate.file.name ||
+                      `${sanitizeDownloadBaseName(heroDisplayName)}_attack.png`,
+                  );
+                  return;
+                }
+                const attackRef = pendingCandidate?.libraryRef || char.poses.attack || '';
+                if (attackRef) {
+                  void downloadCharacterSpriteRef(
+                    project.projectId,
+                    attackRef,
+                    `${sanitizeDownloadBaseName(heroDisplayName)}_attack.png`,
+                  );
+                }
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs sm:text-sm font-bold text-[#263D45] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-[#168E86]" />
+              <span>Скачать позу атаки</span>
             </button>
           )}
         </div>

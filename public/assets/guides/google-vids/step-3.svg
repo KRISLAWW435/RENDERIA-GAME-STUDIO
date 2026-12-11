@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="Панель Google Vids: поле Закадровая речь, меню аудиотегов [ и выбор голоса Tova">
+  <rect width="640" height="360" rx="16" fill="#F8FAFC"/>
+  <rect x="16" y="16" width="608" height="328" rx="12" fill="#FFFFFF" stroke="#DCE5E8" stroke-width="2"/>
+  <!-- Left explanation card -->
+  <rect x="34" y="38" width="244" height="284" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="52" y="68" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="800" fill="#263D45">1. Вставь текст истории</text>
+  <text x="52" y="90" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#4C656C">Введи символ [ чтобы выбрать</text>
+  <text x="52" y="108" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#4C656C">настроение рассказа.</text>
+  <!-- Audio tags menu mockup -->
+  <rect x="52" y="126" width="208" height="106" rx="10" fill="#FFFFFF" stroke="#20B5A7" stroke-width="2.5"/>
+  <text x="66" y="148" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="800" fill="#116E67">Меню аудиотегов ([)</text>
+  <rect x="64" y="158" width="184" height="20" rx="5" fill="#EAF8F6"/>
+  <text x="72" y="172" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" fill="#116E67">[спокойно] · [загадочно]</text>
+  <rect x="64" y="182" width="184" height="20" rx="5" fill="#F8FAFC"/>
+  <text x="72" y="196" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" fill="#475569">[энергично] · [пауза]</text>
+  <text x="52" y="264" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="800" fill="#263D45">2. Выбери голос</text>
+  <text x="52" y="286" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#4C656C">Например, Tova и нажми</text>
+  <text x="52" y="304" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#4C656C">прослушивание образца.</text>
+  <!-- Right Google Vids Voiceover Panel -->
+  <rect x="304" y="34" width="302" height="292" rx="14" fill="#F5F2FC" stroke="#6E52B8" stroke-width="3"/>
+  <text x="324" y="64" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="800" fill="#4B3687">Закадровая речь от ИИ</text>
+  <!-- Textarea -->
+  <rect x="324" y="78" width="262" height="114" rx="10" fill="#FFFFFF" stroke="#E11D48" stroke-width="2.5"/>
+  <text x="336" y="102" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#6E52B8">[загадочно]</text>
+  <text x="336" y="124" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#1E293B">В Серебряном лесу погасли огни,</text>
+  <text x="336" y="144" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#1E293B">и наш герой отправляется в путь...</text>
+  <!-- Voice dropdown Tova -->
+  <text x="324" y="216" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#334155">Голос</text>
+  <rect x="324" y="226" width="262" height="44" rx="10" fill="#FFFFFF" stroke="#20B5A7" stroke-width="3"/>
+  <circle cx="348" cy="248" r="12" fill="#EAF8F6"/>
+  <polygon points="345,243 345,253 354,248" fill="#116E67"/>
+  <text x="370" y="252" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="800" fill="#1E293B">Tova</text>
+  <path d="M562 245 l6 6 6 -6" fill="none" stroke="#64748B" stroke-width="2" stroke-linecap="round"/>
+  <!-- Generate button preview -->
+  <rect x="324" y="282" width="262" height="32" rx="8" fill="#6E52B8" opacity="0.25"/>
+  <text x="455" y="302" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#4B3687">Сгенерировать</text>
+</svg>

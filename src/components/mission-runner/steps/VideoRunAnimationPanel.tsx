@@ -23,9 +23,13 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
+import { saveAssetBlob } from '../../../storage/indexeddb';
 import { appendBuildEvent, unlockAchievementOnce } from '../../../storage/projectFactory';
 import type { PoseSlotMeta, Project, PromptRecord } from '../../../types/project';
+import {
+  downloadCharacterSpriteRef,
+  sanitizeDownloadBaseName,
+} from '../../../utils/assetDownload';
 import {
   VIDEO_BG_COLOR_OPTIONS,
   buildHeroRunVideoPrompt,
@@ -302,17 +306,13 @@ export function VideoRunAnimationPanel({
 
   const handleDownloadReferencePng = async () => {
     const idleRef = cfg.character.poses.idle;
-    if (!idleRef || !idleRef.startsWith('blob:')) return;
-    const stored = await getAssetBlob(project.projectId, idleRef.slice(5));
-    if (!stored) return;
-    const url = URL.createObjectURL(stored.blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = stored.fileName || 'hero_reference.png';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!idleRef) return;
+    soundFx.playClick();
+    await downloadCharacterSpriteRef(
+      project.projectId,
+      idleRef,
+      `${sanitizeDownloadBaseName(cfg.character.name)}_reference.png`,
+    );
   };
 
   const handleCancelProcessing = () => {
@@ -1057,9 +1057,10 @@ export function VideoRunAnimationPanel({
               <div className="text-xs font-extrabold text-[#263D45]">
                 Готовый базовый промпт для видео «бег на месте»
               </div>
-              {cfg.character.poses.idle.startsWith('blob:') && (
+              {cfg.character.poses.idle && (
                 <button
                   type="button"
+                  data-testid="video-run-download-reference-btn"
                   onClick={() => void handleDownloadReferencePng()}
                   className="min-h-[36px] px-3 py-1 rounded-xl bg-white border border-[#20B5A7] text-[#168E86] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >

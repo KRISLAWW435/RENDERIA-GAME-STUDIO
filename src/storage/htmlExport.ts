@@ -14,13 +14,23 @@ import { resolveEffectiveHeroConfig } from '../utils/heroConfig';
 import { getAllProjectBlobs } from './indexeddb';
 import { OFFLINE_EXPORT_FONT_CSS } from './offlineFonts';
 
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(reader.error ?? new Error('Ошибка чтения файла'));
-    reader.readAsDataURL(blob);
-  });
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error ?? new Error('Ошибка чтения файла'));
+      reader.readAsDataURL(blob);
+    });
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  const mime = blob.type || 'application/octet-stream';
+  return `data:${mime};base64,${btoa(binary)}`;
 }
 
 function escapeHtml(text: string): string {
@@ -143,6 +153,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   const audioIds = new Set<string>([
     cfg.audio.menuMusicId,
     cfg.audio.gameplayMusicId,
+    ...(cfg.introStory?.audioAssetId ? [cfg.introStory.audioAssetId] : []),
     ...Object.values(cfg.audio.sfxPresets),
   ]);
   for (const aid of audioIds) {
@@ -376,21 +387,30 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         </div>
         ${exportedUi.markupHtml}
       </div>
-      <div id="storyIntroModal" role="dialog" aria-modal="true" style="display:none;position:absolute;inset:0;z-index:35;overflow:hidden;align-items:center;justify-content:center;padding:16px;font-family:${escapeHtml(introVisual.fontFamilyCss)};">
-        <img id="storyIntroBg" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scale(1.03);display:none;" />
+      <div id="storyIntroModal" role="dialog" aria-modal="true" style="display:none;position:absolute;inset:0;z-index:35;overflow:hidden;font-family:${escapeHtml(introVisual.fontFamilyCss)};">
+        <img id="storyIntroBg" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;display:none;" />
         <div style="position:absolute;inset:0;background:${escapeHtml(introVisual.scrimGradientCss)};"></div>
-        <span class="rgs-intro-mote" style="top:14%;left:12%;width:10px;height:10px;background:${escapeHtml(introVisual.moteColor)};filter:blur(1px);"></span>
-        <span class="rgs-intro-mote" style="top:22%;right:16%;width:8px;height:8px;background:${escapeHtml(introVisual.moteColor)};animation-delay:0.5s;"></span>
-        <span class="rgs-intro-mote" style="bottom:18%;left:20%;width:8px;height:8px;background:${escapeHtml(introVisual.moteColor)};animation-delay:1s;"></span>
-        <span class="rgs-intro-mote" style="bottom:20%;right:14%;width:12px;height:12px;background:${escapeHtml(introVisual.moteColor)};filter:blur(1px);animation-delay:1.4s;"></span>
-        <div style="position:relative;z-index:10;width:100%;max-width:580px;max-height:100%;overflow-y:auto;backdrop-filter:blur(10px);background:${escapeHtml(introVisual.panelBgCss)};border:${escapeHtml(introVisual.panelBorderCss)};border-radius:${escapeHtml(introVisual.panelRadiusCss)};box-shadow:${escapeHtml(introVisual.panelShadowCss)};padding:20px 24px;text-align:left;">
-          <div id="storyIntroMeta" style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:11px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;color:${escapeHtml(introVisual.eyebrowColor)};background:${escapeHtml(introVisual.eyebrowBgCss)};border:${escapeHtml(introVisual.eyebrowBorderCss)};margin-bottom:10px;"></div>
-          <h3 id="storyIntroTitle" style="margin:0 0 8px 0;font-family:${escapeHtml(introVisual.displayFontCss)};font-size:clamp(17px,2.5vw,23px);line-height:1.2;font-weight:800;color:${escapeHtml(introVisual.titleColor)};"></h3>
-          <div style="height:2px;width:92px;border-radius:9999px;background:${escapeHtml(introVisual.dividerCss)};margin-bottom:12px;"></div>
-          <p id="storyIntroText" style="margin:0 0 16px 0;font-size:clamp(12px,1.65vw,15px);line-height:1.55;font-weight:500;color:${escapeHtml(introVisual.textColor)};white-space:pre-line;"></p>
-          <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
-            <button id="storySkipBtn" type="button" style="min-height:40px;padding:8px 16px;border-radius:12px;background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:12px;font-weight:800;">Пропустить</button>
-            <button id="storyStartBtn" type="button" style="min-height:42px;padding:8px 20px;border-radius:12px;background:${escapeHtml(introVisual.ctaBgCss)};color:${escapeHtml(introVisual.ctaFgColor)};border:${escapeHtml(introVisual.ctaBorderCss)};box-shadow:${escapeHtml(introVisual.ctaShadowCss)};font-size:13px;font-weight:800;">Начать приключение</button>
+        <span class="rgs-intro-mote" style="top:14%;left:14%;width:8px;height:8px;background:${escapeHtml(introVisual.moteColor)};filter:blur(0.5px);"></span>
+        <span class="rgs-intro-mote" style="top:20%;right:18%;width:10px;height:10px;background:${escapeHtml(introVisual.moteColor)};filter:blur(1px);animation-delay:0.65s;"></span>
+        <div class="logical-layer" style="z-index:10;">
+          <div id="storyIntroPanel" style="pointer-events:auto;position:absolute;left:50%;bottom:22px;transform:translateX(-50%);width:700px;max-width:74%;backdrop-filter:blur(10px);background:${escapeHtml(introVisual.panelBgCss)};border:${escapeHtml(introVisual.panelBorderCss)};border-radius:${escapeHtml(introVisual.panelRadiusCss)};box-shadow:${escapeHtml(introVisual.panelShadowCss)};padding:16px 22px;text-align:left;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px;">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <span style="display:inline-block;width:8px;height:8px;border-radius:9999px;background:${escapeHtml(introVisual.eyebrowColor)};flex-shrink:0;"></span>
+                <div id="storyIntroMeta" style="font-size:11px;font-weight:700;letter-spacing:0.02em;color:${escapeHtml(introVisual.eyebrowColor)};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+              </div>
+              <div id="storyVoiceControls" style="display:none;align-items:center;gap:6px;flex-shrink:0;">
+                <button id="storyVoiceToggleBtn" type="button" style="min-height:26px;height:26px;padding:0 10px;border-radius:8px;background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:11px;font-weight:700;">Озвучка вкл.</button>
+                <button id="storyVoiceReplayBtn" type="button" style="min-height:26px;height:26px;padding:0 8px;border-radius:8px;background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:11px;font-weight:700;">Повтор</button>
+              </div>
+            </div>
+            <h3 id="storyIntroTitle" style="margin:0 0 6px 0;font-family:${escapeHtml(introVisual.displayFontCss)};font-size:21px;line-height:1.2;font-weight:800;color:${escapeHtml(introVisual.titleColor)};display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;"></h3>
+            <div style="height:2px;width:64px;border-radius:9999px;background:${escapeHtml(introVisual.dividerCss)};margin-bottom:8px;"></div>
+            <p id="storyIntroText" style="margin:0 0 12px 0;font-size:15px;line-height:1.46;font-weight:500;color:${escapeHtml(introVisual.textColor)};white-space:pre-line;"></p>
+            <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+              <button id="storySkipBtn" type="button" style="min-height:34px;height:34px;padding:0 14px;border-radius:12px;background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:12px;font-weight:800;">Пропустить</button>
+              <button id="storyStartBtn" type="button" style="min-height:36px;height:36px;padding:0 18px;border-radius:12px;background:${escapeHtml(introVisual.ctaBgCss)};color:${escapeHtml(introVisual.ctaFgColor)};border:${escapeHtml(introVisual.ctaBorderCss)};box-shadow:${escapeHtml(introVisual.ctaShadowCss)};font-size:13px;font-weight:800;">Начать приключение</button>
+            </div>
           </div>
         </div>
       </div>
@@ -512,11 +532,52 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var storyIntroMeta = document.getElementById('storyIntroMeta');
       var storyIntroTitle = document.getElementById('storyIntroTitle');
       var storyIntroText = document.getElementById('storyIntroText');
+      var storyVoiceControls = document.getElementById('storyVoiceControls');
+      var storyVoiceToggleBtn = document.getElementById('storyVoiceToggleBtn');
+      var storyVoiceReplayBtn = document.getElementById('storyVoiceReplayBtn');
       var storySkipBtn = document.getElementById('storySkipBtn');
       var storyStartBtn = document.getElementById('storyStartBtn');
       var INTRO_BG_REF = ${JSON.stringify(resolvedIntroBgRef).replace(/</g, '\\u003c')};
       var storyOpen = false;
       var launchLocked = false;
+      var introVoiceMuted = false;
+      var introVoiceAudio = null;
+      var introVoiceNonce = 0;
+
+      function stopIntroVoice() {
+        introVoiceNonce += 1;
+        if (introVoiceAudio) {
+          try {
+            introVoiceAudio.pause();
+            introVoiceAudio.currentTime = 0;
+          } catch(e) {}
+          introVoiceAudio = null;
+        }
+      }
+
+      function updateIntroVoiceBtnLabel() {
+        if (storyVoiceToggleBtn) {
+          storyVoiceToggleBtn.textContent = introVoiceMuted ? 'Озвучка выкл.' : 'Озвучка вкл.';
+        }
+      }
+
+      function startIntroVoice() {
+        stopIntroVoice();
+        var intro = GAME_CONFIG.introStory;
+        if (!intro || !intro.voiceEnabled || introVoiceMuted) return;
+        if (GAME_CONFIG.audio && GAME_CONFIG.audio.enabled === false) return;
+        var audioRef = intro.audioAssetId;
+        if (!audioRef || !CUSTOM_AUDIO[audioRef]) return;
+        var myNonce = introVoiceNonce;
+        try {
+          var audio = new Audio(CUSTOM_AUDIO[audioRef]);
+          introVoiceAudio = audio;
+          audio.onended = function() {
+            if (introVoiceNonce === myNonce) introVoiceAudio = null;
+          };
+          audio.play().catch(function(){});
+        } catch(e) {}
+      }
       var prevLives = -1;
       var prevCoins = 0;
       var prevScoreTarget = 0;
@@ -584,6 +645,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           if (snap.mode === 'menu' || snap.mode === 'ready') {
             launchLocked = false;
             storyOpen = false;
+            stopIntroVoice();
             if (storyIntroModal) storyIntroModal.style.display = 'none';
             prevLives = snap.lives;
             prevCoins = 0;
@@ -805,6 +867,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         if (launchLocked) return;
         launchLocked = true;
         storyOpen = false;
+        stopIntroVoice();
         if (storyIntroModal) storyIntroModal.style.display = 'none';
         engine.startGame(0);
       }
@@ -831,13 +894,47 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             }
           }
           if (storyIntroMeta) storyIntroMeta.textContent = gameTitle;
-          if (storyIntroTitle) storyIntroTitle.textContent = (intro && intro.title) ? intro.title : gameTitle;
-          if (storyIntroText) storyIntroText.textContent = (intro && intro.text) ? intro.text : '';
-          storyIntroModal.style.display = 'flex';
+          var displayTitle = (intro && intro.title) ? intro.title : gameTitle;
+          var displayText = (intro && intro.text) ? intro.text : '';
+          if (storyIntroTitle) {
+            storyIntroTitle.textContent = displayTitle;
+            storyIntroTitle.style.fontSize = displayTitle.length > 34 ? '19px' : '22px';
+          }
+          if (storyIntroText) {
+            storyIntroText.textContent = displayText;
+            var len = displayText.length;
+            storyIntroText.style.fontSize = (len > 360 ? 13 : (len > 250 ? 14 : 15)) + 'px';
+            storyIntroText.style.maxHeight = len > 380 ? '150px' : '';
+            storyIntroText.style.overflowY = len > 380 ? 'auto' : 'visible';
+          }
+          if (storyVoiceControls) {
+            var hasVoiceAudio = Boolean(intro && intro.voiceEnabled && intro.audioAssetId && CUSTOM_AUDIO[intro.audioAssetId]);
+            storyVoiceControls.style.display = hasVoiceAudio ? 'flex' : 'none';
+          }
+          introVoiceMuted = false;
+          updateIntroVoiceBtnLabel();
+          storyIntroModal.style.display = 'block';
+          syncStageScale();
+          startIntroVoice();
           return;
         }
         commitStartFromIntro();
       });
+      if (storyVoiceToggleBtn) {
+        storyVoiceToggleBtn.addEventListener('click', function() {
+          introVoiceMuted = !introVoiceMuted;
+          updateIntroVoiceBtnLabel();
+          if (introVoiceMuted) stopIntroVoice();
+          else startIntroVoice();
+        });
+      }
+      if (storyVoiceReplayBtn) {
+        storyVoiceReplayBtn.addEventListener('click', function() {
+          introVoiceMuted = false;
+          updateIntroVoiceBtnLabel();
+          startIntroVoice();
+        });
+      }
       if (storySkipBtn) storySkipBtn.addEventListener('click', commitStartFromIntro);
       if (storyStartBtn) storyStartBtn.addEventListener('click', commitStartFromIntro);
       if (rgsHudPauseBtn) {
@@ -873,6 +970,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       muteBtn.addEventListener('click', function() {
         GAME_CONFIG.audio.enabled = !GAME_CONFIG.audio.enabled;
         muteBtn.textContent = GAME_CONFIG.audio.enabled ? 'Звук: Вкл.' : 'Звук: Выкл.';
+        if (!GAME_CONFIG.audio.enabled) stopIntroVoice();
         engine.updateConfig(GAME_CONFIG, ASSET_URLS, CUSTOM_AUDIO);
       });
 

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="Главная страница Google Vids: кнопка начала пустого видеопроекта">
+  <rect width="640" height="360" rx="16" fill="#F8FAFC"/>
+  <rect x="16" y="16" width="608" height="328" rx="12" fill="#FFFFFF" stroke="#DCE5E8" stroke-width="2"/>
+  <!-- Browser top bar -->
+  <rect x="16" y="16" width="608" height="38" rx="12" fill="#F1F5F9"/>
+  <rect x="16" y="42" width="608" height="12" fill="#F1F5F9"/>
+  <circle cx="38" cy="35" r="5" fill="#CBD5E1"/>
+  <circle cx="56" cy="35" r="5" fill="#CBD5E1"/>
+  <circle cx="74" cy="35" r="5" fill="#CBD5E1"/>
+  <rect x="160" y="24" width="320" height="22" rx="11" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="320" y="39" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#475569">vids.google.com</text>
+  <!-- Google Vids Header -->
+  <rect x="34" y="68" width="28" height="28" rx="7" fill="#6E52B8"/>
+  <polygon points="45,76 45,88 55,82" fill="#FFFFFF"/>
+  <text x="72" y="87" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="800" fill="#1E293B">Google Vids</text>
+  <!-- Main Start Card Highlighted -->
+  <rect x="44" y="118" width="232" height="176" rx="14" fill="#F5F2FC" stroke="#6E52B8" stroke-width="3.5"/>
+  <rect x="64" y="140" width="192" height="98" rx="10" fill="#FFFFFF" stroke="#DDD6FE" stroke-width="1.5"/>
+  <circle cx="160" cy="189" r="24" fill="#6E52B8"/>
+  <path d="M160 177 v24 M148 189 h24" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
+  <text x="160" y="266" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="800" fill="#263D45">Пустой видеопроект</text>
+  <!-- Secondary neutral area -->
+  <rect x="304" y="118" width="292" height="176" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5" stroke-dasharray="6 6"/>
+  <text x="450" y="198" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#64748B">Создай один пустой проект —</text>
+  <text x="450" y="218" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#64748B">этого достаточно для озвучки</text>
+  <!-- Pointer arrow -->
+  <path d="M352 146 C318 146, 304 162, 284 176" fill="none" stroke="#E11D48" stroke-width="3.5" stroke-linecap="round"/>
+  <polygon points="274,182 288,167 293,181" fill="#E11D48"/>
+  <rect x="316" y="128" width="164" height="28" rx="8" fill="#E11D48"/>
+  <text x="398" y="146" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#FFFFFF">Нажми сюда</text>
+</svg>

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   Crop,
+  Download,
   Eraser,
   ExternalLink,
   Image as ImageIcon,
@@ -80,6 +81,10 @@ import {
   resolveHeroAppearance,
   summarizeHeroAppearance,
 } from '../../../utils/heroPromptBuilder';
+import {
+  downloadCharacterSpriteRef,
+  sanitizeDownloadBaseName,
+} from '../../../utils/assetDownload';
 import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
@@ -2059,19 +2064,40 @@ export function StartScreenPipelineStep({
                   </div>
                 </div>
 
-                {onOpenGameBriefHero && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFx.playClick();
-                      onOpenGameBriefHero();
-                    }}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#20B5A7] bg-[#EAF8F6] hover:bg-[#DDF4F0] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <User className="w-3.5 h-3.5" />
-                    <span>Изменить героя в паспорте игры</span>
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {project.runnerGame.character.poses.idle && (
+                    <button
+                      type="button"
+                      data-testid="lesson1-brief-download-hero-btn"
+                      onClick={() => {
+                        soundFx.playClick();
+                        void downloadCharacterSpriteRef(
+                          project.projectId,
+                          project.runnerGame.character.poses.idle,
+                          `${sanitizeDownloadBaseName(project.runnerGame.character.name, 'hero')}_pose.png`,
+                        );
+                      }}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#168E86]" />
+                      <span>Скачать позу</span>
+                    </button>
+                  )}
+
+                  {onOpenGameBriefHero && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        onOpenGameBriefHero();
+                      }}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#20B5A7] bg-[#EAF8F6] hover:bg-[#DDF4F0] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <User className="w-3.5 h-3.5" />
+                      <span>Изменить героя в паспорте игры</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-1.5 text-[11px]">
@@ -2483,6 +2509,22 @@ export function StartScreenPipelineStep({
                     Этот спрайт будет бегать и прыгать внутри самой игры.
                   </div>
                 </div>
+                <button
+                  type="button"
+                  data-testid="lesson1-download-hero-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    void downloadCharacterSpriteRef(
+                      project.projectId,
+                      project.runnerGame.character.poses.idle,
+                      `${sanitizeDownloadBaseName(project.runnerGame.character.name, 'hero')}_pose.png`,
+                    );
+                  }}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#20B5A7] hover:bg-[#DDF4F0] text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Скачать позу героя</span>
+                </button>
               </div>
             )}
 
@@ -2524,8 +2566,28 @@ export function StartScreenPipelineStep({
             </div>
 
             {pipeline.backgroundReady && pipeline.heroReady && !isArtworkReady && (
-              <div className="p-3 rounded-2xl bg-[#FFF9E8] border border-[#F3C54A] text-xs text-[#6E500B]">
-                <strong>Важный шаг:</strong> фон мира и отдельный спрайт героя готовы для самой игры. На этом этапе ты создаёшь обложку-сцену 16:9 (поверх неё мы уже не клеим отдельный PNG).
+              <div className="p-3 rounded-2xl bg-[#FFF9E8] border border-[#F3C54A] text-xs text-[#6E500B] flex flex-wrap items-center justify-between gap-2.5">
+                <span>
+                  <strong>Важный шаг:</strong> фон мира и отдельный спрайт героя готовы для самой игры. На этом этапе ты создаёшь обложку-сцену 16:9 (поверх неё мы уже не клеим отдельный PNG).
+                </span>
+                {project.runnerGame.character.poses.idle && (
+                  <button
+                    type="button"
+                    data-testid="lesson1-stage4-download-hero-btn"
+                    onClick={() => {
+                      soundFx.playClick();
+                      void downloadCharacterSpriteRef(
+                        project.projectId,
+                        project.runnerGame.character.poses.idle,
+                        `${sanitizeDownloadBaseName(project.runnerGame.character.name, 'hero')}_pose.png`,
+                      );
+                    }}
+                    className="min-h-[34px] px-3 py-1 rounded-xl bg-white border border-[#F3C54A] hover:bg-[#FFFDF4] text-xs font-extrabold text-[#6E500B] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Скачать позу героя (PNG)</span>
+                  </button>
+                )}
               </div>
             )}
 

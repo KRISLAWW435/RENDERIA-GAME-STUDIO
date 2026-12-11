@@ -1,0 +1,662 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import JSZip from 'jszip';
+
+import {
+  classifyFfmpegLogsAndError,
+  countAudioStreamsInFfmpegLogs,
+  extractAudioFromVideoFile,
+  formatAudioDuration,
+  formatAudioFileSize,
+  MP4_EXTRACTION_ERROR_MESSAGES,
+  Mp4AudioExtractionError,
+  type Mp4FfmpegRunner,
+} from '../src/audio/mp4AudioExtractor.ts';
+import { introVoice } from '../src/audio/introVoiceEngine.ts';
+import {
+  GOOGLE_VIDS_GUIDE_STEPS,
+  GOOGLE_VIDS_URL,
+  resolveGuideImageUrl,
+} from '../src/data/googleVidsGuide.ts';
+import { buildStandaloneGameHtml } from '../src/storage/htmlExport.ts';
+import {
+  createMemoryStoreSnapshotForTests,
+  deleteAssetBlob,
+  getAllProjectBlobs,
+  getAssetBlob,
+  getProjectRecord,
+  listProjectsByProfile,
+  saveAssetBlob,
+  saveProfileRecord,
+  saveProjectRecord,
+  setMemoryStoreForTests,
+} from '../src/storage/indexeddb.ts';
+import {
+  buildLesson1TestLevelForTheme,
+  createNewProject,
+  normalizeLoadedProject,
+} from '../src/storage/projectFactory.ts';
+import { buildProjectZipBlob } from '../src/storage/zipExport.ts';
+import { getMissionById } from '../src/data/missionsCatalog.ts';
+import type { StudentProfile } from '../src/types/project.ts';
+import { evaluateStepRequirements } from '../src/utils/stepGating.ts';
+
+function mockMinimalCanvasDocument() {
+  return {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      toDataURL: () => 'data:image/png;base64,AA==',
+      getContext: () => ({
+        save: () => {},
+        restore: () => {},
+        clearRect: () => {},
+        fillRect: () => {},
+        strokeRect: () => {},
+        fillText: () => {},
+        beginPath: () => {},
+        closePath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        quadraticCurveTo: () => {},
+        arc: () => {},
+        ellipse: () => {},
+        fill: () => {},
+        stroke: () => {},
+        translate: () => {},
+        scale: () => {},
+        rotate: () => {},
+        clip: () => {},
+        rect: () => {},
+        drawImage: () => {},
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        measureText: (txt: string) => ({ width: (txt || '').length * 8 }),
+      }),
+    }),
+  };
+}
+
+function createSystemFfmpegRunner(tmpDir: string): Mp4FfmpegRunner {
+  let terminated = false;
+  return {
+    async extractAudio({ inputBytes, inputExt, mode, audioStreamCount, signal, onRatio }) {
+      if (signal?.aborted || terminated) {
+        throw new Mp4AudioExtractionError('cancelled');
+      }
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const inPath = path.join(tmpDir, `in_${id}.${inputExt || 'mp4'}`);
+      const outPath = path.join(
+        tmpDir,
+        mode === 'transcode-mp3' ? `out_${id}.mp3` : `out_${id}.m4a`,
+      );
+      fs.writeFileSync(inPath, inputBytes);
+      onRatio?.(0.35);
+
+      const multiMix =
+        audioStreamCount && audioStreamCount > 1
+          ? [
+              '-filter_complex',
+              `[0:a]amix=inputs=${audioStreamCount}:duration=longest:dropout_transition=0:normalize=0,aresample=async=1`,
+            ]
+          : ['-map', '0:a:0', '-af', 'aresample=async=1'];
+
+      const args =
+        mode === 'transcode-mp3'
+          ? ['-y', '-i', inPath, '-vn', ...multiMix, '-c:a', 'libmp3lame', '-b:a', '192k', outPath]
+          : mode === 'transcode-aac'
+            ? ['-y', '-i', inPath, '-vn', ...multiMix, '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outPath]
+            : ['-y', '-i', inPath, '-vn', '-map', '0:a:0', '-c:a', 'copy', '-movflags', '+faststart', outPath];
+
+      try {
+        const logs: string[] = [];
+        const { spawnSync } = await import('node:child_process');
+        const res = spawnSync('ffmpeg', args, { encoding: 'utf8' });
+        if (res.stderr) logs.push(...res.stderr.split('\n'));
+        if (res.status !== 0) {
+          return {
+            exitCode: typeof res.status === 'number' ? res.status : 1,
+            logs,
+          };
+        }
+        onRatio?.(1);
+        const outputData = fs.existsSync(outPath)
+          ? new Uint8Array(fs.readFileSync(outPath))
+          : undefined;
+        return { exitCode: 0, outputData, logs };
+      } finally {
+        try {
+          if (fs.existsSync(inPath)) fs.unlinkSync(inPath);
+          if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    },
+    terminate() {
+      terminated = true;
+    },
+  };
+}
+
+test('Google Vids 5-step guide assets & local FFmpeg WASM runtime files exist offline', () => {
+  assert.equal(GOOGLE_VIDS_URL, 'https://vids.google.com/');
+  assert.equal(GOOGLE_VIDS_GUIDE_STEPS.length, 5);
+  assert.equal(
+    GOOGLE_VIDS_GUIDE_STEPS.filter((s) => s.hasCopyStoryAction).length,
+    1,
+  );
+
+  for (const step of GOOGLE_VIDS_GUIDE_STEPS) {
+    const absImg = path.resolve(process.cwd(), 'public', step.imagePath);
+    assert.ok(fs.existsSync(absImg), `Missing guide illustration: ${absImg}`);
+    assert.ok(resolveGuideImageUrl(step.imagePath).endsWith(step.imagePath));
+  }
+
+  assert.ok(
+    fs.existsSync(path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.js')),
+    'Missing local ffmpeg-core.js',
+  );
+  assert.ok(
+    fs.existsSync(path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.wasm')),
+    'Missing local ffmpeg-core.wasm',
+  );
+});
+
+test('MP4 audio extraction: extracts audio-only from real AAC+H264 MP4, rejects silent MP4 & corrupted files, and supports cancellation + fallback', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'renderia-mp4-test-'));
+  try {
+    const voicedMp4Path = path.join(tmpDir, 'google_vids_narrator.mp4');
+    const silentMp4Path = path.join(tmpDir, 'silent_video.mp4');
+
+    // Generate genuine MP4 with H264 video + AAC audio track (matching Google Vids MP4 export structure)
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=160x90:d=1.4',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=1.4',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '96k',
+        '-movflags',
+        '+faststart',
+        voicedMp4Path,
+      ],
+      { stdio: 'pipe' },
+    );
+
+    // Generate genuine video-only MP4 with ZERO audio track
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=navy:s=160x90:d=1.0',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-an',
+        silentMp4Path,
+      ],
+      { stdio: 'pipe' },
+    );
+
+    const runner = createSystemFfmpegRunner(tmpDir);
+
+    // 1. Valid MP4 with voice track -> full PCM transcode produces clean .mp3 with NO video track
+    const voicedBytes = fs.readFileSync(voicedMp4Path);
+    const voicedFile = new File([voicedBytes], 'my_story_vids.mp4', { type: 'video/mp4' });
+    const stagesSeen: string[] = [];
+    const extracted = await extractAudioFromVideoFile(voicedFile, {
+      runner,
+      onProgress: (p) => stagesSeen.push(p.stage),
+      verifyPlayable: async (blob) => {
+        const verifyPath = path.join(tmpDir, 'verify_out.mp3');
+        fs.writeFileSync(verifyPath, new Uint8Array(await blob.arrayBuffer()));
+        const probeJson = execFileSync(
+          'ffprobe',
+          ['-v', 'error', '-show_entries', 'stream=codec_type,duration', '-of', 'json', verifyPath],
+          { encoding: 'utf8' },
+        );
+        const parsed = JSON.parse(probeJson) as {
+          streams: Array<{ codec_type: string; duration?: string }>;
+        };
+        assert.equal(parsed.streams.some((s) => s.codec_type === 'video'), false);
+        const audioStream = parsed.streams.find((s) => s.codec_type === 'audio');
+        assert.ok(audioStream, 'Extracted output must contain an audio stream');
+        return { durationSec: Number(audioStream?.duration || 1.4) };
+      },
+    });
+
+    assert.equal(extracted.extractionMode, 'transcode');
+    assert.equal(extracted.fileName, 'my_story_vids.mp3');
+    assert.equal(extracted.mimeType, 'audio/mpeg');
+    assert.ok(extracted.sizeBytes > 0);
+    assert.ok(extracted.durationSec >= 1.2);
+    assert.ok(stagesSeen.includes('checking'));
+    assert.ok(stagesSeen.includes('extracting'));
+    assert.ok(stagesSeen.includes('preparing'));
+    assert.ok(stagesSeen.includes('done'));
+
+    // 1b. Multi-track MP4 (track 1 = 1.0s, track 2 = 3.0s) -> mixes all streams so full 3.0s audio plays without cutting off
+    const multiTrackMp4Path = path.join(tmpDir, 'multi_track_vids.mp4');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=160x90:d=3.2',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=1.0',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=660:duration=3.0',
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-map',
+        '2:a:0',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '96k',
+        multiTrackMp4Path,
+      ],
+      { stdio: 'pipe' },
+    );
+    const multiTrackFile = new File(
+      [fs.readFileSync(multiTrackMp4Path)],
+      'full_scene_vids.mp4',
+      { type: 'video/mp4' },
+    );
+    const extractedMulti = await extractAudioFromVideoFile(multiTrackFile, {
+      runner,
+      verifyPlayable: async (blob) => {
+        const verifyPath = path.join(tmpDir, 'verify_multi.mp3');
+        fs.writeFileSync(verifyPath, new Uint8Array(await blob.arrayBuffer()));
+        const probeJson = execFileSync(
+          'ffprobe',
+          ['-v', 'error', '-show_entries', 'stream=codec_type,duration', '-of', 'json', verifyPath],
+          { encoding: 'utf8' },
+        );
+        const parsed = JSON.parse(probeJson) as {
+          streams: Array<{ codec_type: string; duration?: string }>;
+        };
+        assert.equal(parsed.streams.some((s) => s.codec_type === 'video'), false);
+        const audioStream = parsed.streams.find((s) => s.codec_type === 'audio');
+        assert.ok(audioStream);
+        return { durationSec: Number(audioStream?.duration || 0) };
+      },
+    });
+    assert.equal(extractedMulti.extractionMode, 'transcode');
+    assert.equal(extractedMulti.fileName, 'full_scene_vids.mp3');
+    assert.ok(
+      extractedMulti.durationSec >= 2.8,
+      `Expected full multi-track duration >= 2.8s, got ${extractedMulti.durationSec}`,
+    );
+    assert.equal(
+      countAudioStreamsInFfmpegLogs([
+        'Input #0, mov,mp4, from video.mp4:',
+        '  Stream #0:0: Video: h264',
+        '  Stream #0:1: Audio: aac',
+        'Output #0, mp3, to out.mp3:',
+        '  Stream #0:0: Audio: mp3',
+      ]),
+      1,
+    );
+    assert.equal(
+      countAudioStreamsInFfmpegLogs([
+        'Input #0, mov,mp4, from video.mp4:',
+        '  Stream #0:0: Video: h264',
+        '  Stream #0:1: Audio: aac',
+        '  Stream #0:2: Audio: aac',
+        'Stream mapping:',
+        'Output #0, mp3, to out.mp3:',
+        '  Stream #0:0: Audio: mp3',
+      ]),
+      2,
+    );
+
+    // 2. MP4 without audio track -> friendly Russian error
+    const silentBytes = fs.readFileSync(silentMp4Path);
+    const silentFile = new File([silentBytes], 'no_voice.mp4', { type: 'video/mp4' });
+    await assert.rejects(
+      () => extractAudioFromVideoFile(silentFile, { runner }),
+      (err: unknown) =>
+        err instanceof Mp4AudioExtractionError &&
+        err.code === 'no-audio' &&
+        err.message === MP4_EXTRACTION_ERROR_MESSAGES['no-audio'],
+    );
+
+    // 3. Corrupted / non-video file -> friendly Russian error
+    const corruptedFile = new File(
+      [new TextEncoder().encode('not-a-valid-mp4-stream-at-all-123456')],
+      'broken.mp4',
+      { type: 'video/mp4' },
+    );
+    await assert.rejects(
+      () => extractAudioFromVideoFile(corruptedFile, { runner }),
+      (err: unknown) =>
+        err instanceof Mp4AudioExtractionError &&
+        err.code === 'corrupted' &&
+        err.message === MP4_EXTRACTION_ERROR_MESSAGES.corrupted,
+    );
+
+    // 4. Cancellation terminates runner cleanly
+    const abortCtrl = new AbortController();
+    let terminateCalled = false;
+    const slowRunner: Mp4FfmpegRunner = {
+      async extractAudio({ signal }) {
+        abortCtrl.abort();
+        if (signal?.aborted) {
+          throw new Mp4AudioExtractionError('cancelled');
+        }
+        return { exitCode: 1, logs: [] };
+      },
+      terminate() {
+        terminateCalled = true;
+      },
+    };
+    await assert.rejects(
+      () =>
+        extractAudioFromVideoFile(voicedFile, {
+          runner: slowRunner,
+          signal: abortCtrl.signal,
+        }),
+      (err: unknown) =>
+        err instanceof Mp4AudioExtractionError && err.code === 'cancelled',
+    );
+    assert.equal(terminateCalled, false);
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await assert.rejects(
+      () =>
+        extractAudioFromVideoFile(voicedFile, {
+          runner: slowRunner,
+          signal: preAborted.signal,
+        }),
+      (err: unknown) => err instanceof Mp4AudioExtractionError && err.code === 'cancelled',
+    );
+    assert.equal(terminateCalled, true);
+
+    // 5. Fallback chain: transcode-mp3 -> transcode-aac -> copy-m4a
+    const modesAttempted: string[] = [];
+    const fallbackToAacRunner: Mp4FfmpegRunner = {
+      async extractAudio({ mode }) {
+        modesAttempted.push(mode);
+        if (mode === 'transcode-mp3') {
+          return { exitCode: 1, logs: ['Unknown encoder libmp3lame'] };
+        }
+        return {
+          exitCode: 0,
+          outputData: new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]),
+          logs: [],
+        };
+      },
+      terminate() {},
+    };
+    const aacFallback = await extractAudioFromVideoFile(voicedFile, {
+      runner: fallbackToAacRunner,
+      verifyPlayable: async () => ({ durationSec: 4.2 }),
+    });
+    assert.deepEqual(modesAttempted, ['transcode-mp3', 'transcode-aac']);
+    assert.equal(aacFallback.extractionMode, 'transcode');
+    assert.equal(aacFallback.fileName, 'my_story_vids.m4a');
+    assert.equal(aacFallback.mimeType, 'audio/mp4');
+
+    const copyModesAttempted: string[] = [];
+    const fallbackToCopyRunner: Mp4FfmpegRunner = {
+      async extractAudio({ mode }) {
+        copyModesAttempted.push(mode);
+        if (mode !== 'copy-m4a') {
+          return { exitCode: 1, logs: ['Filter error'] };
+        }
+        return {
+          exitCode: 0,
+          outputData: new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]),
+          logs: [],
+        };
+      },
+      terminate() {},
+    };
+    const copyFallback = await extractAudioFromVideoFile(voicedFile, {
+      runner: fallbackToCopyRunner,
+      verifyPlayable: async () => ({ durationSec: 3.1 }),
+    });
+    assert.deepEqual(copyModesAttempted, ['transcode-mp3', 'transcode-aac', 'copy-m4a']);
+    assert.equal(copyFallback.extractionMode, 'copy');
+    assert.equal(copyFallback.fileName, 'my_story_vids.m4a');
+    assert.equal(copyFallback.mimeType, 'audio/mp4');
+
+    // 6. Log classifier classifies OOM -> too-large and formatting helpers work cleanly
+    assert.equal(
+      classifyFfmpegLogsAndError(['Aborted(OOM): Cannot allocate Wasm memory']),
+      'too-large',
+    );
+    assert.equal(formatAudioDuration(65), '1:05');
+    assert.equal(formatAudioFileSize(512000), '500 КБ');
+
+    // 7. IntroVoiceController tracks active URL cleanly without cutting off on stop()/idle checks
+    const prevAudioCtor = (globalThis as Record<string, unknown>).Audio;
+    class MockAudio {
+      src: string;
+      preload = 'metadata';
+      duration = 6.5;
+      currentTime = 0;
+      ontimeupdate: (() => void) | null = null;
+      onloadedmetadata: (() => void) | null = null;
+      ondurationchange: (() => void) | null = null;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(src: string) {
+        this.src = src;
+      }
+      play() {
+        return Promise.resolve();
+      }
+      pause() {}
+    }
+    (globalThis as Record<string, unknown>).Audio = MockAudio;
+    try {
+      introVoice.stop();
+      assert.equal(introVoice.isPlayingAudioUrl('blob:test-voice-1'), false);
+      const res = introVoice.speak({ text: 'Привет!', audioUrl: 'blob:test-voice-1' });
+      assert.equal(res.ok, true);
+      assert.equal(introVoice.isPlayingAudioUrl('blob:test-voice-1'), true);
+      assert.equal(introVoice.isPlayingAudioUrl('blob:other-voice'), false);
+      introVoice.stop();
+      assert.equal(introVoice.isPlayingAudioUrl('blob:test-voice-1'), false);
+    } finally {
+      (globalThis as Record<string, unknown>).Audio = prevAudioCtor;
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Google Vids voiceover: IndexedDB persistence, replacement, deletion, optional progression, ZIP/HTML exports, and profile isolation', async () => {
+  const snapshot = createMemoryStoreSnapshotForTests();
+  setMemoryStoreForTests(snapshot);
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  (globalThis as Record<string, unknown>).document = mockMinimalCanvasDocument();
+
+  try {
+    const profileA: StudentProfile = {
+      profileId: 'PRF-VOICE-A',
+      firstName: 'Алина',
+      lastName: 'Орлова',
+      displayName: 'Алина Орлова',
+      badgeId: 'BADGE-A',
+      activeProjectId: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const profileB: StudentProfile = {
+      profileId: 'PRF-VOICE-B',
+      firstName: 'Максим',
+      lastName: 'Иванов',
+      displayName: 'Максим Иванов',
+      badgeId: 'BADGE-B',
+      activeProjectId: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await saveProfileRecord(profileA);
+    await saveProfileRecord(profileB);
+
+    const projA = createNewProject('Алина', 'Орлова', { ownerProfileId: profileA.profileId });
+    projA.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+    const projB = createNewProject('Максим', 'Иванов', { ownerProfileId: profileB.profileId });
+    projB.runnerGame.levels = buildLesson1TestLevelForTheme('space');
+
+    // Save extracted audio asset #1 (NOT an mp4 video)
+    const audioAsset1 = 'intro-voice-001';
+    const audioBytes1 = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x01, 0x02, 0x03]);
+    await saveAssetBlob(
+      projA.projectId,
+      audioAsset1,
+      new Blob([audioBytes1], { type: 'audio/mp4' }),
+      'story_v1.m4a',
+    );
+
+    projA.assets = [
+      {
+        assetId: audioAsset1,
+        fileName: 'story_v1.m4a',
+        mimeType: 'audio/mp4',
+        size: audioBytes1.byteLength,
+        purpose: 'audio',
+        label: 'Озвучка вступления: story_v1.m4a',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    projA.runnerGame.introStory = {
+      enabled: true,
+      title: 'Тайна поляны',
+      text: 'Герой выходит из леса навстречу приключениям.',
+      storyDirection: 'explore',
+      voiceEnabled: true,
+      voiceSource: 'audio',
+      audioAssetId: `blob:${audioAsset1}`,
+      audioFileName: 'story_v1.m4a',
+      audioDurationSec: 12.4,
+      audioSizeBytes: audioBytes1.byteLength,
+      audioMimeType: 'audio/mp4',
+      audioStoryTextSnapshot: 'Герой выходит из леса навстречу приключениям.',
+    };
+    await saveProjectRecord(projA);
+    await saveProjectRecord(projB);
+
+    // Simulated reload preserves extracted audio metadata and IndexedDB blob without any video file
+    const reloaded = normalizeLoadedProject((await getProjectRecord(projA.projectId))!);
+    assert.equal(reloaded.runnerGame.introStory?.audioAssetId, `blob:${audioAsset1}`);
+    assert.equal(reloaded.runnerGame.introStory?.audioDurationSec, 12.4);
+    assert.equal(reloaded.assets.some((a) => a.purpose === 'video'), false);
+    assert.ok(await getAssetBlob(projA.projectId, audioAsset1));
+
+    // Replace extracted audio -> old blob removed, new blob stored
+    const audioAsset2 = 'intro-voice-002';
+    const audioBytes2 = new Uint8Array([0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20, 0xaa, 0xbb]);
+    await saveAssetBlob(
+      projA.projectId,
+      audioAsset2,
+      new Blob([audioBytes2], { type: 'audio/mp4' }),
+      'story_v2.m4a',
+    );
+    await deleteAssetBlob(projA.projectId, audioAsset1);
+    reloaded.assets = [
+      {
+        assetId: audioAsset2,
+        fileName: 'story_v2.m4a',
+        mimeType: 'audio/mp4',
+        size: audioBytes2.byteLength,
+        purpose: 'audio',
+        label: 'Озвучка вступления: story_v2.m4a',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    reloaded.runnerGame.introStory = {
+      ...reloaded.runnerGame.introStory!,
+      audioAssetId: `blob:${audioAsset2}`,
+      audioFileName: 'story_v2.m4a',
+      audioDurationSec: 14.2,
+      audioSizeBytes: audioBytes2.byteLength,
+    };
+    await saveProjectRecord(reloaded);
+
+    assert.equal(await getAssetBlob(projA.projectId, audioAsset1), undefined);
+    assert.ok(await getAssetBlob(projA.projectId, audioAsset2));
+
+    // Profile isolation: profileB sees zero projects/audio from profileA
+    const profileBProjects = await listProjectsByProfile(profileB.profileId);
+    assert.equal(profileBProjects.length, 1);
+    assert.equal(profileBProjects[0].projectId, projB.projectId);
+    assert.equal((await getAllProjectBlobs(projB.projectId)).length, 0);
+
+    // ZIP export includes assets/audio/... and ZERO assets/video/...
+    const zipResult = await buildProjectZipBlob(reloaded);
+    const zipArchive = await JSZip.loadAsync(await zipResult.blob.arrayBuffer());
+    const zipPaths = Object.keys(zipArchive.files);
+    assert.ok(
+      zipPaths.some((p) => p.startsWith('assets/audio/') && p.includes('story_v2')),
+      `Expected audio file in ZIP, got: ${zipPaths.join(', ')}`,
+    );
+    assert.equal(
+      zipPaths.some((p) => p.startsWith('assets/video/')),
+      false,
+    );
+
+    // Standalone HTML export embeds CUSTOM_AUDIO with data:audio/mp4 and has zero speechSynthesis
+    const htmlExport = await buildStandaloneGameHtml(reloaded);
+    assert.ok(htmlExport.html.includes('var CUSTOM_AUDIO'));
+    assert.ok(htmlExport.html.includes(`"blob:${audioAsset2}":"data:audio/mp4;base64,`));
+    assert.ok(htmlExport.html.includes('startIntroVoice'));
+    assert.ok(htmlExport.html.includes('stopIntroVoice'));
+    assert.equal(htmlExport.html.includes('speechSynthesis'), false);
+
+    // Deleting audio & choosing text-only still lets child advance Lesson 3 step 0
+    const textOnlyProj = normalizeLoadedProject(reloaded);
+    textOnlyProj.runnerGame.introStory = {
+      ...textOnlyProj.runnerGame.introStory!,
+      voiceEnabled: false,
+      audioAssetId: undefined,
+      audioFileName: undefined,
+    };
+    const mission3 = getMissionById('mission-03');
+    const introStep = mission3.steps.find((s) => s.id === 'm3-s0-intro')!;
+    const evalTextOnly = evaluateStepRequirements(textOnlyProj, mission3, introStep);
+    assert.equal(evalTextOnly.canAdvance, true);
+  } finally {
+    (globalThis as Record<string, unknown>).document = prevDoc;
+    setMemoryStoreForTests(null);
+  }
+});

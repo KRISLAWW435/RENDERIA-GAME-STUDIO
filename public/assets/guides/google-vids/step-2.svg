@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="Интерфейс Google Vids: правая панель Закадровая речь от ИИ и Сцена 1/1">
+  <rect width="640" height="360" rx="16" fill="#F8FAFC"/>
+  <rect x="16" y="16" width="608" height="328" rx="12" fill="#FFFFFF" stroke="#DCE5E8" stroke-width="2"/>
+  <!-- Top Menu Bar -->
+  <rect x="16" y="16" width="608" height="40" rx="12" fill="#F1F5F9"/>
+  <rect x="16" y="44" width="608" height="12" fill="#F1F5F9"/>
+  <text x="38" y="41" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#334155">Файл</text>
+  <text x="92" y="41" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#64748B">Новый проект</text>
+  <!-- Center Empty Canvas -->
+  <rect x="34" y="72" width="326" height="184" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="197" y="160" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#64748B">Сцена пустая — картинки</text>
+  <text x="197" y="180" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#64748B">добавлять не обязательно</text>
+  <!-- Bottom Scene 1/1 Highlight -->
+  <rect x="34" y="272" width="326" height="54" rx="10" fill="#F1F5F9" stroke="#E2E8F0"/>
+  <rect x="48" y="281" width="122" height="36" rx="8" fill="#EAF8F6" stroke="#20B5A7" stroke-width="3"/>
+  <text x="109" y="304" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="800" fill="#116E67">Сцена 1/1</text>
+  <!-- Right Sidebar Highlighted -->
+  <rect x="378" y="70" width="228" height="258" rx="12" fill="#F5F2FC" stroke="#6E52B8" stroke-width="3.5"/>
+  <text x="394" y="96" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="800" fill="#4B3687">Закадровая речь от ИИ</text>
+  <line x1="392" y1="108" x2="592" y2="108" stroke="#DDD6FE" stroke-width="1.5"/>
+  <rect x="394" y="122" width="196" height="84" rx="8" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.5"/>
+  <text x="406" y="144" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" fill="#64748B">Поле для текста истории</text>
+  <rect x="394" y="220" width="196" height="36" rx="8" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.5"/>
+  <text x="406" y="242" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" fill="#475569">Выбор голоса</text>
+  <rect x="394" y="270" width="196" height="38" rx="9" fill="#6E52B8"/>
+  <text x="492" y="294" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#FFFFFF">Сгенерировать</text>
+  <!-- Callouts -->
+  <path d="M326 112 L370 94" stroke="#E11D48" stroke-width="3.5" stroke-linecap="round"/>
+  <polygon points="376,91 362,90 367,102" fill="#E11D48"/>
+  <rect x="190" y="96" width="144" height="28" rx="8" fill="#E11D48"/>
+  <text x="262" y="114" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="800" fill="#FFFFFF">Правая панель</text>
+</svg>

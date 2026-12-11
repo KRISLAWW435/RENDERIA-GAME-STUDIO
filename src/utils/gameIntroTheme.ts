@@ -36,52 +36,52 @@ function getWorldTint(worldThemeId: ThemeId): {
   switch (worldThemeId) {
     case 'desert':
       return {
-        topRgba: 'rgba(40, 24, 12, 0.56)',
-        midRgba: 'rgba(32, 18, 9, 0.72)',
-        bottomRgba: 'rgba(20, 11, 6, 0.90)',
+        topRgba: 'rgba(28, 16, 8, 0.08)',
+        midRgba: 'rgba(28, 16, 8, 0.24)',
+        bottomRgba: 'rgba(16, 9, 5, 0.84)',
         mote: 'rgba(253, 211, 112, 0.55)',
       };
     case 'ice':
       return {
-        topRgba: 'rgba(11, 28, 46, 0.54)',
-        midRgba: 'rgba(10, 24, 42, 0.72)',
-        bottomRgba: 'rgba(7, 16, 30, 0.90)',
+        topRgba: 'rgba(9, 22, 38, 0.08)',
+        midRgba: 'rgba(9, 22, 38, 0.24)',
+        bottomRgba: 'rgba(6, 14, 26, 0.84)',
         mote: 'rgba(147, 229, 255, 0.6)',
       };
     case 'space':
       return {
-        topRgba: 'rgba(10, 12, 32, 0.58)',
-        midRgba: 'rgba(11, 13, 36, 0.76)',
-        bottomRgba: 'rgba(6, 7, 22, 0.92)',
+        topRgba: 'rgba(8, 10, 28, 0.10)',
+        midRgba: 'rgba(10, 12, 32, 0.28)',
+        bottomRgba: 'rgba(5, 6, 20, 0.86)',
         mote: 'rgba(167, 139, 250, 0.6)',
       };
     case 'cyber':
       return {
-        topRgba: 'rgba(7, 16, 30, 0.60)',
-        midRgba: 'rgba(6, 14, 28, 0.76)',
-        bottomRgba: 'rgba(4, 9, 20, 0.92)',
+        topRgba: 'rgba(6, 14, 28, 0.10)',
+        midRgba: 'rgba(6, 14, 28, 0.28)',
+        bottomRgba: 'rgba(4, 9, 20, 0.86)',
         mote: 'rgba(34, 211, 238, 0.6)',
       };
     case 'underwater':
       return {
-        topRgba: 'rgba(8, 30, 44, 0.54)',
-        midRgba: 'rgba(7, 25, 38, 0.72)',
-        bottomRgba: 'rgba(4, 16, 26, 0.90)',
+        topRgba: 'rgba(6, 24, 36, 0.08)',
+        midRgba: 'rgba(6, 24, 36, 0.24)',
+        bottomRgba: 'rgba(4, 15, 24, 0.84)',
         mote: 'rgba(103, 232, 249, 0.55)',
       };
     case 'clouds':
       return {
-        topRgba: 'rgba(24, 34, 58, 0.50)',
-        midRgba: 'rgba(20, 28, 50, 0.70)',
-        bottomRgba: 'rgba(14, 20, 38, 0.88)',
+        topRgba: 'rgba(18, 26, 46, 0.06)',
+        midRgba: 'rgba(18, 26, 46, 0.22)',
+        bottomRgba: 'rgba(12, 18, 34, 0.82)',
         mote: 'rgba(253, 230, 138, 0.58)',
       };
     default:
       // forest / custom
       return {
-        topRgba: 'rgba(12, 28, 26, 0.54)',
-        midRgba: 'rgba(10, 24, 23, 0.72)',
-        bottomRgba: 'rgba(7, 16, 16, 0.90)',
+        topRgba: 'rgba(10, 24, 22, 0.08)',
+        midRgba: 'rgba(10, 24, 22, 0.24)',
+        bottomRgba: 'rgba(6, 15, 15, 0.84)',
         mote: 'rgba(122, 228, 217, 0.55)',
       };
   }
@@ -94,7 +94,7 @@ export function resolveGameIntroVisualStyle(
   const uiThemeId: GameUiThemeId = uiConfig?.themeId || 'adventure';
   const preset = GAME_UI_THEMES.find((t) => t.id === uiThemeId) ?? GAME_UI_THEMES[0];
   const worldTint = getWorldTint(worldThemeId);
-  const scrimGradientCss = `linear-gradient(180deg, ${worldTint.topRgba} 0%, ${worldTint.midRgba} 52%, ${worldTint.bottomRgba} 100%)`;
+  const scrimGradientCss = `linear-gradient(180deg, ${worldTint.topRgba} 0%, ${worldTint.midRgba} 44%, ${worldTint.bottomRgba} 100%)`;
 
   if (uiThemeId === 'pixel') {
     const accent = uiConfig?.accentColor || '#FFD541';

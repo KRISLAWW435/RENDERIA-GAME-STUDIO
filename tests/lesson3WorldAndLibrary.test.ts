@@ -23,6 +23,7 @@ import {
   ensureLesson3Level2FromLevel1,
   normalizeLoadedProject,
 } from '../src/storage/projectFactory.ts';
+import { buildNarrationText, clampVoiceRate } from '../src/audio/introVoiceEngine.ts';
 import { resolveProjectHeroIdleCandidates } from '../src/utils/heroConfig.ts';
 import { buildStandaloneGameHtml } from '../src/storage/htmlExport.ts';
 import {
@@ -39,6 +40,7 @@ import {
   resolveLesson3HeroDisplayName,
   STORY_TONE_PRESETS,
   SUPPORTED_BONUS_EFFECTS,
+  validateStoryIntroInputs,
 } from '../src/utils/lesson3Prompts.ts';
 
 test('Lesson 3 Stage 1: locomotion inference and attack prompt preserve animal/creature anatomy', () => {
@@ -324,24 +326,25 @@ test('Lesson 3 Stage 0: 5 concrete story directions build personalized game-open
   assert.ok(!exploreDraft.text.includes('таинственный мир'));
   assert.ok(!exploreDraft.text.includes('вглубь мира'));
 
-  // Unnamed hero uses natural phrasing ("твой герой"), never "оригинальный игровой герой"
+  // Unnamed hero uses natural phrasing ("наш герой"), never "оригинальный игровой герой"
   const genericProj = createNewProject('Рома', 'Ильин');
   genericProj.gameBrief = {
     ...genericProj.gameBrief,
     world: 'Таинственный мир',
     hero: '',
     heroAppearance: {
-      creatureType: 'оригинальный игровой герой',
-      roleTrait: '',
+      creatureType: 'животное',
+      ageFeel: 'Молодой взрослый',
+      roleTrait: 'весёлый изобретатель',
       faceFeatures: [],
-      hairOrHead: '',
-      clothing: '',
-      accessories: [],
-      primaryColor: '',
-      secondaryColor: '',
-      palette: '',
-      standoutDetail: '',
-      moodExpression: '',
+      hairOrHead: 'рыжая чёлка',
+      clothing: 'кожаная куртка',
+      accessories: ['рюкзак', 'очки'],
+      primaryColor: 'рыжий',
+      secondaryColor: 'синий',
+      palette: 'яркая',
+      standoutDetail: 'хвост или крылышки',
+      moodExpression: 'улыбчивый',
     },
   };
   genericProj.runnerGame.character.name = 'оригинальный игровой герой';
@@ -357,11 +360,52 @@ test('Lesson 3 Stage 0: 5 concrete story directions build personalized game-open
     runnerGame: genericProj.runnerGame,
     presetId: 'explore',
   });
-  assert.ok(genericDraft.text.toLowerCase().includes('твой герой'));
+  assert.ok(genericDraft.text.toLowerCase().includes('наш ') || genericDraft.text.toLowerCase().includes('главный герой'));
+  assert.ok(!genericDraft.text.toLowerCase().includes('животное'));
+  assert.ok(!genericDraft.text.toLowerCase().includes('молодой взрослый'));
+  assert.ok(!genericDraft.text.toLowerCase().includes('хвост или крылышки'));
+  assert.ok(!genericDraft.text.toLowerCase().includes('рюкзак'));
+  assert.ok(!genericDraft.text.toLowerCase().includes('кожаная куртка'));
   assert.ok(!genericDraft.text.toLowerCase().includes('таинственный мир'));
   assert.ok(!genericDraft.text.toLowerCase().includes('вглубь мира'));
   assert.ok(!genericDraft.text.toLowerCase().includes('оригинальный игровой герой'));
   assert.ok(!genericDraft.text.includes('«»'));
+  assert.ok(genericDraft.title.length <= 45);
+  assert.ok(genericDraft.text.length >= 90 && genericDraft.text.length <= 360);
+
+  // Named hero keeps real proper name without visual dump; variants differ genuinely
+  const namedDraft0 = buildGameIntroStoryDraft({
+    brief: {
+      ...genericProj.gameBrief,
+      world: 'Облачный архипелаг',
+      goal: 'Вернуть звёздный свет',
+      hero: 'Луми',
+    },
+    runnerGame: {
+      ...genericProj.runnerGame,
+      character: { ...genericProj.runnerGame.character, name: 'Луми' },
+    },
+    presetId: 'rescue',
+    variantIndex: 0,
+  });
+  const namedDraft3 = buildGameIntroStoryDraft({
+    brief: {
+      ...genericProj.gameBrief,
+      world: 'Облачный архипелаг',
+      goal: 'Вернуть звёздный свет',
+      hero: 'Луми',
+    },
+    runnerGame: {
+      ...genericProj.runnerGame,
+      character: { ...genericProj.runnerGame.character, name: 'Луми' },
+    },
+    presetId: 'rescue',
+    variantIndex: 3,
+  });
+  assert.ok(namedDraft0.text.includes('Луми'));
+  assert.notEqual(namedDraft0.text, namedDraft3.text);
+  assert.ok(!namedDraft0.text.includes('рюкзак'));
+  assert.ok(!namedDraft0.text.includes('молодой взрослый'));
 
   // Migration of legacy Level 2 story -> runnerGame.introStory preserves text/title/background and clears level-level introStory
   const legacyProj = createNewProject('Катя', 'Белова');
@@ -387,8 +431,34 @@ test('Lesson 3 Stage 0: 5 concrete story directions build personalized game-open
   );
   assert.equal(migrated.runnerGame.introStory?.storyDirection, 'treasure');
   assert.equal(migrated.runnerGame.introStory?.backgroundAssetId, 'blob:legacy-bg-custom');
+  assert.equal(migrated.runnerGame.introStory?.voiceEnabled, undefined);
   assert.equal(migrated.runnerGame.levels[0].introStory, undefined);
   assert.equal(migrated.runnerGame.levels[1].introStory, undefined);
+
+  const voicedProj = createNewProject('Оля', 'Миронова');
+  voicedProj.runnerGame.introStory = {
+    enabled: true,
+    title: 'Сказка',
+    text: 'Наш герой готов к дороге.',
+    voiceEnabled: true,
+    voiceSource: 'tts',
+    voiceRate: 1.8, // clamped to 1.25
+  };
+  const normalizedVoiced = normalizeLoadedProject(voicedProj);
+  assert.equal(normalizedVoiced.runnerGame.introStory?.voiceEnabled, true);
+  assert.equal(normalizedVoiced.runnerGame.introStory?.voiceRate, 1.25);
+
+  // Soft length warnings work without mutating or truncating child-written stories
+  const shortValidation = validateStoryIntroInputs('Тайна леса', 'Наш герой входит в лес. Впереди ждёт дорога.');
+  assert.equal(shortValidation.titleWarning, undefined);
+  assert.equal(shortValidation.textWarning, undefined);
+
+  const longValidation = validateStoryIntroInputs(
+    'Очень длинное название сказочной истории о невероятных приключениях',
+    'Первое предложение. Второе предложение. Третье предложение. Четвёртое предложение. Пятое предложение, которое делает текст слишком длинным для компактного экрана вступления и точно превышает лимит в триста шестьдесят символов, чтобы проверить мягкое предупреждение для ребёнка без принудительной обрезки написанного вручную текста.',
+  );
+  assert.ok(longValidation.titleWarning);
+  assert.ok(longValidation.textWarning);
 
   // Legacy preset IDs & helper aliases remain backward compatible
   const legacyText = generateLevel2StoryIntro(proj.gameBrief, 'adventure', {
@@ -580,7 +650,7 @@ test('Lesson 3 Stage 1 Confidence & Display: custom blob upload keeps uncertain 
   assert.ok(!promptNoDup.includes('оригинальный игровой герой (оригинальный игровой герой)'));
 });
 
-test('Lesson 3 HTML Export: embeds game-opening introStory splash ("Начать приключение" / "Пропустить") without menuLevelPicker', async () => {
+test('Lesson 3 HTML Export: embeds game-opening introStory splash, Lower Story Panel scaling, and voice narration controls without menuLevelPicker', async () => {
   const prevDoc = (globalThis as Record<string, unknown>).document;
   (globalThis as Record<string, unknown>).document = {
     createElement: () => ({
@@ -622,18 +692,37 @@ test('Lesson 3 HTML Export: embeds game-opening introStory splash ("Начать
     proj.runnerGame.introStory = {
       enabled: true,
       title: 'Тайна Волшебного леса',
-      text: 'В далёком Волшебном лесу исчезли светящиеся кристаллы, и твой герой отправляется на поиски.',
+      text: 'В далёком Волшебном лесу исчезли светящиеся кристаллы, и наш герой отправляется на поиски.',
       storyDirection: 'treasure',
+      voiceEnabled: true,
+      voiceSource: 'tts',
+      voiceRate: 0.95,
     };
 
     const exported = await buildStandaloneGameHtml(proj);
     assert.ok(exported.html.includes('storyIntroModal'));
+    assert.ok(exported.html.includes('storyVoiceControls'));
+    assert.ok(exported.html.includes('startIntroVoice'));
+    assert.ok(exported.html.includes('stopIntroVoice'));
     assert.ok(exported.html.includes('commitStartFromIntro'));
     assert.ok(exported.html.includes('launchLocked'));
     assert.ok(!exported.html.includes('menuLevelPicker'));
     assert.ok(exported.html.includes('Начать приключение'));
     assert.ok(exported.html.includes('Пропустить'));
     assert.ok(exported.html.includes('Тайна Волшебного леса'));
+
+    // Voice narration helper & rate clamping tests (including live edited text)
+    assert.equal(clampVoiceRate(0.2), 0.75);
+    assert.equal(clampVoiceRate(2.0), 1.25);
+    assert.equal(clampVoiceRate(undefined), 0.95);
+    assert.equal(
+      buildNarrationText('Тайна леса', 'Собственный текст ребёнка для озвучки.'),
+      'Тайна леса. Собственный текст ребёнка для озвучки.',
+    );
+    assert.equal(
+      buildNarrationText('Тайна леса', 'Тайна леса хранит немало загадок.'),
+      'Тайна леса хранит немало загадок.',
+    );
 
     // Disabled story preserves toggle state cleanly in embedded JSON
     proj.runnerGame.introStory = {

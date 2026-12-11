@@ -19,6 +19,10 @@ import {
   Upload,
 } from 'lucide-react';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
+import {
+  downloadCharacterSpriteRef,
+  sanitizeDownloadBaseName,
+} from '../../../utils/assetDownload';
 import { PHOTOROOM_URL, type JumpPosePngInspection } from '../../../utils/photoroomFramePipeline';
 import { soundFx } from '../../../utils/soundFx';
 
@@ -42,6 +46,7 @@ export interface JumpPoseStageProps {
   markQuestionCard: ReactNode;
   onCopyPrompt: () => void;
   onDownloadIdleRef: () => void;
+  onDownloadJumpFrame?: (frameRef: string, slot: 1 | 2) => void;
   onUploadFrame: (slot: 1 | 2, file: File) => void | Promise<void>;
   onRemoveSecondFrame: () => void;
   onClearError: () => void;
@@ -215,6 +220,7 @@ export function JumpPoseStage({
   markQuestionCard,
   onCopyPrompt,
   onDownloadIdleRef,
+  onDownloadJumpFrame,
   onUploadFrame,
   onRemoveSecondFrame,
   onClearError,
@@ -720,20 +726,44 @@ export function JumpPoseStage({
           {/* Frame 1 status, quality checks, and Optional Frame 2 */}
           <div className="space-y-3 flex flex-col justify-between">
             <div className="p-3.5 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-[#263D45]">
                   Основная поза прыжка (PNG)
                 </span>
-                {hasFrame1 ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#168E86]">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Готово</span>
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-bold text-[#667D82]">
-                    Ожидает PNG
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {hasFrame1 ? (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="jump-download-frame1-btn"
+                        onClick={() => {
+                          soundFx.playClick();
+                          if (onDownloadJumpFrame) {
+                            onDownloadJumpFrame(frame1Ref, 1);
+                          } else {
+                            void downloadCharacterSpriteRef(
+                              projectId,
+                              frame1Ref,
+                              `${sanitizeDownloadBaseName(characterName)}_jump_1.png`,
+                            );
+                          }
+                        }}
+                        className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-[#168E86]" />
+                        <span>Скачать PNG прыжка</span>
+                      </button>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#168E86]">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Готово</span>
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-[11px] font-bold text-[#667D82]">
+                      Ожидает PNG
+                    </span>
+                  )}
+                </div>
               </div>
 
               {insp1 && (
@@ -823,6 +853,26 @@ export function JumpPoseStage({
                       </div>
                     )}
                     <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="jump-download-frame2-btn"
+                        onClick={() => {
+                          soundFx.playClick();
+                          if (onDownloadJumpFrame) {
+                            onDownloadJumpFrame(frame2Ref, 2);
+                          } else {
+                            void downloadCharacterSpriteRef(
+                              projectId,
+                              frame2Ref,
+                              `${sanitizeDownloadBaseName(characterName)}_jump_2.png`,
+                            );
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-[#168E86]" />
+                        <span>Скачать 2-й кадр</span>
+                      </button>
                       <button
                         type="button"
                         disabled={isUploading}

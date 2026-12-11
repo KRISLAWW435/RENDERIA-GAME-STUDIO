@@ -69,6 +69,11 @@ import {
   type MaskSnapshot,
 } from '../../../utils/frameMaskEditor';
 import {
+  downloadCharacterMotionFrames,
+  downloadCharacterSpriteRef,
+  sanitizeDownloadBaseName,
+} from '../../../utils/assetDownload';
+import {
   AI_GENERATOR_MOTION_DISCLAIMER,
   LESSON2_MARK_QUESTIONS,
   VIDEO_BG_COLOR_OPTIONS,
@@ -1452,33 +1457,11 @@ export function Lesson2VideoWorkshop({
     [cfg, project],
   );
 
-  // Helpers: Download reference image (L1 Hero or Confirmed Idle)
+  // Helpers: Download reference or pose image (blob:, preset:, data:, or URL)
   const handleDownloadSpriteRef = async (spriteRef: string, fileName: string) => {
     if (!spriteRef) return;
     soundFx.playClick();
-    if (spriteRef.startsWith('blob:')) {
-      const stored = await getAssetBlob(project.projectId, spriteRef.slice(5));
-      if (!stored) return;
-      const url = URL.createObjectURL(stored.blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = stored.fileName || fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      return;
-    }
-    if (spriteRef.startsWith('preset:')) {
-      const dataUrl = await resolvePresetAssetDataUrlAsync(spriteRef);
-      if (!dataUrl) return;
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    }
+    await downloadCharacterSpriteRef(project.projectId, spriteRef, fileName);
   };
 
   const handleCopyPrompt = async (promptText: string, label: string) => {
@@ -5043,19 +5026,37 @@ export function Lesson2VideoWorkshop({
                             ?.reviewReasons,
                       )}
                   </div>
-                  <div className="inline-flex rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] p-0.5 text-[10px] font-bold">
-                    {(['checker', 'light', 'dark'] as const).map((m) => (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {cfg.character.poses.idle && (idleConfirmed || cfg.character.idleFrames?.length) && (
                       <button
-                        key={m}
                         type="button"
-                        onClick={() => setStaticBgMode(m)}
-                        className={`px-2 py-0.5 rounded cursor-pointer ${
-                          staticBgMode === m ? 'bg-white text-[#168E86]' : 'text-[#667D82]'
-                        }`}
+                        data-testid="lesson2-download-idle-btn"
+                        onClick={() =>
+                          void handleDownloadSpriteRef(
+                            cfg.character.idleFrames?.[0] || cfg.character.poses.idle,
+                            `${sanitizeDownloadBaseName(cfg.character.name)}_idle.png`,
+                          )
+                        }
+                        className="min-h-[26px] px-2 py-0.5 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
                       >
-                        {m === 'checker' ? 'Сетка' : m === 'light' ? 'Светлый' : 'Тёмный'}
+                        <Download className="w-3 h-3 text-[#168E86]" />
+                        <span>Скачать позу Idle</span>
                       </button>
-                    ))}
+                    )}
+                    <div className="inline-flex rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] p-0.5 text-[10px] font-bold">
+                      {(['checker', 'light', 'dark'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setStaticBgMode(m)}
+                          className={`px-2 py-0.5 rounded cursor-pointer ${
+                            staticBgMode === m ? 'bg-white text-[#168E86]' : 'text-[#667D82]'
+                          }`}
+                        >
+                          {m === 'checker' ? 'Сетка' : m === 'light' ? 'Светлый' : 'Тёмный'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
                 <div
@@ -5245,7 +5246,13 @@ export function Lesson2VideoWorkshop({
           onDownloadIdleRef={() =>
             void handleDownloadSpriteRef(
               cfg.character.poses.idle || l1HeroRef,
-              `${(cfg.character.name || 'hero').replace(/\s+/g, '_')}_idle_ref.png`,
+              `${sanitizeDownloadBaseName(cfg.character.name)}_idle_ref.png`,
+            )
+          }
+          onDownloadJumpFrame={(frameRef, slot) =>
+            void handleDownloadSpriteRef(
+              frameRef,
+              `${sanitizeDownloadBaseName(cfg.character.name)}_jump_${slot}.png`,
             )
           }
           onUploadFrame={(slot, file) => applyJumpPosePng(slot, file)}
@@ -5422,19 +5429,37 @@ export function Lesson2VideoWorkshop({
                             ?.reviewReasons,
                       )}
                   </div>
-                  <div className="inline-flex rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] p-0.5 text-[10px] font-bold">
-                    {(['checker', 'light', 'dark'] as const).map((m) => (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {fallReady && (cfg.character.fallFrames?.[0] || cfg.character.poses.fall) && (
                       <button
-                        key={m}
                         type="button"
-                        onClick={() => setStaticBgMode(m)}
-                        className={`px-2 py-0.5 rounded cursor-pointer ${
-                          staticBgMode === m ? 'bg-white text-[#168E86]' : 'text-[#667D82]'
-                        }`}
+                        data-testid="lesson2-download-fall-btn"
+                        onClick={() =>
+                          void handleDownloadSpriteRef(
+                            cfg.character.fallFrames?.[0] || cfg.character.poses.fall,
+                            `${sanitizeDownloadBaseName(cfg.character.name)}_fall.png`,
+                          )
+                        }
+                        className="min-h-[26px] px-2 py-0.5 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
                       >
-                        {m === 'checker' ? 'Сетка' : m === 'light' ? 'Светлый' : 'Тёмный'}
+                        <Download className="w-3 h-3 text-[#168E86]" />
+                        <span>Скачать позу Fall</span>
                       </button>
-                    ))}
+                    )}
+                    <div className="inline-flex rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] p-0.5 text-[10px] font-bold">
+                      {(['checker', 'light', 'dark'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setStaticBgMode(m)}
+                          className={`px-2 py-0.5 rounded cursor-pointer ${
+                            staticBgMode === m ? 'bg-white text-[#168E86]' : 'text-[#667D82]'
+                          }`}
+                        >
+                          {m === 'checker' ? 'Сетка' : m === 'light' ? 'Светлый' : 'Тёмный'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
                 <div
@@ -5583,17 +5608,37 @@ export function Lesson2VideoWorkshop({
                       />
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundFx.playClick();
-                        setEditingFromFinalCheck(true);
-                        setLesson2CharacterStage(targetStage, 'm2-s2-video-prompt');
-                      }}
-                      className="min-h-[34px] w-full px-3 py-1 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-xs font-bold text-[#263D45] cursor-pointer"
-                    >
-                      Изменить
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playClick();
+                          setEditingFromFinalCheck(true);
+                          setLesson2CharacterStage(targetStage, 'm2-s2-video-prompt');
+                        }}
+                        className="min-h-[34px] flex-1 px-3 py-1 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-xs font-bold text-[#263D45] cursor-pointer"
+                      >
+                        Изменить
+                      </button>
+                      <button
+                        type="button"
+                        disabled={frameRefs.length === 0}
+                        data-testid={`final-check-download-${m}-btn`}
+                        onClick={() => {
+                          soundFx.playClick();
+                          void downloadCharacterMotionFrames(
+                            project.projectId,
+                            frameRefs,
+                            `${sanitizeDownloadBaseName(cfg.character.name)}_${m}`,
+                          );
+                        }}
+                        className="min-h-[34px] px-3 py-1 rounded-xl bg-white hover:bg-[#EAF8F6] border border-[#DFE9E7] hover:border-[#20B5A7] text-xs font-bold text-[#168E86] inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        title={`Скачать ${MOTION_DEFINITIONS[m].fullTitle}`}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Скачать</span>
+                      </button>
+                    </div>
                   </div>
                 );
               })}

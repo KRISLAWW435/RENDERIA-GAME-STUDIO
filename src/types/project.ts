@@ -683,6 +683,18 @@ export interface GameIntroStoryConfig {
   text: string;
   backgroundAssetId?: string;
   storyDirection?: string;
+  voiceEnabled?: boolean;
+  voiceSource?: 'tts' | 'audio';
+  voiceName?: string;
+  voiceLang?: string;
+  voiceRate?: number;
+  audioAssetId?: string;
+  audioFileName?: string;
+  audioDurationSec?: number;
+  audioSizeBytes?: number;
+  audioMimeType?: string;
+  audioUpdatedAt?: string;
+  audioStoryTextSnapshot?: string;
 }
 
 export interface RunnerLevelConfig {
@@ -927,6 +939,18 @@ export interface Lesson3ProgressState {
   storyText?: string;
   storyPresetId?: string;
   storyBackgroundAssetId?: string;
+  storyVoiceEnabled?: boolean;
+  storyVoiceSource?: 'tts' | 'audio';
+  storyVoiceName?: string;
+  storyVoiceLang?: string;
+  storyVoiceRate?: number;
+  storyAudioAssetId?: string;
+  storyAudioFileName?: string;
+  storyAudioDurationSec?: number;
+  storyAudioSizeBytes?: number;
+  storyAudioMimeType?: string;
+  storyAudioUpdatedAt?: string;
+  storyAudioTextSnapshot?: string;
   attackConfigured?: boolean;
   attackType?: 'melee' | 'ranged';
   attackTestedInSandbox?: boolean;

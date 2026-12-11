@@ -135,6 +135,7 @@ export async function buildProjectZipBlob(
     themeId: project.runnerGame.themeId,
     lives: project.runnerGame.lives,
     startScreen: project.runnerGame.startScreen,
+    introStory: project.runnerGame.introStory,
     startScreenPipeline: project.startScreenPipeline,
     character: project.runnerGame.character,
     audio: project.runnerGame.audio,

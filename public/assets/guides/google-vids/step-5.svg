@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="Меню Файл в Google Vids с пунктом Скачать как MP4">
+  <rect width="640" height="360" rx="16" fill="#F8FAFC"/>
+  <rect x="16" y="16" width="608" height="328" rx="12" fill="#FFFFFF" stroke="#DCE5E8" stroke-width="2"/>
+  <!-- Top Bar -->
+  <rect x="16" y="16" width="608" height="44" rx="12" fill="#F1F5F9"/>
+  <rect x="16" y="48" width="608" height="12" fill="#F1F5F9"/>
+  <!-- Active File Button -->
+  <rect x="34" y="24" width="68" height="30" rx="8" fill="#E11D48"/>
+  <text x="68" y="44" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="800" fill="#FFFFFF">Файл</text>
+  <!-- Dropdown Menu -->
+  <rect x="34" y="60" width="260" height="244" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+  <text x="54" y="92" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#64748B">Создать</text>
+  <text x="54" y="122" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#64748B">Открыть</text>
+  <line x1="48" y1="142" x2="280" y2="142" stroke="#E2E8F0"/>
+  <!-- Highlighted Download as MP4 -->
+  <rect x="44" y="156" width="240" height="48" rx="10" fill="#EAF8F6" stroke="#20B5A7" stroke-width="3.5"/>
+  <text x="64" y="185" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="800" fill="#116E67">Скачать как MP4</text>
+  <text x="54" y="236" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#64748B">Переименовать</text>
+  <!-- Callout Box on Right -->
+  <path d="M352 180 L294 180" stroke="#E11D48" stroke-width="3.5" stroke-linecap="round"/>
+  <polygon points="286,180 301,171 301,189" fill="#E11D48"/>
+  <rect x="360" y="114" width="236" height="148" rx="14" fill="#FFF8EB" stroke="#F3C54A" stroke-width="2.5"/>
+  <text x="380" y="148" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="800" fill="#263D45">1. Открой «Файл»</text>
+  <text x="380" y="176" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="800" fill="#116E67">2. Нажми «Скачать как MP4»</text>
+  <text x="380" y="208" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#4C656C">RENDERIA сама заберёт из</text>
+  <text x="380" y="226" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#4C656C">скачанного видео только голос!</text>
+</svg>

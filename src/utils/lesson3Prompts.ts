@@ -3,10 +3,15 @@ import type {
   GameBrief,
   Lesson3QuestId,
   LocomotionProfile,
+  PlatformMaterialId,
+  PlatformPlacementMode,
+  PlatformShapeId,
+  PlatformSizeId,
   Project,
   RunnerCharacterConfig,
   RunnerGameConfig,
   RunnerLevelConfig,
+  ThemeId,
 } from '../types/project';
 import {
   analyzeVideoBgRecommendation,
@@ -973,7 +978,7 @@ export function generateLevel2StoryIntro(
 }
 
 // ============================================================
-// Stage 2: Custom Platform Styles & Prompt
+// Stage 2: Custom Platform Sizes, Silhouettes, Materials & Prompt
 // ============================================================
 
 export interface CraftDirectionOption {
@@ -982,32 +987,292 @@ export interface CraftDirectionOption {
   hint: string;
 }
 
-export const PLATFORM_STYLE_OPTIONS: CraftDirectionOption[] = [
-  { id: 'wood', title: 'Деревянная', hint: 'Мостик или балка с досками' },
-  { id: 'stone', title: 'Каменная', hint: 'Древний блок или кирпич' },
-  { id: 'ice', title: 'Ледяная', hint: 'Гладкая кристальная льдина' },
-  { id: 'cloud', title: 'Облачная', hint: 'Воздушная мягкая опора' },
-  { id: 'crystal', title: 'Кристальная', hint: 'Сияющая порода с гранями' },
-  { id: 'metal', title: 'Металлическая', hint: 'Технологичная плита с заклёпками' },
-  { id: 'magic', title: 'Магическая', hint: 'Парящий блок с узором' },
+export interface PlatformSizeSpec {
+  id: PlatformSizeId;
+  title: string;
+  ratioLabel: string;
+  widthCells: number;
+  heightCells: number;
+  placementMode: PlatformPlacementMode;
+  placementLabel: string;
+  summary: string;
+  recommendedPxLabel: string;
+  promptAspectText: string;
+  recommended?: boolean;
+}
+
+export const PLATFORM_SIZE_OPTIONS: PlatformSizeSpec[] = [
+  {
+    id: '1x1',
+    title: 'Маленький блок',
+    ratioLabel: '1×1',
+    widthCells: 1,
+    heightCells: 1,
+    placementMode: 'modular',
+    placementLabel: 'Модульный блок',
+    summary: 'Одна клетка — легко соединять в дорожки, лестницы и опоры.',
+    recommendedPxLabel: 'квадрат 1:1 (например 256×256 px)',
+    promptAspectText: 'квадратный модульный блок 1×1 с ровными левым и правым краями для стыковки в ряд',
+  },
+  {
+    id: '2x1',
+    title: 'Широкая платформа',
+    ratioLabel: '2×1',
+    widthCells: 2,
+    heightCells: 1,
+    placementMode: 'single',
+    placementLabel: 'Цельная платформа',
+    summary: 'Широкий уступ или мини-остров — ставится целиком и сразу готов к прыжкам.',
+    recommendedPxLabel: 'широкая 2:1 (например 512×256 px)',
+    promptAspectText: 'одна цельная горизонтальная широкая платформа формата 2:1 (ширина в 2 раза больше высоты)',
+    recommended: true,
+  },
+  {
+    id: '3x1',
+    title: 'Длинная платформа',
+    ratioLabel: '3×1',
+    widthCells: 3,
+    heightCells: 1,
+    placementMode: 'single',
+    placementLabel: 'Цельная платформа',
+    summary: 'Длинный мост, балкон или площадка на 3 клетки в одном рисунке.',
+    recommendedPxLabel: 'длинная 3:1 (например 768×256 px)',
+    promptAspectText: 'одна цельная вытянутая длинная платформа или мост формата 3:1 (ширина в 3 раза больше высоты)',
+  },
 ];
+
+export function getPlatformSizeSpec(sizeId?: PlatformSizeId): PlatformSizeSpec {
+  return (
+    PLATFORM_SIZE_OPTIONS.find((item) => item.id === sizeId) ?? PLATFORM_SIZE_OPTIONS[1]
+  );
+}
+
+export interface PlatformShapeSpec {
+  id: PlatformShapeId;
+  title: string;
+  hint: string;
+  promptRule: string;
+}
+
+export const PLATFORM_SHAPE_OPTIONS: PlatformShapeSpec[] = [
+  {
+    id: 'block',
+    title: 'Блок',
+    hint: 'Чёткая опора для стыковки',
+    promptRule: 'форма плотного строительного блока с ровным горизонтальным верхом',
+  },
+  {
+    id: 'island',
+    title: 'Остров',
+    hint: 'Природный уступ с низом',
+    promptRule: 'форма парящего природного островка: ровная верхняя площадка для бега и рельефный сужающийся низ',
+  },
+  {
+    id: 'bridge',
+    title: 'Мост',
+    hint: 'Переправа на опорах',
+    promptRule: 'форма прочного игрового моста с ровным настилом сверху и аккуратными боковыми опорами или перекладинами',
+  },
+  {
+    id: 'floating-slab',
+    title: 'Парящая плита',
+    hint: 'Лёгкая плита в воздухе',
+    promptRule: 'форма тонкой парящей плиты с чёткой горизонтальной верхней гранью для опоры ног героя',
+  },
+  {
+    id: 'stepped',
+    title: 'Ступенчатая',
+    hint: 'Многоуровневый край',
+    promptRule: 'форма многослойной уступчатой платформы с ровным верхним краем, на котором удобно стоять персонажу',
+  },
+  {
+    id: 'custom',
+    title: 'Особенная форма',
+    hint: 'Придумай свой силуэт',
+    promptRule: 'особая игровая платформа с чёткой ровной верхней поверхностью для бега героя',
+  },
+];
+
+export interface PlatformMaterialSpec {
+  id: PlatformMaterialId;
+  title: string;
+  hint: string;
+  promptDetail: string;
+}
+
+export const PLATFORM_MATERIAL_OPTIONS: PlatformMaterialSpec[] = [
+  {
+    id: 'wood',
+    title: 'Деревянная',
+    hint: 'Доски, сучки и перекладины',
+    promptDetail:
+      'материал — тёплое дерево: видны доски, древесные волокна, крепкие балки, заклёпки или аккуратные подпорки',
+  },
+  {
+    id: 'stone',
+    title: 'Каменная',
+    hint: 'Рельеф, трещины и мох',
+    promptDetail:
+      'материал — каменная порода: выразительный рельеф, сколы, трещинки и природные детали сбоку и снизу, но ровная кромка сверху',
+  },
+  {
+    id: 'ice',
+    title: 'Ледяная',
+    hint: 'Прозрачные грани и сосульки',
+    promptDetail:
+      'материал — чистый игровой лёд: блестящая ледяная корка сверху, светлые блики и аккуратные сосульки снизу',
+  },
+  {
+    id: 'cloud',
+    title: 'Облачная',
+    hint: 'Пышные мягкие контуры',
+    promptDetail:
+      'материал — пушистое облако: мягкие округлые и органичные очертания без жёсткого прямоугольника и резких углов, сверху слегка выровненная мягкая кромка для ног героя',
+  },
+  {
+    id: 'crystal',
+    title: 'Кристальная',
+    hint: 'Сияющие грани и наросты',
+    promptDetail:
+      'материал — светящиеся кристаллы: полированные грани, мягкое внутреннее сияние и аккуратные кристаллические или коралловые наросты по краям и снизу',
+  },
+  {
+    id: 'metal',
+    title: 'Металлическая',
+    hint: 'Пластины, швы и неон',
+    promptDetail:
+      'материал — прочный техно-металл: пластины с заклёпками, решётками и аккуратной светящейся полосой по кромке',
+  },
+  {
+    id: 'magic',
+    title: 'Магическая',
+    hint: 'Светящиеся руны и узоры',
+    promptDetail:
+      'материал — волшебная опора со светящимися рунами, мягкой аурой и сказочным орнаментом по бокам',
+  },
+];
+
+export const PLATFORM_STYLE_OPTIONS: CraftDirectionOption[] = PLATFORM_MATERIAL_OPTIONS.map((m) => ({
+  id: m.id,
+  title: m.title,
+  hint: m.hint,
+}));
+
+export interface WorldPlatformRecommendation {
+  worldGroupLabel: string;
+  materialIds: PlatformMaterialId[];
+  suggestionText: string;
+}
+
+export function getRecommendedPlatformMaterials(
+  world?: string,
+  themeId?: ThemeId,
+): WorldPlatformRecommendation {
+  const hay = `${world || ''} ${themeId || ''}`.toLowerCase();
+  if (hay.includes('облак') || hay.includes('облач') || hay.includes('неб') || hay.includes('cloud')) {
+    return {
+      worldGroupLabel: 'Небо и облака',
+      materialIds: ['cloud', 'wood', 'magic'],
+      suggestionText: 'Для мира облаков отлично подходят пушистые облачные островки, небесный деревянный мост или светящиеся парящие плиты.',
+    };
+  }
+  if (hay.includes('подвод') || hay.includes('океан') || hay.includes('мор') || hay.includes('вода')) {
+    return {
+      worldGroupLabel: 'Подводный мир',
+      materialIds: ['crystal', 'stone', 'magic'],
+      suggestionText: 'Для подводного мира подойдут кораллово-кристальные уступы, камни с водорослями или жемчужная опора.',
+    };
+  }
+  if (hay.includes('кибер') || hay.includes('неон') || hay.includes('cyber') || hay.includes('техно') || hay.includes('робот')) {
+    return {
+      worldGroupLabel: 'Кибер-мир',
+      materialIds: ['metal', 'crystal', 'magic'],
+      suggestionText: 'Для кибер-мира лучше всего выбрать металлическую плиту, голо-панель или неоново-кристальный мост.',
+    };
+  }
+  if (hay.includes('космос') || hay.includes('space') || hay.includes('планет') || hay.includes('звезд')) {
+    return {
+      worldGroupLabel: 'Космос',
+      materialIds: ['metal', 'crystal', 'stone'],
+      suggestionText: 'Для космоса подойдут металлическая станция, светящиеся кристаллы астероида или лунный камень.',
+    };
+  }
+  if (hay.includes('лед') || hay.includes('лёд') || hay.includes('снег') || hay.includes('зима') || hay.includes('ice')) {
+    return {
+      worldGroupLabel: 'Снежный и ледяной мир',
+      materialIds: ['ice', 'stone', 'wood'],
+      suggestionText: 'Для снежного мира круто смотрятся ледяные уступы, заснеженный камень или деревянный мост.',
+    };
+  }
+  if (hay.includes('пустын') || hay.includes('desert') || hay.includes('пес')) {
+    return {
+      worldGroupLabel: 'Пустыня',
+      materialIds: ['stone', 'wood', 'magic'],
+      suggestionText: 'Для пустыни подойдут древний резной камень, деревянный настил или золотая магическая плита.',
+    };
+  }
+  if (hay.includes('лес') || hay.includes('forest') || hay.includes('джунгл') || hay.includes('сказ')) {
+    return {
+      worldGroupLabel: 'Лес и природа',
+      materialIds: ['wood', 'stone', 'magic'],
+      suggestionText: 'Для лесного мира особенно хороши замшелые камни, корни и деревянный мост, а также природные островки.',
+    };
+  }
+  return {
+    worldGroupLabel: world?.trim() || 'Твой игровой мир',
+    materialIds: ['wood', 'stone', 'crystal'],
+    suggestionText: 'Выбери материал, который лучше всего подходит по цвету и настроению к твоему игровому миру.',
+  };
+}
 
 export function buildLesson3PlatformPrompt(params: {
   styleId: string;
+  sizeId?: PlatformSizeId;
+  shapeId?: PlatformShapeId;
+  customShapeNote?: string;
   customIdea: string;
   brief: Partial<GameBrief>;
+  themeId?: ThemeId;
 }): string {
-  const styleLabel =
-    PLATFORM_STYLE_OPTIONS.find((s) => s.id === params.styleId)?.title || params.styleId;
-  const idea = params.customIdea.trim() || `${styleLabel} игровая платформа`;
-  const world = params.brief.world || 'игровой мир';
-  const visualStyle = params.brief.visualStyle || 'яркий стилизованный 2D-арт';
+  const sizeSpec = getPlatformSizeSpec(params.sizeId || '2x1');
+  const shapeSpec =
+    PLATFORM_SHAPE_OPTIONS.find((s) => s.id === (params.shapeId || 'island')) ??
+    PLATFORM_SHAPE_OPTIONS[1];
+  const materialSpec =
+    PLATFORM_MATERIAL_OPTIONS.find((m) => m.id === params.styleId) ??
+    PLATFORM_MATERIAL_OPTIONS[0];
+
+  const world = params.brief.world?.trim() || 'приключенческий игровой мир';
+  const visualStyle = params.brief.visualStyle?.trim() || 'яркий стилизованный 2D-арт для игры';
+  const palette = params.brief.moodPalette?.trim();
+  const customShape = params.customShapeNote?.trim();
+  const customDetail = params.customIdea.trim();
+  const worldRec = getRecommendedPlatformMaterials(params.brief.world, params.themeId);
+
+  const shapeClause =
+    shapeSpec.id === 'custom' && customShape
+      ? `особая форма: ${customShape}, с ровной горизонтальной верхней поверхностью для ног героя`
+      : shapeSpec.promptRule;
+
+  const isModular = sizeSpec.placementMode === 'modular';
+  const edgeRule = isModular
+    ? 'Сделай бесшовные левый и правый края (ровные торцы), чтобы одинаковые блоки 1×1 легко соединялись без зазоров в длинную дорожку.'
+    : 'Сделай ОДНУ цельную неделимую платформу во всю ширину без повторяющихся квадратных швов и без разделения на отдельные одинаковые кубы.';
+
+  const detailSentence = customDetail
+    ? `Особенная деталь от автора: ${customDetail}.`
+    : `Поддержи атмосферу локации (${worldRec.worldGroupLabel}).`;
+
   return [
-    `Один игровой 2D-тайл платформы для платформера: «${idea}» (стиль материала: ${styleLabel}).`,
-    `Ракурс: строго прямой вид сбоку (2D side-view без 3D-перспективы сверху).`,
-    `Верхняя кромка должна быть горизонтальной и ровной прямо под ногами персонажа, левый и правый края аккуратные для стыковки блоков в ряд.`,
-    `Мир: ${world}, графика: ${visualStyle}.`,
-    `Один квадратный блок 1:1 на чистом однотонном белом фоне (#FFFFFF) без градиентов, без персонажа, без неба, без теней на фоне и без текста.`,
+    `Создай отдельный игровой ассет платформы для 2D-платформера.`,
+    `Размер и формат: ${sizeSpec.promptAspectText}.`,
+    `Силуэт: ${shapeClause}.`,
+    `Материал и фактура: ${materialSpec.promptDetail}.`,
+    detailSentence,
+    `Мир игры: «${world}», стиль графики: ${visualStyle}${palette ? `, цвета: ${palette}` : ''}.`,
+    `Ракурс: строго прямой 2D вид сбоку (2D side-view) — никакой 3D-перспективы сверху или изометрии. Верхняя кромка должна быть горизонтальной, ровной и понятной — именно по ней будет бегать и прыгать герой.`,
+    edgeRule,
+    `Объект полностью помещается внутри кадра с чистым отступом, без персонажа, без фона неба или комнаты, на ровном контрастном однотонном белом фоне (#FFFFFF) для лёгкого удаления фона. Без текста и логотипов.`,
   ].join(' ');
 }
 

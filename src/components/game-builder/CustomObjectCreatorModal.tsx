@@ -25,13 +25,36 @@ import {
   type EnemyProfileConfig,
   type EnemyTier,
   type ObjectItemSettings,
+  type PlatformMaterialId,
+  type PlatformShapeId,
+  type PlatformSizeId,
   type Project,
 } from '../../types/project';
 import { ENEMY_BEHAVIOR_LABELS, ENEMY_TIER_LABELS } from '../../utils/enemyCatalog';
-import { computeLaplacianSharpness } from '../../utils/imageTechnicalCheck';
-import { SUPPORTED_BONUS_EFFECTS } from '../../utils/lesson3Prompts';
+import {
+  computeLaplacianSharpness,
+  isJpegImageFile,
+  runTechnicalImageCheck,
+} from '../../utils/imageTechnicalCheck';
+import {
+  PLATFORM_MATERIAL_OPTIONS,
+  PLATFORM_SHAPE_OPTIONS,
+  PLATFORM_SIZE_OPTIONS,
+  SUPPORTED_BONUS_EFFECTS,
+  buildLesson3PlatformPrompt,
+  getPlatformSizeSpec,
+  getRecommendedPlatformMaterials,
+} from '../../utils/lesson3Prompts';
+import { inferThemeIdFromWorld } from '../../utils/levelEditorLibrary';
+import {
+  getPlatformMaterialSvgDataUrl,
+  getPlatformShapeSvgDataUrl,
+  getPlatformSizeSvgDataUrl,
+} from '../../utils/platformVisuals';
 import { soundFx } from '../../utils/soundFx';
+import { AssetBackgroundHelp } from '../common/AssetBackgroundHelp';
 import { WhiteBgRemoverModal } from '../common/WhiteBgRemoverModal';
+import { PlatformPreviewPanel } from './PlatformPreviewPanel';
 
 export type CustomMaterialCategory =
   | 'block'
@@ -111,8 +134,25 @@ function buildCategoryPrompt(params: {
   worldTitle: string;
   visualStyle: string;
   moodPalette: string;
+  platformSize?: PlatformSizeId;
+  platformShape?: PlatformShapeId;
+  customShapeNote?: string;
+  platformMaterial?: PlatformMaterialId;
+  projectBrief?: Project['gameBrief'];
 }): string {
-  const { category, name, idea, worldTitle, visualStyle, moodPalette } = params;
+  const {
+    category,
+    name,
+    idea,
+    worldTitle,
+    visualStyle,
+    moodPalette,
+    platformSize = '2x1',
+    platformShape = 'bridge',
+    customShapeNote = '',
+    platformMaterial = 'wood',
+    projectBrief,
+  } = params;
   const cleanName = name.trim() || 'Новый игровой объект';
   const cleanIdea = idea.trim() || cleanName;
   const stylePart = [
@@ -124,7 +164,18 @@ function buildCategoryPrompt(params: {
     .join(', ');
 
   if (category === 'block') {
-    return `Игровой 2D-тайл платформы (квадратный формат 1:1) для 2D-платформера: «${cleanName}» (${cleanIdea}). Назначение: блок тропинки, по которому ходит герой. Ракурс: строго прямой вид сбоку (side-view, без перспективы), ровная верхняя грань, бесшовные левый и правый края для стыковки блоков в длинный ряд, ${stylePart}. Один квадратный тайл строго на чистом сплошном белом фоне #FFFFFF, без теней на фоне, без текста и рамок.`;
+    return buildLesson3PlatformPrompt({
+      sizeId: platformSize,
+      shapeId: platformShape,
+      customShapeNote,
+      styleId: platformMaterial,
+      customIdea: idea.trim() || name.trim(),
+      brief: projectBrief || {
+        world: worldTitle,
+        visualStyle,
+        moodPalette,
+      },
+    });
   }
   if (category === 'collectible') {
     return `Игровой 2D-бонус (квадратный формат 1:1) для платформера: «${cleanName}» (${cleanIdea}). Назначение: собираемая награда для игрока. Ракурс: чистый вид спереди/слегка сбоку для 2D-игры, яркий читаемый силуэт с отступом 12% от краёв, ${stylePart}. Один изолированный объект строго по центру на чистом сплошном белом или прозрачном фоне, без теней, текста, рук и лишнего окружения.`;
@@ -155,8 +206,9 @@ interface ImageQualityReport {
   height: number;
   hasAlpha: boolean;
   sharpnessScore?: number;
+  isJpeg?: boolean;
   warnings: Array<{
-    code: 'white_bg' | 'edge_clipping' | 'aspect_or_res' | 'frames_imbalance' | 'low_sharpness';
+    code: 'white_bg' | 'edge_clipping' | 'aspect_or_res' | 'frames_imbalance' | 'low_sharpness' | 'jpeg_forbidden';
     message: string;
   }>;
 }
@@ -164,7 +216,9 @@ interface ImageQualityReport {
 async function analyzeCustomObjectImage(
   file: File,
   category: CustomMaterialCategory,
+  expectedPlatformSize?: PlatformSizeId,
 ): Promise<ImageQualityReport> {
+  const isJpeg = isJpegImageFile(file);
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -229,14 +283,22 @@ async function analyzeCustomObjectImage(
     }
 
     const warnings: ImageQualityReport['warnings'] = [];
+    if (isJpeg) {
+      warnings.push({
+        code: 'jpeg_forbidden',
+        message:
+          'Картинка в формате JPG не поддерживает прозрачность — фон останется квадратом. Сделай прозрачный PNG через PhotoRoom или загрузи PNG.',
+      });
+    }
     if (
+      !isJpeg &&
       !hasAlpha &&
       totalCornerSamples > 0 &&
       brightOpaqueCornerPixels / totalCornerSamples >= 0.45
     ) {
       warnings.push({
         code: 'white_bg',
-        message: 'Похоже, у картинки остался белый фон — нажми «Убрать белый фон» перед добавлением.',
+        message: 'Похоже, у картинки остался белый фон — убери однотонный фон встроенным инструментом или используй PhotoRoom.',
       });
     }
     if (
@@ -250,15 +312,26 @@ async function analyzeCustomObjectImage(
       });
     }
     const aspect = natW / Math.max(1, natH);
-    if (natW < 40 || natH < 40 || aspect > 3.2 || aspect < 0.31) {
+    const maxAspect = category === 'block' ? 4.5 : 3.2;
+    if (natW < 40 || natH < 40 || aspect > maxAspect || aspect < 0.31) {
       warnings.push({
         code: 'aspect_or_res',
         message: `Необычный размер или пропорции (${natW}×${natH}px) — объект может вытянуться в клетке.`,
       });
-    } else if (natW < 180 || natH < 180) {
+    } else if (
+      category === 'block' &&
+      expectedPlatformSize &&
+      expectedPlatformSize !== '1x1' &&
+      aspect < 1.25
+    ) {
+      warnings.push({
+        code: 'aspect_or_res',
+        message: `Выбрана широкая платформа ${expectedPlatformSize.replace('x', '×')}, а картинка квадратная (${natW}×${natH}px). Для длинной платформы лучше сделать горизонтальный PNG или переключить размер на 1×1.`,
+      });
+    } else if (natW < 180 || natH < 120) {
       warnings.push({
         code: 'low_sharpness',
-        message: `Исходный спрайт невысокого разрешения (${natW}×${natH}px) — для чётких контуров без размытия лучше загрузить PNG от 220×220px.`,
+        message: `Исходный спрайт невысокого разрешения (${natW}×${natH}px) — для чётких контуров без размытия лучше загрузить PNG от 220px.`,
       });
     } else if (sharpnessScore > 0 && sharpnessScore < 4.5) {
       warnings.push({
@@ -272,6 +345,7 @@ async function analyzeCustomObjectImage(
       height: natH,
       hasAlpha,
       sharpnessScore,
+      isJpeg,
       warnings,
     };
   } finally {
@@ -335,6 +409,21 @@ export function CustomObjectCreatorModal({
   const [mainPreviewUrl, setMainPreviewUrl] = useState('');
   const [bgModalTarget, setBgModalTarget] = useState<'main' | number | null>(null);
 
+  const activeThemeId =
+    project.runnerGame.levels[0]?.themeId ||
+    inferThemeIdFromWorld(worldTitle || project.gameBrief.world || '');
+  const recommendedMaterials = useMemo(
+    () => getRecommendedPlatformMaterials(worldTitle || project.gameBrief.world || '', activeThemeId),
+    [worldTitle, project.gameBrief.world, activeThemeId],
+  );
+  const [platformSize, setPlatformSize] = useState<PlatformSizeId>('2x1');
+  const [platformShape, setPlatformShape] = useState<PlatformShapeId>('bridge');
+  const [customShapeNote, setCustomShapeNote] = useState('');
+  const [platformMaterial, setPlatformMaterial] = useState<PlatformMaterialId>(
+    recommendedMaterials.materialIds[0] || 'wood',
+  );
+  const sizeSpec = useMemo(() => getPlatformSizeSpec(platformSize), [platformSize]);
+
   // Enemy settings (decoupled from sprite visuals)
   const [enemyTier, setEnemyTier] = useState<EnemyTier>('normal');
   const [enemyMovementType, setEnemyMovementType] = useState<'ground' | 'air'>('ground');
@@ -383,7 +472,11 @@ export function CustomObjectCreatorModal({
     const url = URL.createObjectURL(mainFile);
     setMainPreviewUrl(url);
     let active = true;
-    void analyzeCustomObjectImage(mainFile, category)
+    void analyzeCustomObjectImage(
+      mainFile,
+      category,
+      category === 'block' ? platformSize : undefined,
+    )
       .then((rep) => {
         if (active) setQualityReport(rep);
       })
@@ -394,7 +487,7 @@ export function CustomObjectCreatorModal({
       active = false;
       URL.revokeObjectURL(url);
     };
-  }, [mainFile, category]);
+  }, [mainFile, category, platformSize]);
 
   useEffect(() => {
     if (!sheetFile) {
@@ -480,8 +573,23 @@ export function CustomObjectCreatorModal({
         worldTitle,
         visualStyle: project.gameBrief.visualStyle,
         moodPalette: project.gameBrief.moodPalette,
+        platformSize,
+        platformShape,
+        customShapeNote,
+        platformMaterial,
+        projectBrief: project.gameBrief,
       }),
-    [category, name, idea, worldTitle, project.gameBrief.visualStyle, project.gameBrief.moodPalette],
+    [
+      category,
+      name,
+      idea,
+      worldTitle,
+      project.gameBrief,
+      platformSize,
+      platformShape,
+      customShapeNote,
+      platformMaterial,
+    ],
   );
 
   const poseSheetPrompt = useMemo(
@@ -515,13 +623,33 @@ export function CustomObjectCreatorModal({
 
   const handleSaveMaterial = async () => {
     if (!mainFile) {
-      setErrorMsg('Сначала загрузи PNG-картинку объекта!');
+      setErrorMsg('Сначала загрузи прозрачный PNG-файл объекта!');
       return;
     }
     setSaving(true);
     setErrorMsg('');
     try {
-      const dims = qualityReport ?? (await analyzeCustomObjectImage(mainFile, category));
+      const techCheck = await runTechnicalImageCheck(
+        mainFile,
+        category === 'block' ? 'platform' : 'object',
+        category === 'block' ? { expectedPlatformSize: platformSize } : undefined,
+      );
+      if (!techCheck.passed) {
+        setErrorMsg(
+          techCheck.warnings[0] ||
+            'Картинки JPG не подходят, потому что не поддерживают прозрачность. Сделай прозрачный PNG через PhotoRoom.',
+        );
+        soundFx.playError();
+        setSaving(false);
+        return;
+      }
+      const dims =
+        qualityReport ??
+        (await analyzeCustomObjectImage(
+          mainFile,
+          category,
+          category === 'block' ? platformSize : undefined,
+        ));
       const assetId = `custom-${category}-${Date.now()}`;
       const selectedMeta = CATEGORY_CARDS.find((c) => c.id === category)!;
       const label = name.trim() || mainFile.name.replace(/\.[^.]+$/, '') || selectedMeta.title;
@@ -593,6 +721,17 @@ export function CustomObjectCreatorModal({
         label,
         userLevelMaterial: true,
         materialRole: category,
+        ...(category === 'block'
+          ? {
+              platformSize,
+              spanCols: sizeSpec.widthCells,
+              widthCells: sizeSpec.widthCells,
+              heightCells: sizeSpec.heightCells,
+              platformShape,
+              platformMaterial,
+              platformPlacementMode: sizeSpec.placementMode,
+            }
+          : {}),
         ...(enemyProfile ? { enemyProfile } : {}),
         createdAt: new Date().toISOString(),
       };
@@ -614,7 +753,12 @@ export function CustomObjectCreatorModal({
           ownerProfileId: project.ownerProfileId,
           category: libCat,
           title: label,
-          tags: [worldTitle, category, idea.trim()].filter(Boolean),
+          tags: [
+            worldTitle,
+            category,
+            idea.trim(),
+            ...(category === 'block' ? [sizeSpec.ratioLabel, platformShape, platformMaterial] : []),
+          ].filter(Boolean),
           purpose: selectedMeta.purpose,
           materialRole: category,
           blob: mainFile,
@@ -623,6 +767,18 @@ export function CustomObjectCreatorModal({
           height: dims.height,
           hasAlpha: dims.hasAlpha,
           source: 'custom-creator',
+          ...(category === 'block'
+            ? {
+                platformStyle: platformMaterial,
+                platformSize,
+                spanCols: sizeSpec.widthCells,
+                widthCells: sizeSpec.widthCells,
+                heightCells: sizeSpec.heightCells,
+                platformShape,
+                platformMaterial,
+                platformPlacementMode: sizeSpec.placementMode,
+              }
+            : {}),
           ...(category === 'collectible'
             ? {
                 collectibleEffect:
@@ -719,6 +875,123 @@ export function CustomObjectCreatorModal({
             </div>
           </div>
 
+          {/* Platform Size, Shape & Material (when creating a platform) */}
+          {category === 'block' && (
+            <div className="space-y-4 bg-[#15202C] border border-[#25374A] rounded-2xl p-4">
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#FBBF24]">
+                  Размер, форма и материал платформы
+                </p>
+                <p className="text-[11px] text-[#94A3B8]">
+                  Выбери 1×1 (модульный блок), 2×1 (широкая цельная платформа) или 3×1 (длинный мост).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {PLATFORM_SIZE_OPTIONS.map((opt) => {
+                  const active = platformSize === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setPlatformSize(opt.id);
+                      }}
+                      className={`rounded-xl p-2.5 border text-left transition-all cursor-pointer flex items-center gap-2.5 ${
+                        active
+                          ? 'bg-[#20B5A7]/15 border-[#20B5A7] text-white'
+                          : 'bg-[#0D1620] border-[#2C4157] text-[#CBD5E1] hover:border-[#3B556E]'
+                      }`}
+                    >
+                      <img
+                        src={getPlatformSizeSvgDataUrl(opt.id)}
+                        alt={opt.title}
+                        className="w-16 h-12 rounded-lg bg-white/95 p-1 object-contain shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold leading-tight">{opt.title}</div>
+                        <div className="text-[10px] text-[#5EEAD4] mt-0.5">{opt.placementLabel}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                {PLATFORM_SHAPE_OPTIONS.map((shape) => {
+                  const active = platformShape === shape.id;
+                  return (
+                    <button
+                      key={shape.id}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setPlatformShape(shape.id);
+                      }}
+                      className={`rounded-xl p-2 border text-left transition-all cursor-pointer space-y-1.5 ${
+                        active
+                          ? 'bg-[#20B5A7]/15 border-[#20B5A7] text-white'
+                          : 'bg-[#0D1620] border-[#2C4157] text-[#CBD5E1] hover:border-[#3B556E]'
+                      }`}
+                    >
+                      <img
+                        src={getPlatformShapeSvgDataUrl(shape.id)}
+                        alt={shape.title}
+                        className="w-full h-11 rounded-lg bg-white/95 p-1 object-contain"
+                      />
+                      <div className="text-[11px] font-bold leading-tight">{shape.title}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {platformShape === 'custom' && (
+                <input
+                  type="text"
+                  value={customShapeNote}
+                  onChange={(e) => setCustomShapeNote(e.target.value)}
+                  placeholder="Опиши свою форму платформы (сбоку, с ровным верхом)"
+                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#0D1620] border border-[#20B5A7] text-xs text-white placeholder-[#64748B]"
+                />
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                {PLATFORM_MATERIAL_OPTIONS.map((mat) => {
+                  const active = platformMaterial === mat.id;
+                  const isWorldRec = recommendedMaterials.materialIds.includes(mat.id);
+                  return (
+                    <button
+                      key={mat.id}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setPlatformMaterial(mat.id);
+                      }}
+                      className={`rounded-xl p-2 border text-left transition-all cursor-pointer space-y-1 ${
+                        active
+                          ? 'bg-[#20B5A7]/15 border-[#20B5A7] text-white'
+                          : isWorldRec
+                            ? 'bg-[#0D1620] border-[#20B5A7]/45 text-[#CBD5E1]'
+                            : 'bg-[#0D1620] border-[#2C4157] text-[#CBD5E1] hover:border-[#3B556E]'
+                      }`}
+                    >
+                      <img
+                        src={getPlatformMaterialSvgDataUrl(mat.id)}
+                        alt={mat.title}
+                        className="w-full h-11 rounded-lg bg-white/95 p-0.5 object-contain"
+                      />
+                      <div className="text-[11px] font-bold leading-tight">{mat.title}</div>
+                      {isWorldRec && (
+                        <div className="text-[9px] font-extrabold text-[#5EEAD4]">К миру</div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* 2. Name & Idea + Auto Prompt */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="space-y-3 bg-[#15202C] border border-[#25374A] rounded-2xl p-4">
@@ -797,56 +1070,86 @@ export function CustomObjectCreatorModal({
                 </p>
               </div>
               <p className="text-[11px] text-[#94A3B8]">
-                Вставь промпт в ИИ-генератор (Алиса, Qwen, Flow), скачай картинку и загрузи ниже.
+                Прозрачный фон нужен, чтобы объект не закрывал фон мира белым квадратом. Для блоков 1×1 делай бесшовные левый и правый края, а фон очищай встроенным инструментом или через PhotoRoom (сложный фон).
               </p>
             </div>
           </div>
 
-          {/* 3. Upload PNG + Transparency Guide + Dual BG Cleanup */}
+          {/* 3. Upload PNG + Unified Background Guide + Live Platform Preview */}
           <div className="bg-[#15202C] border border-[#25374A] rounded-2xl p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-extrabold uppercase tracking-wider text-[#94A3B8]">
-                3. Загрузи PNG-объект (лучше на прозрачном фоне)
+                3. Загрузи прозрачный PNG-объект
               </p>
               {qualityReport && (
                 <span
                   className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold ${
-                    qualityReport.hasAlpha
-                      ? 'bg-[#123A36] text-[#5EEAD4]'
-                      : 'bg-amber-500/20 text-amber-200'
+                    qualityReport.isJpeg
+                      ? 'bg-rose-500/20 text-rose-200'
+                      : qualityReport.hasAlpha
+                        ? 'bg-[#123A36] text-[#5EEAD4]'
+                        : 'bg-amber-500/20 text-amber-200'
                   }`}
                 >
-                  {qualityReport.hasAlpha ? 'Прозрачный PNG готов ✓' : 'Есть непрозрачный фон'}
+                  {qualityReport.isJpeg
+                    ? 'JPG не подходит — нужен PNG'
+                    : qualityReport.hasAlpha
+                      ? 'Прозрачный PNG готов ✓'
+                      : 'Есть непрозрачный фон'}
                 </span>
               )}
             </div>
 
-            <p className="text-[11px] text-[#CBD5E1] leading-relaxed">
-              Прозрачный фон нужен, чтобы вокруг объекта не оставался белый квадрат на небе и платформах игры.
-              Простой однотонный фон убери встроенным инструментом, а сложный — через PhotoRoom.
-            </p>
+            <AssetBackgroundHelp
+              variant="dark"
+              compact
+              objectLabel={
+                category === 'block'
+                  ? 'твоя платформа'
+                  : category === 'collectible'
+                    ? 'твой бонус'
+                    : category === 'enemy'
+                      ? 'твой враг'
+                      : category === 'hazard'
+                        ? 'опасная преграда'
+                        : 'твоя декорация'
+              }
+              onOpenBuiltInRemover={mainFile ? () => setBgModalTarget('main') : undefined}
+            />
 
             <div className="flex flex-wrap items-center gap-4">
-              <div className="w-24 h-24 rounded-2xl bg-[#0D1620] border border-[#2C4157] flex items-center justify-center overflow-hidden shrink-0">
-                {mainPreviewUrl ? (
-                  <img
-                    src={mainPreviewUrl}
-                    alt={name || 'Превью'}
-                    className="w-20 h-20 object-contain"
-                  />
-                ) : (
-                  <span className="text-[11px] text-[#64748B] text-center px-2">Нет картинки</span>
-                )}
-              </div>
+              {category !== 'block' && (
+                <div className="w-24 h-24 rounded-2xl bg-[#0D1620] border border-[#2C4157] flex items-center justify-center overflow-hidden shrink-0">
+                  {mainPreviewUrl ? (
+                    <img
+                      src={mainPreviewUrl}
+                      alt={name || 'Превью'}
+                      className="w-20 h-20 object-contain"
+                    />
+                  ) : (
+                    <span className="text-[11px] text-[#64748B] text-center px-2">Нет картинки</span>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-2 flex-1">
                 <input
                   ref={mainFileRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/png,image/webp,image/*"
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) setMainFile(f);
+                    if (f) {
+                      if (isJpegImageFile(f)) {
+                        setErrorMsg(
+                          'Картинки JPG не поддерживают прозрачность — фон останется квадратом. Сделай прозрачный PNG через PhotoRoom и загрузи снова.',
+                        );
+                        soundFx.playError();
+                      } else {
+                        setErrorMsg('');
+                        setMainFile(f);
+                      }
+                    }
                     e.target.value = '';
                   }}
                 />
@@ -869,19 +1172,24 @@ export function CustomObjectCreatorModal({
                   }`}
                 >
                   <Eraser className="w-4 h-4" />
-                  <span>Убрать белый фон</span>
+                  <span>Убрать однотонный фон</span>
                 </button>
-                <a
-                  href="https://www.photoroom.com/tools/background-remover"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="min-h-[42px] px-3.5 rounded-xl bg-[#0D1620] border border-[#344B63] hover:border-[#A78BFA] text-[#E2E8F0] hover:text-white font-bold text-xs inline-flex items-center gap-1.5"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-[#A78BFA]" />
-                  <span>PhotoRoom (сложный фон)</span>
-                </a>
               </div>
             </div>
+
+            {category === 'block' && (
+              <PlatformPreviewPanel
+                project={project}
+                previewSrc={mainPreviewUrl || undefined}
+                sizeId={platformSize}
+                hasAlpha={qualityReport?.hasAlpha}
+                width={qualityReport?.width}
+                height={qualityReport?.height}
+                themeId={activeThemeId}
+                variant="dark"
+                defaultTab="ingame"
+              />
+            )}
 
             {qualityReport && qualityReport.warnings.length > 0 && (
               <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 space-y-2">

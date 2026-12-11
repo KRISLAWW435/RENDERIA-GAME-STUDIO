@@ -86,7 +86,9 @@ import {
 } from '../../utils/enemyCatalog';
 import { getBuiltinEnemyFrameRefs } from '../../utils/enemySprites';
 import {
+  buildSpanPlatformCells,
   eraseTilemapCellByLayer,
+  getSpanGroupCells,
   getTilemapDecorCells,
   getTilemapGameplayCells,
   placeDecorCellOnTilemap,
@@ -176,6 +178,7 @@ interface TilemapEditorProps {
     category: TileCategory;
     kind: NonNullable<TilemapCell['kind']>;
     title: string;
+    brushSpanCols?: number;
     nonce: number;
   } | null;
   simplifiedLesson2?: boolean;
@@ -702,6 +705,7 @@ export function TilemapEditor({
       category: externalBrushSelection.category,
       kind: externalBrushSelection.kind,
       title: externalBrushSelection.title,
+      brushSpanCols: externalBrushSelection.brushSpanCols,
     });
     setActiveTool('brush');
     setSidebarCollapsed(false);
@@ -1199,14 +1203,85 @@ export function TilemapEditor({
       }
 
       if (movingKind === 'solid') {
-        const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, origin.col, origin.row);
-        if (supportedEnemy) {
-          soundFx.playError();
-          showLimitNotice(
-            `Марк: под наземным врагом нельзя убрать опору — сначала удали или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
-          );
-          return;
+        const originGroup = getSpanGroupCells(tilemap, origin.col, origin.row);
+        const span = Math.max(1, originGroup[0]?.spanCols || originGroup.length || 1);
+        const anchorOriginCol = originGroup[0]?.anchorCol ?? originGroup[0]?.col ?? origin.col;
+        const clampedDestCol = Math.max(0, Math.min(destCol, tilemap.cols - span));
+        if (anchorOriginCol === clampedDestCol && origin.row === destRow) return;
+
+        for (let s = 0; s < span; s++) {
+          const tc = clampedDestCol + s;
+          if (
+            (tc === tilemap.spawn.col && destRow === tilemap.spawn.row) ||
+            (tc === tilemap.portal.col && destRow === tilemap.portal.row)
+          ) {
+            soundFx.playError();
+            showLimitNotice('Платформу нельзя поставить поверх точки старта или финиша.');
+            return;
+          }
         }
+
+        for (const oc of originGroup) {
+          const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, oc.col, oc.row);
+          if (supportedEnemy) {
+            soundFx.playError();
+            showLimitNotice(
+              `Марк: под наземным врагом нельзя убрать опору — сначала удали или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+            );
+            return;
+          }
+        }
+
+        const anchorTemplate = originGroup.find((c) => !c.isSpanPart) ?? movingCell;
+        const originColSet = new Set(originGroup.map((c) => c.col));
+        soundFx.playClick();
+        const withoutOrigin: TilemapLevelData = {
+          ...tilemap,
+          cells: gameplayCells.filter(
+            (c) => !(c.row === origin.row && originColSet.has(c.col)),
+          ),
+          ...(decorCells.length > 0 || tilemap.decorCells ? { decorCells } : {}),
+        };
+        const {
+          col: _dropCol,
+          row: _dropRow,
+          spanCols: _dropSpanCols,
+          anchorCol: _dropAnchorCol,
+          isSpanPart: _dropIsSpanPart,
+          ...cleanMoveTemplate
+        } = anchorTemplate;
+        const movedCells =
+          span > 1
+            ? buildSpanPlatformCells({
+                startCol: clampedDestCol,
+                row: destRow,
+                spanCols: span,
+                template: {
+                  ...cleanMoveTemplate,
+                  platformPlacementMode: anchorTemplate.platformPlacementMode || 'single',
+                },
+              })
+            : [{ ...anchorTemplate, col: clampedDestCol, row: destRow }];
+        const movedCols = movedCells.map((c) => c.col);
+        const movedMap = placeGameplayCellsOnTilemap(
+          withoutOrigin,
+          movedCells,
+          movedCols,
+          destRow,
+        );
+        commitTilemapChange(
+          movedMap,
+          true,
+          span > 1 ? `Платформа ${span}×1 перемещена` : 'Объект перемещён',
+          `(${anchorOriginCol + 1}, ${origin.row + 1}) → (${clampedDestCol + 1}, ${destRow + 1}).`,
+        );
+        setSelectedPlaced({
+          type: 'cell',
+          col: clampedDestCol,
+          row: destRow,
+          layer: 'foreground',
+        });
+        return;
       }
 
       if (movingKind === 'enemy') {
@@ -1385,17 +1460,21 @@ export function TilemapEditor({
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedPlaced?.type === 'cell') {
         e.preventDefault();
         if (selectedPlaced.layer !== 'decor') {
-          const supportedEnemy = findSupportedGroundEnemyAbove(
-            tilemap,
-            selectedPlaced.col,
-            selectedPlaced.row,
-          );
-          if (supportedEnemy) {
-            soundFx.playError();
-            showLimitNotice(
-              `Марк: под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+          const group = getSpanGroupCells(tilemap, selectedPlaced.col, selectedPlaced.row);
+          const colsToCheck = group.length > 0 ? group.map((c) => c.col) : [selectedPlaced.col];
+          for (const gc of colsToCheck) {
+            const supportedEnemy = findSupportedGroundEnemyAbove(
+              tilemap,
+              gc,
+              selectedPlaced.row,
             );
-            return;
+            if (supportedEnemy) {
+              soundFx.playError();
+              showLimitNotice(
+                `Марк: под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+              );
+              return;
+            }
           }
         }
         const erased = eraseTilemapCellByLayer(
@@ -1535,24 +1614,27 @@ export function TilemapEditor({
       if (effectiveTool === 'erase') {
         const fgAtTarget = foregroundCellMap.get(`${col},${row}`);
         if (fgAtTarget && resolveCellLayerKind(fgAtTarget) === 'solid') {
-          const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, col, row);
-          if (supportedEnemy) {
-            soundFx.playError();
-            showLimitNotice(
-              `Марк: под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
-            );
-            return;
+          const group = getSpanGroupCells(tilemap, col, row);
+          const colsToCheck = group.length > 0 ? group.map((c) => c.col) : [col];
+          for (const gc of colsToCheck) {
+            const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, gc, row);
+            if (supportedEnemy) {
+              soundFx.playError();
+              showLimitNotice(
+                `Марк: под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+              );
+              return;
+            }
           }
         }
         const erased = eraseTilemapCellByLayer(tilemap, col, row);
         if (!erased.erasedLayer) return;
         commitTilemapChange(erased.tilemap, pushHistoryOnce);
-        if (
-          selectedPlaced?.type === 'cell' &&
-          selectedPlaced.col === col &&
-          selectedPlaced.row === row
-        ) {
-          setSelectedPlaced(null);
+        if (selectedPlaced?.type === 'cell' && selectedPlaced.row === row) {
+          const anchorMatch = fgAtTarget?.anchorCol ?? fgAtTarget?.col;
+          if (selectedPlaced.col === col || (anchorMatch !== undefined && selectedPlaced.col === anchorMatch)) {
+            setSelectedPlaced(null);
+          }
         }
         return;
       }
@@ -1582,43 +1664,101 @@ export function TilemapEditor({
       }
 
       // Foreground Gameplay Brush (blocks, bonuses, hazards, enemies, springs, checkpoints)
-      const span = isInitialDown && selectedBrush.brushSpanCols ? selectedBrush.brushSpanCols : 1;
+      const requestedSpan =
+        selectedBrush.kind === 'solid' && selectedBrush.brushSpanCols && selectedBrush.brushSpanCols > 1
+          ? Math.min(3, Math.max(1, selectedBrush.brushSpanCols))
+          : isInitialDown && selectedBrush.brushSpanCols
+            ? selectedBrush.brushSpanCols
+            : 1;
+      if (!isInitialDown && selectedBrush.kind === 'solid' && (selectedBrush.brushSpanCols || 1) > 1) {
+        return;
+      }
+      const isCohesiveMultiCell = selectedBrush.kind === 'solid' && requestedSpan > 1;
+      const startCol = isCohesiveMultiCell
+        ? Math.max(0, Math.min(col, tilemap.cols - requestedSpan))
+        : col;
       const targetCols: number[] = [];
-      for (let s = 0; s < span; s++) {
-        if (col + s < tilemap.cols) targetCols.push(col + s);
+      for (let s = 0; s < requestedSpan; s++) {
+        if (startCol + s < tilemap.cols) targetCols.push(startCol + s);
       }
 
-      const replacements: TilemapCell[] = [];
+      if (isCohesiveMultiCell) {
+        const hitsStartOrFinish = targetCols.some(
+          (tc) =>
+            (tc === tilemap.spawn.col && row === tilemap.spawn.row) ||
+            (tc === tilemap.portal.col && row === tilemap.portal.row),
+        );
+        if (hitsStartOrFinish) {
+          soundFx.playError();
+          showLimitNotice('Платформу нельзя поставить поверх точки старта или финиша.');
+          return;
+        }
+      }
+
+      const brushAssetMeta = project.assets.find((a) => `blob:${a.assetId}` === selectedBrush.ref);
+      const baseCellTemplate: Omit<TilemapCell, 'col' | 'row' | 'spanCols' | 'anchorCol' | 'isSpanPart'> = {
+        ref: selectedBrush.ref,
+        category: selectedBrush.category,
+        kind: selectedBrush.kind,
+        ...(selectedBrush.defaultPlatformConfig
+          ? { platformConfig: { ...selectedBrush.defaultPlatformConfig } }
+          : {}),
+        ...(selectedBrush.defaultHazardConfig
+          ? { hazardConfig: { ...selectedBrush.defaultHazardConfig } }
+          : {}),
+        ...(brushAssetMeta?.platformSize ? { platformSize: brushAssetMeta.platformSize } : {}),
+        ...(brushAssetMeta?.platformShape ? { platformShape: brushAssetMeta.platformShape } : {}),
+        ...(brushAssetMeta?.platformMaterial
+          ? { platformMaterial: brushAssetMeta.platformMaterial }
+          : {}),
+        ...(brushAssetMeta?.platformPlacementMode
+          ? { platformPlacementMode: brushAssetMeta.platformPlacementMode }
+          : {}),
+      };
+
+      let replacements: TilemapCell[] = [];
       let changed = false;
 
-      for (const tc of targetCols) {
-        if (
-          (tc === tilemap.spawn.col && row === tilemap.spawn.row) ||
-          (tc === tilemap.portal.col && row === tilemap.portal.row)
-        ) {
-          continue;
-        }
-        const prev = foregroundCellMap.get(`${tc},${row}`);
-        if (
-          !prev ||
-          prev.ref !== selectedBrush.ref ||
-          resolveTileKind(prev) !== selectedBrush.kind
-        ) {
-          changed = true;
-        }
-        replacements.push({
-          col: tc,
+      if (isCohesiveMultiCell) {
+        replacements = buildSpanPlatformCells({
+          startCol,
           row,
-          ref: selectedBrush.ref,
-          category: selectedBrush.category,
-          kind: selectedBrush.kind,
-          ...(selectedBrush.defaultPlatformConfig
-            ? { platformConfig: { ...selectedBrush.defaultPlatformConfig } }
-            : {}),
-          ...(selectedBrush.defaultHazardConfig
-            ? { hazardConfig: { ...selectedBrush.defaultHazardConfig } }
-            : {}),
+          spanCols: targetCols.length,
+          template: baseCellTemplate,
         });
+        changed = targetCols.some((tc, idx) => {
+          const prev = foregroundCellMap.get(`${tc},${row}`);
+          return (
+            !prev ||
+            prev.ref !== selectedBrush.ref ||
+            (prev.spanCols || 1) !== targetCols.length ||
+            (prev.anchorCol ?? prev.col) !== startCol ||
+            Boolean(prev.isSpanPart) !== (idx > 0)
+          );
+        });
+      } else {
+        for (const tc of targetCols) {
+          if (
+            (tc === tilemap.spawn.col && row === tilemap.spawn.row) ||
+            (tc === tilemap.portal.col && row === tilemap.portal.row)
+          ) {
+            continue;
+          }
+          const prev = foregroundCellMap.get(`${tc},${row}`);
+          if (
+            !prev ||
+            prev.ref !== selectedBrush.ref ||
+            resolveTileKind(prev) !== selectedBrush.kind ||
+            (prev.spanCols || 1) > 1
+          ) {
+            changed = true;
+          }
+          replacements.push({
+            col: tc,
+            row,
+            ...baseCellTemplate,
+          });
+        }
       }
 
       if (replacements.length === 0) return;
@@ -1672,6 +1812,7 @@ export function TilemapEditor({
       foregroundCellMap,
       selectedPlaced,
       selectedBrush,
+      project.assets,
       commitTilemapChange,
       simplifiedLesson2,
       freeBuildUnlocked,
@@ -1808,29 +1949,53 @@ export function TilemapEditor({
 
     for (const c of gameplayCells) {
       if (resolveTileKind(c) !== 'solid') continue;
+      if (c.isSpanPart) continue;
+      const spanCols = Math.max(1, Math.min(3, c.spanCols || 1));
       const x = c.col * cellPx;
       const y = c.row * cellPx;
-      const nTop = matchesSolidNeighbor(c, c.col, c.row - 1);
-      const nBottom = matchesSolidNeighbor(c, c.col, c.row + 1);
-      const nLeft = matchesSolidNeighbor(c, c.col - 1, c.row);
-      const nRight = matchesSolidNeighbor(c, c.col + 1, c.row);
-      const drewModular = drawModularTileCell(ctx, x, y, cellPx, cellPx, c.ref, {
-        top: nTop,
-        bottom: nBottom,
-        left: nLeft,
-        right: nRight,
-      });
-      if (!drewModular) {
+
+      if (spanCols > 1) {
+        const spanW = spanCols * cellPx;
         const src = resolveSrcForRef(c.ref);
         const img = getCachedCanvasImg(src);
         if (img && img.complete && img.naturalWidth > 0) {
           const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
-          ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, x, y, cellPx + 0.6, cellPx + 0.6);
+          const aspectH = spanW * (b.sh / Math.max(1, b.sw));
+          const drawH = Math.max(cellPx * 0.72, Math.min(cellPx * 1.18, aspectH));
+          ctx.save();
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, x, y, spanW + 0.6, drawH);
+          ctx.restore();
         } else {
           ctx.fillStyle = '#3E6B48';
-          ctx.fillRect(x, y, cellPx + 0.6, cellPx + 0.6);
+          ctx.fillRect(x, y, spanW + 0.6, cellPx + 0.6);
+        }
+      } else {
+        const nTop = matchesSolidNeighbor(c, c.col, c.row - 1);
+        const nBottom = matchesSolidNeighbor(c, c.col, c.row + 1);
+        const nLeft = matchesSolidNeighbor(c, c.col - 1, c.row);
+        const nRight = matchesSolidNeighbor(c, c.col + 1, c.row);
+        const drewModular = drawModularTileCell(ctx, x, y, cellPx, cellPx, c.ref, {
+          top: nTop,
+          bottom: nBottom,
+          left: nLeft,
+          right: nRight,
+        });
+        if (!drewModular) {
+          const src = resolveSrcForRef(c.ref);
+          const img = getCachedCanvasImg(src);
+          if (img && img.complete && img.naturalWidth > 0) {
+            const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
+            ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, x, y, cellPx + 0.6, cellPx + 0.6);
+          } else {
+            ctx.fillStyle = '#3E6B48';
+            ctx.fillRect(x, y, cellPx + 0.6, cellPx + 0.6);
+          }
         }
       }
+      const nTop = spanCols > 1 ? false : matchesSolidNeighbor(c, c.col, c.row - 1);
+      const nLeft = spanCols > 1 ? false : matchesSolidNeighbor(c, c.col - 1, c.row);
 
       const pType = resolveCellPlatformType(c);
       if (pType !== 'normal') {
@@ -2055,58 +2220,93 @@ export function TilemapEditor({
 
     // 7. Hover / Selected / Drag-move overlays
     if (hoverCell && effectiveCursorMode === 'brush') {
-      const span = selectedBrush.brushSpanCols || 1;
+      const span = Math.max(1, Math.min(3, selectedBrush.brushSpanCols || 1));
+      const startCol =
+        selectedBrush.kind === 'solid' && span > 1
+          ? Math.max(0, Math.min(hoverCell.col, tilemap.cols - span))
+          : hoverCell.col;
+      const clampedSpan = Math.min(span, tilemap.cols - startCol);
       ctx.save();
-      ctx.globalAlpha = 0.58;
-      for (let s = 0; s < span; s++) {
-        const hc = hoverCell.col + s;
-        if (hc >= tilemap.cols) break;
-        const hx = hc * cellPx;
+      ctx.globalAlpha = 0.62;
+      if (selectedBrush.kind === 'solid' && span > 1) {
+        const hx = startCol * cellPx;
         const hy = hoverCell.row * cellPx;
-        if (selectedBrush.kind === 'solid' && isModularTileRef(selectedBrush.ref)) {
-          drawModularTileCell(ctx, hx, hy, cellPx, cellPx, selectedBrush.ref, {
-            top: false,
-            bottom: false,
-            left: s > 0,
-            right: s < span - 1,
-          });
+        const spanW = clampedSpan * cellPx;
+        const src = resolveSrcForRef(selectedBrush.ref);
+        const img = getCachedCanvasImg(src);
+        if (img && img.complete && img.naturalWidth > 0) {
+          const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
+          const aspectH = spanW * (b.sh / Math.max(1, b.sw));
+          const drawH = Math.max(cellPx * 0.72, Math.min(cellPx * 1.18, aspectH));
+          ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, hx, hy, spanW, drawH);
         } else {
-          drawSpriteFlush(selectedBrush.ref, hx + 2, hy + 2, cellPx - 4, cellPx - 2, selectedBrush.kind !== 'collectible');
+          ctx.fillStyle = '#0F766E';
+          ctx.fillRect(hx + 1, hy + 1, spanW - 2, cellPx - 2);
+        }
+      } else {
+        for (let s = 0; s < clampedSpan; s++) {
+          const hc = startCol + s;
+          const hx = hc * cellPx;
+          const hy = hoverCell.row * cellPx;
+          if (selectedBrush.kind === 'solid' && isModularTileRef(selectedBrush.ref)) {
+            drawModularTileCell(ctx, hx, hy, cellPx, cellPx, selectedBrush.ref, {
+              top: false,
+              bottom: false,
+              left: s > 0,
+              right: s < clampedSpan - 1,
+            });
+          } else {
+            drawSpriteFlush(
+              selectedBrush.ref,
+              hx + 2,
+              hy + 2,
+              cellPx - 4,
+              cellPx - 2,
+              selectedBrush.kind !== 'collectible',
+            );
+          }
         }
       }
       ctx.globalAlpha = 1;
       ctx.strokeStyle = '#F59E0B';
       ctx.lineWidth = 2;
       ctx.strokeRect(
-        hoverCell.col * cellPx + 1,
+        startCol * cellPx + 1,
         hoverCell.row * cellPx + 1,
-        Math.min(span, tilemap.cols - hoverCell.col) * cellPx - 2,
+        clampedSpan * cellPx - 2,
         cellPx - 2,
       );
       ctx.restore();
     } else if (hoverCell && effectiveCursorMode === 'select') {
+      const fgHover = foregroundCellMap.get(`${hoverCell.col},${hoverCell.row}`);
       const isHoverObj =
         (hoverCell.col === tilemap.spawn.col && hoverCell.row === tilemap.spawn.row) ||
         (hoverCell.col === tilemap.portal.col && hoverCell.row === tilemap.portal.row) ||
         cellMap.has(`${hoverCell.col},${hoverCell.row}`);
       if (isHoverObj) {
-        const hx = hoverCell.col * cellPx;
+        const hoverSpan = fgHover && (fgHover.spanCols || 1) > 1 ? Math.max(1, fgHover.spanCols || 1) : 1;
+        const hoverStartCol = fgHover && hoverSpan > 1 ? (fgHover.anchorCol ?? fgHover.col) : hoverCell.col;
+        const hx = hoverStartCol * cellPx;
         const hy = hoverCell.row * cellPx;
+        const hw = hoverSpan * cellPx;
         ctx.save();
         ctx.fillStyle = 'rgba(32, 181, 167, 0.16)';
-        ctx.fillRect(hx + 1, hy + 1, cellPx - 2, cellPx - 2);
+        ctx.fillRect(hx + 1, hy + 1, hw - 2, cellPx - 2);
         ctx.strokeStyle = '#20B5A7';
         ctx.lineWidth = 2;
-        ctx.strokeRect(hx + 1.5, hy + 1.5, cellPx - 3, cellPx - 3);
+        ctx.strokeRect(hx + 1.5, hy + 1.5, hw - 3, cellPx - 3);
         ctx.restore();
       }
     } else if (hoverCell && effectiveCursorMode === 'erase') {
+      const fgHover = foregroundCellMap.get(`${hoverCell.col},${hoverCell.row}`);
+      const hoverSpan = fgHover && (fgHover.spanCols || 1) > 1 ? Math.max(1, fgHover.spanCols || 1) : 1;
+      const hoverStartCol = fgHover && hoverSpan > 1 ? (fgHover.anchorCol ?? fgHover.col) : hoverCell.col;
       ctx.save();
       ctx.fillStyle = 'rgba(239, 68, 68, 0.18)';
-      ctx.fillRect(hoverCell.col * cellPx + 1, hoverCell.row * cellPx + 1, cellPx - 2, cellPx - 2);
+      ctx.fillRect(hoverStartCol * cellPx + 1, hoverCell.row * cellPx + 1, hoverSpan * cellPx - 2, cellPx - 2);
       ctx.strokeStyle = '#EF4444';
       ctx.lineWidth = 2;
-      ctx.strokeRect(hoverCell.col * cellPx + 1, hoverCell.row * cellPx + 1, cellPx - 2, cellPx - 2);
+      ctx.strokeRect(hoverStartCol * cellPx + 1, hoverCell.row * cellPx + 1, hoverSpan * cellPx - 2, cellPx - 2);
       ctx.restore();
     } else if (hoverCell && (effectiveCursorMode === 'spawn' || effectiveCursorMode === 'portal')) {
       ctx.save();
@@ -2117,12 +2317,19 @@ export function TilemapEditor({
     }
 
     if (selectedPlaced) {
+      const selFg =
+        selectedPlaced.type === 'cell' && selectedPlaced.layer !== 'decor'
+          ? foregroundCellMap.get(`${selectedPlaced.col},${selectedPlaced.row}`)
+          : undefined;
+      const selSpan = selFg && (selFg.spanCols || 1) > 1 ? Math.max(1, selFg.spanCols || 1) : 1;
       const sc =
         selectedPlaced.type === 'spawn'
           ? tilemap.spawn.col
           : selectedPlaced.type === 'portal'
             ? tilemap.portal.col
-            : selectedPlaced.col;
+            : selFg && selSpan > 1
+              ? (selFg.anchorCol ?? selFg.col)
+              : selectedPlaced.col;
       const sr =
         selectedPlaced.type === 'spawn'
           ? tilemap.spawn.row
@@ -2131,12 +2338,13 @@ export function TilemapEditor({
             : selectedPlaced.row;
       const sx = sc * cellPx;
       const sy = sr * cellPx;
+      const sw = selSpan * cellPx;
       ctx.save();
       ctx.fillStyle = 'rgba(14, 165, 233, 0.14)';
-      ctx.fillRect(sx + 1, sy + 1, cellPx - 2, cellPx - 2);
+      ctx.fillRect(sx + 1, sy + 1, sw - 2, cellPx - 2);
       ctx.strokeStyle = '#0EA5E9';
       ctx.lineWidth = 2.5;
-      ctx.strokeRect(sx + 1.5, sy + 1.5, cellPx - 3, cellPx - 3);
+      ctx.strokeRect(sx + 1.5, sy + 1.5, sw - 3, cellPx - 3);
       // Corner selection handles
       const handleSize = 6;
       ctx.fillStyle = '#FFFFFF';
@@ -2144,9 +2352,9 @@ export function TilemapEditor({
       ctx.lineWidth = 1.5;
       for (const [hx, hy] of [
         [sx - 1, sy - 1],
-        [sx + cellPx - handleSize + 1, sy - 1],
+        [sx + sw - handleSize + 1, sy - 1],
         [sx - 1, sy + cellPx - handleSize + 1],
-        [sx + cellPx - handleSize + 1, sy + cellPx - handleSize + 1],
+        [sx + sw - handleSize + 1, sy + cellPx - handleSize + 1],
       ]) {
         ctx.fillRect(hx, hy, handleSize, handleSize);
         ctx.strokeRect(hx, hy, handleSize, handleSize);
@@ -2155,39 +2363,67 @@ export function TilemapEditor({
     }
 
     if (dragMoveTarget && dragMoveOriginRef.current) {
-      const dx = dragMoveTarget.col * cellPx;
-      const dy = dragMoveTarget.row * cellPx;
       const origin = dragMoveOriginRef.current;
+      const movingCell =
+        origin.type === 'cell'
+          ? origin.layer === 'decor'
+            ? decorCellMap.get(`${origin.col},${origin.row}`)
+            : foregroundCellMap.get(`${origin.col},${origin.row}`) ??
+              decorCellMap.get(`${origin.col},${origin.row}`)
+          : undefined;
+      const moveSpan =
+        movingCell && origin.type === 'cell' && origin.layer !== 'decor' && (movingCell.spanCols || 1) > 1
+          ? Math.max(1, Math.min(3, movingCell.spanCols || 1))
+          : 1;
+      const clampedMoveCol =
+        moveSpan > 1
+          ? Math.max(0, Math.min(dragMoveTarget.col, tilemap.cols - moveSpan))
+          : dragMoveTarget.col;
+      const dx = clampedMoveCol * cellPx;
+      const dy = dragMoveTarget.row * cellPx;
+      const dw = moveSpan * cellPx;
       ctx.save();
       ctx.globalAlpha = 0.7;
       if (origin.type === 'spawn') {
         drawSpriteFlush(heroIdleRef, dx + 2, dy + 2, cellPx - 4, cellPx - 2, true);
       } else if (origin.type === 'portal') {
         drawSpriteFlush(portalRef, dx + 2, dy + 2, cellPx - 4, cellPx - 2, true);
-      } else {
-        const movingKey = `${origin.col},${origin.row}`;
-        const moving =
-          origin.layer === 'decor'
-            ? decorCellMap.get(movingKey)
-            : foregroundCellMap.get(movingKey) ?? decorCellMap.get(movingKey);
-        if (moving) {
-          if (resolveTileKind(moving) === 'solid' && isModularTileRef(moving.ref)) {
-            drawModularTileCell(ctx, dx, dy, cellPx, cellPx, moving.ref, {
-              top: false,
-              bottom: false,
-              left: false,
-              right: false,
-            });
+      } else if (movingCell) {
+        if (resolveTileKind(movingCell) === 'solid' && moveSpan > 1) {
+          const src = resolveSrcForRef(movingCell.ref);
+          const img = getCachedCanvasImg(src);
+          if (img && img.complete && img.naturalWidth > 0) {
+            const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
+            const aspectH = dw * (b.sh / Math.max(1, b.sw));
+            const drawH = Math.max(cellPx * 0.72, Math.min(cellPx * 1.18, aspectH));
+            ctx.drawImage(img, b.sx, b.sy, b.sw, b.sh, dx, dy, dw, drawH);
           } else {
-            drawSpriteFlush(moving.ref, dx + 2, dy + 2, cellPx - 4, cellPx - 2, resolveTileKind(moving) !== 'collectible');
+            ctx.fillStyle = '#0F766E';
+            ctx.fillRect(dx + 1, dy + 1, dw - 2, cellPx - 2);
           }
+        } else if (resolveTileKind(movingCell) === 'solid' && isModularTileRef(movingCell.ref)) {
+          drawModularTileCell(ctx, dx, dy, cellPx, cellPx, movingCell.ref, {
+            top: false,
+            bottom: false,
+            left: false,
+            right: false,
+          });
+        } else {
+          drawSpriteFlush(
+            movingCell.ref,
+            dx + 2,
+            dy + 2,
+            cellPx - 4,
+            cellPx - 2,
+            resolveTileKind(movingCell) !== 'collectible',
+          );
         }
       }
       ctx.globalAlpha = 1;
       ctx.strokeStyle = '#F59E0B';
       ctx.setLineDash([4, 3]);
       ctx.lineWidth = 2.5;
-      ctx.strokeRect(dx + 1.5, dy + 1.5, cellPx - 3, cellPx - 3);
+      ctx.strokeRect(dx + 1.5, dy + 1.5, dw - 3, cellPx - 3);
       ctx.restore();
     }
   }, [
@@ -2376,13 +2612,22 @@ export function TilemapEditor({
         setIsDraggingStroke(true);
         setDragMoveTarget({ col, row });
       } else if (cell) {
-        const origin: SelectedPlacedTarget = { type: 'cell', col, row, layer: pickedLayer };
+        const anchorCol =
+          pickedLayer === 'foreground' && (cell.spanCols || 1) > 1
+            ? (cell.anchorCol ?? col)
+            : col;
+        const origin: SelectedPlacedTarget = {
+          type: 'cell',
+          col: anchorCol,
+          row,
+          layer: pickedLayer,
+        };
         setSelectedPlaced(origin);
         dragMoveOriginRef.current = origin;
         dragModeRef.current = 'move';
         isDraggingRef.current = true;
         setIsDraggingStroke(true);
-        setDragMoveTarget({ col, row });
+        setDragMoveTarget({ col: anchorCol, row });
       } else {
         setSelectedPlaced(null);
       }
@@ -4034,13 +4279,21 @@ export function TilemapEditor({
                       : undefined
                   }
                   onUpdateCell={(col, row, updater) => {
-                    const nextMap = updateCellAtCoordinates(
-                      tilemap,
-                      col,
-                      row,
-                      updater,
-                      selectedActiveLayer,
-                    );
+                    const group =
+                      selectedActiveLayer === 'decor'
+                        ? []
+                        : getSpanGroupCells(tilemap, col, row);
+                    const colsToUpdate = group.length > 1 ? group.map((c) => c.col) : [col];
+                    let nextMap = tilemap;
+                    for (const tc of colsToUpdate) {
+                      nextMap = updateCellAtCoordinates(
+                        nextMap,
+                        tc,
+                        row,
+                        updater,
+                        selectedActiveLayer,
+                      );
+                    }
                     commitTilemapChange(nextMap, true, 'Изменены свойства объекта');
                   }}
                   onUpdateObjectSetting={
@@ -4064,13 +4317,17 @@ export function TilemapEditor({
                   }
                   onDeleteCell={(col, row) => {
                     if (selectedActiveLayer !== 'decor') {
-                      const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, col, row);
-                      if (supportedEnemy) {
-                        soundFx.playError();
-                        showLimitNotice(
-                          `Марк: под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
-                        );
-                        return;
+                      const group = getSpanGroupCells(tilemap, col, row);
+                      const colsToCheck = group.length > 0 ? group.map((c) => c.col) : [col];
+                      for (const gc of colsToCheck) {
+                        const supportedEnemy = findSupportedGroundEnemyAbove(tilemap, gc, row);
+                        if (supportedEnemy) {
+                          soundFx.playError();
+                          showLimitNotice(
+                            `Марк: под наземным врагом нельзя убрать платформу — сначала убери или перенеси врага («${resolvePaletteItemTitle(supportedEnemy.ref, project.assets)}»).`,
+                          );
+                          return;
+                        }
                       }
                     }
                     const erased = eraseTilemapCellByLayer(

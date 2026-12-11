@@ -87,6 +87,7 @@ import {
 } from '../../../utils/assetDownload';
 import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import { soundFx } from '../../../utils/soundFx';
+import { AssetBackgroundHelp } from '../../common/AssetBackgroundHelp';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { CodeLabModal } from '../../game-builder/CodeLabModal';
@@ -2245,64 +2246,36 @@ export function StartScreenPipelineStep({
                 }
                 className="w-full p-3 rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] focus:bg-white text-xs text-[#263D45] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#20B5A7]/30"
               />
-              {/* Prominent Google Flow + PhotoRoom CTAs */}
+              {/* Prominent Google Flow + Fallback CTA */}
               <div className="flex flex-wrap items-center gap-2.5">
                 <a
                   href="https://labs.google/fx/tools/flow"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="min-h-[46px] px-5 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-sm ring-4 ring-[#20B5A7]/20 animate-[pulse_2.6s_ease-in-out_infinite] motion-reduce:animate-none"
+                  className="min-h-[46px] px-5 py-2.5 rounded-2xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap shrink-0 shadow-sm ring-4 ring-[#20B5A7]/20 animate-[pulse_2.6s_ease-in-out_infinite] motion-reduce:animate-none"
                 >
                   <Sparkles className="w-4 h-4 shrink-0" />
                   <span>Открыть Google Flow · перейти в генератор героя (3:4)</span>
                   <ExternalLink className="w-4 h-4 shrink-0" />
                 </a>
                 <a
-                  href="https://www.photoroom.com/tools/background-remover"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#9679DD] hover:bg-[#7D60C5] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs"
-                >
-                  <Eraser className="w-4 h-4 shrink-0" />
-                  <span>Убрать белый фон в PhotoRoom</span>
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                </a>
-                <a
                   href="https://chat.qwen.ai/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5"
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <span>Запасной: Qwen Chat</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </div>
 
-              {/* Always-open step-by-step Hero 3:4 + PhotoRoom PNG guide */}
-              <div className="p-3.5 rounded-2xl bg-[#F8F5FD] border border-[#9679DD]/35 space-y-2">
-                <div className="text-xs font-extrabold text-[#5B3FA8]">
-                  Пошаговая инструкция — от промпта 3:4 до прозрачного PNG (всегда открыта):
-                </div>
-                <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs text-[#263D45]">
-                  {[
-                    '1. Нажми «Скопировать промпт» выше.',
-                    '2. Открой Google Flow (зелёная кнопка) и вставь текст.',
-                    '3. В настройках формата выбери вертикальный 3:4.',
-                    '4. Сгенерируй одного героя целиком на белом фоне и скачай (1K/2K).',
-                    '5. Открой PhotoRoom и загрузи скачанную картинку.',
-                    '6. Проверь, что фон стал в клеточку, а голова, глаза и ноги целы.',
-                    '7. Скачай результат в формате PNG (Download PNG).',
-                    '8. Вернись и загрузи готовый прозрачный PNG в окно ниже.',
-                  ].map((stepText) => (
-                    <li
-                      key={stepText}
-                      className="p-2 rounded-xl bg-white border border-[#9679DD]/25 font-semibold leading-snug"
-                    >
-                      {stepText}
-                    </li>
-                  ))}
-                </ol>
-              </div>
+              <AssetBackgroundHelp
+                variant="light"
+                objectLabel="герой игры (формат 3:4 на белом фоне)"
+                onOpenBuiltInRemover={
+                  rejectedHeroFile ? () => setBgRemoverFile(rejectedHeroFile) : undefined
+                }
+              />
             </div>
 
             {/* Upload or Real Raster Heroes ONLY (no vector placeholders) */}
@@ -2426,10 +2399,11 @@ export function StartScreenPipelineStep({
                   <div className="flex-1 min-w-[200px] space-y-1">
                     <div className="font-extrabold flex items-center gap-1.5 text-[#B54325]">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>Вокруг героя остался фон — активный герой не изменён</span>
+                      <span>Файл не подходит — активный герой не изменён</span>
                     </div>
                     <p className="text-[11px] text-[#7C2D12]">
-                      Очисти белый фон встроенным инструментом, в PhotoRoom или выбери готового героя выше.
+                      {rejectedHeroCheck.warnings[0] ||
+                        'Очисти белый фон встроенным инструментом, в PhotoRoom или выбери готового героя выше.'}
                     </p>
                   </div>
                 </div>

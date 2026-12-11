@@ -647,12 +647,40 @@ export interface HazardBehaviorConfig {
   rollSpanCells?: number;
 }
 
+export type PlatformSizeId = '1x1' | '2x1' | '3x1';
+
+export type PlatformShapeId =
+  | 'block'
+  | 'island'
+  | 'bridge'
+  | 'floating-slab'
+  | 'stepped'
+  | 'custom';
+
+export type PlatformMaterialId =
+  | 'wood'
+  | 'stone'
+  | 'ice'
+  | 'cloud'
+  | 'crystal'
+  | 'metal'
+  | 'magic';
+
+export type PlatformPlacementMode = 'modular' | 'single';
+
 export interface TilemapCell {
   col: number;
   row: number;
   ref: string;
   category: TileCategory;
   kind?: 'solid' | 'decor' | 'collectible' | 'hazard' | 'enemy' | 'spring' | 'checkpoint';
+  spanCols?: number;
+  anchorCol?: number;
+  isSpanPart?: boolean;
+  platformSize?: PlatformSizeId;
+  platformShape?: PlatformShapeId;
+  platformMaterial?: PlatformMaterialId;
+  platformPlacementMode?: PlatformPlacementMode;
   enemyConfig?: Partial<EnemyProfileConfig>;
   platformConfig?: PlatformBehaviorConfig;
   hazardConfig?: HazardBehaviorConfig;
@@ -843,6 +871,13 @@ export interface AssetRecord {
   internalWorkshopOnly?: boolean;
   userLevelMaterial?: boolean;
   materialRole?: 'block' | 'collectible' | 'hazard' | 'decor' | 'enemy';
+  platformSize?: PlatformSizeId;
+  spanCols?: number;
+  widthCells?: number;
+  heightCells?: number;
+  platformShape?: PlatformShapeId;
+  platformMaterial?: PlatformMaterialId;
+  platformPlacementMode?: PlatformPlacementMode;
   enemyProfile?: Partial<EnemyProfileConfig>;
   createdAt: string;
 }
@@ -926,6 +961,13 @@ export interface ProfileLibraryAsset {
   collectibleEffect?: 'points' | 'bonus' | 'life' | 'energy' | 'unlock_door';
   collectiblePoints?: number;
   platformStyle?: string;
+  platformSize?: PlatformSizeId;
+  spanCols?: number;
+  widthCells?: number;
+  heightCells?: number;
+  platformShape?: PlatformShapeId;
+  platformMaterial?: PlatformMaterialId;
+  platformPlacementMode?: PlatformPlacementMode;
   attackType?: 'melee' | 'ranged';
   aspectPreset?: '21:9' | '4:1' | '8:1';
 }
@@ -962,6 +1004,10 @@ export interface Lesson3ProgressState {
   attackEnemyHitInSandbox?: boolean;
   customPlatformAssetId?: string;
   customPlatformRef?: string;
+  customPlatformSize?: PlatformSizeId;
+  customPlatformShape?: PlatformShapeId;
+  customPlatformMaterial?: PlatformMaterialId;
+  customPlatformPlacementMode?: PlatformPlacementMode;
   customBonusAssetId?: string;
   customBonusRef?: string;
   customBonusEffect?: 'points' | 'bonus' | 'life' | 'energy' | 'unlock_door';

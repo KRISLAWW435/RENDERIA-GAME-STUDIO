@@ -1,4 +1,5 @@
 import type {
+  PlatformSizeId,
   TechnicalImageCheckBounds,
   TechnicalImageCheckResult,
 } from '../types/project';
@@ -21,9 +22,19 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+export function isJpegImageFile(file: Pick<File, 'name' | 'type'>): boolean {
+  return (
+    file.type === 'image/jpeg' ||
+    file.type === 'image/jpg' ||
+    /\.jpe?g$/i.test(file.name || '')
+  );
+}
+
 export interface CharacterPixelAnalysisOptions {
   fileName?: string;
   mimeType?: string;
+  mode?: 'character' | 'platform' | 'object';
+  expectedPlatformSize?: PlatformSizeId;
   referenceBoundsList?: Array<Pick<TechnicalImageCheckBounds, 'widthRatio' | 'heightRatio'>>;
 }
 
@@ -102,8 +113,17 @@ export function analyzeCharacterRasterPixels(
     }
   }
 
+  const mode = options.mode || 'character';
+  const isPlatform = mode === 'platform';
+  const isObject = mode === 'object';
+  const isJpg =
+    options.mimeType === 'image/jpeg' ||
+    options.mimeType === 'image/jpg' ||
+    /\.jpe?g$/i.test(options.fileName || '');
+
+  const alphaThreshold = isPlatform || isObject ? 0.03 : 0.05;
   const alphaRatio = transparentPixels / totalPixels;
-  const hasAlpha = alphaRatio >= 0.05;
+  const hasAlpha = !isJpg && alphaRatio >= alphaThreshold;
   const edgeOpaqueRatio = edgeTotalPixels > 0 ? edgeOpaquePixels / edgeTotalPixels : 0;
   const ratio = naturalWidth / Math.max(1, naturalHeight);
 
@@ -120,28 +140,37 @@ export function analyzeCharacterRasterPixels(
       : undefined;
 
   const isEmpty = nonEmptyPixels < Math.max(16, Math.round(totalPixels * 0.002));
-  const touchesEdgesHard = edgeOpaqueRatio > 0.35;
+  const touchesEdgesHard = isPlatform
+    ? edgeOpaqueRatio > 0.72
+    : edgeOpaqueRatio > 0.35;
   const isClipped = !isEmpty && hasAlpha && touchesEdgesHard;
   const sharpnessScore = !isEmpty ? computeLaplacianSharpness(data, sw, sh) : 0;
 
+  const minReqWidth = isPlatform || isObject ? 96 : 120;
+  const minReqHeight = isPlatform ? 64 : isObject ? 96 : 120;
+
   const warnings: string[] = [];
   let qualityWarning: string | undefined;
-  if (naturalWidth < 120 || naturalHeight < 120) {
+  if (naturalWidth < minReqWidth || naturalHeight < minReqHeight) {
     warnings.push(
-      `Файл слишком маленький (${naturalWidth}×${naturalHeight}) — скачай в большем качестве (минимум 120×120).`,
+      `Файл слишком маленький (${naturalWidth}×${naturalHeight}) — скачай в большем качестве (минимум ${minReqWidth}×${minReqHeight}).`,
     );
-  } else if (naturalWidth < 180 || naturalHeight < 180) {
+  } else if (!isPlatform && (naturalWidth < 180 || naturalHeight < 180)) {
     qualityWarning = `Разрешение ${naturalWidth}×${naturalHeight} невысокое — для чётких контуров лучше от 220×220.`;
   }
   if (isEmpty) {
-    warnings.push('Изображение пустое — в файле не найден видимый герой.');
+    warnings.push('Изображение пустое — в файле не найден видимый объект.');
+  } else if (isJpg) {
+    warnings.push(
+      'Формат JPG не поддерживает прозрачный фон (фон не прозрачный) — вокруг объекта останется прямоугольный фон. Удали фон в PhotoRoom или встроенном редакторе и загрузи PNG.',
+    );
   } else if (!hasAlpha) {
     warnings.push(
-      'Фон не прозрачный — удали фон во встроенном инструменте или в PhotoRoom и сохрани PNG.',
+      'Фон не прозрачный — вокруг объекта остался сплошной фон. Удали фон в PhotoRoom или встроенном редакторе и сохрани PNG.',
     );
-  } else if (isClipped) {
+  } else if (isClipped && !isPlatform) {
     warnings.push(
-      'Герой обрезан у края кадра — создай изображение заново так, чтобы голова, руки и ноги помещались целиком.',
+      'Объект обрезан у края кадра — создай изображение заново так, чтобы он помещался целиком.',
     );
   } else if (sharpnessScore > 0 && sharpnessScore < 4.5 && Math.max(naturalWidth, naturalHeight) >= 120) {
     qualityWarning =
@@ -168,13 +197,24 @@ export function analyzeCharacterRasterPixels(
     }
   }
 
-  const aspectOk = naturalWidth >= 120 && naturalHeight >= 120 && ratio >= 0.35 && ratio <= 2.4;
+  const aspectOk = isPlatform
+    ? naturalWidth >= minReqWidth && naturalHeight >= minReqHeight && ratio >= 0.5 && ratio <= 4.5
+    : naturalWidth >= minReqWidth && naturalHeight >= minReqHeight && ratio >= 0.35 && ratio <= 2.4;
+
+  if (isPlatform && hasAlpha && options.expectedPlatformSize === '2x1' && ratio < 1.3) {
+    qualityWarning =
+      'Ты выбрал широкую платформу 2×1, а картинка почти квадратная. В игре она лучше смотрится, когда ширина примерно в 2 раза больше высоты.';
+  } else if (isPlatform && hasAlpha && options.expectedPlatformSize === '3x1' && ratio < 1.8) {
+    qualityWarning =
+      'Ты выбрал длинную платформу 3×1, а картинка узкая. Для длинной платформы лучше подходит вытянутая картинка (примерно 3:1).';
+  }
+
   const passed =
-    naturalWidth >= 120 &&
-    naturalHeight >= 120 &&
+    naturalWidth >= minReqWidth &&
+    naturalHeight >= minReqHeight &&
     hasAlpha &&
     !isEmpty &&
-    !isClipped;
+    (isPlatform ? true : !isClipped);
 
   return {
     passed,
@@ -198,8 +238,9 @@ export function analyzeCharacterRasterPixels(
 
 export async function runTechnicalImageCheck(
   file: File,
-  kind: 'background' | 'character' | 'artwork',
+  kind: 'background' | 'character' | 'artwork' | 'platform' | 'object',
   options?: {
+    expectedPlatformSize?: PlatformSizeId;
     referenceBoundsList?: Array<Pick<TechnicalImageCheckBounds, 'widthRatio' | 'heightRatio'>>;
   },
 ): Promise<TechnicalImageCheckResult> {
@@ -315,6 +356,8 @@ export async function runTechnicalImageCheck(
   return analyzeCharacterRasterPixels(data, sw, sh, width, height, {
     fileName: file.name,
     mimeType: file.type,
+    mode: kind === 'platform' || kind === 'object' ? kind : 'character',
+    expectedPlatformSize: options?.expectedPlatformSize,
     referenceBoundsList: options?.referenceBoundsList,
   });
 }

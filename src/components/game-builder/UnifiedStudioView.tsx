@@ -127,6 +127,7 @@ export function UnifiedStudioView({
     category: TileCategory;
     kind: NonNullable<TilemapCell['kind']>;
     title: string;
+    brushSpanCols?: number;
     nonce: number;
   } | null>(null);
 
@@ -611,6 +612,8 @@ export function UnifiedStudioView({
             category: tileCategory,
             kind: tileKind,
             title: assetRecord.label,
+            brushSpanCols:
+              tileKind === 'solid' ? assetRecord.spanCols || assetRecord.widthCells || 1 : undefined,
             nonce: Date.now(),
           });
           onLevelEdited?.();
@@ -718,7 +721,20 @@ export function UnifiedStudioView({
           });
 
           if (entry.category === 'platforms') {
-            setExternalBrush({ ref, category: 'platform', kind: 'solid', title: entry.title, nonce: Date.now() });
+            const spanCols =
+              entry.spanCols ||
+              entry.widthCells ||
+              assetRecord?.spanCols ||
+              assetRecord?.widthCells ||
+              (entry.platformSize === '3x1' ? 3 : entry.platformSize === '2x1' ? 2 : 1);
+            setExternalBrush({
+              ref,
+              category: 'platform',
+              kind: 'solid',
+              title: entry.title,
+              brushSpanCols: spanCols,
+              nonce: Date.now(),
+            });
           } else if (entry.category === 'bonuses') {
             setExternalBrush({ ref, category: 'object', kind: 'collectible', title: entry.title, nonce: Date.now() });
           } else if (entry.category === 'decorations') {

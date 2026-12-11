@@ -9,6 +9,10 @@ import type {
   AssetPurpose,
   AssetRecord,
   LibraryCategoryId,
+  PlatformMaterialId,
+  PlatformPlacementMode,
+  PlatformShapeId,
+  PlatformSizeId,
   ProfileLibraryAsset,
   Project,
 } from '../types/project';
@@ -103,6 +107,13 @@ export interface UnifiedLibraryEntry {
   collectibleEffect?: ProfileLibraryAsset['collectibleEffect'];
   collectiblePoints?: number;
   platformStyle?: string;
+  platformSize?: PlatformSizeId;
+  spanCols?: number;
+  widthCells?: number;
+  heightCells?: number;
+  platformShape?: PlatformShapeId;
+  platformMaterial?: PlatformMaterialId;
+  platformPlacementMode?: PlatformPlacementMode;
   attackType?: 'melee' | 'ranged';
   aspectPreset?: '21:9' | '4:1' | '8:1';
 }
@@ -230,6 +241,13 @@ export function profileAssetToLibraryEntry(asset: ProfileLibraryAsset): UnifiedL
     collectibleEffect: asset.collectibleEffect,
     collectiblePoints: asset.collectiblePoints,
     platformStyle: asset.platformStyle,
+    platformSize: asset.platformSize,
+    spanCols: asset.spanCols,
+    widthCells: asset.widthCells,
+    heightCells: asset.heightCells,
+    platformShape: asset.platformShape,
+    platformMaterial: asset.platformMaterial,
+    platformPlacementMode: asset.platformPlacementMode,
     attackType: asset.attackType,
     aspectPreset: asset.aspectPreset,
   };
@@ -263,6 +281,13 @@ export async function saveCustomAssetToLibrary(params: {
   collectibleEffect?: ProfileLibraryAsset['collectibleEffect'];
   collectiblePoints?: number;
   platformStyle?: string;
+  platformSize?: PlatformSizeId;
+  spanCols?: number;
+  widthCells?: number;
+  heightCells?: number;
+  platformShape?: PlatformShapeId;
+  platformMaterial?: PlatformMaterialId;
+  platformPlacementMode?: PlatformPlacementMode;
   attackType?: 'melee' | 'ranged';
   aspectPreset?: '21:9' | '4:1' | '8:1';
 }): Promise<ProfileLibraryAsset> {
@@ -288,6 +313,13 @@ export async function saveCustomAssetToLibrary(params: {
     collectibleEffect: params.collectibleEffect,
     collectiblePoints: params.collectiblePoints,
     platformStyle: params.platformStyle,
+    platformSize: params.platformSize,
+    spanCols: params.spanCols,
+    widthCells: params.widthCells,
+    heightCells: params.heightCells,
+    platformShape: params.platformShape,
+    platformMaterial: params.platformMaterial,
+    platformPlacementMode: params.platformPlacementMode,
     attackType: params.attackType,
     aspectPreset: params.aspectPreset,
   };
@@ -371,6 +403,13 @@ export async function attachLibraryEntryToProject(params: {
       entry.category === 'decorations' ||
       entry.category === 'enemies',
     materialRole: mappedRole,
+    platformSize: entry.profileAsset.platformSize,
+    spanCols: entry.profileAsset.spanCols,
+    widthCells: entry.profileAsset.widthCells,
+    heightCells: entry.profileAsset.heightCells,
+    platformShape: entry.profileAsset.platformShape,
+    platformMaterial: entry.profileAsset.platformMaterial,
+    platformPlacementMode: entry.profileAsset.platformPlacementMode,
     createdAt: now,
   };
 

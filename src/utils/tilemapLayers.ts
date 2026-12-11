@@ -161,10 +161,63 @@ export function placeDecorCellOnTilemap(
   };
 }
 
+export function getSpanGroupCells(
+  tilemap: Pick<TilemapLevelData, 'cells'>,
+  col: number,
+  row: number,
+): TilemapCell[] {
+  const gameplayCells = getTilemapGameplayCells(tilemap);
+  const target = gameplayCells.find((c) => c.col === col && c.row === row);
+  if (!target) return [];
+  const span = Math.max(1, Number(target.spanCols) || 1);
+  if (span <= 1 || target.anchorCol === undefined) {
+    return [target];
+  }
+  const anchor = target.anchorCol;
+  const members = gameplayCells.filter(
+    (c) =>
+      c.row === row &&
+      (Number(c.spanCols) || 1) > 1 &&
+      c.anchorCol === anchor &&
+      resolveCellLayerKind(c) === resolveCellLayerKind(target),
+  );
+  return members.length > 0 ? members.sort((a, b) => a.col - b.col) : [target];
+}
+
+export function buildSpanPlatformCells(params: {
+  startCol: number;
+  row: number;
+  spanCols: number;
+  template: Omit<TilemapCell, 'col' | 'row' | 'spanCols' | 'anchorCol' | 'isSpanPart'>;
+}): TilemapCell[] {
+  const span = Math.max(1, Math.min(3, Math.floor(params.spanCols || 1)));
+  if (span === 1) {
+    return [
+      {
+        ...params.template,
+        col: params.startCol,
+        row: params.row,
+      },
+    ];
+  }
+  const cells: TilemapCell[] = [];
+  for (let i = 0; i < span; i++) {
+    cells.push({
+      ...params.template,
+      col: params.startCol + i,
+      row: params.row,
+      spanCols: span,
+      anchorCol: params.startCol,
+      isSpanPart: i > 0,
+    });
+  }
+  return cells;
+}
+
 /**
  * Places non-decor gameplay cells (solid blocks or foreground objects) onto `cells`
  * while preserving the separate `decorCells` visual layer for non-solid objects.
- * If a `solid` block is placed directly over decor, decor on that exact solid tile is cleared.
+ * If replacing any cell of an existing multi-cell platform group, clears the whole old group cleanly.
  */
 export function placeGameplayCellsOnTilemap(
   tilemap: TilemapLevelData,
@@ -175,9 +228,17 @@ export function placeGameplayCellsOnTilemap(
   const allDecor = getTilemapDecorCells(tilemap);
   const placesSolid = replacements.some((c) => resolveCellLayerKind(c) === 'solid');
 
-  // Preserve non-decor cells outside replaced target coordinates
+  const colsToClear = new Set<number>(targetCols);
+  for (const tc of targetCols) {
+    const group = getSpanGroupCells(tilemap, tc, row);
+    for (const member of group) {
+      colsToClear.add(member.col);
+    }
+  }
+
+  // Preserve non-decor cells outside replaced target coordinates (and overlapping span groups)
   const nextCells = getTilemapGameplayCells(tilemap).filter(
-    (c) => !(c.row === row && targetCols.includes(c.col)),
+    (c) => !(c.row === row && colsToClear.has(c.col)),
   );
 
   for (const rep of replacements) {
@@ -230,7 +291,13 @@ export function eraseTilemapCellByLayer(
   }
 
   if (targetLayer === 'foreground') {
-    const nextCells = gameplayCells.filter((c) => !(c.col === col && c.row === row));
+    const group = getSpanGroupCells({ cells: gameplayCells }, col, row);
+    const colsToErase = new Set<number>(
+      group.length > 0 ? group.map((g) => g.col) : [col],
+    );
+    const nextCells = gameplayCells.filter(
+      (c) => !(c.row === row && colsToErase.has(c.col)),
+    );
     return {
       erasedLayer: 'foreground',
       tilemap: {

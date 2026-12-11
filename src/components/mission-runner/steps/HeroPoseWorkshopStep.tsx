@@ -48,10 +48,11 @@ import {
   extractHeroPassport,
   resolveHeroAppearance,
 } from '../../../utils/heroPromptBuilder';
-import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
+import { isJpegImageFile, runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import { soundFx } from '../../../utils/soundFx';
 import { POSE_EXAMPLE_IMAGES } from '../../../utils/spriteAssets';
 import { evaluateCharacterPosesReadiness } from '../../../utils/stepGating';
+import { AssetBackgroundHelp } from '../../common/AssetBackgroundHelp';
 import { AssetBlobImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
@@ -460,11 +461,22 @@ export function HeroPoseWorkshopStep({
 
     if (!check.passed) {
       soundFx.playError();
-      const needsBg = Boolean(check.width && check.width >= 120 && check.height && check.height >= 120 && !check.hasAlpha && !check.isClipped);
+      const isJpg = isJpegImageFile(file);
+      const needsBg =
+        !isJpg &&
+        Boolean(
+          check.width &&
+            check.width >= 120 &&
+            check.height &&
+            check.height >= 120 &&
+            !check.hasAlpha &&
+            !check.isClipped,
+        );
       const nextStatus: PoseWorkflowStatus = needsBg ? 'needs_bg_removal' : 'error';
-      const errMsg =
-        check.warnings[0] ||
-        'Изображение не прошло техническую проверку — исправь файл и загрузи снова.';
+      const errMsg = isJpg
+        ? 'Формат JPG не поддерживает прозрачный фон — вокруг героя останется прямоугольный фон. Удали фон в PhotoRoom, скачай PNG и загрузи его сюда.'
+        : check.warnings[0] ||
+          'Изображение не прошло техническую проверку — исправь файл и загрузи снова.';
 
       setBgFixState(needsBg ? { pose: targetPose, file } : null);
 
@@ -1003,7 +1015,7 @@ export function HeroPoseWorkshopStep({
                     </p>
                   </div>
 
-                  {/* Always-visible 10-step checklist (NEVER hidden in accordion) */}
+                  {/* Always-visible 10-step checklist + unified transparent PNG help */}
                   <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 space-y-2">
                     <div className="text-xs font-extrabold text-[#263D45]">
                       Пошаговая инструкция для этой позы:
@@ -1014,6 +1026,17 @@ export function HeroPoseWorkshopStep({
                       ))}
                     </ol>
                   </div>
+
+                  <AssetBackgroundHelp
+                    variant="light"
+                    compact
+                    objectLabel={`поза «${meta.shortTitle}»`}
+                    onOpenBuiltInRemover={
+                      bgFixState?.pose === poseKey
+                        ? () => setBgFixState({ pose: poseKey, file: bgFixState.file })
+                        : undefined
+                    }
+                  />
 
                   {/* Slot-bound Upload + PhotoRoom + Built-in Cleaner */}
                   <div className="rounded-2xl border border-[#DFE9E7] bg-white p-3.5 space-y-3">

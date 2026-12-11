@@ -566,6 +566,24 @@ export function buildLevelEditorCatalog(params: {
       kind === 'enemy' && customEnemyProfile
         ? getEnemyCapabilities(ref, customEnemyProfile)
         : undefined;
+    const platformSpanCols =
+      kind === 'solid'
+        ? Math.max(
+            1,
+            Math.min(
+              3,
+              Number(asset.spanCols || asset.widthCells) ||
+                (asset.platformSize === '3x1' ? 3 : asset.platformSize === '2x1' ? 2 : 1),
+            ),
+          )
+        : 1;
+    const platformSizeTag =
+      asset.platformSize || (platformSpanCols === 3 ? '3x1' : platformSpanCols === 2 ? '2x1' : '1x1');
+    const platformModeLabel =
+      platformSpanCols > 1 || asset.platformPlacementMode === 'single'
+        ? 'Цельная платформа'
+        : 'Модульный блок';
+
     const roleLabel =
       kind === 'collectible'
         ? 'Мой бонус'
@@ -575,7 +593,7 @@ export function buildLevelEditorCatalog(params: {
             ? 'Моя опасность'
             : kind === 'decor'
               ? 'Моя декорация'
-              : 'Мой блок';
+              : `${platformSizeTag.replace('x', '×')} · ${platformModeLabel}`;
     const catalogItem: LevelEditorCatalogItem = {
       ref,
       category,
@@ -583,6 +601,7 @@ export function buildLevelEditorCatalog(params: {
       title: asset.label || asset.fileName.replace(/\.[^.]+$/, '') || 'Мой элемент',
       roleLabel,
       description: asset.enemyProfile?.description,
+      ...(kind === 'solid' ? { brushSpanCols: platformSpanCols } : {}),
       enemyTier: customEnemyProfile?.tier,
       enemyMovementType: customEnemyCaps?.movementType,
       enemyCanFly: customEnemyCaps?.canFly,
@@ -628,10 +647,14 @@ export function buildCatalogItemTooltip(item: LevelEditorCatalogItem): string {
   if (item.kind === 'solid') {
     const isMovingDefault =
       item.defaultPlatformConfig?.type === 'moving' || item.ref === 'preset:tile:cloud-moving';
+    const spanNote =
+      item.brushSpanCols && item.brushSpanCols > 1
+        ? ` Размер: цельная платформа ${item.brushSpanCols}×1 (ставится целиком и не растягивается).`
+        : '';
     const purpose = isMovingDefault
       ? 'Движущаяся платформа: перевозит героя по воздуху в выбранную сторону.'
       : 'Твёрдая платформа: опора и земля, по которой герой бегает и с которой прыгает.';
-    return `${item.title}. ${purpose} Коллизия: твёрдая (герой стоит сверху, не проходит сквозь блок). Настройка на карте: выбери клетку инструментом «Выбор» — можно сделать обычной, движущейся, разрушающейся, исчезающей, скользкой, липкой или пружинящей.`;
+    return `${item.title}. ${purpose}${spanNote} Коллизия: твёрдая (герой стоит сверху, не проходит сквозь блок). Настройка на карте: выбери клетку инструментом «Выбор» — можно сделать обычной, движущейся, разрушающейся, исчезающей, скользкой, липкой или пружинящей.`;
   }
 
   if (item.kind === 'decor') {

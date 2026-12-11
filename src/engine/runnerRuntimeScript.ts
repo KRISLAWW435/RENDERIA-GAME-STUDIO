@@ -966,6 +966,9 @@ export const STANDALONE_RUNNER_JS = `
           if (cKind === 'solid') {
             var pCfg = cell.platformConfig || {};
             var pType = pCfg.type || (cell.ref === 'preset:tile:cloud-moving' ? 'moving' : 'normal');
+            var cSpan = Math.max(1, Math.min(3, Math.floor(Number(cell.spanCols) || 1)));
+            var cAnchorCol = cell.anchorCol !== undefined ? Math.floor(Number(cell.anchorCol)) : c;
+            var cIsSpanPart = Boolean(cell.isSpanPart);
             if (pType !== 'moving') {
               var sTile = {
                 col: c,
@@ -974,6 +977,9 @@ export const STANDALONE_RUNNER_JS = `
                 y: r * ts,
                 w: ts,
                 h: ts,
+                spanCols: cSpan,
+                anchorCol: cAnchorCol,
+                isSpanPart: cIsSpanPart,
                 ref: cell.ref,
                 category: cell.category || 'surface',
                 platformType: pType,
@@ -1078,10 +1084,13 @@ export const STANDALONE_RUNNER_JS = `
           var mDist = clampNum(Number(mCfg.distanceCells) || 3, 1, mMaxDist);
           var mSpd = clampNum(Number(mCfg.speedPxSec) || 75, 20, 260);
           var mk = mcCol + ',' + mcRow;
-          mpAllMap[mk] = {
+            mpAllMap[mk] = {
             col: mcCol,
             row: mcRow,
             ref: mc.ref,
+            spanCols: Math.max(1, Math.min(3, Math.floor(Number(mc.spanCols) || 1))),
+            anchorCol: mc.anchorCol !== undefined ? Math.floor(Number(mc.anchorCol)) : mcCol,
+            isSpanPart: Boolean(mc.isSpanPart),
             dirMode: mDirMode,
             rawDir: mRawDir,
             distCells: mDist,
@@ -1135,6 +1144,8 @@ export const STANDALONE_RUNNER_JS = `
               oy: (gc.row - minR) * ts,
               w: ts,
               h: ts,
+              spanCols: gc.spanCols || 1,
+              isSpanPart: Boolean(gc.isSpanPart),
               ref: gc.ref,
               neighbors: {
                 top: Boolean(compKeySet[gc.col + ',' + (gc.row - 1)]),
@@ -2352,12 +2363,23 @@ export const STANDALONE_RUNNER_JS = `
               }
               if ((lt.platformType === 'breakable' || lt.platformType === 'disappearing') && lt.platState === 'intact') {
                 var ltCfg = lt.platformConfig || {};
-                lt.platState = 'triggered';
-                lt.stateTimer = clampNum(
+                var ltTimer = clampNum(
                   Number(lt.platformType === 'breakable' ? ltCfg.breakDelaySec : ltCfg.fadeDelaySec) || (lt.platformType === 'breakable' ? 0.6 : 1.2),
                   0.15,
                   5
                 );
+                if (lt.spanCols > 1) {
+                  for (var sc = 0; sc < lt.spanCols; sc++) {
+                    var sib = state.solidMap[(lt.anchorCol + sc) + ',' + lt.row];
+                    if (sib && sib.platState === 'intact') {
+                      sib.platState = 'triggered';
+                      sib.stateTimer = ltTimer;
+                    }
+                  }
+                } else {
+                  lt.platState = 'triggered';
+                  lt.stateTimer = ltTimer;
+                }
               }
               if (!landedTile || lt.platformType === 'sticky' || (lt.platformType === 'slippery' && landedTile.platformType !== 'sticky')) {
                 landedTile = lt;
@@ -2372,7 +2394,14 @@ export const STANDALONE_RUNNER_JS = `
               state.ridingPlatformId = null;
               state.standingPlatformType = 'normal';
               state.standingPlatformCfg = null;
-              bouncedTile.bounceAnimTimer = 0.28;
+              if (bouncedTile.spanCols > 1) {
+                for (var bsc = 0; bsc < bouncedTile.spanCols; bsc++) {
+                  var bSib = state.solidMap[(bouncedTile.anchorCol + bsc) + ',' + bouncedTile.row];
+                  if (bSib) bSib.bounceAnimTimer = 0.28;
+                }
+              } else {
+                bouncedTile.bounceAnimTimer = 0.28;
+              }
               spawnParticles(state.playerX, bestLandY, '#2DD4BF', 8, 130, 120);
               audio.playSfx('jump');
             } else {
@@ -4824,15 +4853,17 @@ export const STANDALONE_RUNNER_JS = `
         // Solid terrain & special platform tiles
         for (var ti = 0; ti < state.solidTiles.length; ti++) {
           var stile = state.solidTiles[ti];
+          if (stile.isSpanPart) continue;
+          var spanW = stile.w * (stile.spanCols > 1 ? stile.spanCols : 1);
           var txBase = stile.x - state.scrollX;
-          if (txBase < -stile.w - 10 || txBase > W + 10) continue;
+          if (txBase < -spanW - 10 || txBase > W + 10) continue;
 
           if (stile.isSolidActive === false) {
             ctx.save();
             ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
             ctx.lineWidth = 1.5;
             if (typeof ctx.setLineDash === 'function') ctx.setLineDash([4, 4]);
-            ctx.strokeRect(txBase + 2, stile.y + 2, stile.w - 4, stile.h - 4);
+            ctx.strokeRect(txBase + 2, stile.y + 2, spanW - 4, stile.h - 4);
             ctx.restore();
             continue;
           }
@@ -4866,12 +4897,34 @@ export const STANDALONE_RUNNER_JS = `
           var drawnSpecialTile = false;
           if (isNeutralTest || stile.ref.indexOf('neutral:') === 0) {
             ctx.fillStyle = stile.row === 10 ? '#DCE8E5' : '#CFDFDC';
-            ctx.fillRect(tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+            ctx.fillRect(tx, stile.y, spanW + 0.6, stile.h + 0.6);
             if (!isSolidCellActive(stile.col, stile.row - 1)) {
               ctx.fillStyle = '#20B5A7';
-              ctx.fillRect(tx, stile.y, stile.w + 0.6, 5);
+              ctx.fillRect(tx, stile.y, spanW + 0.6, 5);
               ctx.fillStyle = 'rgba(38, 61, 69, 0.14)';
               ctx.fillRect(tx, stile.y + 12, 2, 10);
+            }
+            drawnSpecialTile = true;
+          } else if (stile.spanCols > 1 && !isCloudRef(stile.ref)) {
+            var sImgWide = getImg(stile.ref);
+            if (sImgWide && sImgWide.complete && sImgWide.naturalWidth > 0) {
+              var sbW = getSpriteContentBounds(sImgWide);
+              var srcX = sbW && sbW.w > 0 ? sbW.x : 0;
+              var srcY = sbW && sbW.h > 0 ? sbW.y : 0;
+              var srcW = sbW && sbW.w > 0 ? sbW.w : sImgWide.naturalWidth;
+              var srcH = sbW && sbW.h > 0 ? sbW.h : sImgWide.naturalHeight;
+              var idealH = spanW * (srcH / Math.max(1, srcW));
+              var drawSpanH = Math.max(stile.h * 0.72, Math.min(stile.h * 1.18, idealH));
+              ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, tx, stile.y, spanW + 0.6, drawSpanH);
+            } else {
+              ctx.fillStyle = stile.category === 'platform'
+                ? (lvl.groundAccentColor || '#66B05E')
+                : (lvl.groundColor || '#3E6B48');
+              ctx.fillRect(tx, stile.y, spanW + 0.6, stile.h + 0.6);
+              if (!isSolidCellActive(stile.col, stile.row - 1)) {
+                ctx.fillStyle = lvl.groundAccentColor || '#66B05E';
+                ctx.fillRect(tx, stile.y, spanW + 0.6, 6);
+              }
             }
             drawnSpecialTile = true;
           } else {
@@ -4920,66 +4973,75 @@ export const STANDALONE_RUNNER_JS = `
           if (drawnSpecialTile && stile.platformType && stile.platformType !== 'normal') {
             if (stile.platformType === 'slippery') {
               ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
-              ctx.fillRect(tx, stile.y, stile.w + 0.6, 6);
+              ctx.fillRect(tx, stile.y, spanW + 0.6, 6);
               ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
-              ctx.fillRect(tx + 6, stile.y + 2, Math.max(8, stile.w * 0.42), 2);
+              ctx.fillRect(tx + 6, stile.y + 2, Math.max(8, spanW * 0.42), 2);
             } else if (stile.platformType === 'sticky') {
               ctx.fillStyle = '#A855F7';
-              ctx.fillRect(tx, stile.y, stile.w + 0.6, 6);
+              ctx.fillRect(tx, stile.y, spanW + 0.6, 6);
               ctx.beginPath();
-              ctx.arc(tx + stile.w * 0.28, stile.y + 7, 3.5, 0, Math.PI * 2);
-              ctx.arc(tx + stile.w * 0.72, stile.y + 8, 3, 0, Math.PI * 2);
+              ctx.arc(tx + spanW * 0.28, stile.y + 7, 3.5, 0, Math.PI * 2);
+              ctx.arc(tx + spanW * 0.72, stile.y + 8, 3, 0, Math.PI * 2);
               ctx.fill();
             } else if (stile.platformType === 'bouncy') {
               ctx.fillStyle = '#2DD4BF';
-              ctx.fillRect(tx + 2, stile.y, stile.w - 4, 6);
+              ctx.fillRect(tx + 2, stile.y, spanW - 4, 6);
               ctx.strokeStyle = '#0F766E';
               ctx.lineWidth = 2;
               ctx.beginPath();
-              ctx.moveTo(tx + stile.w * 0.35, stile.y + 14);
-              ctx.lineTo(tx + stile.w * 0.5, stile.y + 8);
-              ctx.lineTo(tx + stile.w * 0.65, stile.y + 14);
+              ctx.moveTo(tx + spanW * 0.35, stile.y + 14);
+              ctx.lineTo(tx + spanW * 0.5, stile.y + 8);
+              ctx.lineTo(tx + spanW * 0.65, stile.y + 14);
               ctx.stroke();
             } else if (stile.platformType === 'breakable') {
               ctx.strokeStyle = stile.platState === 'triggered' ? '#DC2626' : 'rgba(69, 26, 3, 0.62)';
               ctx.lineWidth = stile.platState === 'triggered' ? 2.4 : 1.6;
               ctx.beginPath();
-              ctx.moveTo(tx + stile.w * 0.25, stile.y + 4);
-              ctx.lineTo(tx + stile.w * 0.48, stile.y + stile.h * 0.45);
-              ctx.lineTo(tx + stile.w * 0.36, stile.y + stile.h * 0.8);
-              ctx.moveTo(tx + stile.w * 0.48, stile.y + stile.h * 0.45);
-              ctx.lineTo(tx + stile.w * 0.74, stile.y + stile.h * 0.68);
+              ctx.moveTo(tx + spanW * 0.25, stile.y + 4);
+              ctx.lineTo(tx + spanW * 0.48, stile.y + stile.h * 0.45);
+              ctx.lineTo(tx + spanW * 0.36, stile.y + stile.h * 0.8);
+              ctx.moveTo(tx + spanW * 0.48, stile.y + stile.h * 0.45);
+              ctx.lineTo(tx + spanW * 0.74, stile.y + stile.h * 0.68);
               ctx.stroke();
             } else if (stile.platformType === 'disappearing') {
               ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
               ctx.lineWidth = 2;
               if (typeof ctx.setLineDash === 'function') ctx.setLineDash([5, 4]);
-              ctx.strokeRect(tx + 2, stile.y + 2, stile.w - 4, stile.h - 4);
+              ctx.strokeRect(tx + 2, stile.y + 2, spanW - 4, stile.h - 4);
             }
           }
           ctx.restore();
         }
 
-        // Moving platforms (render connected cells as one cohesive group)
+        // Moving platforms (render connected cells or multi-cell spans as one cohesive group)
         for (var mpiDraw = 0; mpiDraw < state.movingPlatforms.length; mpiDraw++) {
           var mpD = state.movingPlatforms[mpiDraw];
           var mpx = mpD.x - state.scrollX;
           if (mpx < -mpD.w - 20 || mpx > W + 20) continue;
           var mpDrawCells = (mpD.cells && mpD.cells.length)
             ? mpD.cells
-            : [{ ox: 0, oy: 0, w: mpD.w, h: mpD.h, ref: mpD.ref, neighbors: { top: false, bottom: false, left: false, right: false } }];
+            : [{ ox: 0, oy: 0, w: mpD.w, h: mpD.h, spanCols: 1, isSpanPart: false, ref: mpD.ref, neighbors: { top: false, bottom: false, left: false, right: false } }];
           for (var mdci = 0; mdci < mpDrawCells.length; mdci++) {
             var mCellD = mpDrawCells[mdci];
+            if (mCellD.isSpanPart) continue;
+            var mCellSpan = Math.max(1, mCellD.spanCols || 1);
             var mCellX = mpx + (mCellD.ox || 0);
             var mCellY = mpD.y + (mCellD.oy || 0);
-            var mCellW = mCellD.w || state.tileSize;
+            var mCellW = (mCellD.w || state.tileSize) * mCellSpan;
             var mCellH = mCellD.h || state.tileSize;
             var mCellRef = mCellD.ref || mpD.ref;
             var mCellNb = mCellD.neighbors || { top: false, bottom: false, left: false, right: false };
-            if (!drawModularSolidTile(mCellX, mCellY, mCellW, mCellH, mCellRef, mCellNb)) {
+            if (mCellSpan > 1 || !drawModularSolidTile(mCellX, mCellY, mCellW, mCellH, mCellRef, mCellNb)) {
               var mpImg = getImg(mCellRef);
               if (mpImg && mpImg.complete && mpImg.naturalWidth > 0) {
-                ctx.drawImage(mpImg, mCellX, mCellY, mCellW, mCellH);
+                var sbMp = getSpriteContentBounds(mpImg);
+                if (sbMp && sbMp.w > 0 && sbMp.h > 0) {
+                  var idealMpH = mCellSpan > 1 ? mCellW * (sbMp.h / Math.max(1, sbMp.w)) : mCellH;
+                  var drawMpH = mCellSpan > 1 ? Math.max(mCellH * 0.72, Math.min(mCellH * 1.18, idealMpH)) : mCellH;
+                  ctx.drawImage(mpImg, sbMp.x, sbMp.y, sbMp.w, sbMp.h, mCellX, mCellY, mCellW, drawMpH);
+                } else {
+                  ctx.drawImage(mpImg, mCellX, mCellY, mCellW, mCellH);
+                }
               } else {
                 ctx.fillStyle = '#E0F2FE';
                 ctx.fillRect(mCellX, mCellY, mCellW, mCellH);

@@ -59,6 +59,7 @@ export function Lesson3Level2Step({
     category: TileCategory;
     kind: NonNullable<TilemapCell['kind']>;
     title: string;
+    brushSpanCols?: number;
     nonce: number;
   } | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -317,15 +318,23 @@ export function Lesson3Level2Step({
             {l3?.customPlatformRef && (
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const assetMeta = project.assets.find(
+                    (a) => `blob:${a.assetId}` === l3.customPlatformRef,
+                  );
+                  const spanCols =
+                    assetMeta?.spanCols ||
+                    assetMeta?.widthCells ||
+                    (l3.customPlatformSize === '3x1' ? 3 : l3.customPlatformSize === '2x1' ? 2 : 1);
                   setExternalBrush({
                     ref: l3.customPlatformRef!,
                     category: 'platform',
                     kind: 'solid',
-                    title: 'Моя платформа',
+                    title: assetMeta?.label || 'Моя платформа',
+                    brushSpanCols: spanCols,
                     nonce: Date.now(),
-                  })
-                }
+                  });
+                }}
                 className="min-h-[34px] px-3 py-1 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] font-bold text-[#263D45] cursor-pointer"
               >
                 Взять свою платформу
@@ -503,6 +512,8 @@ export function Lesson3Level2Step({
             category: tileCategory,
             kind: tileKind,
             title: assetRecord.label,
+            brushSpanCols:
+              tileKind === 'solid' ? assetRecord.spanCols || assetRecord.widthCells || 1 : undefined,
             nonce: Date.now(),
           });
         }}
@@ -543,7 +554,20 @@ export function Lesson3Level2Step({
             },
           }));
           if (entry.category === 'platforms') {
-            setExternalBrush({ ref, category: 'platform', kind: 'solid', title: entry.title, nonce: Date.now() });
+            const spanCols =
+              entry.spanCols ||
+              entry.widthCells ||
+              assetRecord?.spanCols ||
+              assetRecord?.widthCells ||
+              (entry.platformSize === '3x1' ? 3 : entry.platformSize === '2x1' ? 2 : 1);
+            setExternalBrush({
+              ref,
+              category: 'platform',
+              kind: 'solid',
+              title: entry.title,
+              brushSpanCols: spanCols,
+              nonce: Date.now(),
+            });
           } else if (entry.category === 'bonuses') {
             setExternalBrush({ ref, category: 'object', kind: 'collectible', title: entry.title, nonce: Date.now() });
           } else if (entry.category === 'decorations') {

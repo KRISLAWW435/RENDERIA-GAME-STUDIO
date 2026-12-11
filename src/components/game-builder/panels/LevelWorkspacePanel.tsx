@@ -62,9 +62,10 @@ import type {
   TileCategory,
 } from '../../../types/project';
 import { analyzeLevelBalance } from '../../../utils/balanceCheck';
-import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
+import { isJpegImageFile, runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import { createDefaultLesson1Goal } from '../../../utils/lesson2MarkQuests';
 import { soundFx } from '../../../utils/soundFx';
+import { AssetBackgroundHelp } from '../../common/AssetBackgroundHelp';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { GameRulesStep } from '../../mission-runner/steps/GameRulesStep';
@@ -607,15 +608,24 @@ export function LevelWorkspacePanel({
   };
 
   const commitUploadedAsset = async (file: File, purpose: AssetPurpose) => {
+    const isBackground = purpose === 'background';
+    if (!isBackground && isJpegImageFile(file)) {
+      setPendingRawAsset(null);
+      setAlphaWarning(
+        `Файл «${file.name}» в формате JPG не поддерживает прозрачный фон — вокруг объекта останется прямоугольник. Удали фон в PhotoRoom, сохрани PNG и загрузи его сюда.`,
+      );
+      soundFx.playError();
+      return;
+    }
     const assetId = `${purpose}-${Date.now()}`;
     const check = await runTechnicalImageCheck(
       file,
-      purpose === 'background' ? 'background' : 'character',
+      isBackground ? 'background' : 'object',
     );
     await saveAssetBlob(project.projectId, assetId, file, file.name);
     const ref = `blob:${assetId}`;
 
-    if (purpose !== 'background' && !check.hasAlpha) {
+    if (!isBackground && !check.hasAlpha) {
       setPendingRawAsset({ file, purpose });
       setAlphaWarning(
         `Файл «${file.name}» загружен без прозрачного фона. Можешь убрать белый фон локально кнопкой ниже или через PhotoRoom.`,
@@ -976,12 +986,23 @@ export function LevelWorkspacePanel({
                   setAssetUploadKind(customObjKind);
                   assetUploadRef.current?.click();
                 }}
-                className="px-3 py-1.5 rounded-lg bg-[#9679DD] text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-[#9679DD] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Upload className="w-3 h-3" />
                 <span>Загрузить PNG</span>
               </button>
             </div>
+            <AssetBackgroundHelp
+              variant="light"
+              compact
+              objectLabel={
+                defaultKind === 'collectible'
+                  ? 'бонусный предмет'
+                  : defaultKind === 'hazard'
+                    ? 'препятствие'
+                    : 'враг'
+              }
+            />
           </div>
         )}
       </div>

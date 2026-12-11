@@ -51,7 +51,7 @@ import {
   resolveProjectHeroIdleCandidates,
 } from '../../../utils/heroConfig';
 import { extractHeroPassport } from '../../../utils/heroPromptBuilder';
-import { runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
+import { isJpegImageFile, runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import {
   LESSON3_LOCOMOTION_CARDS,
   buildLesson3AttackPosePrompt,
@@ -63,6 +63,7 @@ import {
 } from '../../../utils/lesson3Prompts';
 import { soundFx } from '../../../utils/soundFx';
 import { getMarkSpriteKey } from '../../../utils/spriteAssets';
+import { AssetBackgroundHelp } from '../../common/AssetBackgroundHelp';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { SpriteNormalizationPreviewModal } from '../../common/SpriteNormalizationPreviewModal';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
@@ -472,6 +473,13 @@ export function Lesson3AttackStep({
     setBusy(true);
     setUploadError('');
     try {
+      if (isJpegImageFile(file)) {
+        setUploadError(
+          'Формат JPG не поддерживает прозрачный фон — вокруг героя останется прямоугольный фон. Удали фон в PhotoRoom и загрузи прозрачный PNG.',
+        );
+        soundFx.playError();
+        return;
+      }
       const refBounds = idleNormMeta ? [idleNormMeta.bounds] : [];
       const analysis = await analyzeUploadedCharacterSpriteFile(file, {
         virtualSize,
@@ -740,11 +748,25 @@ export function Lesson3AttackStep({
     setBusy(true);
     setUploadError('');
     try {
-      const check = await runTechnicalImageCheck(file, 'character');
-      if (!skipBgCheck && !check.hasAlpha && check.passed !== false) {
+      if (isJpegImageFile(file)) {
+        setUploadError(
+          'Формат JPG не поддерживает прозрачный фон — вокруг снаряда останется прямоугольный фон. Удали фон в PhotoRoom и загрузи PNG.',
+        );
+        soundFx.playError();
+        return;
+      }
+      const check = await runTechnicalImageCheck(file, 'object');
+      if (!check.passed && (check.width ?? 0) >= 96 && (check.height ?? 0) >= 96 && !check.hasAlpha && !skipBgCheck) {
         setBgModalFile(file);
         setBgModalTarget('projectile');
-        setBusy(false);
+        return;
+      }
+      if (!check.passed && !skipBgCheck) {
+        setUploadError(
+          check.warnings[0] ||
+            'Снаряд должен быть прозрачным PNG с чётким контуром. Проверь изображение в PhotoRoom.',
+        );
+        soundFx.playError();
         return;
       }
 
@@ -1228,7 +1250,7 @@ export function Lesson3AttackStep({
         </div>
 
         {canBuildValidPrompt ? (
-          <div className="space-y-2">
+          <div className="space-y-3">
             <div className="text-xs text-[#4C656C] flex items-center gap-2">
               <span
                 className="w-3.5 h-3.5 rounded-sm border border-[#BBD0CC] inline-block shrink-0"
@@ -1241,6 +1263,7 @@ export function Lesson3AttackStep({
             <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 text-xs text-[#263D45] leading-relaxed select-all">
               {attackPrompt}
             </div>
+            <AssetBackgroundHelp variant="light" objectLabel="поза атаки" />
           </div>
         ) : (
           <div className="rounded-2xl border border-[#F3C54A] bg-[#FFFDF4] p-3.5 text-xs text-[#6E5109]">
@@ -1716,6 +1739,20 @@ export function Lesson3AttackStep({
                   </button>
                 )}
               </div>
+
+              <AssetBackgroundHelp
+                variant="light"
+                compact
+                objectLabel="снаряд"
+                onOpenBuiltInRemover={
+                  lastProjectileFile
+                    ? () => {
+                        setBgModalFile(lastProjectileFile);
+                        setBgModalTarget('projectile');
+                      }
+                    : undefined
+                }
+              />
 
               {/* Live Projectile Preview + Size, Glow & Sound Controls */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">

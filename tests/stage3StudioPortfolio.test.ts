@@ -314,7 +314,7 @@ test('Stage 3 UI Contracts: Completion Screen, Studio Hub, Standalone Player, Po
   assert.equal(studioSrc.includes('Мои проекты'), true);
   assert.equal(studioSrc.includes('+ Новый проект'), true);
   assert.equal(studioSrc.includes('Играть'), true);
-  assert.equal(studioSrc.includes('Редактировать'), true);
+  assert.equal(studioSrc.includes('Редактировать'), false);
   assert.equal(studioSrc.includes('Персонаж и готовность'), true);
   assert.equal(studioSrc.includes('Созданные персонажи в твоих играх'), true);
   assert.equal(studioSrc.includes('Что уже готово'), true);

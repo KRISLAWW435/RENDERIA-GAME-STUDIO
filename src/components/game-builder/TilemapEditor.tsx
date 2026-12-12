@@ -1955,7 +1955,26 @@ export function TilemapEditor({
       const x = c.col * cellPx;
       const y = c.row * cellPx;
 
-      if (spanCols > 1) {
+      if (spanCols > 1 && isCloudTileRef(c.ref)) {
+        for (let sc = 0; sc < spanCols; sc++) {
+          const segCol = c.col + sc;
+          drawModularTileCell(
+            ctx,
+            x + sc * cellPx,
+            y,
+            cellPx,
+            cellPx,
+            c.ref,
+            {
+              top: matchesSolidNeighbor(c, segCol, c.row - 1),
+              bottom: matchesSolidNeighbor(c, segCol, c.row + 1),
+              left: sc === 0 ? matchesSolidNeighbor(c, c.col - 1, c.row) : true,
+              right: sc === spanCols - 1 ? matchesSolidNeighbor(c, c.col + spanCols, c.row) : true,
+            },
+            { drawMovingBadge: false, colHint: segCol },
+          );
+        }
+      } else if (spanCols > 1) {
         const spanW = spanCols * cellPx;
         const src = resolveSrcForRef(c.ref);
         const img = getCachedCanvasImg(src);
@@ -1986,12 +2005,21 @@ export function TilemapEditor({
         const nBottom = matchesSolidNeighbor(c, c.col, c.row + 1);
         const nLeft = matchesSolidNeighbor(c, c.col - 1, c.row);
         const nRight = matchesSolidNeighbor(c, c.col + 1, c.row);
-        const drewModular = drawModularTileCell(ctx, x, y, cellPx, cellPx, c.ref, {
-          top: nTop,
-          bottom: nBottom,
-          left: nLeft,
-          right: nRight,
-        });
+        const drewModular = drawModularTileCell(
+          ctx,
+          x,
+          y,
+          cellPx,
+          cellPx,
+          c.ref,
+          {
+            top: nTop,
+            bottom: nBottom,
+            left: nLeft,
+            right: nRight,
+          },
+          { drawMovingBadge: false, colHint: c.col },
+        );
         if (!drewModular) {
           const src = resolveSrcForRef(c.ref);
           const img = getCachedCanvasImg(src);
@@ -4318,17 +4346,72 @@ export function TilemapEditor({
                       : undefined
                   }
                   onUpdateCell={(col, row, updater) => {
-                    const group =
-                      selectedActiveLayer === 'decor'
-                        ? []
-                        : getSpanGroupCells(tilemap, col, row);
-                    const colsToUpdate = group.length > 1 ? group.map((c) => c.col) : [col];
+                    const targetsMap = new Map<string, { col: number; row: number }>();
+                    targetsMap.set(`${col},${row}`, { col, row });
+                    if (selectedActiveLayer !== 'decor') {
+                      const spanGroup = getSpanGroupCells(tilemap, col, row);
+                      for (const scCell of spanGroup) {
+                        targetsMap.set(`${scCell.col},${scCell.row}`, {
+                          col: scCell.col,
+                          row: scCell.row,
+                        });
+                      }
+                      const targetCell = foregroundCellMap.get(`${col},${row}`);
+                      if (
+                        targetCell &&
+                        resolveTileKind(targetCell) === 'solid' &&
+                        resolveCellPlatformType(targetCell) === 'moving'
+                      ) {
+                        const targetCloud = isCloudTileRef(targetCell.ref);
+                        const targetDirMode =
+                          targetCell.platformConfig?.direction === 'horizontal' ||
+                          targetCell.platformConfig?.direction === 'left' ||
+                          targetCell.platformConfig?.direction === 'right'
+                            ? 'horizontal'
+                            : 'vertical';
+                        const targetRawDir =
+                          targetCell.platformConfig?.direction ||
+                          (targetDirMode === 'vertical' ? 'vertical' : 'right');
+                        const targetSig = `${targetDirMode}:${targetRawDir}`;
+                        const queue: Array<{ col: number; row: number }> = [{ col, row }];
+                        while (queue.length > 0) {
+                          const cur = queue.shift()!;
+                          for (const [dc, dr] of [
+                            [1, 0],
+                            [-1, 0],
+                            [0, 1],
+                            [0, -1],
+                          ]) {
+                            const nc = cur.col + dc;
+                            const nr = cur.row + dr;
+                            const nk = `${nc},${nr}`;
+                            if (targetsMap.has(nk)) continue;
+                            const cand = foregroundCellMap.get(nk);
+                            if (!cand || resolveTileKind(cand) !== 'solid') continue;
+                            if (resolveCellPlatformType(cand) !== 'moving') continue;
+                            if (isCloudTileRef(cand.ref) !== targetCloud) continue;
+                            const candDirMode =
+                              cand.platformConfig?.direction === 'horizontal' ||
+                              cand.platformConfig?.direction === 'left' ||
+                              cand.platformConfig?.direction === 'right'
+                                ? 'horizontal'
+                                : 'vertical';
+                            const candRawDir =
+                              cand.platformConfig?.direction ||
+                              (candDirMode === 'vertical' ? 'vertical' : 'right');
+                            if (`${candDirMode}:${candRawDir}` !== targetSig) continue;
+                            targetsMap.set(nk, { col: nc, row: nr });
+                            queue.push({ col: nc, row: nr });
+                          }
+                        }
+                      }
+                    }
                     let nextMap = tilemap;
-                    for (const tc of colsToUpdate) {
+                    for (const pt of targetsMap.values()) {
                       nextMap = updateCellAtCoordinates(
                         nextMap,
-                        tc,
-                        row,
+                        pt.col,
+                        pt.row,
                         updater,
                         selectedActiveLayer,
                       );

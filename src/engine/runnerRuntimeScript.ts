@@ -674,6 +674,8 @@ export const STANDALONE_RUNNER_JS = `
       solidTiles: [],
       movingPlatforms: [],
       ridingPlatformId: null,
+      ridingPlatformVx: 0,
+      jumpCarryVx: 0,
       decorTiles: [],
       springs: [],
       checkpoints: [],
@@ -699,6 +701,10 @@ export const STANDALONE_RUNNER_JS = `
       levelLength: 3600,
       jumpHeld: false,
       jumpBufferTimer: 0,
+      coyoteTimer: 0,
+      coyoteCarryVx: 0,
+      coyoteSticky: false,
+      coyoteStickyCfg: null,
       heldLeft: false,
       heldRight: false,
       touchLeft: false,
@@ -1041,6 +1047,8 @@ export const STANDALONE_RUNNER_JS = `
       state.solidTiles = [];
       state.movingPlatforms = [];
       state.ridingPlatformId = null;
+      state.ridingPlatformVx = 0;
+      state.jumpCarryVx = 0;
       state.decorTiles = [];
       state.springs = [];
       state.checkpoints = [];
@@ -1069,6 +1077,10 @@ export const STANDALONE_RUNNER_JS = `
       state.portalHintText = '';
       state.portalTransition = null;
       state.jumpBufferTimer = 0;
+      state.coyoteTimer = 0;
+      state.coyoteCarryVx = 0;
+      state.coyoteSticky = false;
+      state.coyoteStickyCfg = null;
 
       var rules = getRules();
       var pg = getLevelPrimaryGoal(lvl, rules);
@@ -1308,6 +1320,40 @@ export const STANDALONE_RUNNER_JS = `
           }
         }
 
+        // Defensively synthesize missing sibling colliders for spanCols > 1 platforms without isSpanPart entries
+        var initialSolidCount = state.solidTiles.length;
+        for (var ssi = 0; ssi < initialSolidCount; ssi++) {
+          var anchorTile = state.solidTiles[ssi];
+          if (!anchorTile || anchorTile.isSpanPart || anchorTile.spanCols <= 1) continue;
+          for (var scReg = 1; scReg < anchorTile.spanCols; scReg++) {
+            var sibCol = anchorTile.col + scReg;
+            if (sibCol >= cols) break;
+            var sibKey = sibCol + ',' + anchorTile.row;
+            if (state.solidMap[sibKey]) continue;
+            var sibTile = {
+              col: sibCol,
+              row: anchorTile.row,
+              x: sibCol * ts,
+              y: anchorTile.y,
+              w: ts,
+              h: ts,
+              spanCols: anchorTile.spanCols,
+              anchorCol: anchorTile.col,
+              isSpanPart: true,
+              ref: anchorTile.ref,
+              category: anchorTile.category,
+              platformType: anchorTile.platformType,
+              platformConfig: anchorTile.platformConfig,
+              isSolidActive: true,
+              platState: 'intact',
+              stateTimer: 0,
+              bounceAnimTimer: 0
+            };
+            state.solidTiles.push(sibTile);
+            state.solidMap[sibKey] = sibTile;
+          }
+        }
+
         if (Array.isArray(tm.decorCells)) {
           for (var dci = 0; dci < tm.decorCells.length; dci++) {
             var dCell = tm.decorCells[dci];
@@ -1336,8 +1382,8 @@ export const STANDALONE_RUNNER_JS = `
           if (!mc || !mc.ref) continue;
           var mcKind = mc.kind || ((mc.category === 'surface' || mc.category === 'platform') ? 'solid' : '');
           if (mcKind !== 'solid') continue;
-          var mcMoving = Boolean((mc.platformConfig && mc.platformConfig.type === 'moving') || mc.ref === 'preset:tile:cloud-moving');
-          if (!mcMoving) continue;
+          var mcType = (mc.platformConfig && mc.platformConfig.type) || (mc.ref === 'preset:tile:cloud-moving' ? 'moving' : 'normal');
+          if (mcType !== 'moving') continue;
           var mcCol = Math.floor(mc.col);
           var mcRow = Math.floor(mc.row);
           if (mcCol < 0 || mcCol >= cols || mcRow < 0 || mcRow >= rows) continue;
@@ -1350,7 +1396,7 @@ export const STANDALONE_RUNNER_JS = `
           var mDist = clampNum(Number(mCfg.distanceCells) || 3, 1, mMaxDist);
           var mSpd = clampNum(Number(mCfg.speedPxSec) || 75, 20, 260);
           var mk = mcCol + ',' + mcRow;
-            mpAllMap[mk] = {
+          mpAllMap[mk] = {
             col: mcCol,
             row: mcRow,
             ref: mc.ref,
@@ -1365,6 +1411,12 @@ export const STANDALONE_RUNNER_JS = `
           };
           mpAllKeys.push(mk);
         }
+
+        mpAllKeys.sort(function(ka, kb) {
+          var a = mpAllMap[ka];
+          var b = mpAllMap[kb];
+          return a.row !== b.row ? (a.row - b.row) : (a.col - b.col);
+        });
 
         for (var mki = 0; mki < mpAllKeys.length; mki++) {
           var startKey = mpAllKeys[mki];
@@ -1403,6 +1455,7 @@ export const STANDALONE_RUNNER_JS = `
           var grpCells = [];
           for (var gci = 0; gci < comp.length; gci++) {
             var gc = comp[gci];
+            var gcSpan = gc.spanCols || 1;
             grpCells.push({
               col: gc.col,
               row: gc.row,
@@ -1410,14 +1463,15 @@ export const STANDALONE_RUNNER_JS = `
               oy: (gc.row - minR) * ts,
               w: ts,
               h: ts,
-              spanCols: gc.spanCols || 1,
+              spanCols: gcSpan,
               isSpanPart: Boolean(gc.isSpanPart),
               ref: gc.ref,
               neighbors: {
                 top: Boolean(compKeySet[gc.col + ',' + (gc.row - 1)]),
                 bottom: Boolean(compKeySet[gc.col + ',' + (gc.row + 1)]),
                 left: Boolean(compKeySet[(gc.col - 1) + ',' + gc.row]),
-                right: Boolean(compKeySet[(gc.col + 1) + ',' + gc.row])
+                right: Boolean(compKeySet[(gc.col + 1) + ',' + gc.row]),
+                spanRight: Boolean(compKeySet[(gc.col + gcSpan) + ',' + gc.row])
               }
             });
           }
@@ -1432,19 +1486,26 @@ export const STANDALONE_RUNNER_JS = `
           var grpMaxX = seed.dirMode === 'horizontal'
             ? (seed.rawDir === 'left' ? grpBaseX : Math.min(state.levelLength - grpW, grpBaseX + grpDistPx))
             : grpBaseX;
-          var grpMinY = seed.dirMode === 'vertical' ? Math.max(ts * 0.5, grpBaseY - grpDistPx) : grpBaseY;
-          var grpMaxY = seed.dirMode === 'vertical' ? Math.min(H - grpH, grpMinY + grpDistPx) : grpBaseY;
+          var grpMinY = seed.dirMode === 'vertical'
+            ? Math.max(Math.min(grpBaseY, ts * 0.5), grpBaseY - grpDistPx)
+            : grpBaseY;
+          var grpMaxY = seed.dirMode === 'vertical'
+            ? Math.max(grpMinY, Math.min(H - grpH, grpBaseY))
+            : grpBaseY;
+          var grpStartX = clampNum(grpBaseX, grpMinX, grpMaxX);
+          var grpStartY = clampNum(grpBaseY, grpMinY, grpMaxY);
           var grpInitDir = (seed.dirMode === 'horizontal' && seed.rawDir === 'left') || seed.dirMode === 'vertical' ? -1 : 1;
           state.movingPlatforms.push({
             id: 'mpg-' + minC + ',' + minR,
             col: minC,
             row: minR,
-            x: grpBaseX,
-            y: grpBaseY,
-            prevX: grpBaseX,
-            prevY: grpBaseY,
+            x: grpStartX,
+            y: grpStartY,
+            prevX: grpStartX,
+            prevY: grpStartY,
             dx: 0,
             dy: 0,
+            vx: seed.dirMode === 'horizontal' ? (grpInitDir * seed.speed) : 0,
             w: grpW,
             h: grpH,
             baseX: grpBaseX,
@@ -1650,9 +1711,21 @@ export const STANDALONE_RUNNER_JS = `
         if (!state.isGrounded) {
           for (var mpi = 0; mpi < state.movingPlatforms.length; mpi++) {
             var mpInit = state.movingPlatforms[mpi];
-            if (mpInit.col === spCol && mpInit.row === spRow + 1) {
+            var mpSpawnHit = (mpInit.col === spCol && mpInit.row === spRow + 1);
+            if (!mpSpawnHit && mpInit.cells && mpInit.cells.length) {
+              for (var mciInit = 0; mciInit < mpInit.cells.length; mciInit++) {
+                var mCellInit = mpInit.cells[mciInit];
+                var mSpanInit = mCellInit.isSpanPart ? 1 : Math.max(1, mCellInit.spanCols || 1);
+                if (mCellInit.row === spRow + 1 && spCol >= mCellInit.col && spCol < mCellInit.col + mSpanInit) {
+                  mpSpawnHit = true;
+                  break;
+                }
+              }
+            }
+            if (mpSpawnHit) {
               state.isGrounded = true;
               state.ridingPlatformId = mpInit.id;
+              state.ridingPlatformVx = mpInit.direction === 'horizontal' ? (Number(mpInit.vx) || 0) : 0;
               break;
             }
           }
@@ -1887,7 +1960,7 @@ export const STANDALONE_RUNNER_JS = `
           var footVisW = ((b.footW && b.footW > 0) ? b.footW : b.w) * drawScale;
           var tightPlatHitW = Math.min(
             hitWPlat,
-            Math.max(Math.round(ts * 0.38), Math.round(Math.min(visW * 0.74, footVisW * 0.92)))
+            Math.max(Math.round(ts * 0.48), Math.round(Math.min(visW * 0.74, footVisW * 0.92)))
           );
           var tightPlatHitH = Math.min(
             hitHPlat,
@@ -1965,7 +2038,8 @@ export const STANDALONE_RUNNER_JS = `
       if (isPlatformerLevel(lvl) && lvl.tilemap && lvl.tilemap.disableJump) {
         return;
       }
-      if (!state.isGrounded) {
+      var canCoyoteJump = isPlatformerLevel(lvl) && !state.isGrounded && (state.coyoteTimer || 0) > 0 && state.playerVy >= 0;
+      if (!state.isGrounded && !canCoyoteJump) {
         state.jumpBufferTimer = 0.09;
         return;
       }
@@ -1974,17 +2048,37 @@ export const STANDALONE_RUNNER_JS = `
       if (isPlatformerLevel(lvl)) {
         var jumpVel = gp.jumpVelocityPxSec || (lvl.tilemap && lvl.tilemap.jumpVelocityPxSec) || Math.abs(JUMP_MAP[lvl.jumpPreset] || 710);
         var jumpMult = 1;
-        if (state.standingPlatformType === 'sticky') {
-          var sInt = clampNum(Number((state.standingPlatformCfg && state.standingPlatformCfg.intensity) || 0.65), 0.2, 1);
+        var isStickyJump = state.standingPlatformType === 'sticky' || (canCoyoteJump && state.coyoteSticky);
+        if (isStickyJump) {
+          var stickyCfgSrc = state.standingPlatformType === 'sticky' ? state.standingPlatformCfg : state.coyoteStickyCfg;
+          var sInt = clampNum(Number((stickyCfgSrc && stickyCfgSrc.intensity) || 0.65), 0.2, 1);
           jumpMult = clampNum(1 - sInt * 0.22, 0.72, 0.92);
         }
         state.playerVy = -Math.abs(Number(jumpVel) || 710) * jumpMult * energyJumpBoost;
       } else {
         state.playerVy = (JUMP_MAP[lvl.jumpPreset] || -710) * energyJumpBoost;
       }
+      var nextJumpCarryVx = 0;
+      if (isPlatformerLevel(lvl) && state.ridingPlatformId) {
+        for (var jmi = 0; jmi < state.movingPlatforms.length; jmi++) {
+          var jumpMp = state.movingPlatforms[jmi];
+          if (jumpMp.id === state.ridingPlatformId && jumpMp.direction === 'horizontal') {
+            nextJumpCarryVx = Number(jumpMp.vx) || 0;
+            break;
+          }
+        }
+      } else if (canCoyoteJump) {
+        nextJumpCarryVx = Number(state.coyoteCarryVx) || 0;
+      }
       state.isGrounded = false;
       state.wasGrounded = false;
       state.ridingPlatformId = null;
+      state.ridingPlatformVx = 0;
+      state.jumpCarryVx = nextJumpCarryVx;
+      state.coyoteTimer = 0;
+      state.coyoteCarryVx = 0;
+      state.coyoteSticky = false;
+      state.coyoteStickyCfg = null;
       state.standingPlatformType = 'normal';
       state.standingPlatformCfg = null;
       state.jumpBufferTimer = 0;
@@ -2085,6 +2179,12 @@ export const STANDALONE_RUNNER_JS = `
       state.isGrounded = true;
       state.wasGrounded = true;
       state.ridingPlatformId = null;
+      state.ridingPlatformVx = 0;
+      state.jumpCarryVx = 0;
+      state.coyoteTimer = 0;
+      state.coyoteCarryVx = 0;
+      state.coyoteSticky = false;
+      state.coyoteStickyCfg = null;
       state.standingPlatformType = 'normal';
       state.standingPlatformCfg = null;
       state.stickyHoldTimer = 0;
@@ -2377,6 +2477,12 @@ export const STANDALONE_RUNNER_JS = `
               state.playerVy = -300;
               state.isGrounded = false;
               state.ridingPlatformId = null;
+              state.ridingPlatformVx = 0;
+              state.jumpCarryVx = 0;
+              state.coyoteTimer = 0;
+              state.coyoteCarryVx = 0;
+              state.coyoteSticky = false;
+              state.coyoteStickyCfg = null;
             }
           }
         }
@@ -2409,9 +2515,13 @@ export const STANDALONE_RUNNER_JS = `
       if (state.jumpBufferTimer > 0) {
         state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
       }
+      if (state.coyoteTimer > 0) {
+        state.coyoteTimer = Math.max(0, state.coyoteTimer - dt);
+      }
       updateParticles(dt);
 
       // Update special platform states (breakable, disappearing, bouncy animation)
+      var respawnHeroBox = getPlayerHitbox();
       for (var stIdx = 0; stIdx < state.solidTiles.length; stIdx++) {
         var sT = state.solidTiles[stIdx];
         if (sT.bounceAnimTimer > 0) sT.bounceAnimTimer = Math.max(0, sT.bounceAnimTimer - dt);
@@ -2442,10 +2552,29 @@ export const STANDALONE_RUNNER_JS = `
           } else if (sT.platState === 'gone') {
             sT.stateTimer -= dt;
             if (sT.stateTimer <= 0) {
-              sT.platState = 'intact';
-              sT.isSolidActive = true;
-              sT.stateTimer = 0;
-              spawnParticles(sT.x + sT.w * 0.5, sT.y + sT.h * 0.5, '#A7F3D0', 6, 90, 90);
+              var grpStartX = sT.spanCols > 1 ? sT.anchorCol * sT.w : sT.x;
+              var grpWidth = sT.w * (sT.spanCols > 1 ? sT.spanCols : 1);
+              var heroOverlapsTile = (
+                respawnHeroBox.x < grpStartX + grpWidth - 1 &&
+                respawnHeroBox.x + respawnHeroBox.w > grpStartX + 1 &&
+                respawnHeroBox.y < sT.y + sT.h - 1 &&
+                respawnHeroBox.y + respawnHeroBox.h > sT.y + 1
+              );
+              if (heroOverlapsTile) {
+                if (sT.spanCols > 1) {
+                  for (var rsc = 0; rsc < sT.spanCols; rsc++) {
+                    var rSib = state.solidMap[(sT.anchorCol + rsc) + ',' + sT.row];
+                    if (rSib && rSib.platState === 'gone') rSib.stateTimer = 0.08;
+                  }
+                } else {
+                  sT.stateTimer = 0.08;
+                }
+              } else {
+                sT.platState = 'intact';
+                sT.isSolidActive = true;
+                sT.stateTimer = 0;
+                spawnParticles(sT.x + sT.w * 0.5, sT.y + sT.h * 0.5, '#A7F3D0', 6, 90, 90);
+              }
             }
           }
         }
@@ -2454,6 +2583,7 @@ export const STANDALONE_RUNNER_JS = `
       // Update moving platforms & compute per-frame deltas
       var ridingDeltaX = 0;
       var ridingDeltaY = 0;
+      state.ridingPlatformVx = 0;
       for (var mpi = 0; mpi < state.movingPlatforms.length; mpi++) {
         var mp = state.movingPlatforms[mpi];
         mp.prevX = mp.x;
@@ -2469,9 +2599,11 @@ export const STANDALONE_RUNNER_JS = `
         }
         mp.dx = mp.x - mp.prevX;
         mp.dy = mp.y - mp.prevY;
+        mp.vx = dt > 0 ? (mp.dx / dt) : 0;
         if (state.isGrounded && state.ridingPlatformId === mp.id) {
           ridingDeltaX = mp.dx;
           ridingDeltaY = mp.dy;
+          state.ridingPlatformVx = mp.vx;
         }
       }
 
@@ -2533,35 +2665,42 @@ export const STANDALONE_RUNNER_JS = `
       var halfW = m.hitW * 0.5;
       var hitH = m.hitH;
 
-      // Apply carried platform delta before hero horizontal movement
-      if (ridingDeltaX !== 0 || ridingDeltaY !== 0) {
-        state.playerX += ridingDeltaX;
-        state.playerY += ridingDeltaY;
-      }
+      var preMoveX = state.playerX;
+      var preMoveBottom = state.playerY;
+      var preMoveTop = state.playerY - hitH;
 
-      // X axis movement + solid AABB collision
-      var totalDx = state.playerVx * dt + ridingDeltaX;
-      state.playerX += state.playerVx * dt;
+      // X axis carry + hero horizontal movement + directional solid AABB collision
+      var airCarryVx = (!state.isGrounded && !state.ridingPlatformId) ? (state.jumpCarryVx || 0) : 0;
+      var totalDx = (state.playerVx + airCarryVx) * dt + ridingDeltaX;
+      state.playerX += totalDx;
       if (state.playerX - halfW < 0) {
         state.playerX = halfW;
         state.playerVx = 0;
+        state.jumpCarryVx = 0;
       }
       if (state.playerX + halfW > state.levelLength) {
         state.playerX = state.levelLength - halfW;
         state.playerVx = 0;
+        state.jumpCarryVx = 0;
       }
 
+      var prevLeft = preMoveX - halfW;
+      var prevRight = preMoveX + halfW;
+      var xFaceTol = Math.max(6, Math.abs(totalDx) + 2);
       var xMinCol = Math.floor((state.playerX - halfW) / ts);
       var xMaxCol = Math.floor((state.playerX + halfW - 0.01) / ts);
-      var xMinRow = Math.floor((state.playerY - hitH + 1) / ts);
-      var xMaxRow = Math.floor((state.playerY - 1) / ts);
+      var xMinRow = Math.floor((preMoveTop + 1.5) / ts);
+      var xMaxRow = Math.floor((preMoveBottom - 1.5) / ts);
       if (totalDx > 0) {
         for (var xc = xMinCol; xc <= xMaxCol; xc++) {
+          var wallLeftX = xc * ts;
+          if (prevRight > wallLeftX + xFaceTol) continue;
           var hitR = false;
           for (var xr = xMinRow; xr <= xMaxRow; xr++) {
             if (isSolidCellActive(xc, xr)) {
-              state.playerX = xc * ts - halfW - 0.01;
+              state.playerX = wallLeftX - halfW - 0.01;
               if (state.playerVx > 0) state.playerVx = 0;
+              if (state.jumpCarryVx > 0) state.jumpCarryVx = 0;
               hitR = true;
               break;
             }
@@ -2570,11 +2709,14 @@ export const STANDALONE_RUNNER_JS = `
         }
       } else if (totalDx < 0) {
         for (var xcL = xMaxCol; xcL >= xMinCol; xcL--) {
+          var wallRightX = (xcL + 1) * ts;
+          if (prevLeft < wallRightX - xFaceTol) continue;
           var hitL = false;
           for (var xrL = xMinRow; xrL <= xMaxRow; xrL++) {
             if (isSolidCellActive(xcL, xrL)) {
-              state.playerX = (xcL + 1) * ts + halfW + 0.01;
+              state.playerX = wallRightX + halfW + 0.01;
               if (state.playerVx < 0) state.playerVx = 0;
+              if (state.jumpCarryVx < 0) state.jumpCarryVx = 0;
               hitL = true;
               break;
             }
@@ -2583,36 +2725,105 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Y axis gravity + solid AABB & moving platform collision
+      // Y axis carry + gravity + ceiling & solid/moving platform collision
       var prevGroundedPlat = Boolean(state.isGrounded);
-      var prevBottom = state.playerY;
-      var prevTop = state.playerY - hitH;
+      var prevStandingSticky = state.standingPlatformType === 'sticky';
+      var prevStandingStickyCfg = state.standingPlatformCfg;
+      var prevRidingVx = state.ridingPlatformVx || 0;
       state.playerVy = Math.min(1150, state.playerVy + GRAVITY * dt);
-      state.playerY += state.playerVy * dt;
+      state.playerY += ridingDeltaY + state.playerVy * dt;
       state.isGrounded = false;
       state.ridingPlatformId = null;
 
-      var supportHalf = Math.min(halfW * 0.58, Math.max(5, Math.round(ts * 0.24)));
-      var footLeft = state.playerX - supportHalf;
-      var footRight = state.playerX + supportHalf;
+      var supportHalf = Math.min(halfW * 0.58, Math.max(2, Math.round(ts * 0.05)));
+      var landHalf = prevGroundedPlat ? supportHalf : Math.max(supportHalf, Math.min(halfW * 0.72, Math.round(ts * 0.28)));
+      var footLeft = state.playerX - landHalf;
+      var footRight = state.playerX + landHalf;
       var yMinCol = Math.floor(footLeft / ts);
       var yMaxCol = Math.floor((footRight - 0.01) / ts);
+
+      var headLeft = state.playerX - halfW + 1.5;
+      var headRight = state.playerX + halfW - 1.5;
+      if (headRight <= headLeft) {
+        headLeft = footLeft;
+        headRight = footRight;
+      }
+      var hMinCol = Math.floor(headLeft / ts);
+      var hMaxCol = Math.floor((headRight - 0.01) / ts);
+
       var yMinRow = Math.floor((state.playerY - hitH) / ts);
       var yMaxRow = Math.floor(state.playerY / ts);
 
+      function hasCeilingOverlapAtBottom(candBottomY, stepDy) {
+        var cTop = candBottomY - hitH;
+        var cMinR = Math.floor((cTop + 0.5) / ts);
+        var cMaxHeadR = Math.floor((cTop + Math.max(8, Math.min(ts * 0.45, hitH * 0.38))) / ts);
+        var maxOverheadBot = cTop + Math.max(12, Math.abs(stepDy || 0) + hitH * 0.38);
+        for (var cr = cMinR; cr <= cMaxHeadR; cr++) {
+          var cellBot = (cr + 1) * ts;
+          if (cellBot > maxOverheadBot) continue;
+          for (var cc = hMinCol; cc <= hMaxCol; cc++) {
+            if (isSolidCellActive(cc, cr)) return true;
+          }
+        }
+        return false;
+      }
+
+      function hasBodyClearanceAt(candX, candBottomY) {
+        var cMinC = Math.floor((candX - halfW + 0.5) / ts);
+        var cMaxC = Math.floor((candX + halfW - 0.5) / ts);
+        var cMinR = Math.floor((candBottomY - hitH + 1.5) / ts);
+        var cMaxR = Math.floor((candBottomY - 1.5) / ts);
+        for (var cr = cMinR; cr <= cMaxR; cr++) {
+          for (var cc = cMinC; cc <= cMaxC; cc++) {
+            if (isSolidCellActive(cc, cr)) return false;
+          }
+        }
+        return true;
+      }
+
+      var netMovedUp = (state.playerY - hitH) < preMoveTop;
+      var hitStaticCeiling = false;
+      if (state.playerVy < 0 || (ridingDeltaY < 0 && netMovedUp)) {
+        var headStartRow = Math.floor(preMoveTop / ts);
+        var headTol = Math.max(4, Math.abs(ridingDeltaY) + 2);
+        for (var yrU = headStartRow; yrU >= yMinRow; yrU--) {
+          var tileBot = (yrU + 1) * ts;
+          if (preMoveTop < tileBot - headTol) continue;
+          var bonked = false;
+          for (var ycU = hMinCol; ycU <= hMaxCol; ycU++) {
+            if (isSolidCellActive(ycU, yrU)) {
+              state.playerY = tileBot + hitH + 0.01;
+              if (state.playerVy < 0) state.playerVy = 0;
+              bonked = true;
+              hitStaticCeiling = true;
+              break;
+            }
+          }
+          if (bonked) break;
+        }
+      }
+      if (hitStaticCeiling) {
+        yMaxRow = Math.floor(state.playerY / ts);
+      }
+
       if (state.playerVy >= 0) {
-        var landStartRow = Math.max(0, Math.floor((prevBottom - 2) / ts));
+        var landStartRow = Math.max(0, Math.floor((preMoveBottom - 2) / ts));
+        var landTol = Math.max(6, Math.abs(ridingDeltaY) + 3);
         var bestLandY = null;
         var bestLandRow = -1;
         var bestRideId = null;
+        var bestRideSpan = null;
         for (var yr = landStartRow; yr <= yMaxRow; yr++) {
           var tileTop = yr * ts;
-          if (prevBottom > tileTop + Math.max(4, Math.abs(ridingDeltaY) + 2)) {
+          if (preMoveBottom > tileTop + landTol) {
             continue;
           }
           var landed = false;
           for (var yc = yMinCol; yc <= yMaxCol; yc++) {
-            if (isSolidCellActive(yc, yr)) {
+            var inCoreFoot = ((yc + 1) * ts > state.playerX - supportHalf) && (yc * ts < state.playerX + supportHalf - 0.01);
+            var validLedgeFromAbove = preMoveBottom <= tileTop + 0.5 && !isSolidCellActive(yc, yr - 1);
+            if (isSolidCellActive(yc, yr) && (inCoreFoot || validLedgeFromAbove)) {
               bestLandY = tileTop;
               bestLandRow = yr;
               landed = true;
@@ -2629,16 +2840,23 @@ export const STANDALONE_RUNNER_JS = `
             var mcX = mpCand.x + (mCell.ox || 0);
             var mcY = mpCand.y + (mCell.oy || 0);
             var mcPrevY = mpCand.prevY + (mCell.oy || 0);
-            var mcW = mCell.w || ts;
+            var mcSpan = mCell.isSpanPart ? 1 : Math.max(1, mCell.spanCols || 1);
+            var mcW = (mCell.w || ts) * mcSpan;
+            var inCoreMp = (state.playerX + supportHalf > mcX) && (state.playerX - supportHalf < mcX + mcW);
+            var mpEdgeTol = inCoreMp ? Math.max(6, Math.abs(mpCand.dy) + 3) : Math.max(0.5, -mpCand.dy + 1);
             if (
               footRight > mcX &&
               footLeft < mcX + mcW &&
-              prevBottom <= mcPrevY + Math.max(6, Math.abs(mpCand.dy) + 3) &&
+              preMoveBottom <= mcPrevY + mpEdgeTol &&
               state.playerY >= mcY - 1
             ) {
+              if ((mpCand.dy < 0 || hitStaticCeiling) && hasCeilingOverlapAtBottom(mcY, mpCand.dy)) {
+                continue;
+              }
               if (bestLandY === null || mcY < bestLandY) {
                 bestLandY = mcY;
                 bestRideId = mpCand.id;
+                bestRideSpan = { x: mcX, w: mcW };
               }
             }
           }
@@ -2648,6 +2866,7 @@ export const STANDALONE_RUNNER_JS = `
           state.playerVy = 0;
           state.isGrounded = true;
           state.ridingPlatformId = bestRideId;
+          state.jumpCarryVx = 0;
           if (!bestRideId && bestLandRow >= 0) {
             var landedTile = null;
             var bouncedTile = null;
@@ -2688,6 +2907,10 @@ export const STANDALONE_RUNNER_JS = `
               state.playerVy = -(baseJumpVel * bounceMult);
               state.isGrounded = false;
               state.ridingPlatformId = null;
+              state.coyoteTimer = 0;
+              state.coyoteCarryVx = 0;
+              state.coyoteSticky = false;
+              state.coyoteStickyCfg = null;
               state.standingPlatformType = 'normal';
               state.standingPlatformCfg = null;
               if (bouncedTile.spanCols > 1) {
@@ -2701,6 +2924,35 @@ export const STANDALONE_RUNNER_JS = `
               spawnParticles(state.playerX, bestLandY, '#2DD4BF', 8, 130, 120);
               audio.playSfx('jump');
             } else {
+              if (!prevGroundedPlat) {
+                var coreMinC = Math.floor((state.playerX - supportHalf) / ts);
+                var coreMaxC = Math.floor((state.playerX + supportHalf - 0.01) / ts);
+                var hasCoreSolid = false;
+                for (var ccCore = coreMinC; ccCore <= coreMaxC; ccCore++) {
+                  if (isSolidCellActive(ccCore, bestLandRow)) {
+                    hasCoreSolid = true;
+                    break;
+                  }
+                }
+                if (!hasCoreSolid) {
+                  var bestNudgeX = null;
+                  var bestNudgeDist = 9999;
+                  for (var lcN = yMinCol; lcN <= yMaxCol; lcN++) {
+                    if (!isSolidCellActive(lcN, bestLandRow) || isSolidCellActive(lcN, bestLandRow - 1)) continue;
+                    var candEdgeX = state.playerX < lcN * ts
+                      ? (lcN * ts + supportHalf + 0.5)
+                      : ((lcN + 1) * ts - supportHalf - 0.5);
+                    var nd = Math.abs(candEdgeX - state.playerX);
+                    if (nd < bestNudgeDist && hasBodyClearanceAt(candEdgeX, bestLandY)) {
+                      bestNudgeDist = nd;
+                      bestNudgeX = candEdgeX;
+                    }
+                  }
+                  if (bestNudgeX !== null) {
+                    state.playerX = bestNudgeX;
+                  }
+                }
+              }
               state.standingPlatformType = (landedTile && landedTile.platformType) || 'normal';
               state.standingPlatformCfg = (landedTile && landedTile.platformConfig) || null;
               if (!prevGroundedPlat && state.standingPlatformType === 'sticky') {
@@ -2709,6 +2961,17 @@ export const STANDALONE_RUNNER_JS = `
               }
             }
           } else {
+            if (!prevGroundedPlat && bestRideSpan) {
+              var mpCoreLeft = state.playerX - supportHalf;
+              var mpCoreRight = state.playerX + supportHalf;
+              if (mpCoreRight <= bestRideSpan.x) {
+                var mpNudgeL = bestRideSpan.x + supportHalf + 0.5;
+                if (hasBodyClearanceAt(mpNudgeL, bestLandY)) state.playerX = mpNudgeL;
+              } else if (mpCoreLeft >= bestRideSpan.x + bestRideSpan.w) {
+                var mpNudgeR = bestRideSpan.x + bestRideSpan.w - supportHalf - 0.5;
+                if (hasBodyClearanceAt(mpNudgeR, bestLandY)) state.playerX = mpNudgeR;
+              }
+            }
             state.standingPlatformType = 'moving';
             state.standingPlatformCfg = null;
           }
@@ -2719,24 +2982,23 @@ export const STANDALONE_RUNNER_JS = `
       } else {
         state.standingPlatformType = 'normal';
         state.standingPlatformCfg = null;
-        var headStartRow = Math.floor(prevTop / ts);
-        for (var yrU = headStartRow; yrU >= yMinRow; yrU--) {
-          var tileBot = (yrU + 1) * ts;
-          if (prevTop < tileBot - 2) continue;
-          var bonked = false;
-          for (var ycU = yMinCol; ycU <= yMaxCol; ycU++) {
-            if (isSolidCellActive(ycU, yrU)) {
-              state.playerY = tileBot + hitH + 0.01;
-              state.playerVy = 0;
-              bonked = true;
-              break;
-            }
-          }
-          if (bonked) break;
-        }
       }
 
-      if (state.isGrounded && state.jumpBufferTimer > 0 && !(tm && tm.disableJump)) {
+      if (state.isGrounded) {
+        state.coyoteTimer = 0.10;
+        state.coyoteCarryVx = state.ridingPlatformVx || 0;
+        state.coyoteSticky = (state.standingPlatformType === 'sticky');
+        state.coyoteStickyCfg = state.standingPlatformCfg;
+      } else if (prevGroundedPlat && state.playerVy >= 0) {
+        state.coyoteTimer = 0.10;
+        state.coyoteCarryVx = prevRidingVx;
+        state.coyoteSticky = prevStandingSticky;
+        state.coyoteStickyCfg = prevStandingStickyCfg;
+      } else if (state.playerVy < 0) {
+        state.coyoteTimer = 0;
+      }
+
+      if ((state.isGrounded || state.coyoteTimer > 0) && state.jumpBufferTimer > 0 && !(tm && tm.disableJump)) {
         triggerJump();
       }
 
@@ -2806,6 +3068,12 @@ export const STANDALONE_RUNNER_JS = `
           state.playerVy = -(baseJ * 1.38);
           state.isGrounded = false;
           state.ridingPlatformId = null;
+          state.ridingPlatformVx = 0;
+          state.jumpCarryVx = 0;
+          state.coyoteTimer = 0;
+          state.coyoteCarryVx = 0;
+          state.coyoteSticky = false;
+          state.coyoteStickyCfg = null;
           sp.bounceTimer = 0.28;
           audio.playSfx('jump');
         }
@@ -4314,21 +4582,21 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
-    function drawModularCloudTile(x, y, w, h, raw, hasTop, hasBottom, hasLeft, hasRight) {
+    function drawModularCloudTile(x, y, w, h, raw, hasTop, hasBottom, hasLeft, hasRight, colHint) {
       var overlap = 0.9;
       var edgeY = y + (hasTop ? -overlap : 1.5);
       var seamBottomY = y + (hasBottom ? h + overlap : h * 0.85);
-      var padL = hasLeft ? -overlap : Math.max(3, w * 0.12);
-      var padR = hasRight ? -overlap : Math.max(3, w * 0.12);
+      var padL = hasLeft ? -overlap : Math.max(1.5, w * 0.04);
+      var padR = hasRight ? -overlap : Math.max(1.5, w * 0.04);
       var leftX = x + padL;
       var rightX = x + w - padR;
-      var crestStartX = hasLeft ? leftX : leftX + Math.min(w * 0.16, 8);
-      var crestEndX = hasRight ? rightX : rightX - Math.min(w * 0.16, 8);
-      var botStartX = hasRight ? rightX : rightX - Math.min(w * 0.16, 8);
-      var botEndX = hasLeft ? leftX : leftX + Math.min(w * 0.16, 8);
+      var crestStartX = hasLeft ? leftX : leftX + Math.min(w * 0.08, 4);
+      var crestEndX = hasRight ? rightX : rightX - Math.min(w * 0.08, 4);
+      var botStartX = hasRight ? rightX : rightX - Math.min(w * 0.08, 4);
+      var botEndX = hasLeft ? leftX : leftX + Math.min(w * 0.08, 4);
       var midX = (crestStartX + crestEndX) * 0.5;
       var sideY = y + h * 0.48;
-      var colIdx = Math.abs(Math.round(x / Math.max(1, w)));
+      var colIdx = (typeof colHint === 'number') ? Math.abs(Math.round(colHint)) : Math.abs(Math.round(x / Math.max(1, w)));
       var botAmp = Math.max(3, Math.min(7, h * 0.14));
 
       ctx.save();
@@ -4529,7 +4797,7 @@ export const STANDALONE_RUNNER_JS = `
       ctx.restore();
     }
 
-    function drawModularSolidTile(x, y, w, h, ref, neighbors) {
+    function drawModularSolidTile(x, y, w, h, ref, neighbors, colHint) {
       if (!ref || ref.indexOf('preset:tile:') !== 0) return false;
       var raw = ref.slice('preset:tile:'.length);
       var setId = raw.indexOf('set:') === 0 ? raw.slice(4) : (LEGACY_SET_ALIASES[raw] || null);
@@ -4544,7 +4812,7 @@ export const STANDALONE_RUNNER_JS = `
       var hasRight = Boolean(neighbors.right);
 
       if (setId === 'cloud') {
-        drawModularCloudTile(x, y, w, h, raw, hasTop, hasBottom, hasLeft, hasRight);
+        drawModularCloudTile(x, y, w, h, raw, hasTop, hasBottom, hasLeft, hasRight, colHint);
         return true;
       }
 
@@ -5378,7 +5646,23 @@ export const STANDALONE_RUNNER_JS = `
               ctx.fillRect(tx, stile.y + 12, 2, 10);
             }
             drawnSpecialTile = true;
-          } else if (stile.spanCols > 1 && !isCloudRef(stile.ref)) {
+          } else if (stile.spanCols > 1 && isCloudRef(stile.ref)) {
+            var hasStaticCloudN = function(nc, nr) {
+              var ntS = state.solidMap[nc + ',' + nr];
+              return Boolean(ntS && ntS.isSolidActive !== false && isCloudRef(ntS.ref));
+            };
+            for (var scDraw = 0; scDraw < stile.spanCols; scDraw++) {
+              var segCol = stile.col + scDraw;
+              var segNb = {
+                top: hasStaticCloudN(segCol, stile.row - 1),
+                bottom: hasStaticCloudN(segCol, stile.row + 1),
+                left: scDraw === 0 ? hasStaticCloudN(stile.col - 1, stile.row) : true,
+                right: scDraw === stile.spanCols - 1 ? hasStaticCloudN(stile.col + stile.spanCols, stile.row) : true
+              };
+              drawModularSolidTile(tx + scDraw * stile.w, stile.y, stile.w, stile.h, stile.ref, segNb, segCol);
+            }
+            drawnSpecialTile = true;
+          } else if (stile.spanCols > 1) {
             var sImgWide = getImg(stile.ref);
             if (sImgWide && sImgWide.complete && sImgWide.naturalWidth > 0) {
               var sbW = getSpriteContentBounds(sImgWide);
@@ -5419,7 +5703,7 @@ export const STANDALONE_RUNNER_JS = `
               bottomLeft: hasN(stile.col - 1, stile.row + 1),
               bottomRight: hasN(stile.col + 1, stile.row + 1)
             };
-            if (drawModularSolidTile(tx, stile.y, stile.w, stile.h, stile.ref, tileNeighbors)) {
+            if (drawModularSolidTile(tx, stile.y, stile.w, stile.h, stile.ref, tileNeighbors, stile.col)) {
               drawnSpecialTile = true;
             } else {
               var sImg = getImg(stile.ref);
@@ -5510,11 +5794,29 @@ export const STANDALONE_RUNNER_JS = `
             var mCellSpan = Math.max(1, mCellD.spanCols || 1);
             var mCellX = mpx + (mCellD.ox || 0);
             var mCellY = mpD.y + (mCellD.oy || 0);
-            var mCellW = (mCellD.w || state.tileSize) * mCellSpan;
+            var mCellUnitW = mCellD.w || state.tileSize;
+            var mCellW = mCellUnitW * mCellSpan;
             var mCellH = mCellD.h || state.tileSize;
             var mCellRef = mCellD.ref || mpD.ref;
             var mCellNb = mCellD.neighbors || { top: false, bottom: false, left: false, right: false };
-            if (mCellSpan > 1 || !drawModularSolidTile(mCellX, mCellY, mCellW, mCellH, mCellRef, mCellNb)) {
+            var drewMovingTile = false;
+            if (mCellSpan > 1 && isCloudRef(mCellRef)) {
+              for (var msc = 0; msc < mCellSpan; msc++) {
+                var mSegNb = {
+                  top: Boolean(mCellNb.top),
+                  bottom: Boolean(mCellNb.bottom),
+                  left: msc === 0 ? Boolean(mCellNb.left) : true,
+                  right: msc === mCellSpan - 1 ? Boolean(mCellNb.spanRight) : true
+                };
+                var mSegCol = typeof mCellD.col === 'number' ? mCellD.col + msc : undefined;
+                if (drawModularSolidTile(mCellX + msc * mCellUnitW, mCellY, mCellUnitW, mCellH, mCellRef, mSegNb, mSegCol)) {
+                  drewMovingTile = true;
+                }
+              }
+            } else if (mCellSpan === 1) {
+              drewMovingTile = drawModularSolidTile(mCellX, mCellY, mCellW, mCellH, mCellRef, mCellNb, mCellD.col);
+            }
+            if (!drewMovingTile) {
               var mpImg = getImg(mCellRef);
               if (mpImg && mpImg.complete && mpImg.naturalWidth > 0) {
                 var sbMp = getSpriteContentBounds(mpImg);

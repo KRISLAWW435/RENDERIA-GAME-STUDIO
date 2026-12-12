@@ -1397,7 +1397,6 @@ export default function App() {
                 })
               }
               onPlayProject={(projectId) => void handlePlayProject(projectId, 'studio')}
-              onEditProject={(projectId) => void handleEditProject(projectId)}
               onCreateNewProject={(title) => handleStartNewProjectSameStudent(title)}
               onDeleteProject={(projectId) => handleDeleteStudioProject(projectId)}
               onExportZip={() => void handleExportZip()}

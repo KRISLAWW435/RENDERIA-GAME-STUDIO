@@ -13,7 +13,6 @@ import {
   KeyRound,
   LayoutTemplate,
   Lock,
-  Pencil,
   Play,
   Plus,
   ShieldCheck,
@@ -81,7 +80,6 @@ interface StudioDashboardProps {
   onUnlockMissionEarly: (missionId: string) => void;
   onOpenMentorBuilder?: () => void;
   onPlayProject?: (projectId: string) => void;
-  onEditProject?: (projectId: string) => void;
   onCreateNewProject?: (gameTitle?: string) => void | Promise<void>;
   onDeleteProject?: (projectId: string) => void | Promise<void>;
   onExportZip: () => void;
@@ -104,7 +102,6 @@ export function StudioDashboard({
   onUnlockMissionEarly,
   onOpenMentorBuilder,
   onPlayProject,
-  onEditProject,
   onCreateNewProject,
   onDeleteProject,
   onExportZip,
@@ -488,20 +485,6 @@ export function StudioDashboard({
                         <span>Играть</span>
                       </button>
                     )}
-                    {onEditProject && (
-                      <button
-                        type="button"
-                        data-testid={`studio-edit-btn-${onlyProject.projectId}`}
-                        onClick={() => {
-                          soundFx.playClick();
-                          onEditProject(onlyProject.projectId);
-                        }}
-                        className="btn-game btn-game-ghost flex-1 min-h-[44px] px-4 py-2 text-xs whitespace-nowrap"
-                      >
-                        <Pencil className="w-3.5 h-3.5 text-[#168E86]" />
-                        <span>Редактировать</span>
-                      </button>
-                    )}
                     {onDeleteProject && (
                       <button
                         type="button"
@@ -728,20 +711,6 @@ export function StudioDashboard({
                           >
                             <Play className="w-3.5 h-3.5 fill-current" />
                             <span>Играть</span>
-                          </button>
-                        )}
-                        {onEditProject && (
-                          <button
-                            type="button"
-                            data-testid={`studio-edit-btn-${item.projectId}`}
-                            onClick={() => {
-                              soundFx.playClick();
-                              onEditProject(item.projectId);
-                            }}
-                            className="btn-game btn-game-ghost flex-1 min-h-[42px] px-3 py-2 text-xs whitespace-nowrap"
-                          >
-                            <Pencil className="w-3.5 h-3.5 text-[#168E86]" />
-                            <span>Редактировать</span>
                           </button>
                         )}
                         {onDeleteProject && (

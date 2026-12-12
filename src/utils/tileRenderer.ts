@@ -127,21 +127,22 @@ function drawCloudTileCell(
   hasLeft: boolean,
   hasRight: boolean,
   drawMovingBadge: boolean,
+  colHint?: number,
 ) {
   const overlap = 0.9;
   const edgeY = y + (hasTop ? -overlap : 1.5);
   const seamBottomY = y + (hasBottom ? h + overlap : h * 0.85);
-  const padL = hasLeft ? -overlap : Math.max(3, w * 0.12);
-  const padR = hasRight ? -overlap : Math.max(3, w * 0.12);
+  const padL = hasLeft ? -overlap : Math.max(1.5, w * 0.04);
+  const padR = hasRight ? -overlap : Math.max(1.5, w * 0.04);
   const leftX = x + padL;
   const rightX = x + w - padR;
-  const crestStartX = hasLeft ? leftX : leftX + Math.min(w * 0.16, 8);
-  const crestEndX = hasRight ? rightX : rightX - Math.min(w * 0.16, 8);
-  const botStartX = hasRight ? rightX : rightX - Math.min(w * 0.16, 8);
-  const botEndX = hasLeft ? leftX : leftX + Math.min(w * 0.16, 8);
+  const crestStartX = hasLeft ? leftX : leftX + Math.min(w * 0.08, 4);
+  const crestEndX = hasRight ? rightX : rightX - Math.min(w * 0.08, 4);
+  const botStartX = hasRight ? rightX : rightX - Math.min(w * 0.08, 4);
+  const botEndX = hasLeft ? leftX : leftX + Math.min(w * 0.08, 4);
   const midX = (crestStartX + crestEndX) * 0.5;
   const sideY = y + h * 0.48;
-  const colIdx = Math.abs(Math.round(x / Math.max(1, w)));
+  const colIdx = typeof colHint === 'number' ? Math.abs(Math.round(colHint)) : Math.abs(Math.round(x / Math.max(1, w)));
   const botAmp = Math.max(3, Math.min(7, h * 0.14));
 
   ctx.save();
@@ -367,6 +368,7 @@ export function drawModularTileCell(
   h: number,
   ref: string,
   neighbors: TileNeighbors = { top: false, bottom: false, left: false, right: false },
+  options?: { drawMovingBadge?: boolean; colHint?: number },
 ): boolean {
   const key = normalizeModularTileKey(ref);
   if (!key) return false;
@@ -385,7 +387,20 @@ export function drawModularTileCell(
   const hasRight = Boolean(neighbors.right);
 
   if (setId === 'cloud') {
-    drawCloudTileCell(ctx, x, y, w, h, raw, hasTop, hasBottom, hasLeft, hasRight, true);
+    drawCloudTileCell(
+      ctx,
+      x,
+      y,
+      w,
+      h,
+      raw,
+      hasTop,
+      hasBottom,
+      hasLeft,
+      hasRight,
+      options?.drawMovingBadge !== false,
+      options?.colHint,
+    );
     return true;
   }
 

@@ -136,10 +136,10 @@ function drawCloudTileCell(
   const padR = hasRight ? -overlap : Math.max(1.5, w * 0.04);
   const leftX = x + padL;
   const rightX = x + w - padR;
-  const crestStartX = hasLeft ? leftX : leftX + Math.min(w * 0.08, 4);
-  const crestEndX = hasRight ? rightX : rightX - Math.min(w * 0.08, 4);
-  const botStartX = hasRight ? rightX : rightX - Math.min(w * 0.08, 4);
-  const botEndX = hasLeft ? leftX : leftX + Math.min(w * 0.08, 4);
+  const crestStartX = hasLeft || hasTop ? leftX : leftX + Math.min(w * 0.08, 4);
+  const crestEndX = hasRight || hasTop ? rightX : rightX - Math.min(w * 0.08, 4);
+  const botStartX = hasRight || hasBottom ? rightX : rightX - Math.min(w * 0.08, 4);
+  const botEndX = hasLeft || hasBottom ? leftX : leftX + Math.min(w * 0.08, 4);
   const midX = (crestStartX + crestEndX) * 0.5;
   const sideY = y + h * 0.48;
   const colIdx = typeof colHint === 'number' ? Math.abs(Math.round(colHint)) : Math.abs(Math.round(x / Math.max(1, w)));
@@ -154,8 +154,10 @@ function drawCloudTileCell(
 
   // 2. Right edge
   if (!hasRight && typeof ctx.bezierCurveTo === 'function') {
+    const rTopCtrlX = hasTop ? rightX : rightX + w * 0.04;
+    const rBotCtrlX = hasBottom ? rightX : rightX - w * 0.02;
     ctx.bezierCurveTo(
-      rightX + w * 0.04,
+      rTopCtrlX,
       edgeY,
       rightX + w * 0.08,
       sideY - h * 0.12,
@@ -165,7 +167,7 @@ function drawCloudTileCell(
     ctx.bezierCurveTo(
       rightX + w * 0.06,
       sideY + h * 0.2,
-      rightX - w * 0.02,
+      rBotCtrlX,
       seamBottomY,
       botStartX,
       seamBottomY,
@@ -200,8 +202,10 @@ function drawCloudTileCell(
 
   // 4. Left edge
   if (!hasLeft && typeof ctx.bezierCurveTo === 'function') {
+    const lBotCtrlX = hasBottom ? leftX : leftX - w * 0.02;
+    const lTopCtrlX = hasTop ? leftX : leftX - w * 0.04;
     ctx.bezierCurveTo(
-      leftX - w * 0.02,
+      lBotCtrlX,
       seamBottomY,
       leftX - w * 0.06,
       sideY + h * 0.2,
@@ -211,7 +215,7 @@ function drawCloudTileCell(
     ctx.bezierCurveTo(
       leftX - w * 0.08,
       sideY - h * 0.12,
-      leftX - w * 0.04,
+      lTopCtrlX,
       edgeY,
       crestStartX,
       edgeY,
@@ -223,9 +227,9 @@ function drawCloudTileCell(
 
   if (typeof ctx.createLinearGradient === 'function') {
     const grad = ctx.createLinearGradient(0, y, 0, y + h);
-    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(0, hasTop ? '#E6F4FE' : '#FFFFFF');
     grad.addColorStop(0.5, '#ECF7FF');
-    grad.addColorStop(1, '#BCE1F8');
+    grad.addColorStop(1, hasBottom ? '#E6F4FE' : '#BCE1F8');
     ctx.fillStyle = grad;
   } else {
     ctx.fillStyle = '#E6F4FE';
@@ -277,10 +281,12 @@ function drawCloudTileCell(
   }
 
   if (!hasRight && typeof ctx.bezierCurveTo === 'function') {
+    const rsTopCtrlX = hasTop ? rightX : rightX + w * 0.04;
+    const rsBotCtrlX = hasBottom ? rightX : rightX - w * 0.02;
     ctx.beginPath();
     ctx.moveTo(crestEndX, edgeY);
     ctx.bezierCurveTo(
-      rightX + w * 0.04,
+      rsTopCtrlX,
       edgeY,
       rightX + w * 0.08,
       sideY - h * 0.12,
@@ -290,7 +296,7 @@ function drawCloudTileCell(
     ctx.bezierCurveTo(
       rightX + w * 0.06,
       sideY + h * 0.2,
-      rightX - w * 0.02,
+      rsBotCtrlX,
       seamBottomY,
       botStartX,
       seamBottomY,
@@ -323,10 +329,12 @@ function drawCloudTileCell(
   }
 
   if (!hasLeft && typeof ctx.bezierCurveTo === 'function') {
+    const lsBotCtrlX = hasBottom ? leftX : leftX - w * 0.02;
+    const lsTopCtrlX = hasTop ? leftX : leftX - w * 0.04;
     ctx.beginPath();
     ctx.moveTo(botEndX, seamBottomY);
     ctx.bezierCurveTo(
-      leftX - w * 0.02,
+      lsBotCtrlX,
       seamBottomY,
       leftX - w * 0.06,
       sideY + h * 0.2,
@@ -336,7 +344,7 @@ function drawCloudTileCell(
     ctx.bezierCurveTo(
       leftX - w * 0.08,
       sideY - h * 0.12,
-      leftX - w * 0.04,
+      lsTopCtrlX,
       edgeY,
       crestStartX,
       edgeY,

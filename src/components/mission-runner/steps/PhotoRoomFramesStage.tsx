@@ -21,6 +21,7 @@ import {
   Eye,
   ImagePlus,
   Loader2,
+  Move,
   Pause,
   Play,
   RefreshCw,
@@ -31,6 +32,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import type { SpriteNormalizationMeta } from '../../../types/project';
 import {
   JPG_REJECT_ERROR,
   PHOTOROOM_GUIDE_STEPS,
@@ -47,6 +49,7 @@ import { rgbaFrameToPngFile, type RgbaFrame } from '../../../utils/videoSpritePr
 import type { EditableFrameSlot } from '../../../utils/videoTrimSession';
 import { triggerBlobDownload } from '../../../storage/zipExport';
 import { CharacterScaleControl } from '../../common/CharacterScaleControl';
+import { NormalizedSpritePreview } from './NormalizedSpritePreview';
 
 export interface PhotoRoomSlotPreview {
   slotIndex: number;
@@ -107,6 +110,10 @@ interface PhotoRoomFramesStageProps {
   onConfirmAndContinue: () => Promise<void> | void;
   characterScale?: number;
   onChangeCharacterScale?: (nextScale: number) => void;
+  frameMetas?: Array<SpriteNormalizationMeta | undefined>;
+  normalizedRunPreviewUrls?: string[];
+  virtualSize?: number;
+  onOpenFrameAlignment?: (slotIndex: number) => void;
 }
 
 function previewBgClass(mode: 'checker' | 'dark' | 'light'): string {
@@ -138,8 +145,11 @@ export function PhotoRoomFramesStage({
   onConfirmAndContinue,
   characterScale = 1,
   onChangeCharacterScale,
+  frameMetas = [],
+  normalizedRunPreviewUrls = [],
+  virtualSize = 128,
+  onOpenFrameAlignment,
 }: PhotoRoomFramesStageProps) {
-  const [slotPreviews, setSlotPreviews] = useState<PhotoRoomSlotPreview[]>([]);
   const [slotErrors, setSlotErrors] = useState<Record<number, string>>({});
   const [batchFeedback, setBatchFeedback] = useState<{
     kind: 'info' | 'warning' | 'error';
@@ -160,52 +170,82 @@ export function PhotoRoomFramesStage({
   const multiPngInputRef = useRef<HTMLInputElement>(null);
   const zipInputRef = useRef<HTMLInputElement>(null);
 
-  // Build crisp thumbnails for each extracted slot's original & uploaded PhotoRoom PNG
+  const encodedFrameUrlCacheRef = useRef<WeakMap<Uint8ClampedArray, string>>(new WeakMap());
+  const [slotThumbUrls, setSlotThumbUrls] = useState<
+    Array<{
+      slotIndex: number;
+      exportFileName: string;
+      originalDataUrl: string;
+      processedDataUrl: string | null;
+      processedFileName?: string;
+      transparentCheckPassed: boolean;
+      transparentCheckWarning?: string;
+    }>
+  >([]);
+
+  // Build crisp thumbnails once per RGBA frame buffer (decoupled from offset nudges for 0ms responsiveness)
   useEffect(() => {
     let active = true;
     const renderThumbs = async () => {
-      const next: PhotoRoomSlotPreview[] = [];
+      const next: typeof slotThumbUrls = [];
       for (let i = 0; i < slots.length; i++) {
         const slot = slots[i];
         if (!slot || slot.deleted || !slot.frame) continue;
         const exportFileName = formatFrameExportFileName(motion, i);
-        const origPng = await rgbaFrameToPngFile(
-          slot.frame.rgba,
-          slot.frame.width,
-          slot.frame.height,
-          exportFileName,
-        );
+        let originalDataUrl = encodedFrameUrlCacheRef.current.get(slot.frame.rgba);
+        if (!originalDataUrl) {
+          const origPng = await rgbaFrameToPngFile(
+            slot.frame.rgba,
+            slot.frame.width,
+            slot.frame.height,
+            exportFileName,
+          );
+          originalDataUrl = origPng.dataUrl;
+          encodedFrameUrlCacheRef.current.set(slot.frame.rgba, originalDataUrl);
+        }
         let processedDataUrl: string | null = null;
         if (slot.processedFrame) {
-          const procPng = await rgbaFrameToPngFile(
-            slot.processedFrame.rgba,
-            slot.processedFrame.width,
-            slot.processedFrame.height,
-            slot.processedFileName || exportFileName,
-          );
-          processedDataUrl = procPng.dataUrl;
+          processedDataUrl = encodedFrameUrlCacheRef.current.get(slot.processedFrame.rgba) || null;
+          if (!processedDataUrl) {
+            const procPng = await rgbaFrameToPngFile(
+              slot.processedFrame.rgba,
+              slot.processedFrame.width,
+              slot.processedFrame.height,
+              slot.processedFileName || exportFileName,
+            );
+            processedDataUrl = procPng.dataUrl;
+            encodedFrameUrlCacheRef.current.set(slot.processedFrame.rgba, processedDataUrl);
+          }
         }
         next.push({
           slotIndex: i,
           exportFileName,
-          originalDataUrl: origPng.dataUrl,
+          originalDataUrl,
           processedDataUrl,
           processedFileName: slot.processedFileName,
           transparentCheckPassed: Boolean(slot.processedFrame && slot.transparentCheckPassed !== false),
           transparentCheckWarning: slot.transparentCheckWarning,
-          errorMessage: slotErrors[i],
-          dy: (manualOffsets[i]?.dy || 0) + globalVerticalOffset,
         });
       }
       if (active) {
-        setSlotPreviews(next);
+        setSlotThumbUrls(next);
       }
     };
     void renderThumbs();
     return () => {
       active = false;
     };
-  }, [globalVerticalOffset, manualOffsets, motion, slotErrors, slots]);
+  }, [motion, slots]);
+
+  const slotPreviews = useMemo<PhotoRoomSlotPreview[]>(
+    () =>
+      slotThumbUrls.map((item) => ({
+        ...item,
+        errorMessage: slotErrors[item.slotIndex],
+        dy: (manualOffsets[item.slotIndex]?.dy || 0) + globalVerticalOffset,
+      })),
+    [globalVerticalOffset, manualOffsets, slotErrors, slotThumbUrls],
+  );
 
   const activeProcessedThumbs = useMemo(
     () =>
@@ -764,8 +804,15 @@ export function PhotoRoomFramesStage({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {slotPreviews.map((sp) => {
+            {slotPreviews.map((sp, spArrayIdx) => {
               const hasProcessed = Boolean(sp.processedDataUrl) && sp.transparentCheckPassed && !sp.errorMessage;
+              const fm = frameMetas[sp.slotIndex];
+              const hasCustomAlign = Boolean(
+                fm &&
+                  ((fm.offsetX ?? 0) !== 0 ||
+                    (fm.offsetY ?? 0) !== 0 ||
+                    Math.abs((fm.scale ?? 1) - 1) > 0.001),
+              );
               return (
                 <div
                   key={sp.slotIndex}
@@ -834,6 +881,16 @@ export function PhotoRoomFramesStage({
                         {showGroundLine && sp.processedDataUrl && (
                           <div className="absolute inset-x-0 bottom-2 border-t border-dashed border-[#20B5A7]/80 pointer-events-none" />
                         )}
+                        {hasCustomAlign && fm && (
+                          <div
+                            title="Кадр подогнан по положению и размеру"
+                            className="absolute top-1 left-1 px-1.5 py-0.5 rounded-md bg-white/92 border border-[#20B5A7]/45 text-[9px] font-extrabold text-[#168E86] tabular-nums pointer-events-none"
+                          >
+                            {fm.offsetX ? `X${fm.offsetX > 0 ? `+${fm.offsetX}` : fm.offsetX} ` : ''}
+                            {fm.offsetY ? `Y${fm.offsetY > 0 ? `+${fm.offsetY}` : fm.offsetY} ` : ''}
+                            {Math.round((fm.scale ?? 1) * 100)}%
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -881,17 +938,42 @@ export function PhotoRoomFramesStage({
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {hasProcessed && onOpenFrameAlignment && (
+                        <button
+                          type="button"
+                          data-testid={`photoroom-align-slot-${sp.slotIndex}`}
+                          onClick={() => {
+                            soundFx.playClick();
+                            onOpenFrameAlignment(sp.slotIndex);
+                          }}
+                          className={`flex-1 min-h-[34px] px-2.5 py-1 rounded-xl border text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                            hasCustomAlign
+                              ? 'bg-[#EAF8F6] hover:bg-[#D7F1ED] border-[#20B5A7] text-[#146B65]'
+                              : 'bg-white hover:bg-[#EAF8F6] border-[#CBE0DC] text-[#168E86]'
+                          }`}
+                        >
+                          <Move className="w-3 h-3" />
+                          <span>
+                            {hasCustomAlign
+                              ? 'Положение и размер ✓'
+                              : spArrayIdx > 0
+                                ? 'Подогнать к пред. кадру'
+                                : 'Подогнать кадр'}
+                          </span>
+                        </button>
+                      )}
+
                       {hasProcessed && (
                         <a
                           href={PHOTOROOM_URL}
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={() => soundFx.playClick()}
-                          className="flex-1 min-h-[34px] px-2.5 py-1 rounded-xl bg-white hover:bg-[#EAF8F6] border border-[#DFE9E7] text-[11px] font-bold text-[#168E86] inline-flex items-center justify-center gap-1"
+                          className="min-h-[34px] px-2.5 py-1 rounded-xl bg-white hover:bg-[#EAF8F6] border border-[#DFE9E7] text-[11px] font-bold text-[#168E86] inline-flex items-center justify-center gap-1"
                         >
                           <ExternalLink className="w-3 h-3" />
-                          <span>Исправить в PhotoRoom</span>
+                          <span>PhotoRoom</span>
                         </a>
                       )}
 
@@ -927,23 +1009,28 @@ export function PhotoRoomFramesStage({
           </div>
 
           <div className="flex flex-wrap items-start gap-4">
-            <div
-              className={`relative w-full sm:w-[280px] h-[172px] rounded-2xl border border-[#DFE9E7] overflow-hidden shrink-0 ${previewBgClass(bgMode)}`}
-            >
-              <img
-                src={
-                  activeProcessedThumbs[previewIdx % activeProcessedThumbs.length]?.processedDataUrl ||
-                  ''
+            <div className="relative w-full sm:w-[280px] h-[172px] rounded-2xl border border-[#DFE9E7] overflow-hidden shrink-0">
+              <NormalizedSpritePreview
+                projectId="photoroom-preview"
+                frameRefs={
+                  allFramesHaveTransparentPng &&
+                  normalizedRunPreviewUrls.length === activeProcessedThumbs.length
+                    ? normalizedRunPreviewUrls
+                    : activeProcessedThumbs
+                        .map((t) => t.processedDataUrl || '')
+                        .filter(Boolean)
                 }
-                alt="Анимация героя из PhotoRoom PNG"
-                style={{
-                  height: `${Math.round(84 * Math.max(0.7, Math.min(1.4, characterScale || 1)))}px`,
-                }}
-                className="absolute bottom-5 left-1/2 -translate-x-1/2 w-auto max-w-[90%] object-contain select-none"
+                frameMetas={activeProcessedThumbs.map((t) => frameMetas[t.slotIndex])}
+                animState={motion}
+                virtualSize={virtualSize}
+                characterScale={characterScale}
+                bgMode={bgMode}
+                showGroundLine={showGroundLine}
+                activeIndexOverride={previewIdx % activeProcessedThumbs.length}
+                width={280}
+                height={172}
+                className="w-full h-full block"
               />
-              {showGroundLine && (
-                <div className="absolute inset-x-0 bottom-5 border-t-2 border-dashed border-[#20B5A7]/80 pointer-events-none" />
-              )}
               <div className="absolute top-2 left-2.5 px-2 py-0.5 rounded-md bg-white/90 text-[10px] font-bold text-[#263D45] tabular-nums">
                 Кадр {(previewIdx % activeProcessedThumbs.length) + 1} / {activeProcessedThumbs.length}
               </div>

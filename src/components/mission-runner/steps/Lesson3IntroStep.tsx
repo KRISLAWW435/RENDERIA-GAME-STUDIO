@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Eye,
   FolderOpen,
+  Music,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -154,10 +155,26 @@ const DELIVERABLE_CARDS: DeliverablePreviewCard[] = [
     ),
   },
   {
-    id: 'level2',
+    id: 'sound',
     stepNum: 6,
+    title: 'Звуковой мир',
+    desc: 'Придумаем музыку через Google Flow Music, подберём эффекты и проверим в игре.',
+    renderPreview: () => (
+      <div className="w-full h-24 rounded-xl bg-gradient-to-br from-[#F3EEFF] to-[#E6F8F5] border border-[#9679DD]/35 flex flex-col items-center justify-center gap-1.5 px-3">
+        <div className="w-10 h-10 rounded-full bg-white border border-[#9679DD]/30 flex items-center justify-center">
+          <Music className="w-5 h-5 text-[#6E52B8]" />
+        </div>
+        <span className="text-[11px] font-extrabold text-[#43346D]">
+          Музыка + Эффекты
+        </span>
+      </div>
+    ),
+  },
+  {
+    id: 'level2',
+    stepNum: 7,
     title: 'Второй уровень',
-    desc: 'Соберём новую локацию с твоей платформой, бонусом, декором и панорамой.',
+    desc: 'Соберём новую локацию с твоей платформой, бонусом, декором, звуком и панорамой.',
     renderPreview: () => (
       <div className="relative w-full h-24 rounded-xl border border-[#2B6CB0]/30 overflow-hidden bg-[#EAF4FF] flex items-end justify-between px-3 pb-2">
         <SpriteImage

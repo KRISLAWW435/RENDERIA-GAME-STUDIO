@@ -886,6 +886,75 @@ function isVeryLightColor(hex: string): boolean {
   return lum > 0.62;
 }
 
+const startScreenCoverCache =
+  typeof WeakMap !== 'undefined'
+    ? new WeakMap<
+        object,
+        { key: string; surface: HTMLCanvasElement }
+      >()
+    : null;
+
+function canUseBrowserCoverCache(img: HTMLImageElement): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    typeof HTMLCanvasElement !== 'undefined' &&
+    typeof HTMLImageElement !== 'undefined' &&
+    img instanceof HTMLImageElement &&
+    Boolean(startScreenCoverCache)
+  );
+}
+
+function drawCoverBackdropSharp(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  logicalW: number,
+  logicalH: number,
+  veilAlpha: number,
+): void {
+  const crop = computeCoverDrawRect(img.naturalWidth, img.naturalHeight, logicalW, logicalH);
+  if ('imageSmoothingQuality' in ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+  }
+  const targetCanvas = (ctx as { canvas?: { width?: number; height?: number } }).canvas;
+  const devW = Math.max(logicalW, Math.min(2560, Math.round(targetCanvas?.width || logicalW)));
+  const devH = Math.max(logicalH, Math.min(1440, Math.round(targetCanvas?.height || logicalH)));
+
+  if (canUseBrowserCoverCache(img) && startScreenCoverCache) {
+    const key = `${img.naturalWidth}x${img.naturalHeight}:${devW}x${devH}:${veilAlpha.toFixed(3)}`;
+    let cached = startScreenCoverCache.get(img);
+    if (!cached || cached.key !== key) {
+      const off = document.createElement('canvas');
+      off.width = devW;
+      off.height = devH;
+      const octx = off.getContext('2d');
+      if (octx) {
+        octx.imageSmoothingEnabled = true;
+        if ('imageSmoothingQuality' in octx) {
+          octx.imageSmoothingQuality = 'high';
+        }
+        octx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, devW, devH);
+        if (veilAlpha > 0) {
+          octx.fillStyle = `rgba(255, 255, 255, ${veilAlpha})`;
+          octx.fillRect(0, 0, devW, devH);
+        }
+        cached = { key, surface: off };
+        startScreenCoverCache.set(img, cached);
+      }
+    }
+    if (cached) {
+      ctx.drawImage(cached.surface, 0, 0, logicalW, logicalH);
+      return;
+    }
+  }
+
+  ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, logicalW, logicalH);
+  if (veilAlpha > 0) {
+    ctx.fillStyle = `rgba(255, 255, 255, ${veilAlpha})`;
+    ctx.fillRect(0, 0, logicalW, logicalH);
+  }
+}
+
 export function drawStartScreenCanvasFrame(
   ctx: CanvasRenderingContext2D,
   opts: CanvasStartScreenDrawOptions,
@@ -896,6 +965,10 @@ export function drawStartScreenCanvasFrame(
   const drawText = opts.drawTitleAndSubtitle !== false;
 
   ctx.clearRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = true;
+  if ('imageSmoothingQuality' in ctx) {
+    ctx.imageSmoothingQuality = 'high';
+  }
 
   const hasArtworkImg =
     Boolean(opts.artworkImg && opts.artworkImg.complete && opts.artworkImg.naturalWidth > 0);
@@ -903,26 +976,10 @@ export function drawStartScreenCanvasFrame(
     Boolean(opts.levelBgImg && opts.levelBgImg.complete && opts.levelBgImg.naturalWidth > 0);
 
   if (hasArtworkImg && opts.artworkImg) {
-    const crop = computeCoverDrawRect(
-      opts.artworkImg.naturalWidth,
-      opts.artworkImg.naturalHeight,
-      W,
-      H,
-    );
-    ctx.drawImage(opts.artworkImg, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, W, H);
+    drawCoverBackdropSharp(ctx, opts.artworkImg, W, H, 0);
   } else if (hasLevelBgImg && opts.levelBgImg) {
-    const crop = computeCoverDrawRect(
-      opts.levelBgImg.naturalWidth,
-      opts.levelBgImg.naturalHeight,
-      W,
-      H,
-    );
-    ctx.drawImage(opts.levelBgImg, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, W, H);
     const alpha = resolveBrightnessAlpha(sc.backgroundBrightness);
-    if (alpha > 0) {
-      ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
-      ctx.fillRect(0, 0, W, H);
-    }
+    drawCoverBackdropSharp(ctx, opts.levelBgImg, W, H, alpha);
   } else if (opts.wireframe) {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#E3EFEF');
@@ -962,7 +1019,13 @@ export function drawStartScreenCanvasFrame(
       zones.heroCenterX,
       zones.heroGroundY,
     );
+    const isPixelHero =
+      opts.heroImg.naturalWidth <= 96 && opts.heroImg.naturalHeight <= 96;
     ctx.save();
+    ctx.imageSmoothingEnabled = !isPixelHero;
+    if (!isPixelHero && 'imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
     ctx.shadowColor = 'rgba(15, 28, 34, 0.28)';
     ctx.shadowBlur = 16;
     ctx.shadowOffsetY = 6;

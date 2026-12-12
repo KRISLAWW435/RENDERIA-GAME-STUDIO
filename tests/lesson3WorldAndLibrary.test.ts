@@ -170,15 +170,24 @@ test('Lesson 3 Levels: Level 2 deep-clones Level 1 without mutating it, and Leve
   assert.equal(withCampaign[2].primaryGoal?.type, 'defeat_boss');
 });
 
-test('Unified 7-Category Library: CRUD, strict per-profile isolation, reload persistence, and safe deletion snapshot', async () => {
+test('Unified 8-Category Library: CRUD, strict per-profile isolation, reload persistence, and safe deletion snapshot', async () => {
   const snapshot = createMemoryStoreSnapshotForTests();
   setMemoryStoreForTests(snapshot);
 
   try {
-    assert.equal(LIBRARY_CATEGORIES.length, 7);
+    assert.equal(LIBRARY_CATEGORIES.length, 8);
     assert.deepEqual(
       LIBRARY_CATEGORIES.map((c) => c.id),
-      ['characters', 'attacks', 'platforms', 'bonuses', 'decorations', 'backgrounds', 'enemies'],
+      [
+        'characters',
+        'attacks',
+        'platforms',
+        'bonuses',
+        'decorations',
+        'backgrounds',
+        'enemies',
+        'audio',
+      ],
     );
 
     const profileA = 'PRF-STUDENT-A';
@@ -783,7 +792,7 @@ test('Lesson 3 Projectile Customization & Always-Open Locomotion Cards: clamps s
   assert.ok(attackStepSrc.includes('data-testid="locomotion-cards-grid"'));
   assert.ok(attackStepSrc.includes('data-testid="projectile-size-slider"'));
   assert.ok(attackStepSrc.includes('data-testid="projectile-glow-toggle"'));
-  assert.ok(attackStepSrc.includes('data-testid="projectile-test-sound-btn"'));
+  assert.equal(attackStepSrc.includes('data-testid="projectile-test-sound-btn"'), false);
 
   const { BUILTIN_SHOOT_AUDIO_PATHS, getBuiltinShootAudioMap } = await import(
     '../src/audio/audioEngine.ts'
@@ -805,5 +814,87 @@ test('Lesson 3 Projectile Customization & Always-Open Locomotion Cards: clamps s
   assert.equal(Object.keys(shootMap).length, 5);
 });
 
+test('Lesson 3 Melee Attack Customization: preserves visual effects (sparks/arc/slashes/shockwave/starburst/none), color, and 7 melee sounds', async () => {
+  const {
+    clampHeroGameplayConfig,
+    MELEE_EFFECT_PRESETS,
+    MELEE_SOUND_PRESETS,
+  } = await import('../src/utils/heroConfig.ts');
+  const {
+    SFX_ALTERNATIVES,
+    SFX_LABELS,
+    BUILTIN_MELEE_AUDIO_PATHS,
+    getBuiltinMeleeAudioMap,
+  } = await import('../src/audio/audioEngine.ts');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
 
+  assert.ok(SFX_LABELS.melee_attack);
+  assert.equal(SFX_ALTERNATIVES.melee_attack.length, 7);
+  assert.equal(MELEE_EFFECT_PRESETS.length, 6);
+  assert.equal(MELEE_SOUND_PRESETS.length, 8);
+  assert.deepEqual(BUILTIN_MELEE_AUDIO_PATHS, {
+    'melee-slash': 'assets/aistudio/strike_580502bc.mp3',
+    'melee-punch': 'assets/aistudio/effects_0ff59be6.mp3',
+    'melee-heavy': 'assets/aistudio/punch_e39d39c8.mp3',
+  });
+  for (const relPath of Object.values(BUILTIN_MELEE_AUDIO_PATHS)) {
+    assert.ok(
+      fs.existsSync(path.resolve(process.cwd(), 'public', relPath)),
+      `Missing melee sound file: ${relPath}`,
+    );
+  }
+  const meleeMap = getBuiltinMeleeAudioMap();
+  assert.equal(Object.keys(meleeMap).length, 3);
 
+  const clamped = clampHeroGameplayConfig({
+    attacks: ['stomp', 'melee'],
+    meleeEffectType: 'sparks',
+    meleeEffectColor: '#F97316',
+    meleeSoundPreset: 'melee-sparks',
+  });
+  assert.equal(clamped.meleeEffectType, 'sparks');
+  assert.equal(clamped.meleeEffectColor, '#F97316');
+  assert.equal(clamped.meleeSoundPreset, 'melee-sparks');
+
+  const fallback = clampHeroGameplayConfig({
+    attacks: ['stomp', 'melee'],
+    meleeEffectType: 'invalid-effect' as never,
+  });
+  assert.equal(fallback.meleeEffectType, 'sparks');
+  assert.equal(fallback.meleeEffectColor, '#FACC15');
+  assert.equal(fallback.meleeSoundPreset, 'melee-slash');
+
+  const proj = createNewProject('Тимур', 'Орлов');
+  proj.runnerGame.character.gameplay = clamped;
+  const normalized = normalizeLoadedProject(proj);
+  assert.equal(normalized.runnerGame.character.gameplay?.meleeEffectType, 'sparks');
+  assert.equal(normalized.runnerGame.character.gameplay?.meleeEffectColor, '#F97316');
+  assert.equal(normalized.runnerGame.character.gameplay?.meleeSoundPreset, 'melee-sparks');
+  assert.equal(normalized.runnerGame.audio?.sfxPresets?.melee_attack, 'melee-slash');
+
+  assert.ok(STANDALONE_RUNNER_JS.includes('meleeEffectType'));
+  assert.ok(STANDALONE_RUNNER_JS.includes('meleeEffectColor'));
+  assert.ok(STANDALONE_RUNNER_JS.includes('meleeSoundPreset'));
+  assert.ok(STANDALONE_RUNNER_JS.includes('spawnMeleeEffectParticles'));
+  assert.ok(STANDALONE_RUNNER_JS.includes("playSfx('melee_attack'"));
+
+  const attackStepSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3AttackStep.tsx'),
+    'utf8',
+  );
+  assert.ok(attackStepSrc.includes('data-testid="lesson3-melee-card"'));
+  assert.ok(attackStepSrc.includes('melee-effect-'));
+  assert.equal(attackStepSrc.includes('data-testid="melee-test-sound-btn"'), false);
+  assert.equal(attackStepSrc.includes('melee-sound-'), false);
+
+  const soundStepSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3SoundStep.tsx'),
+    'utf8',
+  );
+  assert.ok(soundStepSrc.includes('data-testid="lesson3-sound-step"'));
+  assert.ok(soundStepSrc.includes('melee-sound-'));
+  assert.ok(soundStepSrc.includes('projectile-sound-'));
+  assert.ok(soundStepSrc.includes('melee-test-sound-btn'));
+  assert.ok(soundStepSrc.includes('projectile-test-sound-btn'));
+});

@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Image as ImageIcon,
   Loader2,
+  Move,
   Pause,
   Play,
   Plus,
@@ -18,6 +19,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import type { SpriteNormalizationMeta } from '../../../types/project';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import {
   downloadCharacterSpriteRef,
@@ -25,6 +27,7 @@ import {
 } from '../../../utils/assetDownload';
 import { PHOTOROOM_URL, type JumpPosePngInspection } from '../../../utils/photoroomFramePipeline';
 import { soundFx } from '../../../utils/soundFx';
+import { NormalizedSpritePreview } from './NormalizedSpritePreview';
 
 export type JumpCreationMode = 'ai' | 'own';
 
@@ -52,6 +55,10 @@ export interface JumpPoseStageProps {
   onClearError: () => void;
   onBack: () => void;
   onContinue: () => void;
+  frameMetas?: Array<SpriteNormalizationMeta | undefined>;
+  virtualSize?: number;
+  characterScale?: number;
+  onOpenFrameAlignment?: (frameIndex: number) => void;
 }
 
 function bgSurfaceClass(mode: 'checker' | 'light' | 'dark'): string {
@@ -226,6 +233,10 @@ export function JumpPoseStage({
   onClearError,
   onBack,
   onContinue,
+  frameMetas = [],
+  virtualSize = 128,
+  characterScale = 1,
+  onOpenFrameAlignment,
 }: JumpPoseStageProps) {
   const [creationMode, setCreationMode] = useState<JumpCreationMode>('ai');
   const [bgMode, setBgMode] = useState<'checker' | 'light' | 'dark'>('checker');
@@ -665,16 +676,24 @@ export function JumpPoseStage({
               {hasFrame1 ? (
                 <>
                   <div
-                    className="transition-transform duration-150 flex items-center justify-center"
+                    className="transition-transform duration-150 flex items-center justify-center w-full"
                     style={{
                       transform: previewPlaying ? `translateY(${bobOffsetPx}px)` : 'translateY(-8px)',
                     }}
                   >
-                    <FrameSpritePreview
+                    <NormalizedSpritePreview
                       projectId={projectId}
-                      spriteRef={hasFrame2 && activePreviewSlot === 1 ? frame2Ref : frame1Ref}
-                      alt="Поза прыжка Jump"
-                      className="max-h-36 w-auto object-contain"
+                      frameRefs={hasFrame2 ? [frame1Ref, frame2Ref] : [frame1Ref]}
+                      frameMetas={frameMetas}
+                      animState="jump"
+                      virtualSize={virtualSize}
+                      characterScale={characterScale}
+                      bgMode={bgMode}
+                      showGroundLine={false}
+                      activeIndexOverride={hasFrame2 && activePreviewSlot === 1 ? 1 : 0}
+                      width={260}
+                      height={160}
+                      className="max-h-40 w-auto block"
                     />
                   </div>
                   <div className="absolute bottom-3 left-6 right-6 border-t-2 border-dashed border-[#20B5A7]/50 text-center pt-1">
@@ -733,6 +752,27 @@ export function JumpPoseStage({
                 <div className="flex flex-wrap items-center gap-2">
                   {hasFrame1 ? (
                     <>
+                      {onOpenFrameAlignment && (
+                        <button
+                          type="button"
+                          data-testid="jump-align-frame1-btn"
+                          onClick={() => {
+                            soundFx.playClick();
+                            onOpenFrameAlignment(0);
+                          }}
+                          className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                            frameMetas[0] &&
+                            ((frameMetas[0].offsetX ?? 0) !== 0 ||
+                              (frameMetas[0].offsetY ?? 0) !== 0 ||
+                              Math.abs((frameMetas[0].scale ?? 1) - 1) > 0.001)
+                              ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#146B65]'
+                              : 'bg-white border-[#CBE0DC] hover:border-[#20B5A7] text-[#168E86]'
+                          }`}
+                        >
+                          <Move className="w-3 h-3" />
+                          <span>Подогнать кадр</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         data-testid="jump-download-frame1-btn"
@@ -853,6 +893,27 @@ export function JumpPoseStage({
                       </div>
                     )}
                     <div className="flex flex-wrap gap-1.5">
+                      {onOpenFrameAlignment && (
+                        <button
+                          type="button"
+                          data-testid="jump-align-frame2-btn"
+                          onClick={() => {
+                            soundFx.playClick();
+                            onOpenFrameAlignment(1);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                            frameMetas[1] &&
+                            ((frameMetas[1].offsetX ?? 0) !== 0 ||
+                              (frameMetas[1].offsetY ?? 0) !== 0 ||
+                              Math.abs((frameMetas[1].scale ?? 1) - 1) > 0.001)
+                              ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#146B65]'
+                              : 'bg-white border-[#CBE0DC] hover:border-[#20B5A7] text-[#168E86]'
+                          }`}
+                        >
+                          <Move className="w-3 h-3" />
+                          <span>Подогнать к 1-му кадру</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         data-testid="jump-download-frame2-btn"

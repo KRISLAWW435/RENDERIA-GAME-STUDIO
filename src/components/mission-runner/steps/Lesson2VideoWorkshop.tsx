@@ -27,6 +27,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Mail,
+  Move,
   Pause,
   Play,
   RefreshCw,
@@ -57,7 +58,13 @@ import type {
   Project,
   PromptRecord,
   RunVideoMeta,
+  SpriteNormalizationMeta,
 } from '../../../types/project';
+import {
+  DEFAULT_VIRTUAL_SPRITE_SIZE,
+  getResolvedFrameNormalizationMeta,
+  upsertStateFrameNormalizationMeta,
+} from '../../../utils/characterSprites';
 import {
   composeFrameFromOriginalAndMask,
   createFrameMaskEditState,
@@ -137,7 +144,6 @@ import {
   inspectSingleJumpPosePng,
   type JumpPosePngInspection,
 } from '../../../utils/photoroomFramePipeline';
-import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import {
   CharacterScaleControl,
   clampCharacterScale,
@@ -145,6 +151,11 @@ import {
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { FrameMaskEditorModal, type FrameMaskSavePayload } from './FrameMaskEditorModal';
 import { JumpPoseStage } from './JumpPoseStage';
+import {
+  Lesson2FrameAlignmentModal,
+  type AlignableFrameItem,
+} from './Lesson2FrameAlignmentModal';
+import { NormalizedSpritePreview } from './NormalizedSpritePreview';
 import { PhotoRoomFramesStage } from './PhotoRoomFramesStage';
 import { VisualVideoTrimmer } from './VisualVideoTrimmer';
 
@@ -336,85 +347,6 @@ function getMotionVideoMeta(
 
 function formatSec(sec: number): string {
   return `${Math.max(0, sec).toFixed(1).replace('.', ',')} с`;
-}
-
-function SavedMotionThumbPreview({
-  projectId,
-  frameRefs,
-  fps,
-  alt,
-}: {
-  projectId: string;
-  frameRefs: string[];
-  fps: number;
-  alt: string;
-}) {
-  const [idx, setIdx] = useState(0);
-
-  useEffect(() => {
-    if (frameRefs.length <= 1) {
-      setIdx(0);
-      return;
-    }
-    const ms = Math.max(85, Math.round(1000 / Math.max(4, fps || 8)));
-    const timer = window.setInterval(() => {
-      setIdx((i) => (i + 1) % frameRefs.length);
-    }, ms);
-    return () => window.clearInterval(timer);
-  }, [frameRefs.length, fps]);
-
-  const ref = frameRefs[idx % Math.max(1, frameRefs.length)] || '';
-  if (!ref) {
-    return <span className="text-[10px] text-[#667D82]">Нет кадров</span>;
-  }
-  if (ref.startsWith('blob:')) {
-    return (
-      <AssetBlobImage
-        projectId={projectId}
-        assetId={ref.slice(5)}
-        alt={alt}
-        className="max-h-16 w-auto object-contain"
-      />
-    );
-  }
-  return (
-    <SpriteImage
-      spriteKey={ref.replace('preset:', '')}
-      alt={alt}
-      className="max-h-16 w-auto object-contain"
-    />
-  );
-}
-
-function SpriteRefPreview({
-  projectId,
-  spriteRef,
-  alt,
-  className = 'max-h-44 w-auto object-contain',
-}: {
-  projectId: string;
-  spriteRef: string;
-  alt: string;
-  className?: string;
-}) {
-  if (!spriteRef) return null;
-  if (spriteRef.startsWith('blob:')) {
-    return (
-      <AssetBlobImage
-        projectId={projectId}
-        assetId={spriteRef.slice(5)}
-        alt={alt}
-        className={className}
-      />
-    );
-  }
-  return (
-    <SpriteImage
-      spriteKey={spriteRef.replace('preset:', '')}
-      alt={alt}
-      className={className}
-    />
-  );
 }
 
 function MarkContextQuestionCard({
@@ -903,6 +835,11 @@ export function Lesson2VideoWorkshop({
   const [jumpFrameInspections, setJumpFrameInspections] = useState<
     Partial<Record<1 | 2, JumpPosePngInspection>>
   >({});
+  const [alignModalTarget, setAlignModalTarget] = useState<{
+    motion: 'idle' | 'run' | 'jump' | 'fall';
+    initialFrameIndex: number;
+    frames: AlignableFrameItem[];
+  } | null>(null);
 
   useEffect(() => {
     setErrorMsg(null);
@@ -915,6 +852,7 @@ export function Lesson2VideoWorkshop({
     setTempamailGuideOpen(false);
     setEditorSlotIdx(null);
     setStaticEditorTarget(null);
+    setAlignModalTarget(null);
   }, [currentStage]);
 
   useEffect(() => {
@@ -1673,6 +1611,16 @@ export function Lesson2VideoWorkshop({
       const preservedL1 =
         prev.runnerGame.character.lesson1HeroRef || prev.runnerGame.character.poses.idle || undefined;
 
+      const clearedSpriteSettings = !bundle.hasManualEdits
+        ? upsertStateFrameNormalizationMeta(
+            prev.runnerGame.character.spriteSettings,
+            poseTarget,
+            0,
+            undefined,
+            prev.runnerGame.character.runVideoMeta?.fps,
+          )
+        : prev.runnerGame.character.spriteSettings;
+
       return {
         ...prev,
         assets: [assetRecord, ...hiddenMaskAssets, ...keptAssets],
@@ -1682,6 +1630,7 @@ export function Lesson2VideoWorkshop({
             ...prev.runnerGame.character,
             ...(preservedL1 ? { lesson1HeroRef: preservedL1 } : {}),
             singlePoseMode: false,
+            ...(clearedSpriteSettings ? { spriteSettings: clearedSpriteSettings } : {}),
             ...(poseTarget === 'idle'
               ? {
                   idleSidePoseConfirmed: true,
@@ -1875,7 +1824,7 @@ export function Lesson2VideoWorkshop({
         }
       }
       if (!file) return;
-      const rgba = await imageFileToRgbaFrame(file, 1024);
+      const rgba = await imageFileToRgbaFrame(file, 1536);
       const total = rgba.width * rgba.height;
       const alphaMask = new Uint8Array(total);
       for (let i = 0; i < total; i++) {
@@ -1911,7 +1860,7 @@ export function Lesson2VideoWorkshop({
     setJumpUploadError(null);
     setErrorMsg(null);
     try {
-      const { frame, inspection } = await inspectSingleJumpPosePng(rawFile, 1024);
+      const { frame, inspection } = await inspectSingleJumpPosePng(rawFile, 1536);
       if (!inspection.valid || !frame) {
         soundFx.playError();
         setJumpUploadError({
@@ -2016,6 +1965,14 @@ export function Lesson2VideoWorkshop({
           updatedAt: now,
         };
 
+        const resetSpriteSettings = upsertStateFrameNormalizationMeta(
+          prevChar.spriteSettings,
+          'jump',
+          slotNum - 1,
+          undefined,
+          prevChar.runVideoMeta?.fps,
+        );
+
         return {
           ...prev,
           assets: nextAssets,
@@ -2024,6 +1981,7 @@ export function Lesson2VideoWorkshop({
             character: {
               ...prevChar,
               singlePoseMode: false,
+              spriteSettings: resetSpriteSettings,
               jumpFrames: nextFrames,
               poses: {
                 ...prevChar.poses,
@@ -2097,6 +2055,13 @@ export function Lesson2VideoWorkshop({
         frameAssetIds: nextFrameAssetIds,
         updatedAt: now,
       };
+      const nextSpriteSettings = upsertStateFrameNormalizationMeta(
+        prevChar.spriteSettings,
+        'jump',
+        1,
+        undefined,
+        prevChar.runVideoMeta?.fps,
+      );
 
       return {
         ...prev,
@@ -2105,6 +2070,7 @@ export function Lesson2VideoWorkshop({
           ...prev.runnerGame,
           character: {
             ...prevChar,
+            spriteSettings: nextSpriteSettings,
             jumpFrames: [keptFirst],
             poses: {
               ...prevChar.poses,
@@ -2236,6 +2202,14 @@ export function Lesson2VideoWorkshop({
               ...(targetMotion === 'run' ? { runVideoMeta: updatedMeta } : {}),
             };
 
+        const nextPerStateFrameMeta = resetExistingMotionFrames
+          ? (() => {
+              const copy = { ...(prev.runnerGame.character.spriteSettings?.perStateFrameMeta || {}) };
+              delete copy[targetMotion];
+              return copy;
+            })()
+          : prev.runnerGame.character.spriteSettings?.perStateFrameMeta;
+
         return {
           ...prev,
           assets: [
@@ -2255,6 +2229,14 @@ export function Lesson2VideoWorkshop({
             character: {
               ...prev.runnerGame.character,
               ...charPatch,
+              ...(resetExistingMotionFrames && prev.runnerGame.character.spriteSettings
+                ? {
+                    spriteSettings: {
+                      ...prev.runnerGame.character.spriteSettings,
+                      perStateFrameMeta: nextPerStateFrameMeta,
+                    },
+                  }
+                : {}),
               motionMethods: {
                 ...(prev.runnerGame.character.motionMethods || {}),
                 [targetMotion]: 'video',
@@ -2701,8 +2683,45 @@ export function Lesson2VideoWorkshop({
 
   const handleDeleteSlot = async (slotIdx: number): Promise<EditableFrameSlot[]> => {
     soundFx.playClick();
-    const { slots: nextSlots, manualOffsets: nextOffsets, undoStack: nextUndo } =
-      removeFrameAndCompact(session.slots, session.manualOffsets, session.undoStack, slotIdx);
+    const currentRunMetas = cfg.character.spriteSettings?.perStateFrameMeta?.run;
+    const {
+      slots: nextSlots,
+      manualOffsets: nextOffsets,
+      undoStack: nextUndo,
+      frameMetas: nextMetas,
+    } = removeFrameAndCompact(
+      session.slots,
+      session.manualOffsets,
+      session.undoStack,
+      slotIdx,
+      currentRunMetas,
+    );
+    if (stageMotion === 'run' && currentRunMetas && currentRunMetas.length > 0) {
+      onUpdateProject((prev) => ({
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            spriteSettings: {
+              ...(prev.runnerGame.character.spriteSettings || {
+                virtualSize: DEFAULT_VIRTUAL_SPRITE_SIZE,
+                animFps: prev.runnerGame.character.runVideoMeta?.fps || 10,
+                attackDurationSec: 0.28,
+                hitDurationSec: 0.35,
+                deathDurationSec: 0.55,
+                offsetX: 0,
+                offsetY: 0,
+              }),
+              perStateFrameMeta: {
+                ...(prev.runnerGame.character.spriteSettings?.perStateFrameMeta || {}),
+                run: nextMetas,
+              },
+            },
+          },
+        },
+      }));
+    }
     setSession((prev) => ({
       ...prev,
       slots: nextSlots,
@@ -2724,8 +2743,44 @@ export function Lesson2VideoWorkshop({
   const handleUndoDelete = async (): Promise<EditableFrameSlot[]> => {
     if (session.undoStack.length === 0) return session.slots;
     soundFx.playClick();
-    const { slots: nextSlots, manualOffsets: nextOffsets, undoStack: nextUndo } =
-      undoCompactFrameRemoval(session.slots, session.manualOffsets, session.undoStack);
+    const currentRunMetas = cfg.character.spriteSettings?.perStateFrameMeta?.run;
+    const {
+      slots: nextSlots,
+      manualOffsets: nextOffsets,
+      undoStack: nextUndo,
+      frameMetas: nextMetas,
+    } = undoCompactFrameRemoval(
+      session.slots,
+      session.manualOffsets,
+      session.undoStack,
+      currentRunMetas,
+    );
+    if (stageMotion === 'run' && (nextMetas.length > 0 || (currentRunMetas && currentRunMetas.length > 0))) {
+      onUpdateProject((prev) => ({
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            spriteSettings: {
+              ...(prev.runnerGame.character.spriteSettings || {
+                virtualSize: DEFAULT_VIRTUAL_SPRITE_SIZE,
+                animFps: prev.runnerGame.character.runVideoMeta?.fps || 10,
+                attackDurationSec: 0.28,
+                hitDurationSec: 0.35,
+                deathDurationSec: 0.55,
+                offsetX: 0,
+                offsetY: 0,
+              }),
+              perStateFrameMeta: {
+                ...(prev.runnerGame.character.spriteSettings?.perStateFrameMeta || {}),
+                run: nextMetas,
+              },
+            },
+          },
+        },
+      }));
+    }
     setSession((prev) => ({
       ...prev,
       slots: nextSlots,
@@ -4138,6 +4193,111 @@ export function Lesson2VideoWorkshop({
     );
   };
 
+  const handleOpenFrameAlignment = async (
+    targetMotion: 'idle' | 'run' | 'jump' | 'fall',
+    frameIndex: number,
+  ) => {
+    soundFx.playClick();
+    const virtualSize =
+      cfg.character.spriteSettings?.virtualSize || DEFAULT_VIRTUAL_SPRITE_SIZE;
+
+    if (targetMotion === 'idle') {
+      const ref = cfg.character.idleFrames?.[0] || cfg.character.poses.idle || '';
+      if (!ref) return;
+      setAlignModalTarget({
+        motion: 'idle',
+        initialFrameIndex: 0,
+        frames: [
+          {
+            frameIndex: 0,
+            label: 'Боковая поза (Idle)',
+            spriteRef: ref,
+            initialMeta: getResolvedFrameNormalizationMeta(cfg.character.spriteSettings, 'idle', 0),
+          },
+        ],
+      });
+      return;
+    }
+
+    if (targetMotion === 'fall') {
+      const ref = cfg.character.fallFrames?.[0] || cfg.character.poses.fall || '';
+      if (!ref) return;
+      setAlignModalTarget({
+        motion: 'fall',
+        initialFrameIndex: 0,
+        frames: [
+          {
+            frameIndex: 0,
+            label: 'Поза падения (Fall)',
+            spriteRef: ref,
+            initialMeta: getResolvedFrameNormalizationMeta(cfg.character.spriteSettings, 'fall', 0),
+          },
+        ],
+      });
+      return;
+    }
+
+    if (targetMotion === 'jump') {
+      const jFrames = getMotionFramesFromCharacter(cfg.character, 'jump');
+      if (jFrames.length === 0) return;
+      setAlignModalTarget({
+        motion: 'jump',
+        initialFrameIndex: Math.max(0, Math.min(jFrames.length - 1, frameIndex)),
+        frames: jFrames.map((ref, idx) => ({
+          frameIndex: idx,
+          label: jFrames.length > 1 ? `Прыжок · Кадр ${idx + 1}` : 'Поза прыжка (Jump)',
+          spriteRef: ref,
+          initialMeta: getResolvedFrameNormalizationMeta(cfg.character.spriteSettings, 'jump', idx),
+        })),
+      });
+      return;
+    }
+
+    // Motion 'run': build alignable frames from active slots with PhotoRoom PNGs
+    const activeEntries = session.slots
+      .map((s, idx) => ({ s, idx }))
+      .filter((entry) => !entry.s.deleted && Boolean(entry.s.frame) && Boolean(entry.s.processedFrame));
+    if (activeEntries.length === 0) return;
+
+    const allSlotsActive = session.slots.filter((s) => !s.deleted && Boolean(s.frame)).length;
+    const canUseNormalized =
+      activeEntries.length === allSlotsActive && activeStageFrames.length === allSlotsActive;
+
+    const items: AlignableFrameItem[] = await Promise.all(
+      activeEntries.map(async (entry, pos) => {
+        let spriteUrl = canUseNormalized ? activeStageFrames[pos]?.dataUrl || '' : '';
+        if (!spriteUrl && entry.s.processedFrame) {
+          const out = await rgbaFrameToPngFile(
+            entry.s.processedFrame.rgba,
+            entry.s.processedFrame.width,
+            entry.s.processedFrame.height,
+            entry.s.processedFileName || `run_${entry.idx + 1}.png`,
+          );
+          spriteUrl = out.dataUrl;
+        }
+        return {
+          frameIndex: entry.idx,
+          label: `Бег · Кадр ${entry.idx + 1} (${formatFrameExportFileName('run', entry.idx)})`,
+          spriteRef: spriteUrl,
+          initialMeta: getResolvedFrameNormalizationMeta(
+            cfg.character.spriteSettings,
+            'run',
+            entry.idx,
+          ),
+        };
+      }),
+    );
+
+    const validItems = items.filter((it) => Boolean(it.spriteRef));
+    if (validItems.length === 0) return;
+    setAlignModalTarget({
+      motion: 'run',
+      initialFrameIndex: frameIndex,
+      frames: validItems,
+    });
+    void virtualSize;
+  };
+
   const renderPhotoRoomStage = (targetMotion: 'run') => {
     const nextStage: Lesson2CharacterStage = editingFromFinalCheck
       ? 'final-check'
@@ -4147,34 +4307,14 @@ export function Lesson2VideoWorkshop({
     const checklistIds = meta?.photoroomChecklistIds || [];
 
     const charScale = cfg.character.scale || 1;
-    const gameMaxW = 76 * charScale;
-    const gameTargetH = 84 * charScale;
-    const normFrames = session.normResult?.frames || [];
-    const normGroundY =
-      session.normResult?.groundY ?? (normFrames[0]?.height ? normFrames[0].height - 16 : 124);
-    let unionMinX = Infinity;
-    let unionMinY = Infinity;
-    let unionMaxX = -Infinity;
-    let unionMaxY = -Infinity;
-    for (const nf of normFrames) {
-      if (!nf.normalizedBounds.isEmpty) {
-        unionMinX = Math.min(unionMinX, nf.normalizedBounds.minX);
-        unionMinY = Math.min(unionMinY, nf.normalizedBounds.minY);
-        unionMaxX = Math.max(unionMaxX, nf.normalizedBounds.maxX + 1);
-        unionMaxY = Math.max(unionMaxY, nf.normalizedBounds.maxY + 1);
-      }
-    }
-    const unionW = unionMaxX > unionMinX ? unionMaxX - unionMinX : normFrames[0]?.width || 120;
-    const unionH = unionMaxY > unionMinY ? unionMaxY - unionMinY : normFrames[0]?.height || 140;
-    const gameDrawScale = Math.min(
-      Math.max(8, gameMaxW) / Math.max(1, unionW),
-      Math.max(8, gameTargetH) / Math.max(1, unionH),
-    );
-    const previewSpriteW = (normFrames[0]?.width || 140) * gameDrawScale;
-    const previewSpriteH = (normFrames[0]?.height || 140) * gameDrawScale;
-    const gameFloorFromStageBottomPx = 38;
-    const previewBottomOffsetPx =
-      gameFloorFromStageBottomPx - (previewSpriteH - normGroundY * gameDrawScale);
+    const virtualSize =
+      cfg.character.spriteSettings?.virtualSize || DEFAULT_VIRTUAL_SPRITE_SIZE;
+    const runFrameMetas = (cfg.character.spriteSettings?.perStateFrameMeta?.run || []);
+    const activeRunSlotsCount = session.slots.filter((s) => !s.deleted && Boolean(s.frame)).length;
+    const normalizedRunUrls =
+      activeStageFrames.length === activeRunSlotsCount
+        ? activeStageFrames.map((f) => f.dataUrl)
+        : [];
 
     return (
       <div className="space-y-5">
@@ -4214,6 +4354,10 @@ export function Lesson2VideoWorkshop({
           onConfirmAndContinue={() => handleConfirmPhotoRoomAndAdvance(targetMotion, nextStage)}
           characterScale={charScale}
           onChangeCharacterScale={handleChangeCharacterScale}
+          frameMetas={runFrameMetas}
+          normalizedRunPreviewUrls={normalizedRunUrls}
+          virtualSize={virtualSize}
+          onOpenFrameAlignment={(slotIdx) => void handleOpenFrameAlignment('run', slotIdx)}
         />
 
         {/* Collapsed Optional Game-Scale & Per-Frame Alignment Tools (Non-Mandatory) */}
@@ -4259,27 +4403,25 @@ export function Lesson2VideoWorkshop({
           {gameScalePreviewOpen && (
             <div className="p-4 pt-0 space-y-4 border-t border-[#EDF3F2]">
               <div className="pt-3 flex flex-wrap items-center gap-4">
-                <div
-                  className={`relative w-[220px] h-[172px] rounded-2xl border border-[#DFE9E7] overflow-hidden shrink-0 ${bgPreviewClass(cardsBgMode)}`}
-                >
-                  {activeStageFrames.length > 0 && (
-                    <img
-                      src={activeStageFrames[previewFrameIdx % activeStageFrames.length]?.dataUrl}
-                      alt="Вид героя в игре"
-                      style={{
-                        width: `${Math.round(previewSpriteW)}px`,
-                        height: `${Math.round(previewSpriteH)}px`,
-                        bottom: `${Math.round(previewBottomOffsetPx)}px`,
-                      }}
-                      className="absolute left-1/2 -translate-x-1/2 object-contain pointer-events-none select-none"
-                    />
-                  )}
-                  {showGroundLine && (
-                    <div
-                      style={{ bottom: `${gameFloorFromStageBottomPx}px` }}
-                      className="absolute inset-x-0 border-t-2 border-dashed border-[#20B5A7]/80 pointer-events-none"
-                    />
-                  )}
+                <div className="relative w-[220px] h-[172px] rounded-2xl border border-[#DFE9E7] overflow-hidden shrink-0">
+                  <NormalizedSpritePreview
+                    projectId={project.projectId}
+                    frameRefs={activeStageFrames.map((f) => f.dataUrl)}
+                    frameMetas={activeStageFrames.map((_, i) => runFrameMetas[i])}
+                    animState="run"
+                    virtualSize={virtualSize}
+                    characterScale={charScale}
+                    bgMode={cardsBgMode}
+                    showGroundLine={showGroundLine}
+                    activeIndexOverride={
+                      activeStageFrames.length > 0
+                        ? previewFrameIdx % activeStageFrames.length
+                        : 0
+                    }
+                    width={220}
+                    height={172}
+                    className="w-full h-full block"
+                  />
                 </div>
 
                 <div className="flex-1 min-w-[220px] space-y-2.5">
@@ -5030,6 +5172,17 @@ export function Lesson2VideoWorkshop({
                     {cfg.character.poses.idle && (idleConfirmed || cfg.character.idleFrames?.length) && (
                       <button
                         type="button"
+                        data-testid="lesson2-align-idle-btn"
+                        onClick={() => void handleOpenFrameAlignment('idle', 0)}
+                        className="min-h-[26px] px-2.5 py-0.5 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/55 hover:border-[#20B5A7] text-[11px] font-extrabold text-[#168E86] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Move className="w-3 h-3" />
+                        <span>Подогнать кадр</span>
+                      </button>
+                    )}
+                    {cfg.character.poses.idle && (idleConfirmed || cfg.character.idleFrames?.length) && (
+                      <button
+                        type="button"
                         data-testid="lesson2-download-idle-btn"
                         onClick={() =>
                           void handleDownloadSpriteRef(
@@ -5060,14 +5213,25 @@ export function Lesson2VideoWorkshop({
                   </div>
                 </div>
                 <div
-                  className={`h-48 rounded-2xl border border-[#DFE9E7] flex items-center justify-center p-3 overflow-hidden ${bgPreviewClass(staticBgMode)}`}
+                  className={`h-48 rounded-2xl border border-[#DFE9E7] flex items-center justify-center overflow-hidden ${bgPreviewClass(staticBgMode)}`}
                 >
                   {cfg.character.poses.idle && (idleConfirmed || cfg.character.idleFrames?.length) ? (
-                    <SpriteRefPreview
+                    <NormalizedSpritePreview
                       projectId={project.projectId}
-                      spriteRef={cfg.character.idleFrames?.[0] || cfg.character.poses.idle}
-                      alt="Боковая поза Idle"
-                      className="max-h-40 w-auto object-contain"
+                      frameRefs={[cfg.character.idleFrames?.[0] || cfg.character.poses.idle]}
+                      frameMetas={[
+                        getResolvedFrameNormalizationMeta(cfg.character.spriteSettings, 'idle', 0),
+                      ]}
+                      animState="idle"
+                      virtualSize={
+                        cfg.character.spriteSettings?.virtualSize || DEFAULT_VIRTUAL_SPRITE_SIZE
+                      }
+                      characterScale={cfg.character.scale ?? 1}
+                      bgMode={staticBgMode}
+                      showGroundLine
+                      width={260}
+                      height={192}
+                      className="w-full h-full object-contain block"
                     />
                   ) : (
                     <div className="text-center text-xs text-[#667D82] px-4">
@@ -5258,6 +5422,12 @@ export function Lesson2VideoWorkshop({
           onUploadFrame={(slot, file) => applyJumpPosePng(slot, file)}
           onRemoveSecondFrame={removeOptionalSecondJumpFrame}
           onClearError={() => setJumpUploadError(null)}
+          frameMetas={cfg.character.spriteSettings?.perStateFrameMeta?.jump || []}
+          virtualSize={
+            cfg.character.spriteSettings?.virtualSize || DEFAULT_VIRTUAL_SPRITE_SIZE
+          }
+          characterScale={cfg.character.scale ?? 1}
+          onOpenFrameAlignment={(frameIdx) => void handleOpenFrameAlignment('jump', frameIdx)}
           onBack={() => setLesson2CharacterStage('run-check', 'm2-s5-motion-check')}
           onContinue={() => {
             if (editingFromFinalCheck && fourMotions.allReady) {
@@ -5433,6 +5603,17 @@ export function Lesson2VideoWorkshop({
                     {fallReady && (cfg.character.fallFrames?.[0] || cfg.character.poses.fall) && (
                       <button
                         type="button"
+                        data-testid="lesson2-align-fall-btn"
+                        onClick={() => void handleOpenFrameAlignment('fall', 0)}
+                        className="min-h-[26px] px-2.5 py-0.5 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/55 hover:border-[#20B5A7] text-[11px] font-extrabold text-[#168E86] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Move className="w-3 h-3" />
+                        <span>Подогнать кадр</span>
+                      </button>
+                    )}
+                    {fallReady && (cfg.character.fallFrames?.[0] || cfg.character.poses.fall) && (
+                      <button
+                        type="button"
                         data-testid="lesson2-download-fall-btn"
                         onClick={() =>
                           void handleDownloadSpriteRef(
@@ -5463,14 +5644,25 @@ export function Lesson2VideoWorkshop({
                   </div>
                 </div>
                 <div
-                  className={`h-48 rounded-2xl border border-[#DFE9E7] flex items-center justify-center p-3 overflow-hidden ${bgPreviewClass(staticBgMode)}`}
+                  className={`h-48 rounded-2xl border border-[#DFE9E7] flex items-center justify-center overflow-hidden ${bgPreviewClass(staticBgMode)}`}
                 >
                   {fallReady && (cfg.character.fallFrames?.[0] || cfg.character.poses.fall) ? (
-                    <SpriteRefPreview
+                    <NormalizedSpritePreview
                       projectId={project.projectId}
-                      spriteRef={cfg.character.fallFrames?.[0] || cfg.character.poses.fall}
-                      alt="Поза падения Fall"
-                      className="max-h-40 w-auto object-contain"
+                      frameRefs={[cfg.character.fallFrames?.[0] || cfg.character.poses.fall]}
+                      frameMetas={[
+                        getResolvedFrameNormalizationMeta(cfg.character.spriteSettings, 'fall', 0),
+                      ]}
+                      animState="fall"
+                      virtualSize={
+                        cfg.character.spriteSettings?.virtualSize || DEFAULT_VIRTUAL_SPRITE_SIZE
+                      }
+                      characterScale={cfg.character.scale ?? 1}
+                      bgMode={staticBgMode}
+                      showGroundLine
+                      width={260}
+                      height={192}
+                      className="w-full h-full object-contain block"
                     />
                   ) : (
                     <div className="text-center text-xs text-[#667D82] px-4">
@@ -5598,14 +5790,29 @@ export function Lesson2VideoWorkshop({
                     </div>
 
                     <div
-                      className={`h-24 rounded-xl border border-[#EDF3F2] flex items-center justify-center p-2 overflow-hidden ${bgPreviewClass('checker')}`}
+                      className={`h-24 rounded-xl border border-[#EDF3F2] flex items-center justify-center p-1 overflow-hidden ${bgPreviewClass('checker')}`}
                     >
-                      <SavedMotionThumbPreview
-                        projectId={project.projectId}
-                        frameRefs={frameRefs}
-                        fps={fps}
-                        alt={MOTION_DEFINITIONS[m].fullTitle}
-                      />
+                      {frameRefs.length > 0 ? (
+                        <NormalizedSpritePreview
+                          projectId={project.projectId}
+                          frameRefs={frameRefs}
+                          frameMetas={frameRefs.map((_, fIdx) =>
+                            getResolvedFrameNormalizationMeta(cfg.character.spriteSettings, m, fIdx),
+                          )}
+                          animState={m}
+                          virtualSize={cfg.character.spriteSettings?.virtualSize}
+                          characterScale={cfg.character.scale || 1}
+                          bgMode="checker"
+                          showGroundLine={false}
+                          playing={frameRefs.length > 1}
+                          fps={fps}
+                          width={140}
+                          height={88}
+                          className="h-full w-auto object-contain rounded-lg"
+                        />
+                      ) : (
+                        <span className="text-[10px] text-[#667D82]">Нет кадров</span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -5917,6 +6124,64 @@ export function Lesson2VideoWorkshop({
             )}
           </div>
         </div>
+      )}
+
+      {/* Non-Destructive Per-Frame Position & Scale Alignment Modal with Translucent Onion-Skin */}
+      {alignModalTarget && (
+        <Lesson2FrameAlignmentModal
+          isOpen
+          projectId={project.projectId}
+          motion={alignModalTarget.motion}
+          motionLabel={MOTION_DEFINITIONS[alignModalTarget.motion].fullTitle}
+          frames={alignModalTarget.frames}
+          initialFrameIndex={alignModalTarget.initialFrameIndex}
+          idleRef={cfg.character.idleFrames?.[0] || cfg.character.poses.idle}
+          idleMeta={getResolvedFrameNormalizationMeta(cfg.character.spriteSettings, 'idle', 0)}
+          jumpRefs={getMotionFramesFromCharacter(cfg.character, 'jump')}
+          jumpMetas={cfg.character.spriteSettings?.perStateFrameMeta?.jump}
+          lesson1HeroRef={l1HeroRef}
+          virtualSize={
+            cfg.character.spriteSettings?.virtualSize || DEFAULT_VIRTUAL_SPRITE_SIZE
+          }
+          initialBgMode={
+            alignModalTarget.motion === 'idle' || alignModalTarget.motion === 'fall'
+              ? staticBgMode
+              : cardsBgMode
+          }
+          onCancel={() => setAlignModalTarget(null)}
+          onSaveAll={(updatedByFrameIndex) => {
+            const targetMotion = alignModalTarget.motion;
+            onUpdateProject((prev) => {
+              let nextSpriteSettings = prev.runnerGame.character.spriteSettings;
+              for (const [idxStr, meta] of Object.entries(updatedByFrameIndex)) {
+                nextSpriteSettings = upsertStateFrameNormalizationMeta(
+                  nextSpriteSettings,
+                  targetMotion,
+                  Number(idxStr),
+                  meta,
+                  prev.runnerGame.character.runVideoMeta?.fps,
+                );
+              }
+              return {
+                ...prev,
+                runnerGame: {
+                  ...prev.runnerGame,
+                  character: {
+                    ...prev.runnerGame.character,
+                    spriteSettings: nextSpriteSettings,
+                  },
+                },
+                buildEvents: appendBuildEvent(
+                  prev.buildEvents,
+                  `Подогнано положение кадров (${MOTION_DEFINITIONS[targetMotion].shortTitle})`,
+                  'Обновлены позиция и масштаб кадров без обрезки исходных PNG.',
+                ),
+              };
+            });
+            soundFx.playSuccess();
+            setAlignModalTarget(null);
+          }}
+        />
       )}
     </div>
   );

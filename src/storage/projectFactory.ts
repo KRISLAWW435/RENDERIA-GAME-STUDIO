@@ -943,13 +943,17 @@ export function createDefaultRunnerGame(
       enabled: true,
       musicVolume: 0.45,
       sfxVolume: 0.75,
+      atmosphereVolume: 0.35,
+      musicLoop: true,
       menuMusicId: 'calm',
       gameplayMusicId: themeId === 'space' || themeId === 'cyber' ? 'space' : themeId === 'forest' || themeId === 'clouds' ? 'adventure' : 'mystery',
+      atmosphereId: 'none',
       sfxPresets: {
         ui_click: 'click-pop',
         game_start: 'start-chime',
         jump: 'jump-boing',
         shoot: 'shoot-laser',
+        melee_attack: 'melee-slash',
         collect: 'collect-coin',
         coin_collect: 'collect-coin',
         obstacle_hit: 'hit-thud',
@@ -2092,13 +2096,20 @@ export function normalizeLoadedProject(project: Project): Project {
           typeof project.runnerGame?.audio?.sfxVolume === 'number'
             ? project.runnerGame.audio.sfxVolume
             : 0.75,
+        atmosphereVolume:
+          typeof project.runnerGame?.audio?.atmosphereVolume === 'number'
+            ? project.runnerGame.audio.atmosphereVolume
+            : 0.35,
+        musicLoop: project.runnerGame?.audio?.musicLoop ?? true,
         menuMusicId: project.runnerGame?.audio?.menuMusicId || 'calm',
         gameplayMusicId: project.runnerGame?.audio?.gameplayMusicId || 'adventure',
+        atmosphereId: project.runnerGame?.audio?.atmosphereId || 'none',
         sfxPresets: {
           ui_click: 'click-pop',
           game_start: 'start-chime',
           jump: 'jump-boing',
           shoot: 'shoot-laser',
+          melee_attack: 'melee-slash',
           collect: 'collect-coin',
           coin_collect: 'collect-coin',
           obstacle_hit: 'hit-thud',

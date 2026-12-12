@@ -90,6 +90,7 @@ import { Lesson3CraftAssetStep } from './steps/Lesson3CraftAssetStep';
 import { Lesson3IntroStep } from './steps/Lesson3IntroStep';
 import { Lesson3Level2Step } from './steps/Lesson3Level2Step';
 import { Lesson3PanoramaStep } from './steps/Lesson3PanoramaStep';
+import { Lesson3SoundStep } from './steps/Lesson3SoundStep';
 
 type ContextualToolId =
   | 'start-screen'
@@ -2391,6 +2392,13 @@ export function MissionRunner({
 
         {currentStep.interactionType === 'lesson3-panorama' && (
           <Lesson3PanoramaStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson3-sound' && (
+          <Lesson3SoundStep
             project={project}
             onUpdateProject={onUpdateProject}
           />

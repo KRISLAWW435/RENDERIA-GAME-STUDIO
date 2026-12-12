@@ -1,6 +1,8 @@
 import { resolvePresetAssetDataUrlAsync } from '../assets/starterLibrary';
 import {
+  BUILTIN_MELEE_AUDIO_PATHS,
   BUILTIN_SHOOT_AUDIO_PATHS,
+  getBuiltinMeleeAudioUrl,
   getBuiltinShootAudioUrl,
 } from '../audio/audioEngine';
 import { STANDALONE_RUNNER_JS } from '../engine/runnerRuntimeScript';
@@ -157,8 +159,15 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   const audioIds = new Set<string>([
     cfg.audio.menuMusicId,
     cfg.audio.gameplayMusicId,
+    ...(cfg.audio.atmosphereId ? [cfg.audio.atmosphereId] : []),
+    ...(cfg.character.gameplay?.meleeSoundPreset ? [cfg.character.gameplay.meleeSoundPreset] : []),
+    ...(cfg.character.gameplay?.projectileSoundPreset ? [cfg.character.gameplay.projectileSoundPreset] : []),
     ...(cfg.introStory?.audioAssetId ? [cfg.introStory.audioAssetId] : []),
     ...Object.values(cfg.audio.sfxPresets),
+    ...Object.keys(cfg.audio.customAudioMeta || {}),
+    ...(project.assets || [])
+      .filter((a) => a.purpose === 'audio')
+      .map((a) => `blob:${a.assetId}`),
   ]);
   for (const aid of audioIds) {
     if (aid && aid.startsWith('blob:')) {
@@ -179,6 +188,26 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     if (!presetId || presetId === 'none' || customAudioData[presetId]) continue;
     if (!BUILTIN_SHOOT_AUDIO_PATHS[presetId]) continue;
     const url = getBuiltinShootAudioUrl(presetId);
+    if (!url || typeof fetch !== 'function') continue;
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        const blob = await res.blob();
+        customAudioData[presetId] = await blobToDataUrl(blob);
+      }
+    } catch {
+      // Ignore fetch errors in non-browser/test environments without HTTP server
+    }
+  }
+
+  const meleePresetsToEmbed = new Set<string>([
+    effectiveHero.meleeSoundPreset || 'melee-slash',
+    cfg.audio.sfxPresets?.melee_attack || 'melee-slash',
+  ]);
+  for (const presetId of meleePresetsToEmbed) {
+    if (!presetId || presetId === 'none' || customAudioData[presetId]) continue;
+    if (!BUILTIN_MELEE_AUDIO_PATHS[presetId]) continue;
+    const url = getBuiltinMeleeAudioUrl(presetId);
     if (!url || typeof fetch !== 'function') continue;
     try {
       const res = await fetch(url);

@@ -30,7 +30,7 @@ import {
 import { getAllProjectBlobs } from '../../storage/indexeddb';
 import type { Project } from '../../types/project';
 import { introVoice } from '../../audio/introVoiceEngine';
-import { getBuiltinShootAudioMap } from '../../audio/audioEngine';
+import { getBuiltinMeleeAudioMap, getBuiltinShootAudioMap } from '../../audio/audioEngine';
 import { GameIntroOverlay } from './GameIntroOverlay';
 import { GameUiStageOverlay } from './GameUiStageOverlay';
 
@@ -471,6 +471,7 @@ export function PlayPreviewStage({
   const engineAudioMap = useMemo(
     () => ({
       ...getBuiltinShootAudioMap(),
+      ...getBuiltinMeleeAudioMap(),
       ...blobUrls,
     }),
     [blobUrls],

@@ -796,6 +796,47 @@ export function evaluateStepRequirements(
     };
   }
 
+  if (step.interactionType === 'lesson3-sound') {
+    const l3 = project.missions?.['mission-03']?.lesson3;
+    const audio = project.runnerGame.audio;
+    const hasCustomOrChosenMusic = Boolean(
+      audio.gameplayMusicId ||
+        l3?.soundMusicIdea ||
+        l3?.soundSkippedMusic ||
+        l3?.soundDesignConfigured,
+    );
+    const assignedEventsCount = Math.max(
+      l3?.soundAssignedEvents?.length ?? 0,
+      Object.values(audio.sfxPresets || {}).filter((val) => Boolean(val && val !== 'none')).length,
+    );
+    const hasEnoughEvents = assignedEventsCount >= 3 || Boolean(l3?.soundDesignConfigured);
+    const testedSound = Boolean(l3?.soundTestedInSandbox || l3?.soundDesignConfigured);
+
+    const items: DirectorChecklistItem[] = [
+      {
+        id: 'l3-sound-music',
+        label: 'Придумана, выбрана или временно пропущена музыкальная тема',
+        done: hasCustomOrChosenMusic,
+      },
+      {
+        id: 'l3-sound-sfx',
+        label: 'Подобраны звуки минимум для 3 игровых событий',
+        done: hasEnoughEvents,
+      },
+      {
+        id: 'l3-sound-test',
+        label: 'Звучание проверено в разделе «Послушать, как звучит моя игра»',
+        done: testedSound,
+      },
+    ];
+    const missing = items.filter((i) => !i.done).map((i) => i.label);
+    return {
+      canAdvance: missing.length === 0,
+      missingItems: missing,
+      checklistItems: items,
+    };
+  }
+
   if (step.interactionType === 'lesson3-level2') {
     const l3 = project.missions?.['mission-03']?.lesson3;
     const lvl2 = project.runnerGame.levels[1];

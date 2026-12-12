@@ -1,20 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Eraser,
   Eye,
   FolderOpen,
+  Music,
+  Play,
   Plus,
+  RefreshCw,
   Search,
+  Square,
   Trash2,
   Upload,
+  Volume2,
   X,
 } from 'lucide-react';
+import { studioAudio } from '../../audio/audioEngine';
 import {
   LIBRARY_CATEGORIES,
   attachLibraryEntryToProject,
   deleteCustomLibraryAsset,
+  isAudioEntryUsedInProject,
   listUnifiedLibraryEntries,
+  replaceCustomLibraryAudioBlob,
   resolveLibraryEntryPreviewUrl,
   saveCustomAssetToLibrary,
   type UnifiedLibraryEntry,
@@ -23,10 +32,17 @@ import {
   UNASSIGNED_PROFILE_ID,
   type AssetPurpose,
   type AssetRecord,
+  type AudioSubcategory,
   type LibraryCategoryId,
   type ProfileLibraryAsset,
   type Project,
+  type SfxEvent,
 } from '../../types/project';
+import {
+  formatAudioDuration,
+  formatAudioSize,
+  validateUploadedAudioFile,
+} from '../../utils/audioValidation';
 import { SUPPORTED_BONUS_EFFECTS } from '../../utils/lesson3Prompts';
 import { soundFx } from '../../utils/soundFx';
 import { WhiteBgRemoverModal } from '../common/WhiteBgRemoverModal';
@@ -35,6 +51,7 @@ export interface UnifiedAssetLibraryModalProps {
   isOpen: boolean;
   project: Project;
   initialCategory?: LibraryCategoryId;
+  initialAudioSubcategory?: AudioSubcategory | 'all';
   selectionMode?: boolean;
   selectionButtonLabel?: string;
   onClose: () => void;
@@ -49,6 +66,17 @@ export interface UnifiedAssetLibraryModalProps {
 type SourceFilter = 'all' | 'custom' | 'standard' | 'recent';
 type SortMode = 'newest' | 'name';
 
+const AUDIO_SUBCATEGORY_LABELS: ReadonlyArray<{
+  id: AudioSubcategory | 'all';
+  label: string;
+}> = [
+  { id: 'all', label: 'Все звуки' },
+  { id: 'music', label: 'Музыка' },
+  { id: 'sfx', label: 'Эффекты' },
+  { id: 'atmosphere', label: 'Атмосфера' },
+  { id: 'voice', label: 'Голоса' },
+];
+
 const CATEGORY_PURPOSE_MAP: Record<LibraryCategoryId, AssetPurpose> = {
   characters: 'character',
   attacks: 'character',
@@ -57,6 +85,7 @@ const CATEGORY_PURPOSE_MAP: Record<LibraryCategoryId, AssetPurpose> = {
   decorations: 'other',
   backgrounds: 'background',
   enemies: 'enemy',
+  audio: 'audio',
 };
 
 const CATEGORY_ROLE_MAP: Record<LibraryCategoryId, ProfileLibraryAsset['materialRole']> = {
@@ -67,6 +96,7 @@ const CATEGORY_ROLE_MAP: Record<LibraryCategoryId, ProfileLibraryAsset['material
   decorations: 'decor',
   backgrounds: 'background',
   enemies: 'enemy',
+  audio: 'audio',
 };
 
 async function inspectImageFile(file: File): Promise<{
@@ -111,6 +141,7 @@ export function UnifiedAssetLibraryModal({
   isOpen,
   project,
   initialCategory = 'platforms',
+  initialAudioSubcategory = 'all',
   selectionMode = false,
   selectionButtonLabel = 'Использовать',
   onClose,
@@ -118,8 +149,13 @@ export function UnifiedAssetLibraryModal({
   onLibraryChanged,
 }: UnifiedAssetLibraryModalProps) {
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const replaceAudioInputRef = useRef<HTMLInputElement>(null);
+  const activeAudioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
   const [activeCategory, setActiveCategory] = useState<LibraryCategoryId>(initialCategory);
+  const [audioSubFilter, setAudioSubFilter] = useState<AudioSubcategory | 'all'>(
+    initialAudioSubcategory,
+  );
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [searchQuery, setSearchQuery] = useState('');
@@ -128,6 +164,8 @@ export function UnifiedAssetLibraryModal({
   const [loading, setLoading] = useState(false);
   const [attachingId, setAttachingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const [replaceTarget, setReplaceTarget] = useState<UnifiedLibraryEntry | null>(null);
 
   // Preview & Delete confirmation modals
   const [previewEntry, setPreviewEntry] = useState<UnifiedLibraryEntry | null>(null);
@@ -145,6 +183,12 @@ export function UnifiedAssetLibraryModal({
     height: number;
     hasAlpha: boolean;
   } | null>(null);
+  const [addAudioInfo, setAddAudioInfo] = useState<{
+    durationSec: number;
+    mimeType: string;
+  } | null>(null);
+  const [addAudioSubcategory, setAddAudioSubcategory] = useState<AudioSubcategory>('music');
+  const [addAudioTargetRole, setAddAudioTargetRole] = useState('');
   const [addBonusEffect, setAddBonusEffect] = useState<
     NonNullable<ProfileLibraryAsset['collectibleEffect']>
   >('points');
@@ -155,12 +199,34 @@ export function UnifiedAssetLibraryModal({
   const ownerProfileId = project.ownerProfileId;
   const hasProfile = Boolean(ownerProfileId && ownerProfileId !== UNASSIGNED_PROFILE_ID);
 
+  const stopLibraryAudioPlayback = useCallback(() => {
+    if (activeAudioPlayerRef.current) {
+      activeAudioPlayerRef.current.pause();
+      activeAudioPlayerRef.current.currentTime = 0;
+      activeAudioPlayerRef.current = null;
+    }
+    studioAudio.stopMusic();
+    studioAudio.stopAtmosphere();
+    setPlayingAudioId(null);
+  }, []);
+
   useEffect(() => {
     if (isOpen) {
       setActiveCategory(initialCategory);
+      setAudioSubFilter(initialAudioSubcategory);
       setErrorMsg('');
+      setAddFile(null);
+      setAddAudioInfo(null);
+    } else {
+      stopLibraryAudioPlayback();
     }
-  }, [isOpen, initialCategory]);
+  }, [isOpen, initialCategory, initialAudioSubcategory, stopLibraryAudioPlayback]);
+
+  useEffect(() => {
+    return () => {
+      stopLibraryAudioPlayback();
+    };
+  }, [stopLibraryAudioPlayback]);
 
   const loadEntries = useCallback(async () => {
     if (!isOpen) return;
@@ -224,18 +290,20 @@ export function UnifiedAssetLibraryModal({
     const url = URL.createObjectURL(addFile);
     setAddPreviewUrl(url);
     let active = true;
-    void inspectImageFile(addFile)
-      .then((info) => {
-        if (active) setAddImageInfo(info);
-      })
-      .catch(() => {
-        if (active) setAddImageInfo(null);
-      });
+    if (activeCategory !== 'audio') {
+      void inspectImageFile(addFile)
+        .then((info) => {
+          if (active) setAddImageInfo(info);
+        })
+        .catch(() => {
+          if (active) setAddImageInfo(null);
+        });
+    }
     return () => {
       active = false;
       URL.revokeObjectURL(url);
     };
-  }, [addFile]);
+  }, [addFile, activeCategory]);
 
   const categoryCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -249,11 +317,14 @@ export function UnifiedAssetLibraryModal({
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     let list = categoryFilteredBase.filter((e) => {
+      if (activeCategory === 'audio' && audioSubFilter !== 'all') {
+        if ((e.audioSubcategory || 'sfx') !== audioSubFilter) return false;
+      }
       if (sourceFilter === 'custom' && e.sourceKind !== 'custom') return false;
       if (sourceFilter === 'standard' && e.sourceKind !== 'standard') return false;
       if (sourceFilter === 'recent' && !e.lastUsedAt) return false;
       if (!q) return true;
-      const hay = `${e.title} ${e.tags.join(' ')} ${e.statusLabel}`.toLowerCase();
+      const hay = `${e.title} ${e.tags.join(' ')} ${e.statusLabel} ${e.audioTargetRole || ''}`.toLowerCase();
       return hay.includes(q);
     });
 
@@ -270,12 +341,117 @@ export function UnifiedAssetLibraryModal({
       return b.createdAt.localeCompare(a.createdAt);
     });
     return list;
-  }, [categoryFilteredBase, sourceFilter, searchQuery, sortMode]);
+  }, [categoryFilteredBase, activeCategory, audioSubFilter, sourceFilter, searchQuery, sortMode]);
 
   if (!isOpen) return null;
 
   const currentCategoryMeta =
     LIBRARY_CATEGORIES.find((c) => c.id === activeCategory) ?? LIBRARY_CATEGORIES[0];
+
+  const handleToggleAudioEntry = async (entry: UnifiedLibraryEntry) => {
+    if (playingAudioId === entry.id) {
+      stopLibraryAudioPlayback();
+      return;
+    }
+    stopLibraryAudioPlayback();
+    studioAudio.updateConfig({
+      ...project.runnerGame.audio,
+      enabled: true,
+    });
+
+    if (entry.sourceKind === 'standard') {
+      if (entry.ref.startsWith('preset:audio:music:')) {
+        const musicId = entry.ref.slice('preset:audio:music:'.length);
+        studioAudio.startMusic(musicId);
+        setPlayingAudioId(entry.id);
+        return;
+      }
+      if (entry.ref.startsWith('preset:audio:atmo:')) {
+        const atmoId = entry.ref.slice('preset:audio:atmo:'.length);
+        studioAudio.startAtmosphere(atmoId);
+        setPlayingAudioId(entry.id);
+        return;
+      }
+      if (entry.ref.startsWith('preset:audio:sfx:')) {
+        const parts = entry.ref.split(':');
+        const evt = (parts[3] || 'ui_click') as SfxEvent;
+        const presetId = parts[4] || '';
+        studioAudio.playSfx(evt, presetId);
+        setPlayingAudioId(entry.id);
+        window.setTimeout(() => {
+          setPlayingAudioId((cur) => (cur === entry.id ? null : cur));
+        }, 900);
+        return;
+      }
+    }
+
+    const previewUrl =
+      previewUrls[entry.id] || (await resolveLibraryEntryPreviewUrl(entry, ownerProfileId));
+    if (!previewUrl) {
+      setErrorMsg('Не удалось воспроизвести аудиофайл');
+      return;
+    }
+    const player = new Audio(previewUrl);
+    player.volume = 0.8;
+    player.onended = () => {
+      setPlayingAudioId((cur) => (cur === entry.id ? null : cur));
+      activeAudioPlayerRef.current = null;
+    };
+    activeAudioPlayerRef.current = player;
+    setPlayingAudioId(entry.id);
+    player.play().catch(() => {
+      setPlayingAudioId(null);
+      setErrorMsg('Не удалось запустить воспроизведение аудио');
+    });
+  };
+
+  const handlePickAddAudioFile = async (file: File) => {
+    setErrorMsg('');
+    const result = await validateUploadedAudioFile(file);
+    if (!result.valid) {
+      soundFx.playError();
+      setErrorMsg(result.error || 'Не удалось проверить аудиофайл');
+      return;
+    }
+    setAddFile(file);
+    setAddAudioInfo({
+      durationSec: result.durationSec,
+      mimeType: result.mimeType,
+    });
+    if (!addTitle.trim()) {
+      setAddTitle(file.name.replace(/\.[^.]+$/, ''));
+    }
+  };
+
+  const handleReplaceAudioFile = async (file: File) => {
+    if (!replaceTarget?.profileAsset || !ownerProfileId) return;
+    setErrorMsg('');
+    const result = await validateUploadedAudioFile(file);
+    if (!result.valid) {
+      soundFx.playError();
+      setErrorMsg(result.error || 'Не удалось проверить аудиофайл');
+      setReplaceTarget(null);
+      return;
+    }
+    try {
+      stopLibraryAudioPlayback();
+      await replaceCustomLibraryAudioBlob({
+        ownerProfileId,
+        asset: replaceTarget.profileAsset,
+        blob: file,
+        fileName: file.name,
+        audioDurationSec: result.durationSec,
+      });
+      soundFx.playSuccess();
+      setReplaceTarget(null);
+      await loadEntries();
+      onLibraryChanged?.();
+    } catch (err) {
+      soundFx.playError();
+      setErrorMsg(err instanceof Error ? err.message : 'Не удалось заменить аудиофайл');
+      setReplaceTarget(null);
+    }
+  };
 
   const handleUseEntry = async (entry: UnifiedLibraryEntry) => {
     if (!onSelectEntry || attachingId) return;
@@ -284,6 +460,7 @@ export function UnifiedAssetLibraryModal({
     try {
       const attached = await attachLibraryEntryToProject({ project, entry });
       soundFx.playSuccess();
+      stopLibraryAudioPlayback();
       onSelectEntry(attached);
       onClose();
     } catch (err) {
@@ -299,6 +476,7 @@ export function UnifiedAssetLibraryModal({
     setDeleting(true);
     setErrorMsg('');
     try {
+      stopLibraryAudioPlayback();
       await deleteCustomLibraryAsset(ownerProfileId, deleteTarget.id);
       setEntries((prev) => prev.filter((item) => item.id !== deleteTarget.id));
       if (previewEntry?.id === deleteTarget.id) setPreviewEntry(null);
@@ -319,13 +497,16 @@ export function UnifiedAssetLibraryModal({
       return;
     }
     if (!addFile) {
-      setErrorMsg('Сначала выбери PNG, JPG или WEBP файл.');
+      setErrorMsg(
+        activeCategory === 'audio'
+          ? 'Сначала выбери MP3 или WAV файл.'
+          : 'Сначала выбери PNG, JPG или WEBP файл.',
+      );
       return;
     }
     setSavingNew(true);
     setErrorMsg('');
     try {
-      const info = addImageInfo ?? (await inspectImageFile(addFile));
       const cleanTitle =
         addTitle.trim() ||
         addFile.name.replace(/\.[^.]+$/, '') ||
@@ -335,30 +516,58 @@ export function UnifiedAssetLibraryModal({
         .map((t) => t.trim())
         .filter(Boolean);
 
-      const saved = await saveCustomAssetToLibrary({
-        ownerProfileId,
-        category: activeCategory,
-        title: cleanTitle,
-        tags,
-        purpose: CATEGORY_PURPOSE_MAP[activeCategory],
-        materialRole: CATEGORY_ROLE_MAP[activeCategory],
-        blob: addFile,
-        fileName: addFile.name,
-        width: info.width,
-        height: info.height,
-        hasAlpha: info.hasAlpha,
-        source: 'user-upload',
-        ...(activeCategory === 'bonuses' ? { collectibleEffect: addBonusEffect } : {}),
-        ...(activeCategory === 'backgrounds' && info.width / Math.max(1, info.height) >= 1.9
-          ? { aspectPreset: addPanoramaPreset }
-          : {}),
-      });
+      let saved: ProfileLibraryAsset;
+      if (activeCategory === 'audio') {
+        const audioRes = await validateUploadedAudioFile(addFile);
+        if (!audioRes.valid) {
+          throw new Error(audioRes.error || 'Не удалось проверить аудиофайл');
+        }
+        saved = await saveCustomAssetToLibrary({
+          ownerProfileId,
+          category: 'audio',
+          title: cleanTitle,
+          tags,
+          purpose: 'audio',
+          materialRole: 'audio',
+          blob: addFile,
+          fileName: addFile.name,
+          source: 'user-upload',
+          audioSubcategory: addAudioSubcategory,
+          audioDurationSec: addAudioInfo?.durationSec ?? audioRes.durationSec,
+          audioTargetRole:
+            addAudioTargetRole.trim() ||
+            AUDIO_SUBCATEGORY_LABELS.find((s) => s.id === addAudioSubcategory)?.label ||
+            'Звуковой файл',
+        });
+      } else {
+        const info = addImageInfo ?? (await inspectImageFile(addFile));
+        saved = await saveCustomAssetToLibrary({
+          ownerProfileId,
+          category: activeCategory,
+          title: cleanTitle,
+          tags,
+          purpose: CATEGORY_PURPOSE_MAP[activeCategory],
+          materialRole: CATEGORY_ROLE_MAP[activeCategory],
+          blob: addFile,
+          fileName: addFile.name,
+          width: info.width,
+          height: info.height,
+          hasAlpha: info.hasAlpha,
+          source: 'user-upload',
+          ...(activeCategory === 'bonuses' ? { collectibleEffect: addBonusEffect } : {}),
+          ...(activeCategory === 'backgrounds' && info.width / Math.max(1, info.height) >= 1.9
+            ? { aspectPreset: addPanoramaPreset }
+            : {}),
+        });
+      }
 
       soundFx.playSuccess();
       setAddOpen(false);
       setAddTitle('');
       setAddTags('');
       setAddFile(null);
+      setAddAudioInfo(null);
+      setAddAudioTargetRole('');
       await loadEntries();
       onLibraryChanged?.();
 
@@ -374,7 +583,8 @@ export function UnifiedAssetLibraryModal({
           materialRole: saved.materialRole,
           createdAt: saved.createdAt,
           lastUsedAt: saved.lastUsedAt,
-          statusLabel: 'Загружен тобой',
+          statusLabel:
+            saved.category === 'audio' ? 'Свой аудиофайл' : 'Загружен тобой',
           width: saved.width,
           height: saved.height,
           hasAlpha: saved.hasAlpha,
@@ -382,8 +592,14 @@ export function UnifiedAssetLibraryModal({
           profileAsset: saved,
           collectibleEffect: saved.collectibleEffect,
           aspectPreset: saved.aspectPreset,
+          audioSubcategory: saved.audioSubcategory,
+          audioDurationSec: saved.audioDurationSec,
+          audioTargetRole: saved.audioTargetRole,
+          mimeType: saved.mimeType,
+          size: saved.size,
         };
         const attached = await attachLibraryEntryToProject({ project, entry });
+        stopLibraryAudioPlayback();
         onSelectEntry(attached);
         onClose();
       }
@@ -394,6 +610,10 @@ export function UnifiedAssetLibraryModal({
       setSavingNew(false);
     }
   };
+
+  const deleteTargetUsedInProject = deleteTarget
+    ? isAudioEntryUsedInProject(project, deleteTarget)
+    : false;
 
   return (
     <div
@@ -426,17 +646,22 @@ export function UnifiedAssetLibraryModal({
               data-testid="library-add-custom-btn"
               onClick={() => {
                 soundFx.playClick();
+                setAddFile(null);
+                setAddAudioInfo(null);
                 setAddOpen((v) => !v);
                 setErrorMsg('');
               }}
               className="min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              <span>+ Добавить свой</span>
+              <span>{activeCategory === 'audio' ? '+ Загрузить звук' : '+ Добавить свой'}</span>
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                stopLibraryAudioPlayback();
+                onClose();
+              }}
               aria-label="Закрыть библиотеку"
               className="min-h-[40px] w-10 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F0EE] border border-[#DFE9E7] text-[#355059] inline-flex items-center justify-center cursor-pointer"
             >
@@ -445,7 +670,7 @@ export function UnifiedAssetLibraryModal({
           </div>
         </div>
 
-        {/* 7 Visible Category Tabs */}
+        {/* Category Tabs */}
         <div
           className="px-5 py-2.5 bg-white border-b border-[#DFE9E7] flex items-center gap-1.5 overflow-x-auto shrink-0"
           role="tablist"
@@ -462,7 +687,10 @@ export function UnifiedAssetLibraryModal({
                 data-testid={`library-tab-${cat.id}`}
                 onClick={() => {
                   soundFx.playClick();
+                  stopLibraryAudioPlayback();
                   setActiveCategory(cat.id);
+                  setAddFile(null);
+                  setAddAudioInfo(null);
                 }}
                 className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   active
@@ -476,6 +704,33 @@ export function UnifiedAssetLibraryModal({
           })}
         </div>
 
+        {/* Audio Subsection Filter Pills (only when 'audio' is active) */}
+        {activeCategory === 'audio' && (
+          <div className="px-5 py-2 bg-[#FAF8FE] border-b border-[#E5DDF7] flex flex-wrap items-center gap-1.5 shrink-0">
+            <span className="text-[11px] font-extrabold text-[#6E52B8] mr-1">
+              Подразделы:
+            </span>
+            {AUDIO_SUBCATEGORY_LABELS.map((sub) => {
+              const active = audioSubFilter === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  data-testid={`library-audio-sub-${sub.id}`}
+                  onClick={() => setAudioSubFilter(sub.id)}
+                  className={`min-h-[30px] px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#6E52B8] text-white'
+                      : 'bg-white border border-[#E5DDF7] text-[#43346D] hover:bg-[#F1ECFC]'
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Search, Filter & Sort Toolbar */}
         <div className="px-5 py-3 bg-[#F4F8F7] border-b border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -484,7 +739,11 @@ export function UnifiedAssetLibraryModal({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Поиск по названию или тегу..."
+              placeholder={
+                activeCategory === 'audio'
+                  ? 'Поиск по названию, категории или назначению...'
+                  : 'Поиск по названию или тегу...'
+              }
               aria-label="Поиск по библиотеке"
               className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-xl bg-white border border-[#D4E6E3] text-xs font-semibold text-[#1F373F] placeholder-[#7C9398] focus:outline-none focus:border-[#20B5A7]"
             />
@@ -528,6 +787,19 @@ export function UnifiedAssetLibraryModal({
           </div>
         </div>
 
+        {/* Hidden Replace Audio Input */}
+        <input
+          ref={replaceAudioInputRef}
+          type="file"
+          accept=".mp3,.wav,audio/mpeg,audio/wav"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.currentTarget.value = '';
+            if (f) void handleReplaceAudioFile(f);
+          }}
+        />
+
         {/* Error banner */}
         {errorMsg && (
           <div className="mx-5 mt-3 p-3 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-xs font-bold text-[#A5381D] shrink-0">
@@ -540,7 +812,9 @@ export function UnifiedAssetLibraryModal({
           <div className="mx-5 mt-3 p-4 rounded-2xl bg-white border border-[#20B5A7]/50 shadow-sm space-y-3 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="text-sm font-display font-extrabold text-[#1F373F]">
-                Добавить свой ассет в раздел «{currentCategoryMeta.title}»
+                {activeCategory === 'audio'
+                  ? 'Загрузить MP3 или WAV в «Звуки и музыка»'
+                  : `Добавить свой ассет в раздел «${currentCategoryMeta.title}»`}
               </div>
               <button
                 type="button"
@@ -553,7 +827,29 @@ export function UnifiedAssetLibraryModal({
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
               <div className="md:col-span-3 flex flex-col items-center justify-center p-3 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] min-h-[112px]">
-                {addPreviewUrl ? (
+                {activeCategory === 'audio' ? (
+                  addPreviewUrl && addFile ? (
+                    <div className="w-full space-y-2 text-center">
+                      <div className="text-[11px] font-bold text-[#168E86] truncate">
+                        {addFile.name}
+                      </div>
+                      <audio controls src={addPreviewUrl} className="w-full h-8" />
+                      {addAudioInfo && (
+                        <div className="text-[11px] text-[#597278] tabular-nums">
+                          {formatAudioDuration(addAudioInfo.durationSec)} ·{' '}
+                          {formatAudioSize(addFile.size)}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-center space-y-1">
+                      <Music className="w-6 h-6 text-[#6E52B8] mx-auto" />
+                      <span className="text-xs text-[#667D82] block">
+                        Выбери MP3 или WAV
+                      </span>
+                    </div>
+                  )
+                ) : addPreviewUrl ? (
                   <img
                     src={addPreviewUrl}
                     alt={addTitle || 'Превью'}
@@ -576,7 +872,11 @@ export function UnifiedAssetLibraryModal({
                       type="text"
                       value={addTitle}
                       onChange={(e) => setAddTitle(e.target.value)}
-                      placeholder={`Например: Мой ${currentCategoryMeta.shortTitle.toLowerCase()}`}
+                      placeholder={
+                        activeCategory === 'audio'
+                          ? 'Например: Главная тема космоса'
+                          : `Например: Мой ${currentCategoryMeta.shortTitle.toLowerCase()}`
+                      }
                       className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F8FBFA] border border-[#D4E6E3] text-xs font-semibold text-[#1F373F]"
                     />
                   </div>
@@ -588,11 +888,49 @@ export function UnifiedAssetLibraryModal({
                       type="text"
                       value={addTags}
                       onChange={(e) => setAddTags(e.target.value)}
-                      placeholder="космос, светящийся, кристалл"
+                      placeholder={
+                        activeCategory === 'audio'
+                          ? 'бодрая, уровень 2, цикл'
+                          : 'космос, светящийся, кристалл'
+                      }
                       className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F8FBFA] border border-[#D4E6E3] text-xs font-semibold text-[#1F373F]"
                     />
                   </div>
                 </div>
+
+                {activeCategory === 'audio' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#4C656C] mb-1">
+                        Подраздел
+                      </label>
+                      <select
+                        value={addAudioSubcategory}
+                        onChange={(e) =>
+                          setAddAudioSubcategory(e.target.value as AudioSubcategory)
+                        }
+                        className="w-full min-h-[36px] px-2.5 py-1 rounded-xl bg-[#F8FBFA] border border-[#D4E6E3] text-xs font-bold text-[#1F373F]"
+                      >
+                        <option value="music">Музыка</option>
+                        <option value="sfx">Эффекты</option>
+                        <option value="atmosphere">Атмосфера</option>
+                        <option value="voices">Голоса</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#4C656C] mb-1">
+                        Назначение (необязательно)
+                      </label>
+                      <input
+                        type="text"
+                        value={addAudioTargetRole}
+                        onChange={(e) => setAddAudioTargetRole(e.target.value)}
+                        placeholder="Например: Музыка уровня 2 / Прыжок"
+                        className="w-full min-h-[36px] px-3 py-1 rounded-xl bg-[#F8FBFA] border border-[#D4E6E3] text-xs font-semibold text-[#1F373F]"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 {activeCategory === 'bonuses' && (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -639,17 +977,24 @@ export function UnifiedAssetLibraryModal({
                   <input
                     ref={uploadInputRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept={
+                      activeCategory === 'audio'
+                        ? '.mp3,.wav,audio/mpeg,audio/wav'
+                        : 'image/png,image/jpeg,image/webp'
+                    }
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
-                      if (f) {
+                      e.currentTarget.value = '';
+                      if (!f) return;
+                      if (activeCategory === 'audio') {
+                        void handlePickAddAudioFile(f);
+                      } else {
                         setAddFile(f);
                         if (!addTitle.trim()) {
                           setAddTitle(f.name.replace(/\.[^.]+$/, ''));
                         }
                       }
-                      e.currentTarget.value = '';
                     }}
                   />
                   <button
@@ -658,10 +1003,16 @@ export function UnifiedAssetLibraryModal({
                     className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#20B5A7] bg-[#EAF8F6] hover:bg-[#D8F2EE] text-[#116E67] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Upload className="w-4 h-4" />
-                    <span>{addFile ? 'Заменить файл' : 'Выбрать картинку'}</span>
+                    <span>
+                      {addFile
+                        ? 'Заменить файл'
+                        : activeCategory === 'audio'
+                          ? 'Выбрать MP3 / WAV'
+                          : 'Выбрать картинку'}
+                    </span>
                   </button>
 
-                  {addFile && activeCategory !== 'backgrounds' && (
+                  {addFile && activeCategory !== 'backgrounds' && activeCategory !== 'audio' && (
                     <button
                       type="button"
                       onClick={() => setAddBgRemoverOpen(true)}
@@ -672,7 +1023,7 @@ export function UnifiedAssetLibraryModal({
                     </button>
                   )}
 
-                  {addImageInfo && (
+                  {addImageInfo && activeCategory !== 'audio' && (
                     <span className="text-xs text-[#597278] tabular-nums">
                       {addImageInfo.width}×{addImageInfo.height} px ·{' '}
                       {addImageInfo.hasAlpha ? 'прозрачный фон' : 'без прозрачности'}
@@ -706,12 +1057,14 @@ export function UnifiedAssetLibraryModal({
                 В этом разделе пока пусто
               </div>
               <p className="text-xs text-[#597278] max-w-md mx-auto">
-                Попробуй сбросить фильтр или добавь свой файл кнопкой «+ Добавить свой».
+                Попробуй сбросить фильтр или добавь свой файл кнопкой «
+                {activeCategory === 'audio' ? '+ Загрузить звук' : '+ Добавить свой'}».
               </p>
               <button
                 type="button"
                 onClick={() => {
                   setSourceFilter('all');
+                  setAudioSubFilter('all');
                   setSearchQuery('');
                   setAddOpen(true);
                 }}
@@ -725,6 +1078,9 @@ export function UnifiedAssetLibraryModal({
               {filteredEntries.map((entry) => {
                 const thumbUrl = previewUrls[entry.id];
                 const isBg = entry.category === 'backgrounds';
+                const isAudio = entry.category === 'audio';
+                const isPlayingAudio = playingAudioId === entry.id;
+                const usedInProject = isAudio && isAudioEntryUsedInProject(project, entry);
                 const dimsText =
                   entry.width && entry.height ? `${entry.width}×${entry.height}` : null;
 
@@ -732,23 +1088,69 @@ export function UnifiedAssetLibraryModal({
                   <article
                     key={entry.id}
                     data-testid={`library-card-${entry.id}`}
-                    className="rounded-2xl bg-white border border-[#DFE9E7] hover:border-[#20B5A7] transition-colors flex flex-col overflow-hidden"
+                    className={`rounded-2xl bg-white border transition-colors flex flex-col overflow-hidden ${
+                      usedInProject
+                        ? 'border-[#20B5A7] ring-1 ring-[#20B5A7]/25'
+                        : 'border-[#DFE9E7] hover:border-[#20B5A7]'
+                    }`}
                   >
-                    <div className="h-36 bg-[#F4F8F7] border-b border-[#EDF3F2] flex items-center justify-center p-2.5 overflow-hidden">
-                      {thumbUrl ? (
-                        <img
-                          src={thumbUrl}
-                          alt={entry.title}
-                          className={
-                            isBg
-                              ? 'w-full h-full object-cover rounded-lg'
-                              : 'max-h-28 max-w-full object-contain'
-                          }
-                        />
-                      ) : (
-                        <span className="text-xs text-[#7C9398]">Загрузка...</span>
-                      )}
-                    </div>
+                    {isAudio ? (
+                      <div className="h-32 bg-gradient-to-br from-[#F4F8F7] via-[#FAF8FE] to-[#EAF8F6] border-b border-[#EDF3F2] flex flex-col items-center justify-center p-3 gap-2 relative">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`library-audio-play-${entry.id}`}
+                            onClick={() => void handleToggleAudioEntry(entry)}
+                            aria-label={`${isPlayingAudio ? 'Остановить' : 'Прослушать'} ${entry.title}`}
+                            className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-xs cursor-pointer transition-colors ${
+                              isPlayingAudio
+                                ? 'bg-[#6E52B8] text-white'
+                                : 'bg-white border border-[#D4E6E3] text-[#168E86] hover:bg-[#EAF8F6]'
+                            }`}
+                          >
+                            {isPlayingAudio ? (
+                              <Square className="w-5 h-5 fill-current" />
+                            ) : (
+                              <Play className="w-5 h-5 fill-current ml-0.5" />
+                            )}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-bold text-[#4C656C]">
+                          <span className="px-2 py-0.5 rounded-md bg-white border border-[#DFE9E7]">
+                            {entry.audioFormatLabel || 'Аудио'}
+                          </span>
+                          {entry.audioDurationSec !== undefined && (
+                            <span className="px-2 py-0.5 rounded-md bg-white border border-[#DFE9E7] tabular-nums">
+                              {formatAudioDuration(entry.audioDurationSec)}
+                            </span>
+                          )}
+                          {usedInProject && (
+                            <span
+                              data-testid={`library-used-badge-${entry.id}`}
+                              className="px-2 py-0.5 rounded-md bg-[#EAF8F6] border border-[#20B5A7]/40 text-[#116E67]"
+                            >
+                              Используется в проекте
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="h-36 bg-[#F4F8F7] border-b border-[#EDF3F2] flex items-center justify-center p-2.5 overflow-hidden">
+                        {thumbUrl ? (
+                          <img
+                            src={thumbUrl}
+                            alt={entry.title}
+                            className={
+                              isBg
+                                ? 'w-full h-full object-cover rounded-lg'
+                                : 'max-h-28 max-w-full object-contain'
+                            }
+                          />
+                        ) : (
+                          <span className="text-xs text-[#7C9398]">Загрузка...</span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
                       <div className="space-y-1 min-w-0">
@@ -757,6 +1159,12 @@ export function UnifiedAssetLibraryModal({
                         </h3>
                         <div className="text-xs text-[#597278] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                           <span>{entry.statusLabel}</span>
+                          {isAudio && entry.audioTargetRole && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate">{entry.audioTargetRole}</span>
+                            </>
+                          )}
                           {dimsText && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -789,19 +1197,49 @@ export function UnifiedAssetLibraryModal({
                             {attachingId === entry.id ? 'Подключаем...' : selectionButtonLabel}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          data-testid={`library-preview-${entry.id}`}
-                          onClick={() => setPreviewEntry(entry)}
-                          title="Посмотреть крупно"
-                          aria-label={`Посмотреть ${entry.title}`}
-                          className={`min-h-[38px] px-3 py-1.5 rounded-xl border border-[#D4E6E3] bg-[#F8FBFA] hover:bg-[#EAF4F2] text-[#355059] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                            onSelectEntry ? '' : 'flex-1'
-                          }`}
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          {!onSelectEntry && <span>Посмотреть</span>}
-                        </button>
+                        {isAudio ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleAudioEntry(entry)}
+                            className={`min-h-[38px] px-3 py-1.5 rounded-xl border border-[#D4E6E3] bg-[#F8FBFA] hover:bg-[#EAF4F2] text-[#355059] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                              onSelectEntry ? '' : 'flex-1'
+                            }`}
+                          >
+                            <Volume2 className="w-3.5 h-3.5 text-[#6E52B8]" />
+                            {!onSelectEntry && (
+                              <span>{isPlayingAudio ? 'Стоп' : 'Слушать'}</span>
+                            )}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`library-preview-${entry.id}`}
+                            onClick={() => setPreviewEntry(entry)}
+                            title="Посмотреть крупно"
+                            aria-label={`Посмотреть ${entry.title}`}
+                            className={`min-h-[38px] px-3 py-1.5 rounded-xl border border-[#D4E6E3] bg-[#F8FBFA] hover:bg-[#EAF4F2] text-[#355059] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                              onSelectEntry ? '' : 'flex-1'
+                            }`}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            {!onSelectEntry && <span>Посмотреть</span>}
+                          </button>
+                        )}
+                        {isAudio && entry.canDelete && (
+                          <button
+                            type="button"
+                            data-testid={`library-replace-${entry.id}`}
+                            onClick={() => {
+                              setReplaceTarget(entry);
+                              replaceAudioInputRef.current?.click();
+                            }}
+                            title="Заменить аудиофайл"
+                            aria-label={`Заменить ${entry.title}`}
+                            className="min-h-[38px] w-[38px] rounded-xl border border-[#D4E6E3] bg-white hover:border-[#20B5A7] hover:bg-[#EAF8F6] text-[#168E86] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {entry.canDelete && (
                           <button
                             type="button"
@@ -825,7 +1263,7 @@ export function UnifiedAssetLibraryModal({
       </div>
 
       {/* White Background Remover Submodal */}
-      {addFile && (
+      {addFile && activeCategory !== 'audio' && (
         <WhiteBgRemoverModal
           isOpen={addBgRemoverOpen}
           sourceFile={addFile}
@@ -915,9 +1353,18 @@ export function UnifiedAssetLibraryModal({
             <h3 className="font-display font-extrabold text-base text-[#1F373F]">
               Удалить «{deleteTarget.title}» из библиотеки?
             </h3>
-            <p className="text-xs leading-relaxed text-[#597278]">
-              Объект исчезнет из твоей личной библиотеки, но все уже сохранённые уровни продолжат работать — в проекте остаётся безопасная копия файла.
-            </p>
+            {deleteTargetUsedInProject ? (
+              <div className="p-3 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-xs text-[#8E351B] flex items-start gap-2 leading-relaxed">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#C64528]" />
+                <span>
+                  Этот звук сейчас используется в твоём проекте! При удалении из библиотеки уже настроенная копия в текущей игре сохранится, но звук больше нельзя будет выбрать заново в новых проектах.
+                </span>
+              </div>
+            ) : (
+              <p className="text-xs leading-relaxed text-[#597278]">
+                Объект исчезнет из твоей личной библиотеки, но все уже сохранённые уровни продолжат работать — в проекте остаётся безопасная копия файла.
+              </p>
+            )}
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"

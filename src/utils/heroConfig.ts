@@ -1,6 +1,7 @@
 import type {
   HeroAttackType,
   HeroGameplayConfig,
+  MeleeVisualEffectType,
   Project,
   RunnerGameConfig,
   TilemapLevelData,
@@ -103,6 +104,69 @@ export function computeSpeedForJumpDistance(
   );
 }
 
+export const MELEE_VISUAL_EFFECT_TYPES: readonly MeleeVisualEffectType[] = [
+  'sparks',
+  'arc',
+  'slashes',
+  'shockwave',
+  'starburst',
+  'none',
+] as const;
+
+export const MELEE_EFFECT_PRESETS: ReadonlyArray<{
+  id: MeleeVisualEffectType;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'sparks', label: 'Искры', hint: 'Разлетаются яркие искры удара' },
+  { id: 'arc', label: 'Световая дуга', hint: 'Классическая волна взмаха' },
+  { id: 'slashes', label: 'Двойной росчерк', hint: 'Два резких лезвия крест-накрест' },
+  { id: 'shockwave', label: 'Ударная волна', hint: 'Энергетическое кольцо перед героем' },
+  { id: 'starburst', label: 'Звёздная вспышка', hint: 'Яркая звезда в момент удара' },
+  { id: 'none', label: 'Без эффекта', hint: 'Только анимация позы героя' },
+];
+
+export const MELEE_EFFECT_COLORS: ReadonlyArray<{
+  id: string;
+  label: string;
+  hex: string;
+}> = [
+  { id: 'gold', label: 'Золотой', hex: '#FACC15' },
+  { id: 'fire', label: 'Огненный', hex: '#F97316' },
+  { id: 'cyan', label: 'Голубой', hex: '#38BDF8' },
+  { id: 'violet', label: 'Фиолетовый', hex: '#A855F7' },
+  { id: 'emerald', label: 'Изумрудный', hex: '#34D399' },
+  { id: 'rose', label: 'Розовый', hex: '#FB7185' },
+];
+
+export const MELEE_SOUND_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+}> = [
+  { id: 'melee-slash', label: 'Взмах клинка' },
+  { id: 'melee-whoosh', label: 'Воздушный рывок' },
+  { id: 'melee-punch', label: 'Мощный удар' },
+  { id: 'melee-sparks', label: 'Искры и треск' },
+  { id: 'melee-claw', label: 'Удар когтями' },
+  { id: 'melee-magic', label: 'Магический удар' },
+  { id: 'melee-heavy', label: 'Тяжёлый удар' },
+  { id: 'none', label: 'Без звука' },
+];
+
+export function sanitizeMeleeVisualEffectType(raw?: string): MeleeVisualEffectType {
+  if (
+    raw === 'sparks' ||
+    raw === 'arc' ||
+    raw === 'slashes' ||
+    raw === 'shockwave' ||
+    raw === 'starburst' ||
+    raw === 'none'
+  ) {
+    return raw;
+  }
+  return 'sparks';
+}
+
 export function sanitizeHeroAttacks(raw?: HeroAttackType[]): HeroAttackType[] {
   const set = new Set<HeroAttackType>(['stomp']);
   if (Array.isArray(raw)) {
@@ -195,6 +259,9 @@ export function clampHeroGameplayConfig(
   const projectileGlow = raw?.projectileGlow !== undefined ? Boolean(raw.projectileGlow) : true;
   const projectileGlowColor = raw?.projectileGlowColor || raw?.projectileColor || '#38BDF8';
   const projectileSoundPreset = raw?.projectileSoundPreset || 'shoot-laser';
+  const meleeEffectType = sanitizeMeleeVisualEffectType(raw?.meleeEffectType);
+  const meleeEffectColor = raw?.meleeEffectColor || '#FACC15';
+  const meleeSoundPreset = raw?.meleeSoundPreset || 'melee-slash';
 
   return {
     widthCells,
@@ -211,6 +278,9 @@ export function clampHeroGameplayConfig(
     projectileGlow,
     projectileGlowColor,
     projectileSoundPreset,
+    meleeEffectType,
+    meleeEffectColor,
+    meleeSoundPreset,
     ...(raw?.projectileSpriteRef ? { projectileSpriteRef: raw.projectileSpriteRef } : {}),
     ...(raw?.projectileTitle ? { projectileTitle: raw.projectileTitle } : {}),
   };

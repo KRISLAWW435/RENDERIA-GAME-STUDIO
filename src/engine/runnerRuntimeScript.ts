@@ -4,8 +4,13 @@ export const STANDALONE_RUNNER_JS = `
     var ctx = null;
     var bgmTimer = null;
     var bgmStep = 0;
+    var bgmMaxSteps = null;
     var activeMusicId = null;
     var customEl = null;
+    var atmoTimer = null;
+    var atmoStep = 0;
+    var activeAtmoId = null;
+    var atmoCustomEl = null;
     var audioBufferCache = {};
     var audioBufferLoading = {};
 
@@ -15,6 +20,26 @@ export const STANDALONE_RUNNER_JS = `
       space: { bpm: 132, notes: [392, 587.33, 659.25, 783.99, 440, 659.25, 783.99, 987.77] },
       calm: { bpm: 92, notes: [523.25, 587.33, 659.25, 783.99, 659.25, 587.33, 523.25, 392] }
     };
+
+    var ATMOSPHERE_MAP = {
+      forest: { baseFreq: 220, shimmerFreq: 660, intervalMs: 1400 },
+      cave: { baseFreq: 130, shimmerFreq: 520, intervalMs: 1800 },
+      underwater: { baseFreq: 165, shimmerFreq: 440, intervalMs: 1600 },
+      space: { baseFreq: 110, shimmerFreq: 740, intervalMs: 1500 },
+      castle: { baseFreq: 148, shimmerFreq: 494, intervalMs: 1700 },
+      ice: { baseFreq: 247, shimmerFreq: 1046, intervalMs: 1500 },
+      clouds: { baseFreq: 262, shimmerFreq: 880, intervalMs: 1450 }
+    };
+
+    function getScaledMusicVol() {
+      var mv = audioConfig && typeof audioConfig.musicVolume === 'number' ? audioConfig.musicVolume : 0.45;
+      return Math.max(0, Math.min(1, mv * 0.78));
+    }
+
+    function getAtmosphereVol() {
+      var av = audioConfig && typeof audioConfig.atmosphereVolume === 'number' ? audioConfig.atmosphereVolume : 0.35;
+      return Math.max(0, Math.min(1, av * 0.65));
+    }
 
     function ensureCtx() {
       if (!audioConfig || !audioConfig.enabled) return null;
@@ -87,6 +112,37 @@ export const STANDALONE_RUNNER_JS = `
       } catch (e) {}
     }
 
+    function playNoise(dur, delay, vol, fStart, fEnd, fType) {
+      var c = ensureCtx();
+      if (!c) return;
+      try {
+        var sr = c.sampleRate || 44100;
+        var len = Math.max(128, Math.floor(sr * dur));
+        var buf = c.createBuffer(1, len, sr);
+        var ch = buf.getChannelData(0);
+        for (var i = 0; i < len; i++) {
+          ch[i] = Math.random() * 2 - 1;
+        }
+        var now = c.currentTime + (delay || 0);
+        var src = c.createBufferSource();
+        src.buffer = buf;
+        var flt = c.createBiquadFilter();
+        flt.type = fType || 'bandpass';
+        flt.Q.setValueAtTime(1.4, now);
+        flt.frequency.setValueAtTime(Math.max(60, fStart || 2400), now);
+        flt.frequency.exponentialRampToValueAtTime(Math.max(60, fEnd || 600), now + dur);
+        var gain = c.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, vol), now + Math.min(0.014, dur * 0.25));
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        src.connect(flt);
+        flt.connect(gain);
+        gain.connect(c.destination);
+        src.start(now);
+        src.stop(now + dur + 0.02);
+      } catch (e) {}
+    }
+
     function playSfx(eventName, overridePresetId) {
       if (!audioConfig || !audioConfig.enabled) return;
       var sv = typeof audioConfig.sfxVolume === 'number' ? audioConfig.sfxVolume : 0.7;
@@ -100,9 +156,17 @@ export const STANDALONE_RUNNER_JS = `
         if (playCustomUrl(customAudioData[preset], sv)) return;
       }
       var v = 0.16 * sv;
-      if (eventName === 'ui_click') playTone(preset === 'click-wood' ? 340 : 580, 0.06, 0, v * 0.8, 'triangle', preset === 'click-wood' ? 220 : 740);
+      if (eventName === 'ui_click') {
+        if (preset === 'click-wood') playTone(340, 0.06, 0, v * 0.8, 'triangle', 220);
+        else if (preset === 'click-confirm') { playTone(523.25, 0.055, 0, v * 0.75, 'sine', 659.25); playTone(783.99, 0.09, 0.045, v * 0.7, 'sine', 1046.5); }
+        else if (preset === 'click-menu') playTone(440, 0.09, 0, v * 0.7, 'triangle', 660);
+        else playTone(580, 0.06, 0, v * 0.8, 'triangle', 740);
+      }
       else if (eventName === 'game_start') { playTone(440, 0.1, 0, v); playTone(554, 0.1, 0.07, v); playTone(659, 0.18, 0.14, v); }
-      else if (eventName === 'jump') playTone(preset === 'jump-retro' ? 260 : preset === 'jump-air' ? 380 : 300, 0.16, 0, v, preset === 'jump-retro' ? 'square' : 'triangle', preset === 'jump-air' ? 820 : 660);
+      else if (eventName === 'jump') {
+        if (preset === 'jump-spring') { playTone(260, 0.18, 0, v * 1.05, 'sine', 920); playTone(520, 0.14, 0.04, v * 0.7, 'triangle', 1040); }
+        else playTone(preset === 'jump-retro' ? 260 : preset === 'jump-air' ? 380 : 300, 0.16, 0, v, preset === 'jump-retro' ? 'square' : 'triangle', preset === 'jump-air' ? 820 : 660);
+      }
       else if (eventName === 'shoot') {
         if (preset === 'none') {
           return;
@@ -122,9 +186,45 @@ export const STANDALONE_RUNNER_JS = `
           playTone(680, 0.1, 0.02, v * 0.55, 'sawtooth', 200);
         }
       }
+      else if (eventName === 'melee_attack') {
+        if (preset === 'none') {
+          return;
+        } else if (preset === 'melee-whoosh') {
+          playNoise(0.16, 0, v * 1.1, 2100, 420, 'bandpass');
+          playTone(540, 0.12, 0, v * 0.65, 'triangle', 190);
+        } else if (preset === 'melee-punch') {
+          playTone(195, 0.13, 0, v * 1.25, 'triangle', 58);
+          playNoise(0.06, 0, v * 0.9, 1300, 320, 'lowpass');
+        } else if (preset === 'melee-sparks') {
+          playNoise(0.09, 0, v * 0.95, 5200, 1800, 'highpass');
+          playNoise(0.08, 0.05, v * 0.75, 4200, 1400, 'bandpass');
+          playTone(1760, 0.05, 0.01, v * 0.65, 'sine', 2480);
+          playTone(2340, 0.06, 0.04, v * 0.55, 'triangle', 1420);
+        } else if (preset === 'melee-claw') {
+          playNoise(0.07, 0, v * 0.95, 3600, 1100, 'bandpass');
+          playTone(980, 0.06, 0, v * 0.7, 'sawtooth', 360);
+          playNoise(0.07, 0.06, v * 0.85, 4000, 1300, 'bandpass');
+          playTone(1160, 0.06, 0.06, v * 0.6, 'sawtooth', 420);
+        } else if (preset === 'melee-magic') {
+          playNoise(0.12, 0, v * 0.6, 3400, 1600, 'bandpass');
+          playTone(660, 0.11, 0, v * 0.85, 'sine', 1320);
+          playTone(990, 0.13, 0.03, v * 0.65, 'triangle', 1760);
+        } else if (preset === 'melee-heavy') {
+          playTone(145, 0.2, 0, v * 1.35, 'sawtooth', 46);
+          playTone(96, 0.22, 0.02, v * 1.1, 'sine', 38);
+          playNoise(0.14, 0, v * 0.95, 850, 170, 'lowpass');
+        } else {
+          playNoise(0.13, 0, v * 1.05, 4200, 950, 'highpass');
+          playTone(1380, 0.09, 0, v * 0.75, 'triangle', 540);
+        }
+      }
       else if (eventName === 'collect') {
         if (preset === 'collect-crystal') { playTone(880, 0.09, 0, v, 'sine'); playTone(1318, 0.14, 0.06, v, 'sine'); }
         else if (preset === 'collect-berry') { playTone(520, 0.08, 0, v, 'triangle', 780); }
+        else if (preset === 'collect-heart') { playTone(523.25, 0.1, 0, v, 'sine', 659.25); playTone(783.99, 0.14, 0.06, v * 0.9, 'sine', 1046.5); }
+        else if (preset === 'collect-key') { playTone(1174.66, 0.07, 0, v * 0.9, 'sine'); playTone(1567.98, 0.15, 0.05, v * 0.85, 'triangle'); }
+        else if (preset === 'collect-chest') { playTone(523.25, 0.08, 0, v); playTone(659.25, 0.08, 0.06, v); playTone(987.77, 0.18, 0.12, v * 1.05, 'sine'); }
+        else if (preset === 'collect-energy') { playTone(440, 0.14, 0, v, 'sawtooth', 1100); playTone(880, 0.12, 0.05, v * 0.8, 'sine', 1320); }
         else { playTone(740, 0.07, 0, v, 'triangle'); playTone(1046, 0.14, 0.06, v, 'triangle'); }
       }
       else if (eventName === 'coin_collect') {
@@ -132,7 +232,8 @@ export const STANDALONE_RUNNER_JS = `
         else { playTone(1046.5, 0.06, 0, v, 'sine'); playTone(1567.98, 0.14, 0.05, v * 0.9, 'triangle'); }
       }
       else if (eventName === 'obstacle_hit' || eventName === 'player_damage' || eventName === 'life_lost') {
-        playTone(preset === 'damage-zap' ? 240 : 190, 0.18, 0, v * 1.1, 'sawtooth', 85);
+        if (preset === 'hit-break') { playNoise(0.14, 0, v * 1.05, 1600, 260, 'bandpass'); playTone(210, 0.14, 0, v * 0.9, 'square', 85); }
+        else playTone(preset === 'damage-zap' ? 240 : 190, 0.18, 0, v * 1.1, 'sawtooth', 85);
       }
       else if (eventName === 'bomb_warning') {
         playTone(880, 0.08, 0, v * 0.85, 'square', 660);
@@ -142,15 +243,16 @@ export const STANDALONE_RUNNER_JS = `
         playTone(95, 0.36, 0.04, v * 1.1, 'triangle', 38);
       }
       else if (eventName === 'enemy_hit') {
-        playTone(320, 0.09, 0, v, 'square', 180);
+        if (preset === 'enemy-hit-heavy') { playTone(220, 0.14, 0, v * 1.15, 'sawtooth', 95); playNoise(0.08, 0, v * 0.7, 900, 220, 'lowpass'); }
+        else playTone(320, 0.09, 0, v, 'square', 180);
       }
       else if (eventName === 'enemy_defeat') {
-        playTone(440, 0.08, 0, v, 'triangle', 660);
-        playTone(880, 0.16, 0.07, v, 'sine');
+        if (preset === 'enemy-fanfare') { playTone(523.25, 0.08, 0, v); playTone(659.25, 0.08, 0.07, v); playTone(1046.5, 0.18, 0.14, v, 'sine'); }
+        else { playTone(440, 0.08, 0, v, 'triangle', 660); playTone(880, 0.16, 0.07, v, 'sine'); }
       }
       else if (eventName === 'portal_open') {
-        playTone(440, 0.14, 0, v * 0.9, 'sine', 659);
-        playTone(659, 0.18, 0.09, v, 'sine', 987);
+        if (preset === 'portal-checkpoint') { playTone(587.33, 0.1, 0, v * 0.9, 'sine', 880); playTone(880, 0.16, 0.07, v, 'sine', 1174.66); }
+        else { playTone(440, 0.14, 0, v * 0.9, 'sine', 659); playTone(659, 0.18, 0.09, v, 'sine', 987); }
       }
       else if (eventName === 'level_complete') { playTone(523, 0.11, 0, v); playTone(659, 0.11, 0.09, v); playTone(784, 0.22, 0.18, v); }
       else if (eventName === 'victory') { playTone(523, 0.11, 0, v); playTone(659, 0.11, 0.09, v); playTone(784, 0.11, 0.18, v); playTone(1046, 0.3, 0.27, v * 1.1, 'sine'); }
@@ -160,31 +262,47 @@ export const STANDALONE_RUNNER_JS = `
     function stopMusic() {
       if (bgmTimer !== null) { clearInterval(bgmTimer); bgmTimer = null; }
       if (customEl) { customEl.pause(); customEl.currentTime = 0; customEl = null; }
+      bgmMaxSteps = null;
       activeMusicId = null;
     }
 
     function startMusic(musicId) {
-      if (!audioConfig || !audioConfig.enabled) return;
-      if (activeMusicId === musicId && (bgmTimer !== null || customEl)) return;
+      if (!audioConfig || !audioConfig.enabled || !musicId || musicId === 'none') {
+        stopMusic();
+        return;
+      }
+      var shouldLoop = audioConfig.musicLoop !== false;
+      if (activeMusicId === musicId && (bgmTimer !== null || customEl)) {
+        if (customEl) {
+          customEl.loop = shouldLoop;
+          customEl.volume = getScaledMusicVol();
+        }
+        return;
+      }
       stopMusic();
       activeMusicId = musicId;
       if (musicId && customAudioData && customAudioData[musicId]) {
         customEl = new Audio(customAudioData[musicId]);
-        customEl.loop = true;
-        customEl.volume = Math.max(0, Math.min(1, audioConfig.musicVolume || 0.45));
+        customEl.loop = shouldLoop;
+        customEl.volume = getScaledMusicVol();
         customEl.play().catch(function(){});
         return;
       }
       var preset = MUSIC_MAP[musicId] || MUSIC_MAP.adventure;
       var stepMs = Math.round((60 / preset.bpm) * 500);
       bgmStep = 0;
+      bgmMaxSteps = shouldLoop ? null : preset.notes.length * 2;
       function tick() {
         if (!audioConfig.enabled || activeMusicId !== musicId) return;
-        var mv = typeof audioConfig.musicVolume === 'number' ? audioConfig.musicVolume : 0.45;
+        if (bgmMaxSteps !== null && bgmStep >= bgmMaxSteps) {
+          stopMusic();
+          return;
+        }
+        var mv = getScaledMusicVol();
         if (mv > 0.01) {
           var n = preset.notes[bgmStep % preset.notes.length];
-          playTone(n, (stepMs / 1000) * 0.85, 0, 0.055 * mv, 'sine');
-          if (bgmStep % 2 === 0) playTone(n * 0.5, (stepMs / 1000) * 1.4, 0, 0.038 * mv, 'triangle');
+          playTone(n, (stepMs / 1000) * 0.85, 0, 0.052 * mv, 'sine');
+          if (bgmStep % 2 === 0) playTone(n * 0.5, (stepMs / 1000) * 1.4, 0, 0.035 * mv, 'triangle');
         }
         bgmStep += 1;
       }
@@ -192,15 +310,77 @@ export const STANDALONE_RUNNER_JS = `
       bgmTimer = setInterval(tick, stepMs);
     }
 
+    function stopAtmosphere() {
+      if (atmoTimer !== null) { clearInterval(atmoTimer); atmoTimer = null; }
+      if (atmoCustomEl) { atmoCustomEl.pause(); atmoCustomEl.currentTime = 0; atmoCustomEl = null; }
+      activeAtmoId = null;
+    }
+
+    function startAtmosphere(atmoId) {
+      var id = atmoId || 'none';
+      if (!audioConfig || !audioConfig.enabled || id === 'none') {
+        stopAtmosphere();
+        return;
+      }
+      if (activeAtmoId === id && (atmoTimer !== null || atmoCustomEl)) {
+        if (atmoCustomEl) atmoCustomEl.volume = getAtmosphereVol();
+        return;
+      }
+      stopAtmosphere();
+      activeAtmoId = id;
+      if (customAudioData && customAudioData[id]) {
+        atmoCustomEl = new Audio(customAudioData[id]);
+        atmoCustomEl.loop = true;
+        atmoCustomEl.volume = getAtmosphereVol();
+        atmoCustomEl.play().catch(function(){});
+        return;
+      }
+      var preset = ATMOSPHERE_MAP[id];
+      if (!preset) return;
+      atmoStep = 0;
+      function pulse() {
+        if (!audioConfig.enabled || activeAtmoId !== id) return;
+        var av = getAtmosphereVol();
+        if (av > 0.01) {
+          playTone(preset.baseFreq, preset.intervalMs / 1000, 0, 0.028 * av, 'sine', preset.baseFreq * 1.03);
+          if (atmoStep % 2 === 0) {
+            playTone(preset.shimmerFreq, 0.45, 0.18, 0.015 * av, 'triangle', preset.shimmerFreq * 0.94);
+          }
+        }
+        atmoStep += 1;
+      }
+      pulse();
+      atmoTimer = setInterval(pulse, preset.intervalMs);
+    }
+
     return {
       playSfx: playSfx,
       startMusic: startMusic,
       stopMusic: stopMusic,
+      startAtmosphere: startAtmosphere,
+      stopAtmosphere: stopAtmosphere,
       setConfig: function(nextCfg, nextCustom) {
         audioConfig = nextCfg;
-        if (nextCustom) customAudioData = nextCustom;
-        if (!audioConfig.enabled) stopMusic();
-        else if (customEl) customEl.volume = Math.max(0, Math.min(1, audioConfig.musicVolume || 0.45));
+        if (nextCustom) {
+          if (!customAudioData) customAudioData = {};
+          for (var ck in nextCustom) {
+            if (Object.prototype.hasOwnProperty.call(nextCustom, ck)) {
+              customAudioData[ck] = nextCustom[ck];
+            }
+          }
+        }
+        if (!audioConfig || !audioConfig.enabled) {
+          stopMusic();
+          stopAtmosphere();
+          return;
+        }
+        if (customEl) {
+          customEl.loop = audioConfig.musicLoop !== false;
+          customEl.volume = getScaledMusicVol();
+        }
+        if (atmoCustomEl) {
+          atmoCustomEl.volume = getAtmosphereVol();
+        }
       }
     };
   }
@@ -224,6 +404,30 @@ export const STANDALONE_RUNNER_JS = `
     var SAFE_Y = 32;
     var SAFE_W = W - 80;
     var SAFE_H = H - 64;
+
+    var renderBackingScale = 1;
+    function computeDesiredBackingScale() {
+      if (!canvas || !ctx || typeof ctx.setTransform !== 'function') return 1;
+      var cw = typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 ? canvas.clientWidth : 0;
+      if (cw <= 0) return 1;
+      var dpr = typeof global.devicePixelRatio === 'number' && global.devicePixelRatio > 0 ? global.devicePixelRatio : 1;
+      return clampNum(Math.max(W, cw * dpr) / W, 1, 2);
+    }
+    function syncCanvasBackingResolution() {
+      var nextScale = computeDesiredBackingScale();
+      if (typeof canvas.clientWidth === 'number' && canvas.clientWidth > 0 && typeof ctx.setTransform === 'function') {
+        var targetW = Math.round(W * nextScale);
+        var targetH = Math.round(H * nextScale);
+        if (canvas.width !== targetW) canvas.width = targetW;
+        if (canvas.height !== targetH) canvas.height = targetH;
+        renderBackingScale = nextScale;
+      } else {
+        renderBackingScale = 1;
+      }
+      if (typeof ctx.setTransform === 'function') {
+        ctx.setTransform(renderBackingScale, 0, 0, renderBackingScale, 0, 0);
+      }
+    }
 
     var imageCache = {};
     var lastAssetStatusJson = '';
@@ -299,6 +503,9 @@ export const STANDALONE_RUNNER_JS = `
       img.onload = function() {
         if (imageCache[ref] === entry) {
           entry.status = img.naturalWidth > 0 ? 'loaded' : 'error';
+          if (entry.status === 'loaded' && typeof img.decode === 'function') {
+            try { img.decode().catch(function(){}); } catch (e) {}
+          }
           notifyAssetStatus();
         }
       };
@@ -311,6 +518,9 @@ export const STANDALONE_RUNNER_JS = `
       img.src = src;
       if (img.complete && img.naturalWidth > 0) {
         entry.status = 'loaded';
+        if (typeof img.decode === 'function') {
+          try { img.decode().catch(function(){}); } catch (e) {}
+        }
       }
       notifyAssetStatus();
       return entry;
@@ -372,9 +582,23 @@ export const STANDALONE_RUNNER_JS = `
 
     function prewarmHeroAssets() {
       var refs = collectHeroAssetRefs();
+      var scCfg = projectConfig && projectConfig.startScreen;
+      var activeLvl = projectConfig && projectConfig.levels && projectConfig.levels[state ? state.levelIndex : 0];
+      var extraRefs = [
+        scCfg && scCfg.startScreenArtworkRef,
+        scCfg && scCfg.backgroundRef,
+        activeLvl && activeLvl.backgroundRef,
+        activeLvl && activeLvl.groundRef,
+        activeLvl && activeLvl.portalRef
+      ];
+      for (var ei = 0; ei < extraRefs.length; ei++) {
+        if (extraRefs[ei] && refs.indexOf(extraRefs[ei]) === -1) {
+          refs.push(extraRefs[ei]);
+        }
+      }
       for (var i = 0; i < refs.length; i++) {
         var img = getImg(refs[i]);
-        if (img && !img.complete && typeof img.decode === 'function') {
+        if (img && typeof img.decode === 'function') {
           try { img.decode().catch(function(){}); } catch (e) {}
         }
       }
@@ -530,6 +754,44 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
+    function spawnMeleeEffectParticles(px, py, facing, effectType, color, isHitImpact) {
+      if (!effectType || effectType === 'none') return;
+      var dir = facing === -1 ? -1 : 1;
+      var col = color || '#FACC15';
+      var count = effectType === 'sparks' ? (isHitImpact ? 12 : 16) : effectType === 'starburst' ? 12 : effectType === 'shockwave' ? 10 : effectType === 'slashes' ? 8 : 6;
+      for (var mi = 0; mi < count; mi++) {
+        var frac = mi / Math.max(1, count);
+        var ang;
+        var spd;
+        if (effectType === 'sparks' || isHitImpact) {
+          ang = (dir >= 0 ? 0 : Math.PI) + (frac - 0.5) * 1.65 + ((mi % 2 === 0 ? 1 : -1) * 0.14);
+          spd = 175 + ((mi * 47) % 130);
+        } else if (effectType === 'slashes') {
+          ang = (dir >= 0 ? -0.65 : Math.PI + 0.65) + frac * 1.3;
+          spd = 155 + ((mi * 39) % 95);
+        } else {
+          ang = Math.PI * 2 * frac + 0.15;
+          spd = 135 + ((mi * 33) % 90);
+        }
+        var lifeDur = effectType === 'sparks' ? (0.28 + (mi % 3) * 0.06) : 0.26;
+        state.particles.push({
+          x: px + dir * ((mi % 3) * 4),
+          y: py + ((mi % 5) - 2) * 5,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - (effectType === 'sparks' ? 35 : 10),
+          r: (mi % 3 === 0 ? 2.8 : 2.1),
+          color: mi % 3 === 0 ? '#FFFFFF' : col,
+          kind: 'spark',
+          life: lifeDur,
+          maxLife: lifeDur,
+          gravity: effectType === 'sparks' ? 320 : 120
+        });
+      }
+      if (state.particles.length > 165) {
+        state.particles.splice(0, state.particles.length - 165);
+      }
+    }
+
     function updateParticles(dt) {
       for (var pi = state.particles.length - 1; pi >= 0; pi--) {
         var pt = state.particles[pi];
@@ -578,7 +840,10 @@ export const STANDALONE_RUNNER_JS = `
         projectileSize: clampNum(Number(g.projectileSize) || 1, 0.5, 2.5),
         projectileGlow: g.projectileGlow !== false,
         projectileGlowColor: g.projectileGlowColor || g.projectileColor || '#38BDF8',
-        projectileSoundPreset: g.projectileSoundPreset || 'shoot-laser'
+        projectileSoundPreset: g.projectileSoundPreset || 'shoot-laser',
+        meleeEffectType: g.meleeEffectType || 'sparks',
+        meleeEffectColor: g.meleeEffectColor || '#FACC15',
+        meleeSoundPreset: g.meleeSoundPreset || 'melee-slash'
       };
     }
 
@@ -595,7 +860,8 @@ export const STANDALONE_RUNNER_JS = `
         deathDurationSec: clampNum(Number(ss.deathDurationSec) || 0.55, 0.3, 1.5),
         offsetX: Math.round(clampNum(Number(ss.offsetX) || 0, -48, 48)),
         offsetY: Math.round(clampNum(Number(ss.offsetY) || 0, -48, 48)),
-        perStateMeta: (ss.perStateMeta && typeof ss.perStateMeta === 'object') ? ss.perStateMeta : {}
+        perStateMeta: (ss.perStateMeta && typeof ss.perStateMeta === 'object') ? ss.perStateMeta : {},
+        perStateFrameMeta: (ss.perStateFrameMeta && typeof ss.perStateFrameMeta === 'object') ? ss.perStateFrameMeta : {}
       };
     }
 
@@ -1747,16 +2013,34 @@ export const STANDALONE_RUNNER_JS = `
       state.attackCount = (state.attackCount || 0) + 1;
       state.animState = 'attack';
       if (gp.hasMelee) {
-        state.heroSlashTimer = clampNum(ss.attackDurationSec, 0.16, 0.35);
+        var meleeDuration = clampNum(ss.attackDurationSec, 0.16, 0.35);
+        var meleeEffType = gp.meleeEffectType || 'sparks';
+        var meleeEffColor = gp.meleeEffectColor || '#FACC15';
+        state.heroSlashTimer = meleeDuration;
         var reachW = Math.round(ts * 1.45);
+        var slashX = state.facing >= 0 ? (state.playerX + pBox.w * 0.2) : (state.playerX - pBox.w * 0.2 - reachW);
+        var slashY = pBox.y + 2;
+        var slashH = Math.max(28, pBox.h - 4);
         state.heroSlashBox = {
-          x: state.facing >= 0 ? (state.playerX + pBox.w * 0.2) : (state.playerX - pBox.w * 0.2 - reachW),
-          y: pBox.y + 2,
+          x: slashX,
+          y: slashY,
           w: reachW,
-          h: Math.max(28, pBox.h - 4),
+          h: slashH,
           damage: gp.attackDamage || 1,
+          facing: state.facing,
+          totalTimer: meleeDuration,
+          effectType: meleeEffType,
+          effectColor: meleeEffColor,
           hitIds: {}
         };
+        if (meleeEffType !== 'none') {
+          var mOriginX = slashX + (state.facing >= 0 ? reachW * 0.45 : reachW * 0.55);
+          var mOriginY = slashY + slashH * 0.48;
+          spawnMeleeEffectParticles(mOriginX, mOriginY, state.facing, meleeEffType, meleeEffColor, false);
+        }
+        if (gp.meleeSoundPreset !== 'none') {
+          audio.playSfx('melee_attack', gp.meleeSoundPreset || 'melee-slash');
+        }
       }
       if (gp.hasRanged) {
         var projX = state.gameplayMode === 'platformer' ? state.playerX : (state.scrollX + PLAYER_X);
@@ -1779,8 +2063,10 @@ export const STANDALONE_RUNNER_JS = `
         if (gp.projectileSoundPreset !== 'none') {
           audio.playSfx('shoot', gp.projectileSoundPreset || 'shoot-laser');
         }
-      } else {
-        audio.playSfx('shoot', 'shoot-whoosh');
+      } else if (!gp.hasMelee) {
+        if (gp.meleeSoundPreset !== 'none') {
+          audio.playSfx('melee_attack', gp.meleeSoundPreset || 'melee-whoosh');
+        }
       }
       notifyState();
     }
@@ -1835,6 +2121,7 @@ export const STANDALONE_RUNNER_JS = `
       state.mode = 'playing';
       audio.playSfx('game_start');
       audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
+      audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
       notifyState();
     }
 
@@ -1849,6 +2136,7 @@ export const STANDALONE_RUNNER_JS = `
       state.mode = 'playing';
       audio.playSfx('game_start');
       audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
+      audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
       notifyState();
     }
 
@@ -1856,6 +2144,7 @@ export const STANDALONE_RUNNER_JS = `
       buildLevelEntities(currentLevel());
       state.mode = 'menu';
       audio.stopMusic();
+      audio.stopAtmosphere();
       tryStartMenuAudio();
       notifyState();
     }
@@ -1868,9 +2157,12 @@ export const STANDALONE_RUNNER_JS = `
         buildLevelEntities(currentLevel());
         state.mode = 'playing';
         audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
+        audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
         notifyState();
       } else {
         state.mode = 'victory';
+        audio.stopMusic();
+        audio.stopAtmosphere();
         audio.playSfx('victory');
         notifyState();
       }
@@ -1880,10 +2172,12 @@ export const STANDALONE_RUNNER_JS = `
       if (state.mode === 'playing') {
         state.mode = 'paused';
         audio.stopMusic();
+        audio.stopAtmosphere();
         notifyState();
       } else if (state.mode === 'paused') {
         state.mode = 'playing';
         audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
+        audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
         notifyState();
       }
     }
@@ -1969,6 +2263,7 @@ export const STANDALONE_RUNNER_JS = `
       if (state.mode === 'playing') {
         state.mode = 'paused';
         audio.stopMusic();
+        audio.stopAtmosphere();
         notifyState();
       }
     }
@@ -2066,6 +2361,7 @@ export const STANDALONE_RUNNER_JS = `
           state.animState = 'death';
           state.mode = 'gameOver';
           audio.stopMusic();
+          audio.stopAtmosphere();
           audio.playSfx('game_over');
         } else {
           state.hitAnimTimer = ss.hitDurationSec;
@@ -2479,6 +2775,7 @@ export const STANDALONE_RUNNER_JS = `
           state.animState = 'death';
           state.mode = 'gameOver';
           audio.stopMusic();
+          audio.stopAtmosphere();
           audio.playSfx('game_over');
         } else {
           state.hitAnimTimer = ssAbyss.hitDurationSec;
@@ -2612,6 +2909,7 @@ export const STANDALONE_RUNNER_JS = `
             } else {
               state.mode = 'victory';
               audio.stopMusic();
+              audio.stopAtmosphere();
               audio.playSfx('victory');
             }
             notifyState();
@@ -2805,6 +3103,7 @@ export const STANDALONE_RUNNER_JS = `
         } else {
           state.mode = 'victory';
           audio.stopMusic();
+          audio.stopAtmosphere();
           audio.playSfx('victory');
         }
         notifyState();
@@ -2931,6 +3230,16 @@ export const STANDALONE_RUNNER_JS = `
             sb.y + sb.h > slashBoxEnemy.y
           ) {
             sb.hitIds[ek] = true;
+            if (sb.effectType && sb.effectType !== 'none') {
+              spawnMeleeEffectParticles(
+                en.x + en.w * 0.5,
+                en.y + en.h * 0.45,
+                sb.facing || 1,
+                sb.effectType,
+                sb.effectColor || '#FACC15',
+                true
+              );
+            }
             if (damageEnemy(en, sb.damage || 1)) return;
             if (en.dead || en.dying) continue;
           }
@@ -3304,6 +3613,7 @@ export const STANDALONE_RUNNER_JS = `
           } else {
             state.mode = 'victory';
             audio.stopMusic();
+            audio.stopAtmosphere();
             audio.playSfx('victory');
           }
           notifyState();
@@ -3335,11 +3645,13 @@ export const STANDALONE_RUNNER_JS = `
             } else {
               state.mode = 'victory';
               audio.stopMusic();
+              audio.stopAtmosphere();
               audio.playSfx('victory');
             }
           } else {
             state.mode = 'gameOver';
             audio.stopMusic();
+            audio.stopAtmosphere();
             audio.playSfx('game_over');
           }
           notifyState();
@@ -3461,6 +3773,7 @@ export const STANDALONE_RUNNER_JS = `
             } else {
               state.mode = 'victory';
               audio.stopMusic();
+              audio.stopAtmosphere();
               audio.playSfx('victory');
             }
             notifyState();
@@ -3564,6 +3877,7 @@ export const STANDALONE_RUNNER_JS = `
         } else {
           state.mode = 'victory';
           audio.stopMusic();
+          audio.stopAtmosphere();
           audio.playSfx('victory');
         }
         notifyState();
@@ -3736,6 +4050,98 @@ export const STANDALONE_RUNNER_JS = `
       return unified;
     }
 
+    var spriteSurfaceCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+    var bgSurfaceCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+
+    function canUseOffscreenSurfaceCache(img) {
+      return Boolean(
+        img &&
+        typeof document !== 'undefined' &&
+        typeof HTMLCanvasElement !== 'undefined' &&
+        typeof HTMLImageElement !== 'undefined' &&
+        (canvas instanceof HTMLCanvasElement) &&
+        (img instanceof HTMLImageElement) &&
+        img.complete &&
+        img.naturalWidth > 0
+      );
+    }
+
+    function renderCrispScaledCanvas(srcImg, sx, sy, sw, sh, dstW, dstH) {
+      var safeSw = Math.max(1, sw);
+      var safeSh = Math.max(1, sh);
+      var safeDstW = Math.max(1, Math.round(dstW));
+      var safeDstH = Math.max(1, Math.round(dstH));
+      var out = document.createElement('canvas');
+      out.width = safeDstW;
+      out.height = safeDstH;
+      var octx = out.getContext('2d');
+      if (!octx) return null;
+      octx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in octx) {
+        octx.imageSmoothingQuality = 'high';
+      }
+
+      if (safeSw > safeDstW * 2.1 || safeSh > safeDstH * 2.1) {
+        var midW = Math.max(safeDstW, Math.min(safeSw, Math.round(safeDstW * 2)));
+        var midH = Math.max(safeDstH, Math.min(safeSh, Math.round(safeDstH * 2)));
+        var tmp = document.createElement('canvas');
+        tmp.width = midW;
+        tmp.height = midH;
+        var tctx = tmp.getContext('2d');
+        if (tctx) {
+          tctx.imageSmoothingEnabled = true;
+          if ('imageSmoothingQuality' in tctx) {
+            tctx.imageSmoothingQuality = 'high';
+          }
+          tctx.drawImage(srcImg, sx, sy, safeSw, safeSh, 0, 0, midW, midH);
+          octx.drawImage(tmp, 0, 0, midW, midH, 0, 0, safeDstW, safeDstH);
+          tmp.width = 0;
+          tmp.height = 0;
+          return out;
+        }
+      }
+
+      octx.drawImage(srcImg, sx, sy, safeSw, safeSh, 0, 0, safeDstW, safeDstH);
+      return out;
+    }
+
+    function getCachedSpriteSurface(img, sx, sy, sw, sh, devW, devH) {
+      if (!spriteSurfaceCache || !canUseOffscreenSurfaceCache(img)) return null;
+      if (devW > 1024 || devH > 1024) return null;
+      var key = sx + ':' + sy + ':' + sw + 'x' + sh + '->' + devW + 'x' + devH;
+      var bucket = spriteSurfaceCache.get(img);
+      if (bucket) {
+        for (var bi = 0; bi < bucket.length; bi++) {
+          if (bucket[bi].key === key) return bucket[bi].canvas;
+        }
+      } else {
+        bucket = [];
+        spriteSurfaceCache.set(img, bucket);
+      }
+      var built = renderCrispScaledCanvas(img, sx, sy, sw, sh, devW, devH);
+      if (!built) return null;
+      if (bucket.length >= 4) bucket.shift();
+      bucket.push({ key: key, canvas: built });
+      return built;
+    }
+
+    function getCachedBgSurface(img, cacheKey, sx, sy, sw, sh, devW, devH, veilAlpha) {
+      if (!bgSurfaceCache || !canUseOffscreenSurfaceCache(img)) return null;
+      var bucket = bgSurfaceCache.get(img);
+      if (bucket && bucket.key === cacheKey) return bucket.canvas;
+      var built = renderCrispScaledCanvas(img, sx, sy, sw, sh, devW, devH);
+      if (!built) return null;
+      if (veilAlpha && veilAlpha > 0) {
+        var bctx = built.getContext('2d');
+        if (bctx) {
+          bctx.fillStyle = 'rgba(255, 255, 255, ' + veilAlpha + ')';
+          bctx.fillRect(0, 0, devW, devH);
+        }
+      }
+      bgSurfaceCache.set(img, { key: cacheKey, canvas: built });
+      return built;
+    }
+
     function applySpriteSmoothing(img) {
       if (!img) return;
       var nw = img.naturalWidth || 0;
@@ -3744,6 +4150,29 @@ export const STANDALONE_RUNNER_JS = `
       ctx.imageSmoothingEnabled = !isPixelArt;
       if (!isPixelArt && 'imageSmoothingQuality' in ctx) {
         ctx.imageSmoothingQuality = 'high';
+      }
+    }
+
+    function drawCrispSubImage(img, sx, sy, sw, sh, dx, dy, dw, dh) {
+      var nw = img.naturalWidth || 0;
+      var nh = img.naturalHeight || 0;
+      var isPixelArt = nw > 0 && nh > 0 && nw <= 96 && nh <= 96;
+      var devW = Math.max(1, Math.round(Math.abs(dw) * renderBackingScale));
+      var devH = Math.max(1, Math.round(Math.abs(dh) * renderBackingScale));
+      if (!isPixelArt && (sw > devW * 1.35 || sh > devH * 1.35) && canUseOffscreenSurfaceCache(img)) {
+        var surface = getCachedSpriteSurface(img, sx, sy, sw, sh, devW, devH);
+        if (surface) {
+          ctx.imageSmoothingEnabled = true;
+          if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(surface, dx, dy, dw, dh);
+          return;
+        }
+      }
+      applySpriteSmoothing(img);
+      if (sx === 0 && sy === 0 && sw === nw && sh === nh) {
+        ctx.drawImage(img, dx, dy, dw, dh);
+      } else {
+        ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
       }
     }
 
@@ -3759,8 +4188,7 @@ export const STANDALONE_RUNNER_JS = `
       var dx = x + (boxW - dw) / 2;
       var dy = anchorBottom ? (y + boxH - dh) : (y + (boxH - dh) / 2);
       ctx.save();
-      applySpriteSmoothing(img);
-      ctx.drawImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
+      drawCrispSubImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
       ctx.restore();
     }
 
@@ -3799,8 +4227,7 @@ export const STANDALONE_RUNNER_JS = `
         dy = y + (boxH - dh) / 2;
       }
       ctx.save();
-      applySpriteSmoothing(img);
-      ctx.drawImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
+      drawCrispSubImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
       ctx.restore();
     }
 
@@ -4362,40 +4789,86 @@ export const STANDALONE_RUNNER_JS = `
       var entry = getImgEntry(bgRef);
       var bgImg = entry ? entry.img : null;
       if (bgImg && bgImg.complete && bgImg.naturalWidth > 0 && entry.status !== 'error') {
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
         var imgAspect = bgImg.naturalWidth / Math.max(1, bgImg.naturalHeight);
         var usePanoramaMode = cfgOpts.scrollMode === 'panorama' || (cfgOpts.scrollMode !== 'mirror' && imgAspect >= 2.0 && cfgOpts.mirrorScroll);
+        var veilAlpha = cfgOpts.applyBrightness
+          ? resolveBrightnessAlpha(projectConfig.startScreen && projectConfig.startScreen.backgroundBrightness)
+          : 0;
         if (usePanoramaMode) {
           var panoDrawW = Math.max(W, Math.round(H * imgAspect));
           var maxPanX = Math.max(0, panoDrawW - W);
           var maxLevelScroll = Math.max(1, (state.levelLength || W) - W);
           var panProg = clampNum((state.scrollX || 0) / maxLevelScroll, 0, 1);
           var panoX = maxPanX > 0 ? -Math.round(panProg * maxPanX) : 0;
-          ctx.drawImage(bgImg, panoX, 0, panoDrawW, H);
+          var devPanoW = Math.min(4096, Math.max(W, Math.round(panoDrawW * renderBackingScale)));
+          var devPanoH = Math.round(H * renderBackingScale);
+          var panoCache = getCachedBgSurface(
+            bgImg,
+            'pano:' + devPanoW + 'x' + devPanoH + ':' + veilAlpha.toFixed(3),
+            0, 0, bgImg.naturalWidth, bgImg.naturalHeight,
+            devPanoW, devPanoH, veilAlpha
+          );
+          if (panoCache) {
+            ctx.drawImage(panoCache, panoX, 0, panoDrawW, H);
+          } else {
+            ctx.drawImage(bgImg, panoX, 0, panoDrawW, H);
+            if (veilAlpha > 0) {
+              ctx.fillStyle = 'rgba(255, 255, 255, ' + veilAlpha + ')';
+              ctx.fillRect(0, 0, W, H);
+            }
+          }
         } else if (cfgOpts.mirrorScroll) {
           var tiles = computeMirroredBgTiles(state.bgOffset, bgImg.naturalWidth, bgImg.naturalHeight);
+          var baseTileW = Math.max(W, Math.round((H * Math.max(1, bgImg.naturalWidth)) / Math.max(1, bgImg.naturalHeight)));
+          var devTileW = Math.min(2560, Math.max(W, Math.round(baseTileW * renderBackingScale)));
+          var devTileH = Math.round(H * renderBackingScale);
+          var tileCache = getCachedBgSurface(
+            bgImg,
+            'tile:' + devTileW + 'x' + devTileH + ':' + veilAlpha.toFixed(3),
+            0, 0, bgImg.naturalWidth, bgImg.naturalHeight,
+            devTileW, devTileH, veilAlpha
+          );
+          var tileSrc = tileCache || bgImg;
           for (var ti = 0; ti < tiles.length; ti++) {
             var tile = tiles[ti];
             if (tile.mirrored) {
               ctx.save();
               ctx.translate(tile.x + tile.w, 0);
               ctx.scale(-1, 1);
-              ctx.drawImage(bgImg, 0, 0, tile.w, H);
+              ctx.drawImage(tileSrc, 0, 0, tile.w, H);
               ctx.restore();
             } else {
-              ctx.drawImage(bgImg, tile.x, 0, tile.w, H);
+              ctx.drawImage(tileSrc, tile.x, 0, tile.w, H);
             }
           }
-        } else {
-          var crop = computeCoverDrawRect(bgImg.naturalWidth, bgImg.naturalHeight, W, H);
-          ctx.drawImage(bgImg, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, W, H);
-        }
-        if (cfgOpts.applyBrightness) {
-          var veilAlpha = resolveBrightnessAlpha(projectConfig.startScreen && projectConfig.startScreen.backgroundBrightness);
-          if (veilAlpha > 0) {
+          if (!tileCache && veilAlpha > 0) {
             ctx.fillStyle = 'rgba(255, 255, 255, ' + veilAlpha + ')';
             ctx.fillRect(0, 0, W, H);
           }
+        } else {
+          var crop = computeCoverDrawRect(bgImg.naturalWidth, bgImg.naturalHeight, W, H);
+          var devCoverW = Math.round(W * renderBackingScale);
+          var devCoverH = Math.round(H * renderBackingScale);
+          var coverCache = getCachedBgSurface(
+            bgImg,
+            'cover:' + devCoverW + 'x' + devCoverH + ':' + veilAlpha.toFixed(3),
+            crop.sx, crop.sy, crop.sw, crop.sh,
+            devCoverW, devCoverH, veilAlpha
+          );
+          if (coverCache) {
+            ctx.drawImage(coverCache, 0, 0, W, H);
+          } else {
+            ctx.drawImage(bgImg, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, W, H);
+            if (veilAlpha > 0) {
+              ctx.fillStyle = 'rgba(255, 255, 255, ' + veilAlpha + ')';
+              ctx.fillRect(0, 0, W, H);
+            }
+          }
         }
+        ctx.restore();
         return true;
       }
 
@@ -4666,7 +5139,7 @@ export const STANDALONE_RUNNER_JS = `
           ctx.shadowColor = 'rgba(15, 28, 34, 0.28)';
           ctx.shadowBlur = 16;
           ctx.shadowOffsetY = 6;
-          ctx.drawImage(idlePose, heroRect.x, heroRect.y, heroRect.w, heroRect.h);
+          drawCrispSubImage(idlePose, 0, 0, idlePose.naturalWidth, idlePose.naturalHeight, heroRect.x, heroRect.y, heroRect.w, heroRect.h);
           ctx.restore();
         }
       }
@@ -5436,17 +5909,39 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Particles (coins, bomb explosion, enemy hits)
+      // Particles (coins, bomb explosion, enemy hits, melee sparks)
       for (var pti = 0; pti < state.particles.length; pti++) {
         var ptDraw = state.particles[pti];
         var ptx = worldToScreenX(ptDraw.x);
         if (ptx < -40 || ptx > W + 40) continue;
         ctx.save();
-        ctx.globalAlpha = clampNum(ptDraw.life / Math.max(0.05, ptDraw.maxLife || 0.4), 0, 1);
-        ctx.fillStyle = ptDraw.color || '#FACC15';
-        ctx.beginPath();
-        ctx.arc(ptx, ptDraw.y, ptDraw.r || 3, 0, Math.PI * 2);
-        ctx.fill();
+        var ptAlpha = clampNum(ptDraw.life / Math.max(0.05, ptDraw.maxLife || 0.4), 0, 1);
+        ctx.globalAlpha = ptAlpha;
+        if (ptDraw.kind === 'spark') {
+          var spCol = ptDraw.color || '#FACC15';
+          var spMag = Math.max(1, Math.sqrt((ptDraw.vx || 0) * (ptDraw.vx || 0) + (ptDraw.vy || 0) * (ptDraw.vy || 0)));
+          var spLen = Math.min(18, Math.max(6, spMag * 0.045));
+          var spDx = (ptDraw.vx || 0) / spMag;
+          var spDy = (ptDraw.vy || 0) / spMag;
+          ctx.shadowColor = spCol;
+          ctx.shadowBlur = 8;
+          ctx.strokeStyle = spCol;
+          ctx.lineWidth = ptDraw.r || 2.5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(ptx - spDx * spLen, ptDraw.y - spDy * spLen);
+          ctx.lineTo(ptx, ptDraw.y);
+          ctx.stroke();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(ptx, ptDraw.y, Math.max(1.2, (ptDraw.r || 2.5) * 0.55), 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = ptDraw.color || '#FACC15';
+          ctx.beginPath();
+          ctx.arc(ptx, ptDraw.y, ptDraw.r || 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
 
@@ -5585,18 +6080,126 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Hero Melee Slash Arc & Projectiles
-      if (state.heroSlashBox && state.heroSlashTimer > 0) {
+      // Hero Melee Visual Effects & Projectiles
+      if (state.heroSlashBox && state.heroSlashTimer > 0 && state.heroSlashBox.effectType !== 'none') {
         var sDraw = state.heroSlashBox;
         var sxSlash = worldToScreenX(sDraw.x);
+        var sCx = sxSlash + sDraw.w * 0.5;
+        var sCy = sDraw.y + sDraw.h * 0.5;
+        var sDir = sDraw.facing === -1 ? -1 : 1;
+        var sCol = sDraw.effectColor || '#FACC15';
+        var sTotal = Math.max(0.05, sDraw.totalTimer || 0.25);
+        var sProg = clampNum(1 - state.heroSlashTimer / sTotal, 0, 1);
+        var sAlpha = clampNum(1 - sProg * 0.72, 0.14, 1);
         ctx.save();
-        ctx.fillStyle = 'rgba(253, 224, 71, 0.36)';
-        ctx.strokeStyle = '#FACC15';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.ellipse(sxSlash + sDraw.w * 0.5, sDraw.y + sDraw.h * 0.5, sDraw.w * 0.52, sDraw.h * 0.45, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        ctx.globalAlpha = sAlpha;
+        ctx.shadowColor = sCol;
+        ctx.shadowBlur = 14;
+        if (sDraw.effectType === 'sparks') {
+          var sparkOriginX = sxSlash + (sDir >= 0 ? sDraw.w * 0.35 : sDraw.w * 0.65);
+          ctx.fillStyle = sCol;
+          ctx.beginPath();
+          ctx.arc(sparkOriginX, sCy, Math.max(4, 14 * (1 - sProg * 0.65)), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(sparkOriginX, sCy, Math.max(2, 7 * (1 - sProg * 0.7)), 0, Math.PI * 2);
+          ctx.fill();
+          var sparkAngles = [-0.78, -0.46, -0.18, 0.05, 0.28, 0.56, 0.84];
+          for (var spIdx = 0; spIdx < sparkAngles.length; spIdx++) {
+            var spAng = (sDir >= 0 ? 0 : Math.PI) + sparkAngles[spIdx];
+            var innerR = 6 + sProg * 16;
+            var outerR = innerR + (16 + (spIdx % 3) * 8) * (1 - sProg * 0.35);
+            ctx.strokeStyle = spIdx % 2 === 0 ? sCol : '#FFFFFF';
+            ctx.lineWidth = spIdx % 2 === 0 ? 3 : 2;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(sparkOriginX + Math.cos(spAng) * innerR, sCy + Math.sin(spAng) * innerR);
+            ctx.lineTo(sparkOriginX + Math.cos(spAng) * outerR, sCy + Math.sin(spAng) * outerR);
+            ctx.stroke();
+          }
+        } else if (sDraw.effectType === 'slashes') {
+          var slOff = sProg * 6 * sDir;
+          var x1 = sxSlash + sDraw.w * 0.14 + slOff;
+          var x2 = sxSlash + sDraw.w * 0.88 + slOff;
+          var y1 = sDraw.y + sDraw.h * 0.14;
+          var y2 = sDraw.y + sDraw.h * 0.86;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = sCol;
+          ctx.lineWidth = Math.max(2, 7 * (1 - sProg * 0.45));
+          ctx.beginPath();
+          ctx.moveTo(sDir >= 0 ? x1 : x2, y1);
+          ctx.lineTo(sDir >= 0 ? x2 : x1, y2);
+          ctx.moveTo(sDir >= 0 ? x1 + 6 : x2 - 6, y2 - 6);
+          ctx.lineTo(sDir >= 0 ? x2 - 4 : x1 + 4, y1 + 4);
+          ctx.stroke();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1.2, 3 * (1 - sProg * 0.5));
+          ctx.beginPath();
+          ctx.moveTo(sDir >= 0 ? x1 : x2, y1);
+          ctx.lineTo(sDir >= 0 ? x2 : x1, y2);
+          ctx.moveTo(sDir >= 0 ? x1 + 6 : x2 - 6, y2 - 6);
+          ctx.lineTo(sDir >= 0 ? x2 - 4 : x1 + 4, y1 + 4);
+          ctx.stroke();
+        } else if (sDraw.effectType === 'shockwave') {
+          var waveR = Math.max(10, Math.min(sDraw.w, sDraw.h) * (0.32 + sProg * 0.58));
+          ctx.strokeStyle = sCol;
+          ctx.lineWidth = Math.max(2, 6 * (1 - sProg * 0.55));
+          ctx.beginPath();
+          ctx.ellipse(sCx + sDir * sProg * 8, sCy, waveR * 0.78, waveR, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1, 2.5 * (1 - sProg * 0.6));
+          ctx.beginPath();
+          ctx.ellipse(sCx + sDir * sProg * 8, sCy, waveR * 0.56, waveR * 0.72, 0, sDir >= 0 ? -1.1 : Math.PI - 1.1, sDir >= 0 ? 1.1 : Math.PI + 1.1);
+          ctx.stroke();
+        } else if (sDraw.effectType === 'starburst') {
+          var pts = 8;
+          var outerStar = Math.min(sDraw.w, sDraw.h) * (0.42 + sProg * 0.25);
+          var innerStar = outerStar * 0.42;
+          var rotBase = sProg * 0.45 * sDir;
+          ctx.fillStyle = sCol;
+          ctx.beginPath();
+          for (var st = 0; st < pts * 2; st++) {
+            var rSt = st % 2 === 0 ? outerStar : innerStar;
+            var aSt = rotBase + (st * Math.PI) / pts;
+            var pxSt = sCx + Math.cos(aSt) * rSt;
+            var pySt = sCy + Math.sin(aSt) * rSt;
+            if (st === 0) ctx.moveTo(pxSt, pySt);
+            else ctx.lineTo(pxSt, pySt);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          for (var stIn = 0; stIn < pts * 2; stIn++) {
+            var rStIn = (stIn % 2 === 0 ? outerStar : innerStar) * 0.52;
+            var aStIn = rotBase + (stIn * Math.PI) / pts;
+            var pxIn = sCx + Math.cos(aStIn) * rStIn;
+            var pyIn = sCy + Math.sin(aStIn) * rStIn;
+            if (stIn === 0) ctx.moveTo(pxIn, pyIn);
+            else ctx.lineTo(pxIn, pyIn);
+          }
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          // Classic crescent arc ('arc')
+          var arcRx = sDraw.w * 0.46;
+          var arcRy = sDraw.h * 0.44;
+          var startA = sDir >= 0 ? -1.15 : Math.PI - 1.15;
+          var endA = sDir >= 0 ? 1.15 : Math.PI + 1.15;
+          ctx.strokeStyle = sCol;
+          ctx.lineWidth = Math.max(4, 11 * (1 - sProg * 0.4));
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.ellipse(sCx - sDir * 4, sCy, arcRx, arcRy, 0, startA, endA);
+          ctx.stroke();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1.5, 4 * (1 - sProg * 0.5));
+          ctx.beginPath();
+          ctx.ellipse(sCx - sDir * 2, sCy, arcRx * 0.88, arcRy * 0.88, 0, startA + 0.15, endA - 0.15);
+          ctx.stroke();
+        }
         ctx.restore();
       }
       for (var hpDrawIdx = 0; hpDrawIdx < state.heroProjectiles.length; hpDrawIdx++) {
@@ -5723,14 +6326,14 @@ export const STANDALONE_RUNNER_JS = `
       state.animState = animState;
 
       function pickLoadedSequenceFrame(frames, clockSec, fpsVal, clampToEnd) {
-        if (!frames || !frames.length) return { ref: '', img: null, sequence: null };
+        if (!frames || !frames.length) return { ref: '', img: null, sequence: null, index: 0 };
         var safeFps = clampNum(fpsVal || 9, 3, 24);
         var rawIdx = Math.floor(Math.max(0, clockSec) * safeFps);
         var idx = clampToEnd ? Math.min(frames.length - 1, rawIdx) : (rawIdx % frames.length);
         var ref = frames[idx];
         var img = getImg(ref);
         if (isImgReady(img)) {
-          return { ref: ref, img: img, sequence: frames.length >= 2 ? frames : null };
+          return { ref: ref, img: img, sequence: frames.length >= 2 ? frames : null, index: idx };
         }
         var nearestReady = null;
         var bestDist = 999999;
@@ -5741,11 +6344,11 @@ export const STANDALONE_RUNNER_JS = `
             var dist = Math.abs(pf - idx);
             if (!nearestReady || dist < bestDist) {
               bestDist = dist;
-              nearestReady = { ref: fRef, img: fImg, sequence: frames.length >= 2 ? frames : null };
+              nearestReady = { ref: fRef, img: fImg, sequence: frames.length >= 2 ? frames : null, index: pf };
             }
           }
         }
-        return nearestReady || { ref: '', img: null, sequence: null };
+        return nearestReady || { ref: '', img: null, sequence: null, index: 0 };
       }
 
       function pickFirstReadyPose(candidateRefs) {
@@ -5765,6 +6368,8 @@ export const STANDALONE_RUNNER_JS = `
       var pImg = null;
       var activeSequence = null;
       var multiRunActive = false;
+      var poseFrameIdx = 0;
+      var frameMetaStateKey = '';
 
       if (animState === 'death') {
         poseKey = 'death';
@@ -5773,11 +6378,14 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = deathPick.ref;
           pImg = deathPick.img;
           activeSequence = deathPick.sequence;
+          poseFrameIdx = deathPick.index;
+          frameMetaStateKey = 'death';
         } else {
           var deathFallback = pickFirstReadyPose([charPoses.death, charPoses.hit, charPoses.hurt, charPoses.fall, charPoses.idle]);
           if (deathFallback) {
             poseRef = deathFallback.ref;
             pImg = deathFallback.img;
+            frameMetaStateKey = deathFallback.ref === charPoses.death ? 'death' : '';
           }
         }
       } else if (animState === 'hit') {
@@ -5787,11 +6395,14 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = hitPick.ref;
           pImg = hitPick.img;
           activeSequence = hitPick.sequence;
+          poseFrameIdx = hitPick.index;
+          frameMetaStateKey = 'hit';
         } else {
           var hitFallback = pickFirstReadyPose([charPoses.hit, charPoses.hurt, charPoses.fall, charPoses.idle]);
           if (hitFallback) {
             poseRef = hitFallback.ref;
             pImg = hitFallback.img;
+            frameMetaStateKey = (hitFallback.ref === charPoses.hit || hitFallback.ref === charPoses.hurt) ? 'hit' : '';
           }
         }
       } else if (animState === 'attack') {
@@ -5802,11 +6413,14 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = attackPick.ref;
           pImg = attackPick.img;
           activeSequence = attackPick.sequence;
+          poseFrameIdx = attackPick.index;
+          frameMetaStateKey = 'attack';
         } else {
           var attackFallback = pickFirstReadyPose([charPoses.attack, charPoses.runA, charPoses.idle, charPoses.jump]);
           if (attackFallback) {
             poseRef = attackFallback.ref;
             pImg = attackFallback.img;
+            frameMetaStateKey = attackFallback.ref === charPoses.attack ? 'attack' : '';
           }
         }
       } else if (animState === 'jump') {
@@ -5818,11 +6432,14 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = jumpPick.ref;
           pImg = jumpPick.img;
           activeSequence = jumpPick.sequence;
+          poseFrameIdx = jumpPick.index;
+          frameMetaStateKey = 'jump';
         } else {
           var jumpFallback = pickFirstReadyPose([charPoses.jump, charPoses.idle, charPoses.runA, charPoses.runB]);
           if (jumpFallback) {
             poseRef = jumpFallback.ref;
             pImg = jumpFallback.img;
+            frameMetaStateKey = jumpFallback.ref === charPoses.jump ? 'jump' : (jumpFallback.ref === charPoses.idle ? 'idle' : '');
           }
         }
       } else if (animState === 'fall') {
@@ -5833,22 +6450,29 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = fallPick.ref;
           pImg = fallPick.img;
           activeSequence = fallPick.sequence;
+          poseFrameIdx = fallPick.index;
+          frameMetaStateKey = 'fall';
         } else {
           var fallPoseReady = pickFirstReadyPose([charPoses.fall]);
           if (fallPoseReady) {
             poseRef = fallPoseReady.ref;
             pImg = fallPoseReady.img;
+            poseFrameIdx = 0;
+            frameMetaStateKey = 'fall';
           } else {
             var fallbackJumpPick = pickLoadedSequenceFrame(jumpFrames, airClock, 8, Boolean(jumpFrames && jumpFrames.length > 2));
             if (fallbackJumpPick.img) {
               poseRef = fallbackJumpPick.ref;
               pImg = fallbackJumpPick.img;
               activeSequence = fallbackJumpPick.sequence;
+              poseFrameIdx = fallbackJumpPick.index;
+              frameMetaStateKey = 'jump';
             } else {
               var fallFallback = pickFirstReadyPose([charPoses.jump, charPoses.idle, charPoses.runA, charPoses.runB]);
               if (fallFallback) {
                 poseRef = fallFallback.ref;
                 pImg = fallFallback.img;
+                frameMetaStateKey = fallFallback.ref === charPoses.jump ? 'jump' : (fallFallback.ref === charPoses.idle ? 'idle' : '');
               }
             }
           }
@@ -5862,6 +6486,8 @@ export const STANDALONE_RUNNER_JS = `
             poseRef = lastFallRef;
             pImg = lastFallImg;
             activeSequence = fallFrames.length >= 2 ? fallFrames : null;
+            poseFrameIdx = fallFrames.length - 1;
+            frameMetaStateKey = 'fall';
           }
         }
         if (!pImg) {
@@ -5870,11 +6496,14 @@ export const STANDALONE_RUNNER_JS = `
             poseRef = idleLandPick.ref;
             pImg = idleLandPick.img;
             activeSequence = idleLandPick.sequence;
+            poseFrameIdx = idleLandPick.index;
+            frameMetaStateKey = 'idle';
           } else {
             var landFallback = pickFirstReadyPose([charPoses.fall, charPoses.idle, charPoses.runA, charPoses.runB]);
             if (landFallback) {
               poseRef = landFallback.ref;
               pImg = landFallback.img;
+              frameMetaStateKey = landFallback.ref === charPoses.fall ? 'fall' : (landFallback.ref === charPoses.idle ? 'idle' : '');
             }
           }
         }
@@ -5886,11 +6515,14 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = idlePick.ref;
           pImg = idlePick.img;
           activeSequence = idlePick.sequence;
+          poseFrameIdx = idlePick.index;
+          frameMetaStateKey = 'idle';
         } else {
           var idleFallback = pickFirstReadyPose([charPoses.idle, charPoses.runA, charPoses.runB, charPoses.jump, charPoses.fall]);
           if (idleFallback) {
             poseRef = idleFallback.ref;
             pImg = idleFallback.img;
+            frameMetaStateKey = idleFallback.ref === charPoses.idle ? 'idle' : '';
           }
         }
       } else {
@@ -5906,6 +6538,8 @@ export const STANDALONE_RUNNER_JS = `
           pImg = runPick.img;
           activeSequence = runFrames.length >= 2 ? runFrames : null;
           multiRunActive = runFrames.length >= 2;
+          poseFrameIdx = runPick.index;
+          frameMetaStateKey = 'run';
         } else {
           var pairFps = clampNum(configuredRunFps * 0.7, 3, 18);
           poseKey = Math.floor(animClock * pairFps) % 2 === 0 ? 'runA' : 'runB';
@@ -5920,6 +6554,7 @@ export const STANDALONE_RUNNER_JS = `
           if (runFallback) {
             poseRef = runFallback.ref;
             pImg = runFallback.img;
+            frameMetaStateKey = runFallback.ref === charPoses.idle ? 'idle' : '';
           }
         }
       }
@@ -5938,6 +6573,10 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = anyHeroSeq.ref;
           pImg = anyHeroSeq.img;
           activeSequence = anyHeroSeq.sequence;
+          poseFrameIdx = anyHeroSeq.index;
+          frameMetaStateKey = (idleFrames && idleFrames.length)
+            ? 'idle'
+            : ((runFrames && runFrames.length) ? 'run' : ((jumpFrames && jumpFrames.length) ? 'jump' : 'fall'));
         } else if (
           lastValidHeroSprite &&
           isImgReady(lastValidHeroSprite.img) &&
@@ -5947,6 +6586,8 @@ export const STANDALONE_RUNNER_JS = `
           poseRef = lastValidHeroSprite.ref;
           pImg = lastValidHeroSprite.img;
           activeSequence = lastValidHeroSprite.sequence;
+          poseFrameIdx = lastValidHeroSprite.frameIdx || 0;
+          frameMetaStateKey = lastValidHeroSprite.metaStateKey || '';
         }
       }
 
@@ -5956,7 +6597,9 @@ export const STANDALONE_RUNNER_JS = `
           ref: poseRef,
           src: resolveImgSrc(poseRef),
           img: pImg,
-          sequence: activeSequence
+          sequence: activeSequence,
+          frameIdx: poseFrameIdx,
+          metaStateKey: frameMetaStateKey
         };
       }
 
@@ -5975,7 +6618,16 @@ export const STANDALONE_RUNNER_JS = `
         var savedGlobalDy = activeMotionMeta
           ? ((Number(activeMotionMeta.globalVerticalOffset) || 0) + (Number(activeMotionMeta.appliedGlobalVerticalOffset) || 0))
           : 0;
-        var stateMeta = (spriteCfg.perStateMeta && (spriteCfg.perStateMeta[animState] || spriteCfg.perStateMeta[poseKey])) || null;
+        var metaLookupKey = frameMetaStateKey || animState;
+        var perFrameArr = (spriteCfg.perStateFrameMeta && (spriteCfg.perStateFrameMeta[metaLookupKey] || spriteCfg.perStateFrameMeta[poseKey])) || null;
+        var hasPerFrameMetaArr = Array.isArray(perFrameArr) && perFrameArr.length > 0;
+        var resolvedPerFrameMeta = (hasPerFrameMetaArr && poseFrameIdx >= 0 && poseFrameIdx < perFrameArr.length && perFrameArr[poseFrameIdx])
+          ? perFrameArr[poseFrameIdx]
+          : null;
+        var isMultiFrameMotion = metaLookupKey === 'run' || metaLookupKey === 'jump';
+        var stateMeta = resolvedPerFrameMeta || ((hasPerFrameMetaArr && isMultiFrameMotion)
+          ? null
+          : ((spriteCfg.perStateMeta && (spriteCfg.perStateMeta[metaLookupKey] || spriteCfg.perStateMeta[animState] || spriteCfg.perStateMeta[poseKey])) || null));
         var playerFootY = state.playerY + (charCfg.baselineOffset || 0) - fallbackBob;
         var tiltAngle = 0;
         if (!state.isGrounded && poseRef === charPoses.idle && animState !== 'attack' && animState !== 'hit' && animState !== 'death') {
@@ -6051,8 +6703,7 @@ export const STANDALONE_RUNNER_JS = `
             ctx.rotate(tiltAngle);
             ctx.translate(-heroScreenX, -(pRect.y + pRect.h * 0.55));
           }
-          applySpriteSmoothing(pImg);
-          ctx.drawImage(pImg, pRect.x, pRect.y, pRect.w, pRect.h);
+          drawCrispSubImage(pImg, 0, 0, pImg.naturalWidth, pImg.naturalHeight, pRect.x, pRect.y, pRect.w, pRect.h);
         } else if (hasPendingHeroAsset() && (state.heroAssetWaitSec || 0) < 2.5) {
           // Configured hero sprite is still resolving/decoding: render only a soft ground shadow
           // instead of flashing a solid #20B5A7 rectangle on the opening frames.
@@ -6249,6 +6900,7 @@ export const STANDALONE_RUNNER_JS = `
       }
       update(dt);
 
+      syncCanvasBackingResolution();
       ctx.clearRect(0, 0, W, H);
       if (state.mode === 'menu') drawStartMenu();
       else drawGameplay();
@@ -6321,6 +6973,7 @@ export const STANDALONE_RUNNER_JS = `
         destroyed = true;
         if (rafId !== null) cancelAnimationFrame(rafId);
         audio.stopMusic();
+        audio.stopAtmosphere();
         global.removeEventListener('keydown', handleKeyDown);
         global.removeEventListener('keyup', handleKeyUp);
         global.removeEventListener('blur', handleBlur);

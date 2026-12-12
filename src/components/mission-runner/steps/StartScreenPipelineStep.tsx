@@ -252,12 +252,16 @@ async function cropFileTo16by9(file: File, focusY: 'top' | 'center' | 'bottom'):
       sx = Math.round(Math.max(0, w - sw) / 2);
     }
 
-    const outW = Math.min(1280, Math.max(960, sw));
+    const outW = Math.min(1920, Math.max(960, sw));
     const outH = Math.round(outW / targetRatio);
     const canvas = document.createElement('canvas');
     canvas.width = outW;
     canvas.height = outH;
     const ctx = canvas.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
 
     const blob = await new Promise<Blob>((resolve, reject) => {

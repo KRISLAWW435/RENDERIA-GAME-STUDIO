@@ -60,8 +60,8 @@ test('Unified Lesson Mode: Lesson 2 setup (m2-s6-game-setup) & level build (m2-s
   assert.equal(readyEval.canAdvance, true);
 });
 
-test('Unified Lesson Mode: Lesson 3 sequential pipeline (m3-s0-intro..m3-s7-complete) enforces attack, crafts, panorama, and Level 2 verification', () => {
-  assert.equal(MISSION_03_V3.steps.length, 8);
+test('Unified Lesson Mode: Lesson 3 sequential pipeline (m3-s0-intro..m3-s7-complete) enforces attack, crafts, panorama, sound design, and Level 2 verification', () => {
+  assert.equal(MISSION_03_V3.steps.length, 9);
   assert.deepEqual(
     MISSION_03_V3.steps.map((s) => s.id),
     [
@@ -71,6 +71,7 @@ test('Unified Lesson Mode: Lesson 3 sequential pipeline (m3-s0-intro..m3-s7-comp
       'm3-s3-bonus',
       'm3-s4-decor',
       'm3-s5-panorama',
+      'm3-s5b-sound',
       'm3-s6-level2',
       'm3-s7-complete',
     ],
@@ -80,8 +81,10 @@ test('Unified Lesson Mode: Lesson 3 sequential pipeline (m3-s0-intro..m3-s7-comp
   proj.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
 
   const attackStep = MISSION_03_V3.steps.find((s) => s.id === 'm3-s1-attack')!;
+  const soundStep = MISSION_03_V3.steps.find((s) => s.id === 'm3-s5b-sound')!;
   const level2Step = MISSION_03_V3.steps.find((s) => s.id === 'm3-s6-level2')!;
   assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, attackStep).canAdvance, false);
+  assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, soundStep).canAdvance, false);
   assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, level2Step).canAdvance, false);
 
   proj.runnerGame.character.poses.attack = 'blob:l3-attack-1';
@@ -102,10 +105,15 @@ test('Unified Lesson Mode: Lesson 3 sequential pipeline (m3-s0-intro..m3-s7-comp
       customBonusEffect: 'energy',
       customDecorRef: 'blob:l3-decor-1',
       customPanoramaRef: 'blob:l3-panorama-1',
+      soundSkippedMusic: true,
+      soundAssignedEvents: ['jump', 'collect', 'melee_attack'],
+      soundTestedInSandbox: true,
+      soundDesignConfigured: true,
       level2Verified: true,
     },
   };
   assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, attackStep).canAdvance, true);
+  assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, soundStep).canAdvance, true);
 
   proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame, {
     panoramaRef: 'blob:l3-panorama-1',

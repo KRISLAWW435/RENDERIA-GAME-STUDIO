@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ChevronDown, ExternalLink, Music, Play, Square, Trash2, Upload, Volume2 } from 'lucide-react';
 import {
+  ATMOSPHERE_PRESETS,
   MUSIC_PRESETS,
   SFX_ALTERNATIVES,
   SFX_LABELS,
@@ -9,6 +10,7 @@ import {
 import { deleteAssetBlob, saveAssetBlob } from '../../storage/indexeddb';
 import { appendBuildEvent } from '../../storage/projectFactory';
 import type { Project, SfxEvent } from '../../types/project';
+import { validateUploadedAudioFile } from '../../utils/audioValidation';
 import { resolveEffectiveHeroConfig } from '../../utils/heroConfig';
 
 interface SoundLabPanelProps {
@@ -24,6 +26,7 @@ const SFX_ORDER: SfxEvent[] = [
   'game_start',
   'jump',
   'shoot',
+  'melee_attack',
   'collect',
   'coin_collect',
   'obstacle_hit',
@@ -161,6 +164,11 @@ export function SoundLabPanel({
   };
 
   const handleUploadCustomTrack = async (file: File) => {
+    const validated = await validateUploadedAudioFile(file);
+    if (!validated.valid) {
+      setUploadNote(validated.error || 'Не удалось проверить аудиофайл.');
+      return;
+    }
     const conflicts: string[] = [];
     if (
       (uploadTarget === 'menu' || uploadTarget === 'both') &&
@@ -222,52 +230,100 @@ export function SoundLabPanel({
 
   return (
     <div className="space-y-5">
-      {/* Global sound toggle & volume sliders */}
-      <div className="p-4 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-        <div className="flex items-center justify-between md:justify-start gap-3">
-          <span className="text-xs font-bold text-[#263D45]">Звук в игре:</span>
-          <button
-            type="button"
-            onClick={() => updateAudio({ enabled: !audio.enabled })}
-            className={`min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-              audio.enabled
-                ? 'bg-[#20B5A7] text-white'
-                : 'bg-white border border-[#DFE9E7] text-[#667D82]'
-            }`}
-          >
-            {audio.enabled ? 'Вкл.' : 'Выкл.'}
-          </button>
+      {/* Global sound toggle & 3 volume sliders + loop toggle */}
+      <div className="p-4 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-center">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => updateAudio({ enabled: !audio.enabled })}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                audio.enabled
+                  ? 'bg-[#20B5A7] text-white'
+                  : 'bg-white border border-[#DFE9E7] text-[#667D82]'
+              }`}
+            >
+              {audio.enabled ? 'Звук: Вкл.' : 'Звук: Выкл.'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateAudio({ musicLoop: audio.musicLoop === false })
+              }
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                audio.musicLoop !== false
+                  ? 'bg-[#EAF8F6] border border-[#20B5A7]/40 text-[#116E67]'
+                  : 'bg-white border border-[#DFE9E7] text-[#667D82]'
+              }`}
+            >
+              {audio.musicLoop !== false ? 'Повтор музыки: Вкл.' : 'Повтор: Выкл.'}
+            </button>
+          </div>
+
+          <label className="space-y-1 text-xs">
+            <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
+              <span>Музыка</span>
+              <span>{Math.round(audio.musicVolume * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(audio.musicVolume * 100)}
+              onChange={(e) => updateAudio({ musicVolume: Number(e.target.value) / 100 })}
+              className="w-full accent-[#20B5A7]"
+            />
+          </label>
+
+          <label className="space-y-1 text-xs">
+            <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
+              <span>Звуки действий</span>
+              <span>{Math.round(audio.sfxVolume * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(audio.sfxVolume * 100)}
+              onChange={(e) => updateAudio({ sfxVolume: Number(e.target.value) / 100 })}
+              className="w-full accent-[#9679DD]"
+            />
+          </label>
+
+          <label className="space-y-1 text-xs">
+            <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
+              <span>Атмосфера</span>
+              <span>{Math.round((audio.atmosphereVolume ?? 0.35) * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round((audio.atmosphereVolume ?? 0.35) * 100)}
+              onChange={(e) =>
+                updateAudio({ atmosphereVolume: Number(e.target.value) / 100 })
+              }
+              className="w-full accent-[#D99B16]"
+            />
+          </label>
         </div>
 
-        <label className="space-y-1 text-xs">
-          <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
-            <span>Музыка</span>
-            <span>{Math.round(audio.musicVolume * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={Math.round(audio.musicVolume * 100)}
-            onChange={(e) => updateAudio({ musicVolume: Number(e.target.value) / 100 })}
-            className="w-full accent-[#20B5A7]"
-          />
-        </label>
-
-        <label className="space-y-1 text-xs">
-          <div className="flex justify-between font-bold text-[#263D45] tabular-nums">
-            <span>Эффекты (SFX)</span>
-            <span>{Math.round(audio.sfxVolume * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={Math.round(audio.sfxVolume * 100)}
-            onChange={(e) => updateAudio({ sfxVolume: Number(e.target.value) / 100 })}
-            className="w-full accent-[#9679DD]"
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#E3ECEA] text-xs">
+          <span className="font-bold text-[#263D45]">Атмосфера мира:</span>
+          <select
+            value={audio.atmosphereId || 'none'}
+            onChange={(e) =>
+              updateAudio({ atmosphereId: e.target.value }, 'Атмосфера мира обновлена')
+            }
+            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-white text-xs font-semibold text-[#263D45]"
+          >
+            {ATMOSPHERE_PRESETS.map((atmo) => (
+              <option key={atmo.id} value={atmo.id}>
+                {atmo.title}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Section A: Background Music */}
@@ -595,11 +651,11 @@ export function SoundLabPanel({
                         value={selected}
                         onChange={(e) => {
                           const val = e.target.value;
-                          if (evt === 'shoot') {
+                          if (evt === 'shoot' || evt === 'melee_attack') {
                             onUpdateProject((prev) => {
                               const nextAudio = {
                                 ...prev.runnerGame.audio,
-                                sfxPresets: { ...prev.runnerGame.audio.sfxPresets, shoot: val },
+                                sfxPresets: { ...prev.runnerGame.audio.sfxPresets, [evt]: val },
                               };
                               studioAudio.updateConfig(nextAudio);
                               return {
@@ -611,7 +667,9 @@ export function SoundLabPanel({
                                     ...prev.runnerGame.character,
                                     gameplay: {
                                       ...resolveEffectiveHeroConfig(prev.runnerGame, 0),
-                                      projectileSoundPreset: val,
+                                      ...(evt === 'shoot'
+                                        ? { projectileSoundPreset: val }
+                                        : { meleeSoundPreset: val }),
                                     },
                                   },
                                 },
@@ -639,6 +697,11 @@ export function SoundLabPanel({
                             {o.title}
                           </option>
                         ))}
+                        {selected && !options.some((o) => o.id === selected) && (
+                          <option value={selected}>
+                            {audio.customAudioMeta?.[selected]?.fileName || 'Свой звук (MP3/WAV)'}
+                          </option>
+                        )}
                       </select>
                       <button
                         type="button"

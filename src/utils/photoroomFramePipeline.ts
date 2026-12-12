@@ -230,7 +230,7 @@ export function inspectTransparentPngBuffer(
 
 export async function inspectUploadedFramePng(
   file: File,
-  maxDim = 1024,
+  maxDim = 1536,
 ): Promise<{
   frame?: RgbaFrame;
   inspection: TransparentPngInspection;
@@ -509,7 +509,7 @@ export function inspectJumpPosePngBuffer(
 
 export async function inspectSingleJumpPosePng(
   file: File,
-  maxDim = 1024,
+  maxDim = 1536,
 ): Promise<{
   frame?: RgbaFrame;
   inspection: JumpPosePngInspection;

@@ -5,9 +5,15 @@ import {
   THEME_PACKS,
   TILE_PRESETS,
 } from '../assets/starterLibrary';
+import {
+  ATMOSPHERE_PRESETS,
+  MUSIC_PRESETS,
+  SFX_LIBRARY_CATALOG,
+} from '../audio/audioEngine';
 import type {
   AssetPurpose,
   AssetRecord,
+  AudioSubcategory,
   LibraryCategoryId,
   PlatformMaterialId,
   PlatformPlacementMode,
@@ -85,6 +91,13 @@ export const LIBRARY_CATEGORIES: LibraryCategoryMeta[] = [
     description: 'Противники, патрульные существа и боссы',
     acceptedRoles: ['enemy'],
   },
+  {
+    id: 'audio',
+    title: 'Звуки и музыка',
+    shortTitle: 'Звуки и музыка',
+    description: 'Музыкальные темы, звуковые эффекты, атмосфера и озвучка для игры',
+    acceptedRoles: ['audio'],
+  },
 ];
 
 export interface UnifiedLibraryEntry {
@@ -116,6 +129,12 @@ export interface UnifiedLibraryEntry {
   platformPlacementMode?: PlatformPlacementMode;
   attackType?: 'melee' | 'ranged';
   aspectPreset?: '21:9' | '4:1' | '8:1';
+  audioSubcategory?: AudioSubcategory;
+  audioDurationSec?: number;
+  audioTargetRole?: string;
+  audioFormatLabel?: string;
+  mimeType?: string;
+  size?: number;
 }
 
 export function getBuiltinStandardLibraryEntries(): UnifiedLibraryEntry[] {
@@ -208,18 +227,96 @@ export function getBuiltinStandardLibraryEntries(): UnifiedLibraryEntry[] {
     });
   }
 
+  for (const track of MUSIC_PRESETS) {
+    entries.push({
+      id: `std:audio:music:${track.id}`,
+      category: 'audio',
+      title: track.title,
+      tags: ['музыка', 'тема', track.mood.toLowerCase()],
+      sourceKind: 'standard',
+      ref: `preset:audio:music:${track.id}`,
+      purpose: 'audio',
+      materialRole: 'audio',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      statusLabel: 'Стандартная музыка',
+      canDelete: false,
+      audioSubcategory: 'music',
+      audioTargetRole: `Музыка · ${track.mood}`,
+      audioFormatLabel: 'Встроенная',
+    });
+  }
+
+  for (const atmo of ATMOSPHERE_PRESETS) {
+    if (atmo.id === 'none') continue;
+    entries.push({
+      id: `std:audio:atmo:${atmo.id}`,
+      category: 'audio',
+      title: `Атмосфера: ${atmo.title}`,
+      tags: ['атмосфера', 'фон', atmo.title.toLowerCase()],
+      sourceKind: 'standard',
+      ref: `preset:audio:atmo:${atmo.id}`,
+      purpose: 'audio',
+      materialRole: 'audio',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      statusLabel: 'Стандартная атмосфера',
+      canDelete: false,
+      audioSubcategory: 'atmosphere',
+      audioTargetRole: atmo.description,
+      audioFormatLabel: 'Встроенная',
+    });
+  }
+
+  for (const item of SFX_LIBRARY_CATALOG) {
+    if (item.category === 'atmosphere') continue;
+    entries.push({
+      id: `std:audio:sfx:${item.id}`,
+      category: 'audio',
+      title: item.title,
+      tags: ['эффект', 'звук', item.category, item.purpose.toLowerCase()],
+      sourceKind: 'standard',
+      ref: `preset:audio:sfx:${item.event}:${item.presetId}`,
+      purpose: 'audio',
+      materialRole: 'audio',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      statusLabel: 'Звуковой эффект',
+      canDelete: false,
+      audioSubcategory: 'sfx',
+      audioTargetRole: item.purpose,
+      audioFormatLabel: item.title.includes('.mp3') ? 'MP3' : 'Встроенный',
+    });
+  }
+
   return entries;
+}
+
+function inferAudioFormatLabel(fileName?: string, mimeType?: string): string {
+  const lower = (fileName || '').toLowerCase();
+  if (lower.endsWith('.wav') || mimeType === 'audio/wav' || mimeType === 'audio/x-wav') {
+    return 'WAV';
+  }
+  if (lower.endsWith('.mp3') || mimeType === 'audio/mpeg' || mimeType === 'audio/mp3') {
+    return 'MP3';
+  }
+  return 'Аудио';
 }
 
 export function profileAssetToLibraryEntry(asset: ProfileLibraryAsset): UnifiedLibraryEntry {
   const isPanorama = asset.category === 'backgrounds' && Boolean(asset.aspectPreset);
   const statusLabel = isPanorama
     ? `Панорама ${asset.aspectPreset}`
-    : asset.source === 'lesson3-wizard'
-      ? 'Создан в Уроке 3'
-      : asset.source === 'custom-creator'
-        ? 'Создан в редакторе'
-        : 'Загружен тобой';
+    : asset.category === 'audio'
+      ? asset.audioSubcategory === 'music'
+        ? 'Своя музыка'
+        : asset.audioSubcategory === 'atmosphere'
+          ? 'Своя атмосфера'
+          : asset.audioSubcategory === 'voice'
+            ? 'Голос / озвучка'
+            : 'Свой звуковой эффект'
+      : asset.source === 'lesson3-wizard'
+        ? 'Создан в Уроке 3'
+        : asset.source === 'custom-creator'
+          ? 'Создан в редакторе'
+          : 'Загружен тобой';
 
   return {
     id: asset.id,
@@ -250,6 +347,15 @@ export function profileAssetToLibraryEntry(asset: ProfileLibraryAsset): UnifiedL
     platformPlacementMode: asset.platformPlacementMode,
     attackType: asset.attackType,
     aspectPreset: asset.aspectPreset,
+    audioSubcategory: asset.audioSubcategory,
+    audioDurationSec: asset.audioDurationSec,
+    audioTargetRole: asset.audioTargetRole,
+    audioFormatLabel:
+      asset.category === 'audio'
+        ? inferAudioFormatLabel(asset.fileName, asset.mimeType)
+        : undefined,
+    mimeType: asset.mimeType,
+    size: asset.size,
   };
 }
 
@@ -290,6 +396,9 @@ export async function saveCustomAssetToLibrary(params: {
   platformPlacementMode?: PlatformPlacementMode;
   attackType?: 'melee' | 'ranged';
   aspectPreset?: '21:9' | '4:1' | '8:1';
+  audioSubcategory?: AudioSubcategory;
+  audioDurationSec?: number;
+  audioTargetRole?: string;
 }): Promise<ProfileLibraryAsset> {
   const now = new Date().toISOString();
   const id = `lib_${params.category}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -302,7 +411,7 @@ export async function saveCustomAssetToLibrary(params: {
     purpose: params.purpose,
     materialRole: params.materialRole,
     fileName: params.fileName || `${id}.png`,
-    mimeType: params.blob.type || 'image/png',
+    mimeType: params.blob.type || (params.category === 'audio' ? 'audio/mpeg' : 'image/png'),
     size: params.blob.size,
     width: params.width,
     height: params.height,
@@ -322,9 +431,32 @@ export async function saveCustomAssetToLibrary(params: {
     platformPlacementMode: params.platformPlacementMode,
     attackType: params.attackType,
     aspectPreset: params.aspectPreset,
+    audioSubcategory: params.audioSubcategory,
+    audioDurationSec: params.audioDurationSec,
+    audioTargetRole: params.audioTargetRole,
   };
   await saveProfileLibraryAssetRecord(asset, params.blob);
   return asset;
+}
+
+export async function replaceCustomLibraryAudioBlob(params: {
+  ownerProfileId: string;
+  asset: ProfileLibraryAsset;
+  blob: Blob;
+  fileName: string;
+  audioDurationSec?: number;
+}): Promise<ProfileLibraryAsset> {
+  const now = new Date().toISOString();
+  const nextAsset: ProfileLibraryAsset = {
+    ...params.asset,
+    fileName: params.fileName || params.asset.fileName,
+    mimeType: params.blob.type || params.asset.mimeType || 'audio/mpeg',
+    size: params.blob.size,
+    audioDurationSec: params.audioDurationSec ?? params.asset.audioDurationSec,
+    lastUsedAt: now,
+  };
+  await saveProfileLibraryAssetRecord(nextAsset, params.blob);
+  return nextAsset;
 }
 
 export async function deleteCustomLibraryAsset(
@@ -332,6 +464,57 @@ export async function deleteCustomLibraryAsset(
   assetId: string,
 ): Promise<void> {
   await deleteProfileLibraryAssetRecord(ownerProfileId, assetId);
+}
+
+/**
+ * Checks whether an audio library entry is currently bound to any active sound slot in the project.
+ */
+export function isAudioEntryUsedInProject(
+  project: Project,
+  entry: UnifiedLibraryEntry,
+): boolean {
+  if (entry.category !== 'audio') return false;
+  const audio = project.runnerGame?.audio;
+  if (!audio) return false;
+  const activeRefs = new Set<string>(
+    [
+      audio.menuMusicId,
+      audio.gameplayMusicId,
+      audio.atmosphereId,
+      project.runnerGame?.introStory?.audioAssetId,
+      project.runnerGame?.character?.gameplay?.meleeSoundPreset,
+      project.runnerGame?.character?.gameplay?.projectileSoundPreset,
+      ...Object.values(audio.sfxPresets || {}),
+    ].filter((v): v is string => Boolean(v)),
+  );
+
+  if (entry.sourceKind === 'standard') {
+    if (entry.ref.startsWith('preset:audio:music:')) {
+      return activeRefs.has(entry.ref.slice('preset:audio:music:'.length));
+    }
+    if (entry.ref.startsWith('preset:audio:atmo:')) {
+      return activeRefs.has(entry.ref.slice('preset:audio:atmo:'.length));
+    }
+    if (entry.ref.startsWith('preset:audio:sfx:')) {
+      const parts = entry.ref.split(':');
+      const presetId = parts[parts.length - 1];
+      return activeRefs.has(presetId);
+    }
+    return false;
+  }
+
+  const snapRef = `blob:proj_${entry.id}`;
+  if (activeRefs.has(snapRef) || activeRefs.has(entry.ref)) return true;
+
+  // Also check customAudioMeta entries that share the exact fileName + size or title snapshot
+  const fileName = entry.profileAsset?.fileName;
+  if (!fileName) return false;
+  for (const [ref, meta] of Object.entries(audio.customAudioMeta || {})) {
+    if (activeRefs.has(ref) && meta?.fileName === fileName) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -363,17 +546,15 @@ export async function attachLibraryEntryToProject(params: {
 
   // Snapshot blob under a stable project-local assetId so deleting from Library never breaks the project
   const snapAssetId = `proj_${entry.profileAsset.id}`;
+  const libBlobRec = await getProfileLibraryBlob(ownerId, entry.profileAsset.id);
   const existingBlob = await getAssetBlob(project.projectId, snapAssetId);
-  if (!existingBlob) {
-    const libBlobRec = await getProfileLibraryBlob(ownerId, entry.profileAsset.id);
-    if (libBlobRec) {
-      await saveAssetBlob(
-        project.projectId,
-        snapAssetId,
-        libBlobRec.blob,
-        entry.profileAsset.fileName || `${snapAssetId}.png`,
-      );
-    }
+  if (!existingBlob && libBlobRec) {
+    await saveAssetBlob(
+      project.projectId,
+      snapAssetId,
+      libBlobRec.blob,
+      entry.profileAsset.fileName || `${snapAssetId}.${entry.category === 'audio' ? 'mp3' : 'png'}`,
+    );
   }
 
   const mappedRole: AssetRecord['materialRole'] =
@@ -385,7 +566,9 @@ export async function attachLibraryEntryToProject(params: {
           ? 'decor'
           : entry.category === 'enemies'
             ? 'enemy'
-            : undefined;
+            : entry.category === 'audio'
+              ? 'audio'
+              : undefined;
 
   const assetRecord: AssetRecord = {
     assetId: snapAssetId,
@@ -429,6 +612,7 @@ export async function resolveLibraryEntryPreviewUrl(
   ownerProfileId?: string | null,
 ): Promise<string | null> {
   if (entry.sourceKind === 'standard') {
+    if (entry.category === 'audio') return null;
     const { resolvePresetAssetDataUrlAsync } = await import('../assets/starterLibrary');
     return resolvePresetAssetDataUrlAsync(entry.ref);
   }

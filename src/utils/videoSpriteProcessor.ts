@@ -1497,9 +1497,10 @@ export function analyzeAndNormalizeFrames(
         )
       : 0;
 
-  const padPx = Math.max(8, Math.round(targetMaxDim * padRatio));
   const scaledMaxW = Math.ceil(maxContentW * scale);
   const scaledMaxH = Math.ceil(maxContentH * scale) + maxSourceLiftPx;
+  const effectiveOutSpan = Math.max(scaledMaxW, scaledMaxH) / Math.max(0.2, 1 - padRatio * 2);
+  const padPx = Math.max(24, Math.round(Math.min(targetMaxDim, effectiveOutSpan) * padRatio));
   const outW = Math.max(140, scaledMaxW + padPx * 2 + (scaledMaxW % 2));
   const outH = Math.max(140, scaledMaxH + padPx * 2 + (scaledMaxH % 2));
   const groundY = outH - padPx;
@@ -1681,7 +1682,7 @@ export async function rgbaFrameToPngFile(
  */
 export async function imageFileToRgbaFrame(
   file: File,
-  maxDim: number = Math.max(1024, VIDEO_RUN_CONFIG.normalizedMaxDim),
+  maxDim: number = Math.max(1536, VIDEO_RUN_CONFIG.normalizedMaxDim),
 ): Promise<RgbaFrame> {
   const srcUrl = URL.createObjectURL(file);
   const canvas = document.createElement('canvas');

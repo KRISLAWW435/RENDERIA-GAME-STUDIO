@@ -8,7 +8,11 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { LocomotionProfile, SpriteNormalizationMeta } from '../../../types/project';
+import type {
+  LocomotionProfile,
+  MeleeVisualEffectType,
+  SpriteNormalizationMeta,
+} from '../../../types/project';
 import locomotionBipedUrl from '../../../assets/images/locomotion_biped_hero_1796992661348.jpg';
 import locomotionQuadrupedUrl from '../../../assets/images/locomotion_quadruped_hero_1796992660893.jpg';
 import locomotionFlyingUrl from '../../../assets/images/locomotion_flying_hero_1796992661903.jpg';
@@ -568,5 +572,320 @@ export function AttackSideBySideModal({
         </div>
       </div>
     </div>
+  );
+}
+
+export function MeleeEffectPreviewCanvas({
+  heroImageUrl,
+  effectType,
+  effectColor,
+  playNonce,
+}: {
+  heroImageUrl?: string;
+  effectType: MeleeVisualEffectType;
+  effectColor: string;
+  playNonce: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const heroImgRef = useRef<HTMLImageElement | null>(null);
+  const lastPulseRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!heroImageUrl) {
+      heroImgRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (!cancelled) heroImgRef.current = img;
+    };
+    img.onerror = () => {
+      if (!cancelled) heroImgRef.current = null;
+    };
+    img.src = heroImageUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [heroImageUrl]);
+
+  useEffect(() => {
+    lastPulseRef.current = performance.now();
+  }, [playNonce, effectType, effectColor]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    const W = canvas.width;
+    const H = canvas.height;
+    const col = effectColor || '#FACC15';
+
+    interface SparkParticle {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      life: number;
+      maxLife: number;
+      color: string;
+      r: number;
+    }
+
+    let sparks: SparkParticle[] = [];
+    let lastBurstCycle = -1;
+    let lastTime = performance.now();
+
+    const spawnBurst = () => {
+      sparks = [];
+      if (effectType === 'none') return;
+      const originX = 104;
+      const originY = 66;
+      const count =
+        effectType === 'sparks'
+          ? 15
+          : effectType === 'starburst'
+            ? 11
+            : effectType === 'shockwave'
+              ? 9
+              : effectType === 'slashes'
+                ? 8
+                : 6;
+      for (let i = 0; i < count; i++) {
+        const frac = i / Math.max(1, count);
+        const ang =
+          effectType === 'sparks'
+            ? (frac - 0.5) * 1.5 + (i % 2 === 0 ? 0.1 : -0.1)
+            : Math.PI * 2 * frac;
+        const spd = 85 + ((i * 37) % 95);
+        const life = effectType === 'sparks' ? 0.45 : 0.36;
+        sparks.push({
+          x: originX + (i % 3) * 3,
+          y: originY + ((i % 5) - 2) * 4,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - (effectType === 'sparks' ? 18 : 0),
+          life,
+          maxLife: life,
+          color: i % 3 === 0 ? '#FFFFFF' : col,
+          r: i % 3 === 0 ? 2.6 : 2.0,
+        });
+      }
+    };
+
+    spawnBurst();
+
+    const drawFrame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const elapsed = Math.max(0, (now - lastPulseRef.current) / 1000);
+      const cycleDuration = 1.15;
+      const cycleIndex = Math.floor(elapsed / cycleDuration);
+      const cycleTime = elapsed % cycleDuration;
+      if (cycleIndex !== lastBurstCycle) {
+        lastBurstCycle = cycleIndex;
+        spawnBurst();
+      }
+
+      // Update particles
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const p = sparks[i];
+        p.vy += (effectType === 'sparks' ? 210 : 75) * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= dt;
+        if (p.life <= 0) sparks.splice(i, 1);
+      }
+
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = '#1B2436';
+      ctx.fillRect(0, 0, W, H);
+
+      // Ground line
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(12, H - 18);
+      ctx.lineTo(W - 12, H - 18);
+      ctx.stroke();
+
+      // Strike progress (active during first 0.32s of cycle)
+      const activeDur = 0.32;
+      const inStrike = cycleTime <= activeDur;
+      const prog = inStrike ? Math.min(1, cycleTime / activeDur) : 1;
+      const lungeX = inStrike ? Math.sin(prog * Math.PI) * 8 : 0;
+
+      // Hero sprite or clean silhouette
+      const hImg = heroImgRef.current;
+      if (hImg && hImg.complete && hImg.naturalWidth > 0) {
+        const maxW = 62;
+        const maxH = 74;
+        const scale = Math.min(maxW / hImg.naturalWidth, maxH / hImg.naturalHeight);
+        const dw = hImg.naturalWidth * scale;
+        const dh = hImg.naturalHeight * scale;
+        ctx.drawImage(hImg, 24 + lungeX, H - 18 - dh, dw, dh);
+      } else {
+        ctx.fillStyle = '#20B5A7';
+        ctx.beginPath();
+        ctx.roundRect(38 + lungeX, H - 72, 34, 54, 10);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(62 + lungeX, H - 56, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw strike effect
+      if (inStrike && effectType !== 'none') {
+        const sCx = 122;
+        const sCy = 66;
+        const sW = 58;
+        const sH = 60;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.15, 1 - prog * 0.72);
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 12;
+
+        if (effectType === 'sparks') {
+          const originX = 104;
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(originX, sCy, Math.max(4, 12 * (1 - prog * 0.65)), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(originX, sCy, Math.max(2, 6 * (1 - prog * 0.7)), 0, Math.PI * 2);
+          ctx.fill();
+          const angles = [-0.75, -0.45, -0.18, 0.05, 0.3, 0.56, 0.82];
+          angles.forEach((ang, idx) => {
+            const innerR = 5 + prog * 14;
+            const outerR = innerR + (14 + (idx % 3) * 7) * (1 - prog * 0.35);
+            ctx.strokeStyle = idx % 2 === 0 ? col : '#FFFFFF';
+            ctx.lineWidth = idx % 2 === 0 ? 2.8 : 1.8;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(originX + Math.cos(ang) * innerR, sCy + Math.sin(ang) * innerR);
+            ctx.lineTo(originX + Math.cos(ang) * outerR, sCy + Math.sin(ang) * outerR);
+            ctx.stroke();
+          });
+        } else if (effectType === 'slashes') {
+          const off = prog * 5;
+          const x1 = sCx - sW * 0.38 + off;
+          const x2 = sCx + sW * 0.38 + off;
+          const y1 = sCy - sH * 0.36;
+          const y2 = sCy + sH * 0.36;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(2, 6 * (1 - prog * 0.45));
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.moveTo(x1 + 5, y2 - 4);
+          ctx.lineTo(x2 - 4, y1 + 4);
+          ctx.stroke();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1.2, 2.5 * (1 - prog * 0.5));
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.moveTo(x1 + 5, y2 - 4);
+          ctx.lineTo(x2 - 4, y1 + 4);
+          ctx.stroke();
+        } else if (effectType === 'shockwave') {
+          const r = 14 + prog * 28;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(2, 5.5 * (1 - prog * 0.55));
+          ctx.beginPath();
+          ctx.ellipse(sCx + prog * 6, sCy, r * 0.78, r, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1, 2.2 * (1 - prog * 0.6));
+          ctx.beginPath();
+          ctx.ellipse(sCx + prog * 6, sCy, r * 0.56, r * 0.72, 0, -1.1, 1.1);
+          ctx.stroke();
+        } else if (effectType === 'starburst') {
+          const pts = 8;
+          const outer = 22 + prog * 14;
+          const inner = outer * 0.42;
+          const rot = prog * 0.45;
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          for (let st = 0; st < pts * 2; st++) {
+            const rad = st % 2 === 0 ? outer : inner;
+            const a = rot + (st * Math.PI) / pts;
+            const px = sCx + Math.cos(a) * rad;
+            const py = sCy + Math.sin(a) * rad;
+            if (st === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          for (let st = 0; st < pts * 2; st++) {
+            const rad = (st % 2 === 0 ? outer : inner) * 0.52;
+            const a = rot + (st * Math.PI) / pts;
+            const px = sCx + Math.cos(a) * rad;
+            const py = sCy + Math.sin(a) * rad;
+            if (st === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          // Crescent arc
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(3.5, 9 * (1 - prog * 0.4));
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.ellipse(sCx - 8, sCy, 26, 26, 0, -1.15, 1.15);
+          ctx.stroke();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1.4, 3.5 * (1 - prog * 0.5));
+          ctx.beginPath();
+          ctx.ellipse(sCx - 6, sCy, 22, 22, 0, -1.0, 1.0);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Draw flying sparks
+      for (const p of sparks) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+        const mag = Math.max(1, Math.hypot(p.vx, p.vy));
+        const len = Math.min(14, Math.max(5, mag * 0.06));
+        const dx = p.vx / mag;
+        const dy = p.vy / mag;
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 7;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = p.r;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p.x - dx * len, p.y - dy * len);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      rafId = window.requestAnimationFrame(drawFrame);
+    };
+
+    rafId = window.requestAnimationFrame(drawFrame);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [effectType, effectColor]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={200}
+      height={120}
+      className="w-full max-w-[220px] h-auto rounded-xl border border-white/10 mx-auto block"
+    />
   );
 }

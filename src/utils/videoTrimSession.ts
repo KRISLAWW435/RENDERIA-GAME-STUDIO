@@ -1,4 +1,5 @@
 import { VIDEO_RUN_CONFIG } from './videoRunConfig';
+import type { SpriteNormalizationMeta } from '../types/project';
 import type { FrameProcessingStatus, RgbaFrame } from './videoSpriteProcessor';
 
 export interface TrimWindowEvaluation {
@@ -260,29 +261,34 @@ export interface CompactedFrameUndoItem {
   removedAtIdx: number;
   slot: EditableFrameSlot;
   previousOffset: FrameOffset;
+  previousFrameMeta?: SpriteNormalizationMeta;
 }
 
 /**
  * Deletes an unwanted frame and immediately compacts & renumbers the remaining frames
- * while preserving each surviving frame's individual manual offset.
+ * while preserving each surviving frame's individual manual offset and optional alignment meta.
  */
 export function removeFrameAndCompact(
   slots: EditableFrameSlot[],
   manualOffsets: FrameOffset[],
   undoStack: CompactedFrameUndoItem[],
   slotIndex: number,
+  frameMetas?: Array<SpriteNormalizationMeta | undefined>,
 ): {
   slots: EditableFrameSlot[];
   manualOffsets: FrameOffset[];
   undoStack: CompactedFrameUndoItem[];
+  frameMetas: Array<SpriteNormalizationMeta | undefined>;
 } {
   const target = slots[slotIndex];
+  const baseMetas = Array.isArray(frameMetas) ? [...frameMetas] : [];
   if (!target) {
-    return { slots, manualOffsets, undoStack };
+    return { slots, manualOffsets, undoStack, frameMetas: baseMetas };
   }
   const previousOffset = manualOffsets[slotIndex]
     ? { dx: manualOffsets[slotIndex].dx || 0, dy: manualOffsets[slotIndex].dy || 0 }
     : { dx: 0, dy: 0 };
+  const previousFrameMeta = baseMetas[slotIndex];
 
   const nextSlots = slots
     .filter((_, idx) => idx !== slotIndex)
@@ -290,16 +296,22 @@ export function removeFrameAndCompact(
   const nextOffsets = manualOffsets
     .filter((_, idx) => idx !== slotIndex)
     .map((o) => ({ dx: o.dx || 0, dy: o.dy || 0 }));
+  const nextMetas = baseMetas.filter((_, idx) => idx !== slotIndex);
+  while (nextMetas.length > 0 && nextMetas[nextMetas.length - 1] === undefined) {
+    nextMetas.pop();
+  }
 
   return {
     slots: nextSlots,
     manualOffsets: nextOffsets,
+    frameMetas: nextMetas,
     undoStack: [
       ...undoStack,
       {
         removedAtIdx: slotIndex,
         slot: target,
         previousOffset,
+        ...(previousFrameMeta ? { previousFrameMeta } : {}),
       },
     ],
   };
@@ -307,19 +319,22 @@ export function removeFrameAndCompact(
 
 /**
  * Undoes the most recent compacted frame deletion, restoring the frame and its individual offset
- * at its original ordinal position.
+ * and alignment meta at its original ordinal position.
  */
 export function undoCompactFrameRemoval(
   slots: EditableFrameSlot[],
   manualOffsets: FrameOffset[],
   undoStack: CompactedFrameUndoItem[],
+  frameMetas?: Array<SpriteNormalizationMeta | undefined>,
 ): {
   slots: EditableFrameSlot[];
   manualOffsets: FrameOffset[];
   undoStack: CompactedFrameUndoItem[];
+  frameMetas: Array<SpriteNormalizationMeta | undefined>;
 } {
+  const baseMetas = Array.isArray(frameMetas) ? [...frameMetas] : [];
   if (undoStack.length === 0) {
-    return { slots, manualOffsets, undoStack };
+    return { slots, manualOffsets, undoStack, frameMetas: baseMetas };
   }
   const last = undoStack[undoStack.length - 1];
   const insertAt = Math.max(0, Math.min(slots.length, last.removedAtIdx));
@@ -338,9 +353,21 @@ export function undoCompactFrameRemoval(
     ...paddedOffsets.slice(insertAt),
   ];
 
+  const nextMetas = [...baseMetas];
+  if (last.previousFrameMeta !== undefined || insertAt < nextMetas.length) {
+    while (nextMetas.length < insertAt) {
+      nextMetas.push(undefined);
+    }
+    nextMetas.splice(insertAt, 0, last.previousFrameMeta);
+    while (nextMetas.length > 0 && nextMetas[nextMetas.length - 1] === undefined) {
+      nextMetas.pop();
+    }
+  }
+
   return {
     slots: nextSlots,
     manualOffsets: nextOffsets,
+    frameMetas: nextMetas,
     undoStack: undoStack.slice(0, -1),
   };
 }

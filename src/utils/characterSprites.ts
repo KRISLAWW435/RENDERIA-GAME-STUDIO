@@ -184,6 +184,30 @@ export function clampCharacterSpriteSettings(
     }
   }
 
+  let perStateFrameMeta:
+    | Partial<Record<CharacterStateKey | PoseKey, Array<SpriteNormalizationMeta | undefined>>>
+    | undefined;
+  if (raw?.perStateFrameMeta && typeof raw.perStateFrameMeta === 'object') {
+    const frameEntries: Array<[string, Array<SpriteNormalizationMeta | undefined>]> = [];
+    for (const [k, list] of Object.entries(raw.perStateFrameMeta)) {
+      if (!Array.isArray(list)) continue;
+      const clampedList = list.map((item) =>
+        item ? clampSpriteNormalizationMeta(item, virtualSize) : undefined,
+      );
+      while (clampedList.length > 0 && clampedList[clampedList.length - 1] === undefined) {
+        clampedList.pop();
+      }
+      if (clampedList.length > 0) {
+        frameEntries.push([k, clampedList]);
+      }
+    }
+    if (frameEntries.length > 0) {
+      perStateFrameMeta = Object.fromEntries(frameEntries) as Partial<
+        Record<CharacterStateKey | PoseKey, Array<SpriteNormalizationMeta | undefined>>
+      >;
+    }
+  }
+
   return {
     virtualSize,
     animFps,
@@ -193,6 +217,7 @@ export function clampCharacterSpriteSettings(
     offsetX,
     offsetY,
     ...(perStateMeta ? { perStateMeta } : {}),
+    ...(perStateFrameMeta ? { perStateFrameMeta } : {}),
   };
 }
 
@@ -589,4 +614,364 @@ export async function analyzeUploadedCharacterSpriteFile(
 export function poseSlotToStateKey(slot: CharacterPoseSlotKey): CharacterStateKey {
   if (slot === 'runA' || slot === 'runB') return 'run';
   return slot;
+}
+
+export function getResolvedFrameNormalizationMeta(
+  settings: CharacterSpriteSettings | undefined | null,
+  stateKey: CharacterStateKey | PoseKey,
+  frameIndex: number = 0,
+): SpriteNormalizationMeta | undefined {
+  const arr = settings?.perStateFrameMeta?.[stateKey];
+  if (Array.isArray(arr) && arr.length > 0) {
+    const exact = arr[frameIndex];
+    if (exact) return exact;
+    if (stateKey === 'run' || stateKey === 'jump') return undefined;
+  }
+  return settings?.perStateMeta?.[stateKey];
+}
+
+export function upsertStateFrameNormalizationMeta(
+  settings: CharacterSpriteSettings | undefined | null,
+  stateKey: CharacterStateKey | PoseKey,
+  frameIndex: number,
+  meta: SpriteNormalizationMeta | undefined,
+  fallbackAnimFps?: number,
+): CharacterSpriteSettings {
+  const base = clampCharacterSpriteSettings(settings, fallbackAnimFps);
+  const safeIndex = Math.max(0, Math.round(frameIndex));
+  const clampedMeta = meta ? clampSpriteNormalizationMeta(meta, base.virtualSize) : undefined;
+  const currentList = [...(base.perStateFrameMeta?.[stateKey] || [])];
+  while (currentList.length <= safeIndex) {
+    currentList.push(undefined);
+  }
+  currentList[safeIndex] = clampedMeta;
+  while (currentList.length > 0 && currentList[currentList.length - 1] === undefined) {
+    currentList.pop();
+  }
+
+  const nextPerStateFrameMeta: Partial<
+    Record<CharacterStateKey | PoseKey, Array<SpriteNormalizationMeta | undefined>>
+  > = {
+    ...(base.perStateFrameMeta || {}),
+  };
+  if (currentList.length > 0) {
+    nextPerStateFrameMeta[stateKey] = currentList;
+  } else {
+    delete nextPerStateFrameMeta[stateKey];
+  }
+
+  const isMultiFrameState = stateKey === 'run' || stateKey === 'jump';
+  const nextPerStateMeta: Partial<Record<CharacterStateKey | PoseKey, SpriteNormalizationMeta>> = {
+    ...(base.perStateMeta || {}),
+  };
+  if (!isMultiFrameState && safeIndex === 0) {
+    if (clampedMeta) {
+      nextPerStateMeta[stateKey] = clampedMeta;
+    } else {
+      delete nextPerStateMeta[stateKey];
+    }
+  }
+
+  return clampCharacterSpriteSettings(
+    {
+      ...base,
+      perStateMeta: nextPerStateMeta,
+      perStateFrameMeta: nextPerStateFrameMeta,
+    },
+    fallbackAnimFps,
+  );
+}
+
+export function compactStateFrameMetaAt(
+  list: Array<SpriteNormalizationMeta | undefined> | undefined,
+  removeIndex: number,
+): Array<SpriteNormalizationMeta | undefined> {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const next = list.filter((_, idx) => idx !== removeIndex);
+  while (next.length > 0 && next[next.length - 1] === undefined) {
+    next.pop();
+  }
+  return next;
+}
+
+export function restoreStateFrameMetaAt(
+  list: Array<SpriteNormalizationMeta | undefined> | undefined,
+  insertIndex: number,
+  meta?: SpriteNormalizationMeta,
+): Array<SpriteNormalizationMeta | undefined> {
+  const base = Array.isArray(list) ? [...list] : [];
+  const safeInsert = Math.max(0, Math.min(base.length, Math.round(insertIndex)));
+  if (meta === undefined && safeInsert === base.length) {
+    return base;
+  }
+  while (base.length < safeInsert) {
+    base.push(undefined);
+  }
+  const next = [...base.slice(0, safeInsert), meta, ...base.slice(safeInsert)];
+  while (next.length > 0 && next[next.length - 1] === undefined) {
+    next.pop();
+  }
+  return next;
+}
+
+export interface OnionSkinReferenceCandidate {
+  id: 'prev-frame' | 'idle' | 'jump' | 'lesson1';
+  label: string;
+  imageRef: string;
+  normMeta?: SpriteNormalizationMeta;
+}
+
+export interface OnionSkinLookupInput {
+  motion: 'idle' | 'run' | 'jump' | 'fall';
+  frameIndex: number;
+  frameRefs?: string[];
+  frameMetas?: Array<SpriteNormalizationMeta | undefined>;
+  idleRef?: string;
+  idleMeta?: SpriteNormalizationMeta;
+  jumpRefs?: string[];
+  jumpMetas?: Array<SpriteNormalizationMeta | undefined>;
+  lesson1HeroRef?: string;
+}
+
+export function resolveOnionSkinCandidates(
+  input: OnionSkinLookupInput,
+): OnionSkinReferenceCandidate[] {
+  const out: OnionSkinReferenceCandidate[] = [];
+  const { motion, frameIndex } = input;
+
+  if (motion === 'run') {
+    if (frameIndex > 0 && input.frameRefs?.[frameIndex - 1]) {
+      out.push({
+        id: 'prev-frame',
+        label: `Предыдущий кадр (Бег #${frameIndex})`,
+        imageRef: input.frameRefs[frameIndex - 1],
+        normMeta: input.frameMetas?.[frameIndex - 1],
+      });
+    }
+    if (input.idleRef) {
+      out.push({
+        id: 'idle',
+        label: 'Поза покоя (Idle)',
+        imageRef: input.idleRef,
+        normMeta: input.idleMeta,
+      });
+    }
+    return out;
+  }
+
+  if (motion === 'jump') {
+    if (frameIndex > 0 && input.frameRefs?.[frameIndex - 1]) {
+      out.push({
+        id: 'prev-frame',
+        label: `Предыдущий кадр (Прыжок #${frameIndex})`,
+        imageRef: input.frameRefs[frameIndex - 1],
+        normMeta: input.frameMetas?.[frameIndex - 1],
+      });
+    }
+    if (input.idleRef) {
+      out.push({
+        id: 'idle',
+        label: 'Поза покоя (Idle)',
+        imageRef: input.idleRef,
+        normMeta: input.idleMeta,
+      });
+    }
+    return out;
+  }
+
+  if (motion === 'fall') {
+    const jumpList = input.jumpRefs || [];
+    if (jumpList.length > 0) {
+      const lastJumpIdx = jumpList.length - 1;
+      const lastJumpRef = jumpList[lastJumpIdx];
+      if (lastJumpRef) {
+        out.push({
+          id: 'jump',
+          label:
+            jumpList.length > 1
+              ? `Предыдущая поза (Прыжок #${lastJumpIdx + 1})`
+              : 'Поза прыжка (Jump)',
+          imageRef: lastJumpRef,
+          normMeta: input.jumpMetas?.[lastJumpIdx],
+        });
+      }
+    }
+    if (input.idleRef) {
+      out.push({
+        id: 'idle',
+        label: 'Поза покоя (Idle)',
+        imageRef: input.idleRef,
+        normMeta: input.idleMeta,
+      });
+    }
+    return out;
+  }
+
+  if (motion === 'idle') {
+    if (input.lesson1HeroRef && input.lesson1HeroRef !== input.frameRefs?.[0]) {
+      out.push({
+        id: 'lesson1',
+        label: 'Герой из Урока 1',
+        imageRef: input.lesson1HeroRef,
+      });
+    }
+    return out;
+  }
+
+  return out;
+}
+
+export function buildSpriteNormalizationMetaFromOpaqueBounds(
+  naturalWidth: number,
+  naturalHeight: number,
+  opaque: SpriteOpaqueBounds,
+  virtualSize: number = DEFAULT_VIRTUAL_SPRITE_SIZE,
+  overrides?: { offsetX?: number; offsetY?: number; scale?: number },
+): SpriteNormalizationMeta {
+  const nw = Math.max(1, Math.round(naturalWidth));
+  const nh = Math.max(1, Math.round(naturalHeight));
+  const minX = opaque.isEmpty ? 0 : Math.max(0, Math.min(nw - 1, Math.floor(opaque.x)));
+  const minY = opaque.isEmpty ? 0 : Math.max(0, Math.min(nh - 1, Math.floor(opaque.y)));
+  const maxX = opaque.isEmpty
+    ? nw - 1
+    : Math.max(minX, Math.min(nw - 1, Math.ceil(opaque.x + opaque.w) - 1));
+  const maxY = opaque.isEmpty
+    ? nh - 1
+    : Math.max(minY, Math.min(nh - 1, Math.ceil(opaque.y + opaque.h) - 1));
+  const bw = Math.max(1, maxX - minX + 1);
+  const bh = Math.max(1, maxY - minY + 1);
+  return (
+    clampSpriteNormalizationMeta(
+      {
+        naturalWidth: nw,
+        naturalHeight: nh,
+        virtualSize,
+        bounds: {
+          minX,
+          minY,
+          maxX,
+          maxY,
+          width: bw,
+          height: bh,
+          widthRatio: bw / nw,
+          heightRatio: bh / nh,
+          anchorXRatio: opaque.anchorXRatio,
+        },
+        offsetX: overrides?.offsetX ?? 0,
+        offsetY: overrides?.offsetY ?? 0,
+        scale: overrides?.scale ?? 1,
+        updatedAt: new Date().toISOString(),
+      },
+      virtualSize,
+    ) || {
+      naturalWidth: nw,
+      naturalHeight: nh,
+      virtualSize,
+      bounds: {
+        minX,
+        minY,
+        maxX,
+        maxY,
+        width: bw,
+        height: bh,
+        widthRatio: 1,
+        heightRatio: 1,
+        anchorXRatio: 0.5,
+      },
+      offsetX: 0,
+      offsetY: 0,
+      scale: 1,
+    }
+  );
+}
+
+export function measureHtmlImageOpaqueBounds(img: HTMLImageElement): SpriteOpaqueBounds | null {
+  if (typeof document === 'undefined' || !img.complete || !img.naturalWidth || !img.naturalHeight) {
+    return null;
+  }
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  const sampleMax = 256;
+  const downScale = Math.min(1, sampleMax / Math.max(nw, nh));
+  const sw = Math.max(1, Math.round(nw * downScale));
+  const sh = Math.max(1, Math.round(nh * downScale));
+  const c = document.createElement('canvas');
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, sw, sh);
+  ctx.drawImage(img, 0, 0, sw, sh);
+  const rgba = ctx.getImageData(0, 0, sw, sh).data;
+  const sampled = computeOpaqueBoundsFromRgba(rgba, sw, sh, 20);
+  if (sampled.isEmpty) {
+    return {
+      x: 0,
+      y: 0,
+      w: nw,
+      h: nh,
+      footW: nw,
+      anchorX: nw * 0.5,
+      anchorXRatio: 0.5,
+      isEmpty: false,
+    };
+  }
+  const inv = 1 / downScale;
+  const minX = Math.max(0, Math.min(nw - 1, Math.floor(sampled.x * inv)));
+  const minY = Math.max(0, Math.min(nh - 1, Math.floor(sampled.y * inv)));
+  const maxX = Math.max(minX, Math.min(nw - 1, Math.ceil((sampled.x + sampled.w) * inv) - 1));
+  const maxY = Math.max(minY, Math.min(nh - 1, Math.ceil((sampled.y + sampled.h) * inv) - 1));
+  const w = Math.max(1, maxX - minX + 1);
+  const h = Math.max(1, maxY - minY + 1);
+  return {
+    x: minX,
+    y: minY,
+    w,
+    h,
+    footW: Math.max(1, Math.round(sampled.footW * inv)),
+    anchorX: minX + w * sampled.anchorXRatio,
+    anchorXRatio: sampled.anchorXRatio,
+    isEmpty: false,
+  };
+}
+
+export function computeUnifiedSpriteBoundsForImages(
+  imgs: HTMLImageElement[],
+  expectedW: number,
+  expectedH: number,
+): SpriteOpaqueBounds | null {
+  if (imgs.length < 2 || expectedW <= 0 || expectedH <= 0) return null;
+  let minX = expectedW;
+  let minY = expectedH;
+  let maxX = -1;
+  let maxY = -1;
+  let anchorSum = 0;
+  let anchorCount = 0;
+  for (const img of imgs) {
+    if (!img.complete || img.naturalWidth !== expectedW || img.naturalHeight !== expectedH) {
+      return null;
+    }
+    const b = measureHtmlImageOpaqueBounds(img);
+    if (!b) continue;
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.w - 1);
+    maxY = Math.max(maxY, b.y + b.h - 1);
+    anchorSum += b.anchorXRatio;
+    anchorCount += 1;
+  }
+  if (maxX < minX || maxY < minY) return null;
+  const w = maxX - minX + 1;
+  const h = maxY - minY + 1;
+  const anchorXRatio = anchorCount > 0 ? Number((anchorSum / anchorCount).toFixed(3)) : 0.5;
+  return {
+    x: minX,
+    y: minY,
+    w,
+    h,
+    footW: w,
+    anchorX: minX + w * anchorXRatio,
+    anchorXRatio,
+    isEmpty: false,
+  };
 }

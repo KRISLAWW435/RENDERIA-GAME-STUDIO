@@ -6,11 +6,16 @@ import {
   Ruler,
   Sparkles,
   Swords,
+  Volume2,
   Zap,
 } from 'lucide-react';
+import { studioAudio } from '../../../audio/audioEngine';
 import type { HeroAttackType, Project } from '../../../types/project';
 import {
   HERO_LIMITS,
+  MELEE_EFFECT_COLORS,
+  MELEE_EFFECT_PRESETS,
+  MELEE_SOUND_PRESETS,
   clampHeroGameplayConfig,
   computeJumpDistanceCells,
   computeJumpHeightCells,
@@ -444,6 +449,144 @@ export function HeroStudioPanel({
                       className="w-full accent-[#20B5A7]"
                     />
                   </label>
+                </div>
+              )}
+
+              {heroCfg.attacks?.includes('melee') && (
+                <div className="pt-2.5 border-t border-[#EDF3F2] space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-extrabold text-[#263D45] inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#F59E0B]" />
+                      <span>Ближний удар: визуальный эффект и звук</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const snd = heroCfg.meleeSoundPreset || 'melee-slash';
+                        if (snd === 'none') return;
+                        studioAudio.updateConfig({
+                          ...project.runnerGame.audio,
+                          enabled: true,
+                        });
+                        studioAudio.playSfx('melee_attack', snd);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#EAF8F6] hover:bg-[#20B5A7] text-[#168E86] hover:text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Volume2 className="w-3 h-3" />
+                      <span>Тест звука</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {MELEE_EFFECT_PRESETS.map((eff) => {
+                      const active = (heroCfg.meleeEffectType || 'sparks') === eff.id;
+                      return (
+                        <button
+                          key={eff.id}
+                          type="button"
+                          onClick={() => {
+                            soundFx.playClick();
+                            updateHeroGameplay({ meleeEffectType: eff.id });
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                            active
+                              ? 'bg-[#FFF3EF] border-[#F28C69] text-[#8E351B]'
+                              : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#F28C69]'
+                          }`}
+                        >
+                          {eff.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(heroCfg.meleeEffectType || 'sparks') !== 'none' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[#667D82] mr-1">Цвет:</span>
+                      {MELEE_EFFECT_COLORS.map((col) => {
+                        const active =
+                          (heroCfg.meleeEffectColor || '#FACC15').toLowerCase() ===
+                          col.hex.toLowerCase();
+                        return (
+                          <button
+                            key={col.id}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              updateHeroGameplay({ meleeEffectColor: col.hex });
+                            }}
+                            title={col.label}
+                            className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                              active ? 'border-[#263D45] scale-110' : 'border-white shadow-xs'
+                            }`}
+                            style={{ backgroundColor: col.hex }}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {MELEE_SOUND_PRESETS.map((snd) => {
+                      const active = (heroCfg.meleeSoundPreset || 'melee-slash') === snd.id;
+                      return (
+                        <button
+                          key={snd.id}
+                          type="button"
+                          onClick={() => {
+                            onUpdateProject((prev) => {
+                              const nextRaw = {
+                                ...(prev.runnerGame.character.gameplay || {}),
+                                ...heroCfg,
+                                meleeSoundPreset: snd.id,
+                              };
+                              const clamped = clampHeroGameplayConfig(
+                                nextRaw,
+                                prev.runnerGame.lives ?? 3,
+                                tileSize,
+                                activeLevel?.tilemap,
+                              );
+                              return {
+                                ...prev,
+                                runnerGame: {
+                                  ...prev.runnerGame,
+                                  audio:
+                                    snd.id !== 'none'
+                                      ? {
+                                          ...prev.runnerGame.audio,
+                                          sfxPresets: {
+                                            ...prev.runnerGame.audio.sfxPresets,
+                                            melee_attack: snd.id,
+                                          },
+                                        }
+                                      : prev.runnerGame.audio,
+                                  character: {
+                                    ...prev.runnerGame.character,
+                                    gameplay: clamped,
+                                  },
+                                },
+                              };
+                            });
+                            if (snd.id !== 'none') {
+                              studioAudio.updateConfig({
+                                ...project.runnerGame.audio,
+                                enabled: true,
+                              });
+                              studioAudio.playSfx('melee_attack', snd.id);
+                            }
+                          }}
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                            active
+                              ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                              : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                          }`}
+                        >
+                          {snd.id !== 'none' && <Volume2 className="w-3 h-3 shrink-0" />}
+                          <span>{snd.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

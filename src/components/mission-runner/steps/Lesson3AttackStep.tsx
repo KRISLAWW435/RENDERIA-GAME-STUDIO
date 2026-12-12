@@ -13,11 +13,9 @@ import {
   Swords,
   Trash2,
   Upload,
-  Volume2,
   Wrench,
   Zap,
 } from 'lucide-react';
-import { studioAudio } from '../../../audio/audioEngine';
 import {
   CHARACTER_PRESETS,
   resolvePresetAssetDataUrl,
@@ -46,6 +44,8 @@ import {
 } from '../../../utils/characterSprites';
 import {
   HERO_LIMITS,
+  MELEE_EFFECT_COLORS,
+  MELEE_EFFECT_PRESETS,
   clampNumber,
   resolveEffectiveHeroConfig,
   resolveProjectHeroIdleCandidates,
@@ -73,6 +73,7 @@ import {
   AttackSideBySideModal,
   type IdleAttackCompareMetrics,
   LocomotionThumbnail,
+  MeleeEffectPreviewCanvas,
   NormalizedPoseStageCanvas,
   compareIdleAndAttackImages,
   sampleHeroColorsFromImageUrl,
@@ -326,6 +327,7 @@ export function Lesson3AttackStep({
   const [pendingCandidate, setPendingCandidate] = useState<PendingAttackCandidate | null>(null);
   const [compareMetrics, setCompareMetrics] = useState<IdleAttackCompareMetrics | null>(null);
   const [sideBySideOpen, setSideBySideOpen] = useState(false);
+  const [meleePreviewNonce, setMeleePreviewNonce] = useState(0);
 
   const [libraryOpenFor, setLibraryOpenFor] = useState<'attacks' | 'characters' | null>(null);
 
@@ -1568,39 +1570,22 @@ export function Lesson3AttackStep({
         )}
       </div>
 
-      {/* Optional Ranged Projectile */}
-      {activeAttackType === 'ranged' &&
+      {/* Melee Attack Visual Effects Customization */}
+      {activeAttackType === 'melee' &&
         (() => {
           const effGameplay = resolveEffectiveHeroConfig(project.runnerGame, 0);
-          const projSize = clampNumber(
-            Number(effGameplay.projectileSize) || 1,
-            HERO_LIMITS.minProjectileSize,
-            HERO_LIMITS.maxProjectileSize,
-          );
-          const projGlow = effGameplay.projectileGlow !== false;
-          const projGlowColor =
-            effGameplay.projectileGlowColor || effGameplay.projectileColor || '#38BDF8';
-          const projSound = effGameplay.projectileSoundPreset || 'shoot-laser';
-          const projPreviewPx = Math.max(16, Math.round(30 * projSize));
+          const meleeEffectType = effGameplay.meleeEffectType || 'sparks';
+          const meleeEffectColor = effGameplay.meleeEffectColor || '#FACC15';
+          const activeEffectMeta =
+            MELEE_EFFECT_PRESETS.find((e) => e.id === meleeEffectType) || MELEE_EFFECT_PRESETS[0];
 
-          const updateProjectileGameplay = (patch: Partial<typeof effGameplay>) => {
+          const updateMeleeGameplay = (patch: Partial<typeof effGameplay>) => {
             onUpdateProject((prev) => {
               const baseGameplay = resolveEffectiveHeroConfig(prev.runnerGame, 0);
-              const nextSound = patch.projectileSoundPreset;
               return {
                 ...prev,
                 runnerGame: {
                   ...prev.runnerGame,
-                  audio:
-                    nextSound && nextSound !== 'none'
-                      ? {
-                          ...prev.runnerGame.audio,
-                          sfxPresets: {
-                            ...prev.runnerGame.audio.sfxPresets,
-                            shoot: nextSound,
-                          },
-                        }
-                      : prev.runnerGame.audio,
                   character: {
                     ...prev.runnerGame.character,
                     gameplay: {
@@ -1614,13 +1599,172 @@ export function Lesson3AttackStep({
             });
           };
 
-          const playProjectileSound = (presetId: string) => {
-            if (presetId === 'none') return;
-            studioAudio.updateConfig({
-              ...project.runnerGame.audio,
-              enabled: true,
+          return (
+            <div
+              data-testid="lesson3-melee-card"
+              className="rounded-3xl border border-[#F28C69]/55 bg-[#FFF8F5] p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-[#B54325]">
+                    Визуальный эффект для атаки вблизи
+                  </div>
+                  <p className="text-xs text-[#6E2D1A]">
+                    Выбери визуальный эффект удара (например, яркие искры или световую дугу) и его цвет. Звук удара подберём на отдельном этапе «Создай звуковой мир своей игры!».
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
+                {/* Live Melee Preview Stage */}
+                <div className="lg:col-span-4 rounded-2xl border border-[#F28C69]/35 bg-[#1B2436] p-4 flex flex-col items-center justify-between gap-3">
+                  <div className="w-full flex items-center justify-between text-[11px] font-bold text-[#CBD5E1]">
+                    <span>Превью удара</span>
+                    <span className="text-[#FDE047]">{activeEffectMeta.label}</span>
+                  </div>
+
+                  <MeleeEffectPreviewCanvas
+                    heroImageUrl={displayedAttackUrl || resolvedIdleUrl}
+                    effectType={meleeEffectType}
+                    effectColor={meleeEffectColor}
+                    playNonce={meleePreviewNonce}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      setMeleePreviewNonce((n) => n + 1);
+                    }}
+                    className="w-full min-h-[34px] px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[#FDE047]" />
+                    <span>Повторить эффект удара</span>
+                  </button>
+                </div>
+
+                {/* Controls: Visual Effect + Color */}
+                <div className="lg:col-span-8 space-y-3 rounded-2xl border border-[#DFE9E7] bg-white p-4">
+                  {/* Visual Effect */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#263D45] inline-flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-[#F59E0B]" />
+                        <span>Визуальный эффект удара</span>
+                      </span>
+                      <span className="text-[11px] text-[#667D82]">
+                        {activeEffectMeta.hint}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {MELEE_EFFECT_PRESETS.map((eff) => {
+                        const active = meleeEffectType === eff.id;
+                        return (
+                          <button
+                            key={eff.id}
+                            type="button"
+                            data-testid={`melee-effect-${eff.id}`}
+                            onClick={() => {
+                              soundFx.playClick();
+                              updateMeleeGameplay({ meleeEffectType: eff.id });
+                              setMeleePreviewNonce((n) => n + 1);
+                            }}
+                            className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#FFF3EF] border-[#E06B47] text-[#8E351B] ring-1 ring-[#E06B47]/30'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#E06B47]'
+                            }`}
+                          >
+                            <div className="text-xs font-extrabold">{eff.label}</div>
+                            <div className="text-[10px] text-[#667D82] leading-tight mt-0.5">
+                              {eff.hint}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Effect Color */}
+                  {meleeEffectType !== 'none' && (
+                    <div className="pt-2 border-t border-[#EDF3F2] space-y-2">
+                      <span className="text-xs font-extrabold text-[#263D45] block">
+                        Цвет эффекта
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {MELEE_EFFECT_COLORS.map((col) => {
+                          const active =
+                            meleeEffectColor.toLowerCase() === col.hex.toLowerCase();
+                          return (
+                            <button
+                              key={col.id}
+                              type="button"
+                              data-testid={`melee-effect-color-${col.id}`}
+                              onClick={() => {
+                                soundFx.playClick();
+                                updateMeleeGameplay({ meleeEffectColor: col.hex });
+                                setMeleePreviewNonce((n) => n + 1);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                                active
+                                  ? 'bg-[#FFF3EF] border-[#E06B47] text-[#263D45]'
+                                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#E06B47]'
+                              }`}
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full border border-black/15 shrink-0"
+                                style={{ backgroundColor: col.hex }}
+                              />
+                              <span>{col.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Note about Sound Design Workshop */}
+                  <div className="pt-2 border-t border-[#EDF3F2] text-[11px] text-[#4C656C]">
+                    Звук ближнего боя можно будет подобрать в мастерской <strong>«Создай звуковой мир своей игры!»</strong>.
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+      {/* Optional Ranged Projectile */}
+      {activeAttackType === 'ranged' &&
+        (() => {
+          const effGameplay = resolveEffectiveHeroConfig(project.runnerGame, 0);
+          const projSize = clampNumber(
+            Number(effGameplay.projectileSize) || 1,
+            HERO_LIMITS.minProjectileSize,
+            HERO_LIMITS.maxProjectileSize,
+          );
+          const projGlow = effGameplay.projectileGlow !== false;
+          const projGlowColor =
+            effGameplay.projectileGlowColor || effGameplay.projectileColor || '#38BDF8';
+          const projPreviewPx = Math.max(16, Math.round(30 * projSize));
+
+          const updateProjectileGameplay = (patch: Partial<typeof effGameplay>) => {
+            onUpdateProject((prev) => {
+              const baseGameplay = resolveEffectiveHeroConfig(prev.runnerGame, 0);
+              return {
+                ...prev,
+                runnerGame: {
+                  ...prev.runnerGame,
+                  character: {
+                    ...prev.runnerGame.character,
+                    gameplay: {
+                      ...baseGameplay,
+                      attacks: ['stomp', activeAttackType],
+                      ...patch,
+                    },
+                  },
+                },
+              };
             });
-            studioAudio.playSfx('shoot', presetId);
           };
 
           const SIZE_PRESETS = [
@@ -1639,15 +1783,6 @@ export function Lesson3AttackStep({
             { id: 'rose', label: 'Розовое', hex: '#FB7185' },
           ];
 
-          const SOUND_PRESETS = [
-            { id: 'shoot-laser', label: 'Лазер' },
-            { id: 'shoot-magic', label: 'Магия' },
-            { id: 'shoot-fire', label: 'Огонь' },
-            { id: 'shoot-plasma', label: 'Импульс' },
-            { id: 'shoot-whoosh', label: 'Свист' },
-            { id: 'none', label: 'Без звука' },
-          ];
-
           return (
             <div
               data-testid="lesson3-projectile-card"
@@ -1659,7 +1794,7 @@ export function Lesson3AttackStep({
                     Картинка снаряда для выстрела (по желанию)
                   </div>
                   <p className="text-xs text-[#43346D]">
-                    Можешь загрузить свой PNG снаряда или оставить встроенный энергетический заряд, настроить размер, сияние и звук выстрела.
+                    Можешь загрузить свой PNG снаряда или оставить встроенный энергетический заряд, настроить размер и сияние. Звук выстрела настроишь на этапе «Создай звуковой мир своей игры!».
                   </p>
                 </div>
                 <button
@@ -1754,7 +1889,7 @@ export function Lesson3AttackStep({
                 }
               />
 
-              {/* Live Projectile Preview + Size, Glow & Sound Controls */}
+              {/* Live Projectile Preview + Size & Glow Controls */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
                 {/* Preview Stage */}
                 <div className="lg:col-span-4 rounded-2xl border border-[#9679DD]/30 bg-[#1B2436] p-4 flex flex-col items-center justify-between gap-3 min-h-[156px]">
@@ -1817,18 +1952,12 @@ export function Lesson3AttackStep({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    data-testid="projectile-test-sound-btn"
-                    onClick={() => playProjectileSound(projSound)}
-                    className="w-full min-h-[34px] px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Volume2 className="w-3.5 h-3.5 text-[#7DD3FC]" />
-                    <span>{projSound === 'none' ? 'Звук выключен' : 'Проверить звук выстрела'}</span>
-                  </button>
+                  <div className="w-full text-center text-[11px] font-semibold text-[#CBD5E1]">
+                    Визуальный вид выстрела
+                  </div>
                 </div>
 
-                {/* Controls: Size + Glow + Sound */}
+                {/* Controls: Size + Glow */}
                 <div className="lg:col-span-8 space-y-3 rounded-2xl border border-[#DFE9E7] bg-white p-4">
                   {/* Size */}
                   <div className="space-y-2">
@@ -1938,40 +2067,8 @@ export function Lesson3AttackStep({
                     )}
                   </div>
 
-                  {/* Sound Effect */}
-                  <div className="pt-2 border-t border-[#EDF3F2] space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-[#263D45]">
-                        Звук выстрела
-                      </span>
-                      <span className="text-[11px] text-[#667D82]">
-                        Нажми, чтобы выбрать и услышать
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {SOUND_PRESETS.map((snd) => {
-                        const active = projSound === snd.id;
-                        return (
-                          <button
-                            key={snd.id}
-                            type="button"
-                            data-testid={`projectile-sound-${snd.id}`}
-                            onClick={() => {
-                              updateProjectileGameplay({ projectileSoundPreset: snd.id });
-                              playProjectileSound(snd.id);
-                            }}
-                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                              active
-                                ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                            }`}
-                          >
-                            {snd.id !== 'none' && <Volume2 className="w-3 h-3 shrink-0" />}
-                            <span>{snd.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="pt-2 border-t border-[#EDF3F2] text-[11px] text-[#4C656C]">
+                    Звук выстрела можно будет подобрать в мастерской <strong>«Создай звуковой мир своей игры!»</strong>.
                   </div>
                 </div>
               </div>

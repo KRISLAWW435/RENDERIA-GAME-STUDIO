@@ -31,6 +31,7 @@ export type InteractionType =
   | 'lesson3-attack'
   | 'lesson3-asset-craft'
   | 'lesson3-panorama'
+  | 'lesson3-sound'
   | 'lesson3-level2'
   | 'lesson3-complete';
 
@@ -343,6 +344,7 @@ export type SfxEvent =
   | 'game_start'
   | 'jump'
   | 'shoot'
+  | 'melee_attack'
   | 'collect'
   | 'coin_collect'
   | 'obstacle_hit'
@@ -512,6 +514,14 @@ export type Lesson2CharacterStage =
 
 export type HeroAttackType = 'stomp' | 'melee' | 'ranged';
 
+export type MeleeVisualEffectType =
+  | 'sparks'
+  | 'arc'
+  | 'slashes'
+  | 'shockwave'
+  | 'starburst'
+  | 'none';
+
 export type LocomotionProfile =
   | 'biped'
   | 'quadruped'
@@ -538,6 +548,9 @@ export interface HeroGameplayConfig {
   projectileGlow?: boolean;
   projectileGlowColor?: string;
   projectileSoundPreset?: string;
+  meleeEffectType?: MeleeVisualEffectType;
+  meleeEffectColor?: string;
+  meleeSoundPreset?: string;
 }
 
 export interface SpriteNormalizationMeta {
@@ -570,6 +583,9 @@ export interface CharacterSpriteSettings {
   offsetX: number;
   offsetY: number;
   perStateMeta?: Partial<Record<CharacterStateKey | PoseKey, SpriteNormalizationMeta>>;
+  perStateFrameMeta?: Partial<
+    Record<CharacterStateKey | PoseKey, Array<SpriteNormalizationMeta | undefined>>
+  >;
 }
 
 export interface RunnerCharacterConfig {
@@ -762,17 +778,32 @@ export interface RunnerLevelConfig {
   tilemap?: TilemapLevelData;
 }
 
+export type AudioSubcategory = 'music' | 'sfx' | 'atmosphere' | 'voice';
+
+export interface CustomAudioMetaEntry {
+  fileName: string;
+  title?: string;
+  sourceService?: string;
+  createdAt: string;
+  durationSec?: number;
+  sizeBytes?: number;
+  mimeType?: string;
+  category?: AudioSubcategory;
+  targetRole?: string;
+  loopSmoothChecked?: boolean;
+}
+
 export interface AudioConfig {
   enabled: boolean;
   musicVolume: number;
   sfxVolume: number;
+  atmosphereVolume?: number;
+  musicLoop?: boolean;
   menuMusicId: string;
   gameplayMusicId: string;
+  atmosphereId?: string;
   sfxPresets: Record<SfxEvent, string>;
-  customAudioMeta?: Record<
-    string,
-    { fileName: string; sourceService?: string; createdAt: string }
-  >;
+  customAudioMeta?: Record<string, CustomAudioMetaEntry>;
 }
 
 export interface PosterConfig {
@@ -870,7 +901,7 @@ export interface AssetRecord {
   isBackupKit?: boolean;
   internalWorkshopOnly?: boolean;
   userLevelMaterial?: boolean;
-  materialRole?: 'block' | 'collectible' | 'hazard' | 'decor' | 'enemy';
+  materialRole?: 'block' | 'collectible' | 'hazard' | 'decor' | 'enemy' | 'audio';
   platformSize?: PlatformSizeId;
   spanCols?: number;
   widthCells?: number;
@@ -930,7 +961,8 @@ export type LibraryCategoryId =
   | 'bonuses'
   | 'decorations'
   | 'backgrounds'
-  | 'enemies';
+  | 'enemies'
+  | 'audio';
 
 export interface ProfileLibraryAsset {
   id: string;
@@ -948,7 +980,8 @@ export interface ProfileLibraryAsset {
     | 'attack'
     | 'projectile'
     | 'background'
-    | 'character';
+    | 'character'
+    | 'audio';
   fileName: string;
   mimeType: string;
   size: number;
@@ -970,6 +1003,9 @@ export interface ProfileLibraryAsset {
   platformPlacementMode?: PlatformPlacementMode;
   attackType?: 'melee' | 'ranged';
   aspectPreset?: '21:9' | '4:1' | '8:1';
+  audioSubcategory?: AudioSubcategory;
+  audioDurationSec?: number;
+  audioTargetRole?: string;
 }
 
 export type Lesson3QuestId =
@@ -979,6 +1015,20 @@ export type Lesson3QuestId =
   | 'l3_q4_panorama'
   | 'l3_q5_route'
   | 'l3_q6_playtest';
+
+export interface Lesson3MusicIdeaState {
+  primaryMood: string;
+  secondaryMood?: string;
+  style: string;
+  customStyle?: string;
+  instruments: string[];
+  tempo: string;
+  nuance?: string;
+  target: 'menu' | 'level' | 'boss' | 'finale';
+  description: string;
+  generatedPrompt: string;
+  variantSeed?: number;
+}
 
 export interface Lesson3ProgressState {
   storyEnabled?: boolean;
@@ -1016,6 +1066,11 @@ export interface Lesson3ProgressState {
   customPanoramaAssetId?: string;
   customPanoramaRef?: string;
   customPanoramaAspect?: '21:9' | '4:1' | '8:1';
+  soundDesignConfigured?: boolean;
+  soundMusicIdea?: Lesson3MusicIdeaState;
+  soundAssignedEvents?: SfxEvent[];
+  soundTestedInSandbox?: boolean;
+  soundSkippedMusic?: boolean;
   level2Created?: boolean;
   level2CompletedQuests?: Lesson3QuestId[];
   level2ActiveQuestId?: Lesson3QuestId;

@@ -810,3 +810,94 @@ test('TZ Runtime Physics: connected moving cloud cells form 1 unified vertical g
   }
 });
 
+test('Melee Attack Runtime: sparks visual effect spawns directional spark particles, fires melee_attack SFX, and respects none mode', () => {
+  const sim = createRuntimeHarness({ withAudioContext: true });
+  try {
+    const cells: TilemapCell[] = [];
+    for (let col = 0; col < 14; col++) {
+      cells.push({ col, row: 10, kind: 'solid', category: 'surface', ref: 'preset:tile:grass' });
+    }
+    const proj = makePlatformerProject(cells, { spawn: { col: 3, row: 9 } });
+    proj.runnerGame.character.gameplay = {
+      widthCells: 0.76,
+      heightCells: 1.56,
+      moveSpeedPxSec: 260,
+      jumpHeightCells: 3,
+      jumpVelocityPxSec: 700,
+      maxHp: 3,
+      attacks: ['stomp', 'melee'],
+      attackDamage: 1,
+      attackCooldown: 0.25,
+      meleeEffectType: 'sparks',
+      meleeEffectColor: '#F97316',
+      meleeSoundPreset: 'melee-sparks',
+    };
+
+    const eng = sim.engineNs.createRunnerEngine({
+      canvas: sim.mockCanvas,
+      config: proj.runnerGame,
+      assetUrls: {},
+      initialState: 'playing',
+      onSfx: (evt: string) => sim.sfxEvents.push(evt),
+    });
+
+    try {
+      eng.attack?.();
+      sim.stepFrames(2, 20);
+      const st = eng.getState() as unknown as {
+        heroSlashBox?: { effectType?: string; effectColor?: string };
+        particles: Array<{ kind?: string }>;
+      };
+      assert.ok(sim.sfxEvents.includes('melee_attack'), 'Melee attack fires melee_attack SFX');
+      assert.ok(st.heroSlashBox && st.heroSlashBox.effectType === 'sparks');
+      assert.equal(st.heroSlashBox.effectColor, '#F97316');
+      assert.ok(
+        st.particles.some((p) => p.kind === 'spark'),
+        'Sparks melee effect spawns spark particles',
+      );
+    } finally {
+      eng.destroy();
+    }
+
+    // Verify 'none' visual effect spawns no spark particles
+    sim.sfxEvents.length = 0;
+    const noneProj = makePlatformerProject(cells, { spawn: { col: 3, row: 9 } });
+    noneProj.runnerGame.character.gameplay = {
+      widthCells: 0.76,
+      heightCells: 1.56,
+      moveSpeedPxSec: 260,
+      jumpHeightCells: 3,
+      jumpVelocityPxSec: 700,
+      maxHp: 3,
+      attacks: ['stomp', 'melee'],
+      attackDamage: 1,
+      attackCooldown: 0.25,
+      meleeEffectType: 'none',
+      meleeSoundPreset: 'none',
+    };
+    const engNone = sim.engineNs.createRunnerEngine({
+      canvas: sim.mockCanvas,
+      config: noneProj.runnerGame,
+      assetUrls: {},
+      initialState: 'playing',
+      onSfx: (evt: string) => sim.sfxEvents.push(evt),
+    });
+    try {
+      engNone.attack?.();
+      sim.stepFrames(2, 20);
+      const stNone = engNone.getState() as unknown as {
+        particles: Array<{ kind?: string }>;
+      };
+      assert.equal(
+        stNone.particles.some((p) => p.kind === 'spark'),
+        false,
+        'Effect type none spawns no spark particles',
+      );
+      assert.equal(sim.sfxEvents.includes('melee_attack'), false, 'Sound preset none skips melee_attack SFX');
+    } finally {
+      engNone.destroy();
+    }
+  } finally {
+    sim.restore();
+  }
+});

@@ -37,7 +37,14 @@ function loadHtmlImage(src: string): Promise<ImageDecodeOutcome> {
     const img = new Image();
     img.onload = () => {
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        resolve({ img, failed: false });
+        if (typeof img.decode === 'function') {
+          img
+            .decode()
+            .then(() => resolve({ img, failed: false }))
+            .catch(() => resolve({ img, failed: false }));
+        } else {
+          resolve({ img, failed: false });
+        }
       } else {
         resolve({ img: null, failed: true });
       }
@@ -62,6 +69,10 @@ export function StartScreenStaticPreview({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [stageScale, setStageScale] = useState(1);
+  const [backingScale, setBackingScale] = useState(() => {
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    return Math.min(2, Math.max(1, dpr));
+  });
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
   const [blobsLoaded, setBlobsLoaded] = useState(false);
   const [presetUrls, setPresetUrls] = useState<Record<string, string>>({});
@@ -82,19 +93,29 @@ export function StartScreenStaticPreview({
   const heroIdleRef = project.runnerGame.character.poses.idle;
   const artworkRef = sc.startScreenArtworkRef || '';
 
-  // Maintain 1:1 logical 960x540 scaling for DOM CTA layer across all screen sizes
+  // Maintain 1:1 logical 960x540 scaling for DOM CTA layer and HiDPI crisp canvas backing resolution
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
     const updateScale = () => {
       const w = el.clientWidth;
-      if (w > 0) setStageScale(w / LOGICAL_STAGE_WIDTH);
+      const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+      if (w > 0) {
+        const nextStageScale = w / LOGICAL_STAGE_WIDTH;
+        setStageScale(nextStageScale);
+        const nextBacking = Math.min(2, Math.max(1, Math.max(nextStageScale, 1) * dpr));
+        setBackingScale((prev) => (Math.abs(prev - nextBacking) > 0.04 ? nextBacking : prev));
+      }
     };
     updateScale();
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(updateScale);
       ro.observe(el);
-      return () => ro.disconnect();
+      window.addEventListener('resize', updateScale);
+      return () => {
+        ro.disconnect();
+        window.removeEventListener('resize', updateScale);
+      };
     }
     window.addEventListener('resize', updateScale);
     return () => window.removeEventListener('resize', updateScale);
@@ -246,11 +267,19 @@ export function StartScreenStaticPreview({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const targetW = Math.round(LOGICAL_STAGE_WIDTH * backingScale);
+    const targetH = Math.round(LOGICAL_STAGE_HEIGHT * backingScale);
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
+
     const hasActiveEffects =
       mode !== 'composition-mockup' &&
       (sc.decorativeEffects?.enabledEffects?.length ?? 0) > 0;
 
     const renderFrame = (elapsedSec: number) => {
+      if (typeof ctx.setTransform === 'function') {
+        ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0);
+      }
       drawStartScreenCanvasFrame(ctx, {
         startScreen: {
           ...sc,
@@ -281,7 +310,7 @@ export function StartScreenStaticPreview({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [sc, mode, loadedImgs]);
+  }, [sc, mode, loadedImgs, backingScale]);
 
   const zones = useMemo(() => computeStartScreenZones(sc), [sc]);
   const btnMetrics = useMemo(() => resolveButtonMetrics(sc), [sc]);
@@ -295,8 +324,8 @@ export function StartScreenStaticPreview({
     >
       <canvas
         ref={canvasRef}
-        width={LOGICAL_STAGE_WIDTH}
-        height={LOGICAL_STAGE_HEIGHT}
+        width={Math.round(LOGICAL_STAGE_WIDTH * backingScale)}
+        height={Math.round(LOGICAL_STAGE_HEIGHT * backingScale)}
         className="w-full h-full block"
       />
 

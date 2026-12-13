@@ -73,11 +73,11 @@ test('TZ 3: Physical hero hitbox width stays narrow & feet-based regardless of l
   assert.ok(m140.hitW <= Math.round(ts * 0.78), `1.4x hitbox width ${m140.hitW} must never inflate over 0.78 * ts`);
   assert.ok(m140.drawBoxH > m100.drawBoxH, 'Visual sprite size still scales normally');
   assert.equal(
-    STANDALONE_RUNNER_JS.includes('var supportHalf = Math.min(halfW * 0.58'),
+    STANDALONE_RUNNER_JS.includes('function getPlayerFootSupportBox(metricsOpt)'),
     true,
   );
   assert.equal(
-    STANDALONE_RUNNER_JS.includes('Math.min(visW * 0.74, footVisW * 0.92)'),
+    STANDALONE_RUNNER_JS.includes('var supportHalfPlat = clampNum(Math.round(hitWPlat * 0.095), 3, 5);'),
     true,
   );
 });

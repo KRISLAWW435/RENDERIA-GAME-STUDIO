@@ -393,6 +393,7 @@ export const STANDALONE_RUNNER_JS = `
     var onStateChange = options.onStateChange || function(){};
     var onAssetStatusChange = options.onAssetStatusChange || function(){};
     var showHitboxes = Boolean(options.showHitboxes);
+    var allowPhysicsDiagnostics = options.allowPhysicsDiagnostics !== false;
     var startMode = options.initialState || 'menu';
     var initialLevelIndex = options.initialLevelIndex || 0;
 
@@ -733,7 +734,12 @@ export const STANDALONE_RUNNER_JS = `
       levelCompleteReason: '',
       hasMoved: false,
       hasJumped: false,
-      heroAssetWaitSec: 0
+      heroAssetWaitSec: 0,
+      standingPlatformId: '',
+      lastHeroSpriteRect: null,
+      physicsDebugLog: [],
+      lastSupportLossEvent: null,
+      lastFallFramesSnapshot: null
     };
 
     function spawnParticles(px, py, color, count, speed, grav) {
@@ -1736,6 +1742,7 @@ export const STANDALONE_RUNNER_JS = `
         }
 
         state.isGrounded = Boolean(state.solidMap[spCol + ',' + (spRow + 1)]);
+        state.standingPlatformId = state.isGrounded ? ('tile:' + spCol + ',' + (spRow + 1)) : '';
         if (!state.isGrounded) {
           for (var mpi = 0; mpi < state.movingPlatforms.length; mpi++) {
             var mpInit = state.movingPlatforms[mpi];
@@ -1753,11 +1760,16 @@ export const STANDALONE_RUNNER_JS = `
             if (mpSpawnHit) {
               state.isGrounded = true;
               state.ridingPlatformId = mpInit.id;
+              state.standingPlatformId = 'mp:' + mpInit.id;
               state.ridingPlatformVx = mpInit.direction === 'horizontal' ? (Number(mpInit.vx) || 0) : 0;
               break;
             }
           }
         }
+        state.physicsDebugLog = [];
+        state.lastSupportLossEvent = null;
+        state.lastFallFramesSnapshot = null;
+        state.lastHeroSpriteRect = null;
         state.scrollX = clampNum(state.playerX - W * 0.36, 0, Math.max(0, state.levelLength - W));
         state.bgOffset = state.scrollX * 0.25;
         state.obstacles = platObstacles;
@@ -1972,6 +1984,16 @@ export const STANDALONE_RUNNER_JS = `
       var pTargetH = isPlat ? platTargetH : 115 * charScale;
       var hitWPlat = Math.round(clampNum(ts * gp.widthCells * charScale, 16, Math.round(ts * 1.12)));
       var hitHPlat = Math.round(clampNum(ts * gp.heightCells * charScale, Math.round(ts * 0.9), Math.round(ts * 2.4)));
+      var supportHalfPlat = clampNum(Math.round(hitWPlat * 0.095), 3, 5);
+      if (isPlat) {
+        return {
+          pMaxW: pMaxW,
+          pTargetH: pTargetH,
+          hitW: hitWPlat,
+          hitH: hitHPlat,
+          supportHalf: supportHalfPlat
+        };
+      }
       var poses = (projectConfig.character && projectConfig.character.poses) || {};
       var runFrames = (projectConfig.character && projectConfig.character.runFrames) || null;
       var idleFrames = (projectConfig.character && projectConfig.character.idleFrames) || null;
@@ -1982,24 +2004,16 @@ export const STANDALONE_RUNNER_JS = `
       if (sImg && sImg.complete && sImg.naturalWidth > 0) {
         var b = getSpriteContentBounds(sImg);
         if (b && b.w > 0 && b.h > 0) {
-          var effPMaxW = isPlat ? Math.max(Math.max(8, pMaxW), Math.round(Math.max(8, pTargetH) * 1.05)) : Math.max(8, pMaxW);
+          var effPMaxW = Math.max(8, pMaxW);
           var drawScale = Math.min(effPMaxW / b.w, Math.max(8, pTargetH) / b.h);
           var visW = b.w * drawScale;
           var visH = b.h * drawScale;
-          var footVisW = ((b.footW && b.footW > 0) ? b.footW : b.w) * drawScale;
-          var tightPlatHitW = Math.min(
-            hitWPlat,
-            Math.max(Math.round(ts * 0.48), Math.round(Math.min(visW * 0.74, footVisW * 0.92)))
-          );
-          var tightPlatHitH = Math.min(
-            hitHPlat,
-            Math.max(Math.round(ts * 0.8), Math.round(visH))
-          );
           return {
             pMaxW: pMaxW,
             pTargetH: pTargetH,
-            hitW: isPlat ? tightPlatHitW : visW * 0.64,
-            hitH: isPlat ? tightPlatHitH : visH * 0.82
+            hitW: visW * 0.64,
+            hitH: visH * 0.82,
+            supportHalf: Math.max(4, Math.round(visW * 0.16))
           };
         }
       }
@@ -2008,8 +2022,9 @@ export const STANDALONE_RUNNER_JS = `
       return {
         pMaxW: pMaxW,
         pTargetH: pTargetH,
-        hitW: isPlat ? hitWPlat : fallbackW * 0.64,
-        hitH: isPlat ? hitHPlat : fallbackH * 0.82
+        hitW: fallbackW * 0.64,
+        hitH: fallbackH * 0.82,
+        supportHalf: Math.max(4, Math.round(fallbackW * 0.16))
       };
     }
 
@@ -2022,6 +2037,23 @@ export const STANDALONE_RUNNER_JS = `
         y: state.playerY - m.hitH,
         w: m.hitW,
         h: m.hitH
+      };
+    }
+
+    function getPlayerFootSupportBox(metricsOpt) {
+      var lvl = currentLevel();
+      var m = metricsOpt || getActiveSpriteMetrics(lvl);
+      var baseX = state.gameplayMode === 'platformer' ? state.playerX : PLAYER_X;
+      var supportHalf = typeof m.supportHalf === 'number'
+        ? m.supportHalf
+        : clampNum(Math.round(m.hitW * 0.095), 3, 5);
+      var supportH = 6;
+      return {
+        x: baseX - supportHalf,
+        y: state.playerY - supportH,
+        w: supportHalf * 2,
+        h: supportH,
+        halfW: supportHalf
       };
     }
 
@@ -2205,8 +2237,6 @@ export const STANDALONE_RUNNER_JS = `
       state.playerY = state.checkpointY || state.spawnY;
       state.playerVx = 0;
       state.playerVy = 0;
-      state.isGrounded = true;
-      state.wasGrounded = true;
       state.ridingPlatformId = null;
       state.ridingPlatformVx = 0;
       state.jumpCarryVx = 0;
@@ -2216,24 +2246,12 @@ export const STANDALONE_RUNNER_JS = `
       state.coyoteStickyCfg = null;
       state.standingPlatformType = 'normal';
       state.standingPlatformCfg = null;
+      state.standingPlatformId = '';
       state.stickyHoldTimer = 0;
       state.jumpBufferTimer = 0;
       state.landTimer = 0;
       state.airAnimTimer = 0;
-      if (!preserveHitState) {
-        state.hitAnimTimer = 0;
-        state.hitAnimClock = 0;
-        state.attackAnimTimer = 0;
-        state.attackAnimClock = 0;
-        state.deathAnimTimer = 0;
-        state.deathAnimClock = 0;
-        state.isDead = false;
-        state.animState = 'idle';
-      } else {
-        state.animState = resolveHeroAnimState(true);
-      }
-      state.invulnTimer = 1.2;
-      // Restore breakable/disappearing platforms so respawning never drops hero straight into an empty pit at spawn/checkpoint
+      // Restore breakable/disappearing platforms before validating support at respawn point
       for (var rbi = 0; rbi < state.solidTiles.length; rbi++) {
         var rbTile = state.solidTiles[rbi];
         if (rbTile && (rbTile.platformType === 'breakable' || rbTile.platformType === 'disappearing')) {
@@ -2242,6 +2260,101 @@ export const STANDALONE_RUNNER_JS = `
           rbTile.stateTimer = 0;
         }
       }
+      var tsResp = Math.max(20, state.tileSize || 45);
+      var mResp = getActiveSpriteMetrics(currentLevel());
+      var supHalfResp = typeof mResp.supportHalf === 'number' ? mResp.supportHalf : 5;
+      var rMinC = Math.floor((state.playerX - supHalfResp) / tsResp);
+      var rMaxC = Math.floor((state.playerX + supHalfResp - 0.01) / tsResp);
+      var rRow = Math.round(state.playerY / tsResp);
+      var hasSolidSupport = false;
+      for (var rc = rMinC; rc <= rMaxC; rc++) {
+        var sTile = state.solidMap[rc + ',' + rRow];
+        if (sTile && sTile.isSolidActive !== false && !state.solidMap[rc + ',' + (rRow - 1)]) {
+          if (Math.abs(state.playerY - rRow * tsResp) <= 4) {
+            state.playerY = rRow * tsResp;
+            state.standingPlatformId = 'tile:' + rc + ',' + rRow;
+            state.standingPlatformType = sTile.platformType || 'normal';
+            state.standingPlatformCfg = sTile.platformConfig || null;
+            hasSolidSupport = true;
+            break;
+          }
+        }
+      }
+      if (!hasSolidSupport) {
+        for (var rmi = 0; rmi < state.movingPlatforms.length; rmi++) {
+          var rMp = state.movingPlatforms[rmi];
+          var rCells = (rMp.cells && rMp.cells.length) ? rMp.cells : [{ ox: 0, oy: 0, w: rMp.w, h: rMp.h }];
+          for (var rmci = 0; rmci < rCells.length; rmci++) {
+            var rCell = rCells[rmci];
+            if (rCell.neighbors && rCell.neighbors.top) continue;
+            var rx0 = rMp.x + (rCell.ox || 0);
+            var rw0 = rCell.w || tsResp;
+            var ry0 = rMp.y + (rCell.oy || 0);
+            if (
+              state.playerX + supHalfResp > rx0 &&
+              state.playerX - supHalfResp < rx0 + rw0 &&
+              Math.abs(state.playerY - ry0) <= 6
+            ) {
+              state.playerY = ry0;
+              state.ridingPlatformId = rMp.id;
+              state.standingPlatformId = 'mp:' + rMp.id;
+              state.standingPlatformType = 'moving';
+              hasSolidSupport = true;
+              break;
+            }
+          }
+          if (hasSolidSupport) break;
+        }
+      }
+      if (!hasSolidSupport) {
+        for (var rmi2 = 0; rmi2 < state.movingPlatforms.length; rmi2++) {
+          var rMpBase = state.movingPlatforms[rmi2];
+          var bStartX = clampNum(rMpBase.baseX !== undefined ? rMpBase.baseX : rMpBase.x, rMpBase.minX, rMpBase.maxX);
+          var bStartY = clampNum(rMpBase.baseY !== undefined ? rMpBase.baseY : rMpBase.y, rMpBase.minY, rMpBase.maxY);
+          var rCells2 = (rMpBase.cells && rMpBase.cells.length) ? rMpBase.cells : [{ ox: 0, oy: 0, w: rMpBase.w, h: rMpBase.h }];
+          for (var rmci2 = 0; rmci2 < rCells2.length; rmci2++) {
+            var rCell2 = rCells2[rmci2];
+            if (rCell2.neighbors && rCell2.neighbors.top) continue;
+            var rx2 = bStartX + (rCell2.ox || 0);
+            var rw2 = rCell2.w || tsResp;
+            var ry2 = bStartY + (rCell2.oy || 0);
+            if (
+              state.playerX + supHalfResp > rx2 &&
+              state.playerX - supHalfResp < rx2 + rw2 &&
+              Math.abs(state.playerY - ry2) <= 6
+            ) {
+              rMpBase.x = bStartX;
+              rMpBase.y = bStartY;
+              rMpBase.prevX = bStartX;
+              rMpBase.prevY = bStartY;
+              rMpBase.dx = 0;
+              rMpBase.dy = 0;
+              state.playerY = ry2;
+              state.ridingPlatformId = rMpBase.id;
+              state.standingPlatformId = 'mp:' + rMpBase.id;
+              state.standingPlatformType = 'moving';
+              hasSolidSupport = true;
+              break;
+            }
+          }
+          if (hasSolidSupport) break;
+        }
+      }
+      state.isGrounded = hasSolidSupport;
+      state.wasGrounded = hasSolidSupport;
+      if (!preserveHitState) {
+        state.hitAnimTimer = 0;
+        state.hitAnimClock = 0;
+        state.attackAnimTimer = 0;
+        state.attackAnimClock = 0;
+        state.deathAnimTimer = 0;
+        state.deathAnimClock = 0;
+        state.isDead = false;
+        state.animState = hasSolidSupport ? 'idle' : 'fall';
+      } else {
+        state.animState = resolveHeroAnimState(true);
+      }
+      state.invulnTimer = 1.2;
       state.scrollX = clampNum(state.playerX - W * 0.36, 0, Math.max(0, state.levelLength - W));
     }
 
@@ -2811,6 +2924,7 @@ export const STANDALONE_RUNNER_JS = `
 
         // Y axis carry + gravity + ceiling & solid/moving platform collision
         var prevGroundedPlat = Boolean(state.isGrounded);
+        var prevStandingPlatformId = state.standingPlatformId || '';
         var prevStandingSticky = state.standingPlatformType === 'sticky';
         var prevStandingStickyCfg = state.standingPlatformCfg;
         var prevRidingVx = state.ridingPlatformVx || 0;
@@ -2818,8 +2932,11 @@ export const STANDALONE_RUNNER_JS = `
         state.playerY += ridingDeltaY + state.playerVy * subDt;
         state.isGrounded = false;
         state.ridingPlatformId = null;
+        state.standingPlatformId = '';
 
-        var supportHalf = Math.min(halfW * 0.58, Math.max(2, Math.round(ts * 0.05)));
+        var supportHalf = typeof m.supportHalf === 'number'
+          ? m.supportHalf
+          : clampNum(Math.round(m.hitW * 0.095), 3, 5);
         var landHalf = prevGroundedPlat ? supportHalf : Math.max(supportHalf, Math.min(halfW * 0.72, Math.round(ts * 0.28)));
         var footLeft = state.playerX - landHalf;
         var footRight = state.playerX + landHalf;
@@ -2923,9 +3040,10 @@ export const STANDALONE_RUNNER_JS = `
 
         if (state.playerVy >= 0) {
           var landStartRow = Math.max(0, Math.floor((preMoveBottom - 2) / ts));
-          var landTol = prevGroundedPlat ? Math.max(4, Math.abs(ridingDeltaY) + 2) : 0.02;
+          var landTol = prevGroundedPlat ? Math.max(4, Math.abs(ridingDeltaY) + 2) : 0.25;
           var bestLandY = null;
           var bestLandRow = -1;
+          var bestLandCol = -1;
           var bestRideId = null;
           var bestRideSpan = null;
           for (var yr = landStartRow; yr <= yMaxRow; yr++) {
@@ -2938,13 +3056,16 @@ export const STANDALONE_RUNNER_JS = `
               // Never land on an internal horizontal seam beneath another solid block (e.g. double-row cloud)
               if (isSolidCellActive(yc, yr - 1)) continue;
               var inCoreFoot = ((yc + 1) * ts > state.playerX - supportHalf) && (yc * ts < state.playerX + supportHalf - 0.01);
-              var movingOutwardFromTile =
-                (state.playerX > (yc + 1) * ts && (totalDx > 0 || state.playerVx > 0) && state.playerVy < 140) ||
-                (state.playerX < yc * ts && (totalDx < 0 || state.playerVx < 0) && state.playerVy < 140);
-              var validLedgeFromAbove = !movingOutwardFromTile && preMoveBottom <= tileTop + 0.02;
+              var justSteppedOutTile =
+                state.coyoteTimer > 0 &&
+                preMoveBottom >= tileTop - 0.01 &&
+                ((state.playerX > (yc + 1) * ts && (totalDx > 0 || state.playerVx > 0)) ||
+                 (state.playerX < yc * ts && (totalDx < 0 || state.playerVx < 0)));
+              var validLedgeFromAbove = !justSteppedOutTile && preMoveBottom <= tileTop + 0.25;
               if (isSolidCellActive(yc, yr) && (inCoreFoot || validLedgeFromAbove)) {
                 bestLandY = tileTop;
                 bestLandRow = yr;
+                bestLandCol = yc;
                 landed = true;
                 break;
               }
@@ -2964,16 +3085,18 @@ export const STANDALONE_RUNNER_JS = `
               var mcW = mCell.w || ts;
               var inCoreMp = (state.playerX + supportHalf > mcX) && (state.playerX - supportHalf < mcX + mcW);
               var mpRelDxMove = totalDx - (mpCand.dx || 0);
-              var movingOutwardFromMp =
-                (state.playerX > mcX + mcW && mpRelDxMove > 0 && state.playerVy < 140) ||
-                (state.playerX < mcX && mpRelDxMove < 0 && state.playerVy < 140);
+              var justSteppedOutMp =
+                state.coyoteTimer > 0 &&
+                preMoveBottom >= mcPrevY - 0.01 &&
+                ((state.playerX > mcX + mcW && mpRelDxMove > 0) ||
+                 (state.playerX < mcX && mpRelDxMove < 0));
               var mpEdgeTol = inCoreMp
                 ? (prevGroundedPlat ? Math.max(6, Math.abs(mpCand.dy) + 3) : Math.max(0.5, -mpCand.dy + 0.5))
-                : Math.max(0.25, -mpCand.dy + 0.25);
+                : Math.max(0.3, -mpCand.dy + 0.3);
               if (
                 footRight > mcX &&
                 footLeft < mcX + mcW &&
-                (inCoreMp || !movingOutwardFromMp) &&
+                (inCoreMp || !justSteppedOutMp) &&
                 preMoveBottom <= mcPrevY + mpEdgeTol &&
                 state.playerY >= mcY - 1
               ) {
@@ -2993,6 +3116,9 @@ export const STANDALONE_RUNNER_JS = `
             state.playerVy = 0;
             state.isGrounded = true;
             state.ridingPlatformId = bestRideId;
+            state.standingPlatformId = bestRideId
+              ? ('mp:' + bestRideId)
+              : ('tile:' + bestLandCol + ',' + bestLandRow);
             state.jumpCarryVx = 0;
             if (!bestRideId && bestLandRow >= 0) {
               var landedTile = null;
@@ -3186,6 +3312,33 @@ export const STANDALONE_RUNNER_JS = `
         mpOut.dy = mpOut.y - (mpOut._frameStartY !== undefined ? mpOut._frameStartY : mpOut.prevY);
       }
 
+      if (prevGroundedFrame && !state.isGrounded) {
+        var lossReason = state.playerVy < 0 ? 'jumped' : 'left_support';
+        state.lastSupportLossEvent = {
+          t: Number((state.runTimer || 0).toFixed(3)),
+          x: Number((state.playerX || 0).toFixed(2)),
+          y: Number((state.playerY || 0).toFixed(2)),
+          vx: Number((state.playerVx || 0).toFixed(1)),
+          vy: Number((state.playerVy || 0).toFixed(1)),
+          reason: lossReason
+        };
+      }
+      if (allowPhysicsDiagnostics) {
+        state.physicsDebugLog.push({
+          t: Number((state.runTimer || 0).toFixed(3)),
+          x: Number((state.playerX || 0).toFixed(2)),
+          y: Number((state.playerY || 0).toFixed(2)),
+          vx: Number((state.playerVx || 0).toFixed(1)),
+          vy: Number((state.playerVy || 0).toFixed(1)),
+          grounded: Boolean(state.isGrounded),
+          anim: state.animState,
+          platId: state.standingPlatformId || ''
+        });
+        if (state.physicsDebugLog.length > 120) {
+          state.physicsDebugLog.shift();
+        }
+      }
+
       if (!prevGroundedFrame && state.isGrounded) {
         state.landTimer = 0.11;
       } else if (state.isGrounded) {
@@ -3207,7 +3360,10 @@ export const STANDALONE_RUNNER_JS = `
       state.bgOffset = state.scrollX * 0.25;
 
       // Abyss fall -> lose life & respawn at latest checkpoint or spawn
-      if (state.playerY > H + 56) {
+      if (state.playerY > H + 56 && state.mode === 'playing' && !state.isDead) {
+        if (allowPhysicsDiagnostics) {
+          state.lastFallFramesSnapshot = state.physicsDebugLog.slice(-60);
+        }
         var ssAbyss = getHeroSpriteSettings();
         state.damageTaken += 1;
         state.lives -= 1;
@@ -4356,14 +4512,17 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     var spriteBoundsCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
-    function getSpriteContentBounds(img) {
+    var platformBoundsCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+    function getSpriteContentBounds(img, alphaMinOpt) {
       if (!img) return null;
-      if (spriteBoundsCache && spriteBoundsCache.has(img)) {
-        return spriteBoundsCache.get(img);
+      var alphaMin = typeof alphaMinOpt === 'number' ? alphaMinOpt : 80;
+      var activeCache = alphaMin < 80 ? platformBoundsCache : spriteBoundsCache;
+      if (activeCache && activeCache.has(img)) {
+        return activeCache.get(img);
       }
       var w = Math.max(1, img.naturalWidth || 1);
       var h = Math.max(1, img.naturalHeight || 1);
-      var fallback = { x: 0, y: 0, w: w, h: h, footW: w };
+      var fallback = { x: 0, y: 0, w: w, h: h, footW: w, anchorXRatio: 0.5 };
       if (typeof document === 'undefined' || !document.createElement) return fallback;
       try {
         var sampleScale = Math.min(1, 160 / Math.max(w, h));
@@ -4380,9 +4539,12 @@ export const STANDALONE_RUNNER_JS = `
         var data = imgData && imgData.data;
         if (!data) return fallback;
         var minX = sw, minY = sh, maxX = -1, maxY = -1;
+        var colCounts = new Array(sw);
+        for (var ci0 = 0; ci0 < sw; ci0++) colCounts[ci0] = 0;
         for (var y = 0; y < sh; y++) {
           for (var x = 0; x < sw; x++) {
-            if (data[(y * sw + x) * 4 + 3] > 80) {
+            if (alphaMin === 80 ? (data[(y * sw + x) * 4 + 3] > 80) : (data[(y * sw + x) * 4 + 3] > alphaMin)) {
+              colCounts[x] += 1;
               if (x < minX) minX = x;
               if (y < minY) minY = y;
               if (x > maxX) maxX = x;
@@ -4391,8 +4553,21 @@ export const STANDALONE_RUNNER_JS = `
           }
         }
         if (maxX < minX || maxY < minY) {
-          if (spriteBoundsCache) spriteBoundsCache.set(img, fallback);
+          if (activeCache) activeCache.set(img, fallback);
           return fallback;
+        }
+        var maxColCount = 0;
+        for (var cx0 = minX; cx0 <= maxX; cx0++) {
+          if (colCounts[cx0] > maxColCount) maxColCount = colCounts[cx0];
+        }
+        var coreThreshold = Math.max(2, Math.round(maxColCount * 0.55));
+        var coreWeightedSumX = 0;
+        var coreWeightTotal = 0;
+        for (var cx1 = minX; cx1 <= maxX; cx1++) {
+          if (colCounts[cx1] >= coreThreshold) {
+            coreWeightedSumX += (cx1 + 0.5) * colCounts[cx1];
+            coreWeightTotal += colCounts[cx1];
+          }
         }
         var footStartY = Math.max(minY, maxY - Math.floor((maxY - minY + 1) * 0.18));
         var footMinX = maxX;
@@ -4402,7 +4577,7 @@ export const STANDALONE_RUNNER_JS = `
         var foundFoot = false;
         for (var fy = footStartY; fy <= maxY; fy++) {
           for (var fx = minX; fx <= maxX; fx++) {
-            if (data[(fy * sw + fx) * 4 + 3] > 80) {
+            if (data[(fy * sw + fx) * 4 + 3] > alphaMin) {
               if (fx < footMinX) footMinX = fx;
               if (fx > footMaxX) footMaxX = fx;
               footSumX += fx;
@@ -4417,9 +4592,12 @@ export const STANDALONE_RUNNER_JS = `
           : resW;
         var resX = Math.floor(minX / sampleScale);
         var resAnchorRatio = 0.5;
-        if (foundFoot && footCount > 0) {
+        if (coreWeightTotal > 0) {
+          var coreCenterRaw = (coreWeightedSumX / coreWeightTotal) / sampleScale;
+          resAnchorRatio = clampNum((coreCenterRaw - resX) / Math.max(1, resW), 0.15, 0.85);
+        } else if (foundFoot && footCount > 0) {
           var footCenterRaw = (footSumX / footCount + 0.5) / sampleScale;
-          resAnchorRatio = clampNum((footCenterRaw - resX) / Math.max(1, resW), 0.25, 0.75);
+          resAnchorRatio = clampNum((footCenterRaw - resX) / Math.max(1, resW), 0.15, 0.85);
         }
         var res = {
           x: resX,
@@ -4429,10 +4607,10 @@ export const STANDALONE_RUNNER_JS = `
           footW: resFootW,
           anchorXRatio: resAnchorRatio
         };
-        if (spriteBoundsCache) spriteBoundsCache.set(img, res);
+        if (activeCache) activeCache.set(img, res);
         return res;
       } catch (e) {
-        if (spriteBoundsCache) spriteBoundsCache.set(img, fallback);
+        if (activeCache) activeCache.set(img, fallback);
         return fallback;
       }
     }
@@ -4452,13 +4630,13 @@ export const STANDALONE_RUNNER_JS = `
       }
       var effMaxW = opts.animState === 'attack'
         ? Math.max(Math.max(8, maxW), Math.round(Math.max(8, targetH) * 1.45))
-        : Math.max(Math.max(8, maxW), Math.round(Math.max(8, targetH) * 1.05));
+        : Math.max(Math.max(8, maxW), Math.round(Math.max(8, targetH) * 1.35));
       var baseScale = Math.min(effMaxW / Math.max(1, b.w), Math.max(8, targetH) / Math.max(1, b.h));
       var stateScale = clampNum(Number(opts.stateScale) || 1, 0.6, 1.5);
       var scale = baseScale * stateScale;
       var virtualSize = Math.max(32, Number(opts.virtualSize) || 128);
       var pxPerUnit = Math.max(8, targetH) / virtualSize;
-      var anchorXRatio = clampNum((typeof b.anchorXRatio === 'number') ? b.anchorXRatio : 0.5, 0.25, 0.75);
+      var anchorXRatio = clampNum((typeof b.anchorXRatio === 'number') ? b.anchorXRatio : 0.5, 0.15, 0.85);
       var finalX = centerX + (Number(opts.offsetX) || 0) * pxPerUnit;
       var finalY = groundY + (Number(opts.offsetY) || 0) * pxPerUnit;
       return {
@@ -4504,7 +4682,7 @@ export const STANDALONE_RUNNER_JS = `
       if (maxX <= minX || maxY <= minY) return null;
       var unifiedW = maxX - minX;
       var unifiedAnchorRatio = anchorCount > 0
-        ? clampNum((anchorCenterSum / anchorCount - minX) / Math.max(1, unifiedW), 0.25, 0.75)
+        ? clampNum((anchorCenterSum / anchorCount - minX) / Math.max(1, unifiedW), 0.15, 0.85)
         : 0.5;
       var unified = { x: minX, y: minY, w: unifiedW, h: maxY - minY, anchorXRatio: unifiedAnchorRatio };
       unifiedRunBoundsCache[cacheKey] = unified;
@@ -5885,7 +6063,11 @@ export const STANDALONE_RUNNER_JS = `
               var drawSpanW = srcW * fitScaleW;
               var drawSpanH = srcH * fitScaleW;
               var drawSpanX = tx + (spanW - drawSpanW) * 0.5;
-              ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, drawSpanX, stile.y, drawSpanW + 0.6, drawSpanH);
+              if (drawSpanW >= spanW * 0.88) {
+                ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, tx, stile.y, spanW + 0.6, drawSpanH);
+              } else {
+                ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, drawSpanX, stile.y, drawSpanW + 0.6, drawSpanH);
+              }
             } else {
               ctx.fillStyle = stile.category === 'platform'
                 ? (lvl.groundAccentColor || '#66B05E')
@@ -5925,8 +6107,10 @@ export const STANDALONE_RUNNER_JS = `
                   var fit1W = sb.w * fit1Scale;
                   var fit1H = sb.h * fit1Scale;
                   var fit1X = tx + (stile.w - fit1W) * 0.5;
-                  if (Math.abs(fit1W - stile.w) < 0.5 && Math.abs(fit1H - stile.h) < 0.5) {
+                  if (fit1W >= stile.w * 0.85 && fit1H >= stile.h * 0.85) {
                     ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+                  } else if (fit1W >= stile.w * 0.85) {
+                    ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y, stile.w + 0.6, fit1H);
                   } else {
                     ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, fit1X, stile.y, fit1W, fit1H);
                   }
@@ -7216,10 +7400,17 @@ export const STANDALONE_RUNNER_JS = `
             ctx.rotate(tiltAngle);
             ctx.translate(-heroScreenX, -(pRect.y + pRect.h * 0.55));
           }
+          if (state.facing === -1) {
+            var mirroredSpriteScreenX = 2 * heroScreenX - (pRect.x + pRect.w);
+            state.lastHeroSpriteRect = { x: (isPlat ? mirroredSpriteScreenX + state.scrollX : mirroredSpriteScreenX), y: pRect.y, w: pRect.w, h: pRect.h };
+          } else {
+            state.lastHeroSpriteRect = { x: (isPlat ? pRect.x + state.scrollX : pRect.x), y: pRect.y, w: pRect.w, h: pRect.h };
+          }
           drawCrispSubImage(pImg, 0, 0, pImg.naturalWidth, pImg.naturalHeight, pRect.x, pRect.y, pRect.w, pRect.h);
         } else if (hasPendingHeroAsset() && (state.heroAssetWaitSec || 0) < 2.5) {
           // Configured hero sprite is still resolving/decoding: render only a soft ground shadow
           // instead of flashing a solid #20B5A7 rectangle on the opening frames.
+          state.lastHeroSpriteRect = null;
           ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
           ctx.beginPath();
           ctx.ellipse(heroScreenX, playerFootY - 4, 20 * charScale, 6 * charScale, 0, 0, Math.PI * 2);
@@ -7232,18 +7423,90 @@ export const STANDALONE_RUNNER_JS = `
             ctx.rotate(tiltAngle);
             ctx.translate(-heroScreenX, -(drawY + pTargetH * 0.55));
           }
+          state.lastHeroSpriteRect = { x: (isPlat ? heroScreenX - pW * 0.3 + state.scrollX : heroScreenX - pW * 0.3), y: drawY + 12, w: pW * 0.6, h: pTargetH - 12 };
           ctx.fillStyle = animState === 'hit' ? '#F97316' : animState === 'death' ? '#64748B' : '#20B5A7';
           ctx.fillRect(heroScreenX - pW * 0.3, drawY + 12, pW * 0.6, pTargetH - 12);
         }
         ctx.restore();
       }
 
-      if (showHitboxes) {
+      if (showHitboxes && allowPhysicsDiagnostics) {
         var dbgPlayerBox = getPlayerHitbox();
         var dbgPx = isPlat ? (dbgPlayerBox.x - state.scrollX) : dbgPlayerBox.x;
         ctx.strokeStyle = 'rgba(32, 181, 167, 0.95)';
         ctx.lineWidth = 2;
         ctx.strokeRect(dbgPx, dbgPlayerBox.y, dbgPlayerBox.w, dbgPlayerBox.h);
+
+        var dbgFootBox = getPlayerFootSupportBox();
+        var dbgFootPx = isPlat ? (dbgFootBox.x - state.scrollX) : dbgFootBox.x;
+        ctx.save();
+        if (state.lastHeroSpriteRect) {
+          var dbgSpX = isPlat ? (state.lastHeroSpriteRect.x - state.scrollX) : state.lastHeroSpriteRect.x;
+          ctx.strokeStyle = 'rgba(59, 130, 246, 0.85)';
+          ctx.lineWidth = 1.5;
+          if (typeof ctx.setLineDash === 'function') ctx.setLineDash([4, 3]);
+          ctx.strokeRect(dbgSpX, state.lastHeroSpriteRect.y, state.lastHeroSpriteRect.w, state.lastHeroSpriteRect.h);
+          if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+        }
+        if (isPlat) {
+          for (var dti = 0; dti < state.solidTiles.length; dti++) {
+            var dTile = state.solidTiles[dti];
+            if (!dTile || dTile.isSolidActive === false) continue;
+            var dTx = dTile.x - state.scrollX;
+            if (dTx < -dTile.w - 4 || dTx > W + 4) continue;
+            if (!isSolidCellActive(dTile.col, dTile.row - 1)) {
+              ctx.strokeStyle = 'rgba(34, 197, 94, 0.95)';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(dTx, dTile.y);
+              ctx.lineTo(dTx + dTile.w, dTile.y);
+              ctx.stroke();
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+              ctx.fillRect(dTx + 2, dTile.y + 2, 30, 11);
+              ctx.fillStyle = '#A7F3D0';
+              ctx.font = '700 8px monospace';
+              ctx.fillText(dTile.col + ',' + dTile.row, dTx + 4, dTile.y + 10);
+            }
+          }
+          for (var dmi = 0; dmi < state.movingPlatforms.length; dmi++) {
+            var dMp = state.movingPlatforms[dmi];
+            var dMpX = dMp.x - state.scrollX;
+            if (dMpX < -dMp.w - 4 || dMpX > W + 4) continue;
+            ctx.strokeStyle = 'rgba(250, 204, 21, 0.95)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(dMpX, dMp.y);
+            ctx.lineTo(dMpX + dMp.w, dMp.y);
+            ctx.stroke();
+          }
+        }
+        ctx.fillStyle = 'rgba(236, 72, 153, 0.38)';
+        ctx.fillRect(dbgFootPx, dbgFootBox.y, dbgFootBox.w, dbgFootBox.h);
+        ctx.strokeStyle = 'rgba(236, 72, 153, 0.98)';
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(dbgFootPx, dbgFootBox.y, dbgFootBox.w, dbgFootBox.h);
+        ctx.fillStyle = '#FACC15';
+        ctx.beginPath();
+        ctx.arc(heroScreenX, state.playerY, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Compact dev-only physics telemetry panel
+        var lossTxt = state.lastSupportLossEvent
+          ? (state.lastSupportLossEvent.reason + ' @ ' + state.lastSupportLossEvent.x + ',' + state.lastSupportLossEvent.y)
+          : 'none';
+        var dbgLines = [
+          'POS: ' + state.playerX.toFixed(1) + ', ' + state.playerY.toFixed(1) + ' | VEL: ' + state.playerVx.toFixed(0) + ', ' + state.playerVy.toFixed(0),
+          'GND: ' + String(state.isGrounded) + ' | ANIM: ' + state.animState + ' | PLAT: ' + (state.standingPlatformId || '-'),
+          'SPRITE(blue) HITBOX(teal) FOOT(pink) | LOSS: ' + lossTxt
+        ];
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+        ctx.fillRect(10, H - 56, 470, 48);
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '600 10px monospace';
+        for (var dl = 0; dl < dbgLines.length; dl++) {
+          ctx.fillText(dbgLines[dl], 16, H - 41 + dl * 14);
+        }
+        ctx.restore();
       }
 
       // Top HUD inside canvas (minimal state badge in neutralTestMode, full HUD in real levels)
@@ -7436,7 +7699,27 @@ export const STANDALONE_RUNNER_JS = `
       setControl: setControl,
       respawnAtCheckpoint: respawnAtCheckpoint,
       togglePause: togglePause,
-      setShowHitboxes: function(val) { showHitboxes = val; },
+      setShowHitboxes: function(val) {
+        showHitboxes = allowPhysicsDiagnostics ? Boolean(val) : false;
+      },
+      getPhysicsDiagnostics: function() {
+        return {
+          active: Boolean(allowPhysicsDiagnostics && showHitboxes),
+          standingPlatformId: state.standingPlatformId || '',
+          isGrounded: Boolean(state.isGrounded),
+          playerX: state.playerX,
+          playerY: state.playerY,
+          playerVx: state.playerVx,
+          playerVy: state.playerVy,
+          animState: state.animState,
+          hitbox: getPlayerHitbox(),
+          footSupportBox: getPlayerFootSupportBox(),
+          spriteRect: state.lastHeroSpriteRect,
+          lastSupportLossEvent: state.lastSupportLossEvent,
+          lastFallFramesSnapshot: state.lastFallFramesSnapshot,
+          recentFrames: state.physicsDebugLog ? state.physicsDebugLog.slice(-30) : []
+        };
+      },
       updateConfig: function(nextCfg, nextAssetUrls, nextCustomAudio) {
         var prevLevelCount = projectConfig.levels.length;
         projectConfig = nextCfg;

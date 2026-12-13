@@ -681,6 +681,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         assetUrls: ASSET_URLS,
         customAudioData: CUSTOM_AUDIO,
         initialState: 'menu',
+        allowPhysicsDiagnostics: false,
         useExternalThemedHud: true,
         onStateChange: function(snap) {
           if (dpadWrap && controlsHint) {

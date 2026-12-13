@@ -173,6 +173,10 @@ export interface EnemyProfileConfig {
   customFrames?: EnemyCustomFrames;
 }
 
+export type DecorPlacementMode = 'ground' | 'platform' | 'background' | 'floating';
+
+export type LevelBackgroundContrast = 'natural' | 'softer' | 'lighter';
+
 export interface ObjectItemSettings {
   title?: string;
   effect?: 'points' | 'bonus' | 'life' | 'energy' | 'unlock_door' | 'lose_life' | 'lose_points';
@@ -184,6 +188,12 @@ export interface ObjectItemSettings {
   hitboxScale?: number;
   hasAlphaWarning?: boolean;
   enemyConfig?: Partial<EnemyProfileConfig>;
+  visualScale?: number;
+  visualOffsetX?: number;
+  visualOffsetY?: number;
+  surfaceOffsetPx?: number;
+  decorPlacement?: DecorPlacementMode;
+  originalAssetId?: string;
 }
 
 export interface GameRulesConfig {
@@ -697,6 +707,7 @@ export interface TilemapCell {
   platformShape?: PlatformShapeId;
   platformMaterial?: PlatformMaterialId;
   platformPlacementMode?: PlatformPlacementMode;
+  decorPlacement?: DecorPlacementMode;
   enemyConfig?: Partial<EnemyProfileConfig>;
   platformConfig?: PlatformBehaviorConfig;
   hazardConfig?: HazardBehaviorConfig;
@@ -753,6 +764,7 @@ export interface RunnerLevelConfig {
   gameplayMode?: GamePlayMode;
   backgroundRef: string;
   backgroundScrollMode?: 'auto' | 'panorama' | 'mirror';
+  backgroundContrast?: LevelBackgroundContrast;
   parallaxFactor?: number;
   panoramicAspectPreset?: '21:9' | '4:1' | '8:1';
   introStory?: LevelIntroStoryConfig;
@@ -909,6 +921,12 @@ export interface AssetRecord {
   platformShape?: PlatformShapeId;
   platformMaterial?: PlatformMaterialId;
   platformPlacementMode?: PlatformPlacementMode;
+  decorPlacement?: DecorPlacementMode;
+  originalAssetId?: string;
+  visualScale?: number;
+  visualOffsetX?: number;
+  visualOffsetY?: number;
+  surfaceOffsetPx?: number;
   enemyProfile?: Partial<EnemyProfileConfig>;
   createdAt: string;
 }

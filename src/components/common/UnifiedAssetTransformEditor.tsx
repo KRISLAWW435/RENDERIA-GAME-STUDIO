@@ -1,0 +1,929 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Eye,
+  Grid3x3,
+  Layers,
+  Maximize2,
+  Minimize2,
+  Move,
+  RotateCcw,
+  Sparkles,
+  Undo2,
+} from 'lucide-react';
+import type {
+  DecorPlacementMode,
+  PlatformSizeId,
+} from '../../types/project';
+import {
+  computeProportionalPlatformFit,
+  mapSampledBoundsToNaturalRect,
+} from '../../utils/platformNormalization';
+
+export type UnifiedTransformMode =
+  | 'platform'
+  | 'hero'
+  | 'decor'
+  | 'collectible'
+  | 'hazard'
+  | 'enemy';
+
+export interface UnifiedAssetTransformValue {
+  visualScale: number;
+  visualOffsetX: number;
+  visualOffsetY: number;
+  surfaceOffsetPx?: number;
+  decorPlacement?: DecorPlacementMode;
+  /** Used in hero mode: RunnerCharacterConfig.baselineOffset */
+  baselineOffset?: number;
+}
+
+export interface HeroPreviewPoseOption {
+  id: 'idle' | 'run' | 'jump' | 'fall';
+  label: string;
+  src?: string;
+}
+
+export interface UnifiedAssetTransformEditorProps {
+  mode: UnifiedTransformMode;
+  imageSrc?: string;
+  imageAlt?: string;
+  value: UnifiedAssetTransformValue;
+  onChange: (next: UnifiedAssetTransformValue) => void;
+  /** Optional hero reference image to compare scale & feet placement on platforms/decor/objects */
+  heroReferenceSrc?: string;
+  /** Optional hero pose list for Hero mode (Idle / Run / Jump / Fall) */
+  heroPoseOptions?: HeroPreviewPoseOption[];
+  /** Optional active platform image for Hero / Decor mode */
+  platformSurfaceSrc?: string;
+  /** Optional platform size when mode === 'platform' */
+  platformSize?: PlatformSizeId;
+  /** Whether original unedited PNG backup exists */
+  canRevertOriginal?: boolean;
+  onRevertOriginal?: () => void;
+  revertingOriginal?: boolean;
+  compact?: boolean;
+  title?: string;
+}
+
+const DECOR_PLACEMENT_OPTIONS: Array<{
+  id: DecorPlacementMode;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'ground', label: 'На земле', hint: 'Прижат к низу клетки ровно по земле' },
+  {
+    id: 'platform',
+    label: 'На поверхности платформы',
+    hint: 'Стоит точно на верхнем краю опоры',
+  },
+  {
+    id: 'background',
+    label: 'На заднем плане',
+    hint: 'Позади блоков, не мешает движению',
+  },
+  {
+    id: 'floating',
+    label: 'Парящий объект',
+    hint: 'Свободно в воздухе без привязки к земле',
+  },
+];
+
+function computeImageOpaqueRect(img: HTMLImageElement): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  const natW = Math.max(1, img.naturalWidth || 1);
+  const natH = Math.max(1, img.naturalHeight || 1);
+  const fallback = { x: 0, y: 0, w: natW, h: natH };
+  try {
+    const scale = Math.min(1, 200 / Math.max(natW, natH));
+    const sw = Math.max(1, Math.round(natW * scale));
+    const sh = Math.max(1, Math.round(natH * scale));
+    const c = document.createElement('canvas');
+    c.width = sw;
+    c.height = sh;
+    const g = c.getContext('2d');
+    if (!g) return fallback;
+    g.clearRect(0, 0, sw, sh);
+    g.drawImage(img, 0, 0, sw, sh);
+    const data = g.getImageData(0, 0, sw, sh).data;
+    let minX = sw;
+    let minY = sh;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        if (data[(y * sw + x) * 4 + 3] > 36) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    return mapSampledBoundsToNaturalRect({
+      minX,
+      minY,
+      maxX,
+      maxY,
+      sampleWidth: sw,
+      sampleHeight: sh,
+      naturalWidth: natW,
+      naturalHeight: natH,
+    });
+  } catch {
+    return fallback;
+  }
+}
+
+export function UnifiedAssetTransformEditor({
+  mode,
+  imageSrc,
+  imageAlt = 'Объект',
+  value,
+  onChange,
+  heroReferenceSrc,
+  heroPoseOptions,
+  platformSurfaceSrc,
+  platformSize = '2x1',
+  canRevertOriginal = false,
+  onRevertOriginal,
+  revertingOriginal = false,
+  compact = false,
+  title,
+}: UnifiedAssetTransformEditorProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    initOffsetX: number;
+    initOffsetY: number;
+    initBaseline: number;
+    initSurfaceOffset: number;
+  } | null>(null);
+
+  const [selectedPoseId, setSelectedPoseId] = useState<'idle' | 'run' | 'jump' | 'fall'>('idle');
+  const [showGrid, setShowGrid] = useState(true);
+  const [showSupportLine, setShowSupportLine] = useState(true);
+  const [showBounds, setShowBounds] = useState(true);
+  const [showContainerFrame, setShowContainerFrame] = useState(true);
+  const [showHeroRef, setShowHeroRef] = useState(mode === 'platform' || mode === 'decor');
+  const [backdropTone, setBackdropTone] = useState<'checker' | 'game'>('game');
+  const [loadedImgs, setLoadedImgs] = useState<{
+    main?: HTMLImageElement;
+    hero?: HTMLImageElement;
+    platform?: HTMLImageElement;
+  }>({});
+
+  const activeHeroPose = useMemo(() => {
+    if (mode !== 'hero' || !heroPoseOptions?.length) return undefined;
+    return heroPoseOptions.find((p) => p.id === selectedPoseId) || heroPoseOptions[0];
+  }, [mode, heroPoseOptions, selectedPoseId]);
+
+  const effectiveMainSrc =
+    mode === 'hero' && activeHeroPose?.src ? activeHeroPose.src : imageSrc;
+
+  useEffect(() => {
+    let alive = true;
+    const loadOne = (src?: string): Promise<HTMLImageElement | undefined> =>
+      new Promise((resolve) => {
+        if (!src) {
+          resolve(undefined);
+          return;
+        }
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(undefined);
+        img.src = src;
+      });
+
+    void Promise.all([
+      loadOne(effectiveMainSrc),
+      loadOne(heroReferenceSrc),
+      loadOne(platformSurfaceSrc),
+    ]).then(([main, hero, platform]) => {
+      if (!alive) return;
+      setLoadedImgs({ main, hero, platform });
+    });
+
+    return () => {
+      alive = false;
+    };
+  }, [effectiveMainSrc, heroReferenceSrc, platformSurfaceSrc]);
+
+  const visualScale = Math.max(0.5, Math.min(1.8, value.visualScale ?? 1));
+  const visualOffsetX = Math.max(-40, Math.min(40, value.visualOffsetX ?? 0));
+  const visualOffsetY = Math.max(-40, Math.min(40, value.visualOffsetY ?? 0));
+  const surfaceOffsetPx = Math.max(-16, Math.min(16, value.surfaceOffsetPx ?? 0));
+  const baselineOffset = Math.max(-24, Math.min(24, value.baselineOffset ?? 0));
+  const decorPlacement: DecorPlacementMode = value.decorPlacement ?? 'ground';
+
+  const spanCols =
+    mode === 'platform'
+      ? platformSize === '3x1'
+        ? 3
+        : platformSize === '1x1'
+          ? 1
+          : 2
+      : 1;
+
+  // Render interactive preview canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const W = compact ? 420 : 480;
+    const H = compact ? 220 : 256;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    // 0. Backdrop
+    if (backdropTone === 'game') {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#DCEFEA');
+      grad.addColorStop(0.68, '#EEF7F5');
+      grad.addColorStop(1, '#D1E7E2');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      const sq = 16;
+      for (let y = 0; y < H; y += sq) {
+        for (let x = 0; x < W; x += sq) {
+          ctx.fillStyle = ((x / sq + y / sq) % 2 === 0) ? '#F8FBFA' : '#E9F0EE';
+          ctx.fillRect(x, y, sq, sq);
+        }
+      }
+    }
+
+    const cellPx = mode === 'platform' ? (spanCols === 3 ? 88 : 96) : 96;
+    const totalBoxW = spanCols * cellPx;
+    const boxX = Math.round((W - totalBoxW) / 2);
+    const groundTopY = mode === 'platform' ? Math.round(H * 0.48) : Math.round(H * 0.72);
+    const boxY = mode === 'platform' ? groundTopY : groundTopY - cellPx;
+
+    // 1. Optional Grid
+    if (showGrid) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(38, 61, 69, 0.1)';
+      ctx.lineWidth = 1;
+      for (let gx = boxX % cellPx; gx < W; gx += cellPx / 2) {
+        ctx.beginPath();
+        ctx.moveTo(gx + 0.5, 0);
+        ctx.lineTo(gx + 0.5, H);
+        ctx.stroke();
+      }
+      for (let gy = groundTopY % cellPx; gy < H; gy += cellPx / 2) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy + 0.5);
+        ctx.lineTo(W, gy + 0.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 2. Reference Platform Surface (Hero, Decor, Collectible, Hazard, Enemy modes)
+    if (mode !== 'platform') {
+      const platTopY = groundTopY;
+      const platH = Math.max(36, H - platTopY - 8);
+      if (loadedImgs.platform) {
+        const pb = computeImageOpaqueRect(loadedImgs.platform);
+        const tileW = cellPx;
+        for (let px = 0; px < W; px += tileW) {
+          const fit = computeProportionalPlatformFit(pb.w, pb.h, tileW, cellPx);
+          ctx.drawImage(
+            loadedImgs.platform,
+            pb.x,
+            pb.y,
+            pb.w,
+            pb.h,
+            px + fit.offsetX,
+            platTopY,
+            fit.drawW + 0.5,
+            fit.drawH,
+          );
+        }
+      } else {
+        ctx.fillStyle = '#4B7B58';
+        ctx.fillRect(0, platTopY, W, platH + 12);
+        ctx.fillStyle = '#6CC265';
+        ctx.fillRect(0, platTopY, W, 8);
+      }
+    } else if (platformSize === '1x1') {
+      // Draw subtle modular neighbor blocks on left/right so child sees 1x1 seam
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      if (loadedImgs.main) {
+        const mb = computeImageOpaqueRect(loadedImgs.main);
+        const fitNb = computeProportionalPlatformFit(mb.w, mb.h, cellPx, cellPx);
+        ctx.drawImage(
+          loadedImgs.main,
+          mb.x,
+          mb.y,
+          mb.w,
+          mb.h,
+          boxX - cellPx + fitNb.offsetX,
+          boxY + surfaceOffsetPx,
+          fitNb.drawW,
+          fitNb.drawH,
+        );
+        ctx.drawImage(
+          loadedImgs.main,
+          mb.x,
+          mb.y,
+          mb.w,
+          mb.h,
+          boxX + cellPx + fitNb.offsetX,
+          boxY + surfaceOffsetPx,
+          fitNb.drawW,
+          fitNb.drawH,
+        );
+      } else {
+        ctx.fillStyle = '#8FB7AD';
+        ctx.fillRect(boxX - cellPx, boxY, cellPx - 2, cellPx);
+        ctx.fillRect(boxX + cellPx + 2, boxY, cellPx - 2, cellPx);
+      }
+      ctx.restore();
+    }
+
+    // 3. Container Frame (cell box)
+    if (showContainerFrame) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(32, 181, 167, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(boxX + 0.5, boxY + 0.5, totalBoxW - 1, cellPx - 1);
+      ctx.restore();
+    }
+
+    // 4. Target Sprite Rendering (matching runtime & editor formulas!)
+    const mainImg = loadedImgs.main;
+    let drawnRect: { x: number; y: number; w: number; h: number } | null = null;
+    if (mainImg && mainImg.complete && mainImg.naturalWidth > 0) {
+      const mb = computeImageOpaqueRect(mainImg);
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      if (mode === 'platform') {
+        const baseFit = computeProportionalPlatformFit(mb.w, mb.h, totalBoxW, cellPx);
+        const drawW = baseFit.drawW * visualScale;
+        const drawH = baseFit.drawH * visualScale;
+        const drawX = boxX + (totalBoxW - drawW) / 2 + visualOffsetX;
+        const drawY = boxY + surfaceOffsetPx + visualOffsetY;
+        ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
+        drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
+      } else if (mode === 'hero') {
+        const heroTargetH = Math.round(cellPx * 1.58);
+        const heroMaxW = Math.round(cellPx * 1.38);
+        const baseScale = Math.min(heroMaxW / Math.max(1, mb.w), heroTargetH / Math.max(1, mb.h));
+        const finalScale = baseScale * visualScale;
+        const drawW = mb.w * finalScale;
+        const drawH = mb.h * finalScale;
+        const footY = groundTopY + baselineOffset + visualOffsetY;
+        const drawX = Math.round(W / 2) - drawW / 2 + visualOffsetX;
+        const drawY = footY - drawH;
+        ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
+        drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
+      } else {
+        const isDecorFloating =
+          mode === 'decor' &&
+          (decorPlacement === 'floating' || decorPlacement === 'background');
+        const anchorBottom =
+          mode === 'decor'
+            ? !isDecorFloating
+            : mode !== 'collectible';
+        const availW = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
+        const availH = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
+        const baseScale = Math.min(availW / Math.max(1, mb.w), availH / Math.max(1, mb.h));
+        const finalScale = baseScale * visualScale;
+        const drawW = mb.w * finalScale;
+        const drawH = mb.h * finalScale;
+        const baseCenterX = boxX + totalBoxW / 2 + visualOffsetX;
+        const drawX = baseCenterX - drawW / 2;
+        const drawY = anchorBottom
+          ? groundTopY - drawH + visualOffsetY
+          : boxY + (cellPx - drawH) / 2 + visualOffsetY;
+        if (mode === 'decor' && decorPlacement === 'background') {
+          ctx.globalAlpha = 0.88;
+        }
+        ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
+        drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
+      }
+      ctx.restore();
+    }
+
+    // 5. Optional Hero Reference on Platform / Decor / Object
+    if (showHeroRef && mode !== 'hero') {
+      const refHeroImg = loadedImgs.hero;
+      const heroTargetH = Math.round(cellPx * 1.45);
+      const heroMaxW = Math.round(cellPx * 1.18);
+      const heroCenterX = mode === 'platform' ? boxX + totalBoxW * 0.35 : boxX - 42;
+      if (refHeroImg && refHeroImg.complete && refHeroImg.naturalWidth > 0) {
+        const hb = computeImageOpaqueRect(refHeroImg);
+        const hs = Math.min(heroMaxW / Math.max(1, hb.w), heroTargetH / Math.max(1, hb.h));
+        const hw = hb.w * hs;
+        const hh = hb.h * hs;
+        ctx.save();
+        ctx.globalAlpha = mode === 'decor' ? 0.82 : 0.95;
+        ctx.drawImage(
+          refHeroImg,
+          hb.x,
+          hb.y,
+          hb.w,
+          hb.h,
+          heroCenterX - hw / 2,
+          groundTopY - hh,
+          hw,
+          hh,
+        );
+        ctx.restore();
+      } else {
+        // Clean silhouette comparison block if no hero image loaded
+        ctx.save();
+        ctx.fillStyle = 'rgba(32, 181, 167, 0.25)';
+        ctx.strokeStyle = '#116E67';
+        ctx.lineWidth = 1.5;
+        const silW = 36;
+        const silH = Math.round(cellPx * 1.15);
+        ctx.fillRect(heroCenterX - silW / 2, groundTopY - silH, silW, silH);
+        ctx.strokeRect(heroCenterX - silW / 2, groundTopY - silH, silW, silH);
+        ctx.restore();
+      }
+    }
+
+    // 6. Content Bounds Box (actual visible sprite perimeter)
+    if (showBounds && drawnRect) {
+      ctx.save();
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(drawnRect.x, drawnRect.y, drawnRect.w, drawnRect.h);
+      ctx.restore();
+    }
+
+    // 7. Support / Collision Surface Line
+    if (showSupportLine) {
+      ctx.save();
+      ctx.strokeStyle = '#10B981';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, groundTopY + 0.5);
+      ctx.lineTo(W, groundTopY + 0.5);
+      ctx.stroke();
+
+      ctx.fillStyle = '#065F46';
+      ctx.fillRect(8, groundTopY - 19, 136, 16);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 10px Onest, sans-serif';
+      ctx.fillText(
+        mode === 'platform' ? 'Линия опоры (верх)' : 'Поверхность земли',
+        14,
+        groundTopY - 7,
+      );
+      ctx.restore();
+    }
+  }, [
+    compact,
+    backdropTone,
+    mode,
+    spanCols,
+    platformSize,
+    showGrid,
+    showContainerFrame,
+    showBounds,
+    showSupportLine,
+    showHeroRef,
+    loadedImgs,
+    visualScale,
+    visualOffsetX,
+    visualOffsetY,
+    surfaceOffsetPx,
+    baselineOffset,
+    decorPlacement,
+  ]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      initOffsetX: visualOffsetX,
+      initOffsetY: visualOffsetY,
+      initBaseline: baselineOffset,
+      initSurfaceOffset: surfaceOffsetPx,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+    if (!drag?.active) return;
+    const dx = Math.round((e.clientX - drag.startX) * 0.5);
+    const dy = Math.round((e.clientY - drag.startY) * 0.5);
+
+    if (mode === 'hero') {
+      const nextBase = Math.max(-24, Math.min(24, drag.initBaseline + dy));
+      onChange({
+        ...value,
+        baselineOffset: nextBase,
+      });
+    } else if (mode === 'platform') {
+      const nextSurf = Math.max(-16, Math.min(16, drag.initSurfaceOffset + dy));
+      const nextX = Math.max(-32, Math.min(32, drag.initOffsetX + dx));
+      onChange({
+        ...value,
+        visualOffsetX: nextX,
+        surfaceOffsetPx: nextSurf,
+      });
+    } else {
+      onChange({
+        ...value,
+        visualOffsetX: Math.max(-40, Math.min(40, drag.initOffsetX + dx)),
+        visualOffsetY: Math.max(-40, Math.min(40, drag.initOffsetY + dy)),
+      });
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragRef.current?.active) {
+      dragRef.current = null;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
+  };
+
+  const handleResetPlacement = () => {
+    onChange({
+      ...value,
+      visualScale: 1,
+      visualOffsetX: 0,
+      visualOffsetY: 0,
+      surfaceOffsetPx: 0,
+      ...(mode === 'hero' ? { baselineOffset: 0 } : {}),
+    });
+  };
+
+  const handleAutoFit = () => {
+    onChange({
+      ...value,
+      visualScale: 1,
+      visualOffsetX: 0,
+      visualOffsetY: 0,
+      surfaceOffsetPx: 0,
+      ...(mode === 'hero' ? { baselineOffset: 0 } : {}),
+      ...(mode === 'decor' && !value.decorPlacement ? { decorPlacement: 'ground' } : {}),
+    });
+  };
+
+  const stepSize = (delta: number) => {
+    const next = Math.round(Math.max(0.5, Math.min(1.8, visualScale + delta)) * 100) / 100;
+    onChange({ ...value, visualScale: next });
+  };
+
+  const nudgeY = (delta: number) => {
+    if (mode === 'hero') {
+      onChange({
+        ...value,
+        baselineOffset: Math.max(-24, Math.min(24, baselineOffset + delta)),
+      });
+      return;
+    }
+    if (mode === 'platform') {
+      onChange({
+        ...value,
+        surfaceOffsetPx: Math.max(-16, Math.min(16, surfaceOffsetPx + delta)),
+      });
+      return;
+    }
+    onChange({
+      ...value,
+      visualOffsetY: Math.max(-40, Math.min(40, visualOffsetY + delta)),
+    });
+  };
+
+  const nudgeX = (delta: number) => {
+    onChange({
+      ...value,
+      visualOffsetX: Math.max(-40, Math.min(40, visualOffsetX + delta)),
+    });
+  };
+
+  const verticalDisplayValue =
+    mode === 'hero'
+      ? baselineOffset
+      : mode === 'platform'
+        ? surfaceOffsetPx
+        : visualOffsetY;
+
+  return (
+    <div
+      data-testid="unified-asset-transform-editor"
+      className="rounded-2xl border border-[#DFE9E7] bg-white p-3.5 space-y-3 text-[#263D45]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Move className="w-4 h-4 text-[#168E86]" />
+          <span className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+            {title ||
+              (mode === 'hero'
+                ? 'Выравнивание героя на платформе'
+                : mode === 'platform'
+                  ? 'Размер и верхний край платформы'
+                  : mode === 'decor'
+                    ? 'Расположение и размер декора'
+                    : 'Размер и положение объекта')}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setBackdropTone((t) => (t === 'game' ? 'checker' : 'game'))}
+            className="px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[11px] font-bold text-[#4C656C] cursor-pointer"
+          >
+            {backdropTone === 'game' ? 'Фон: как в игре' : 'Фон: клеточка'}
+          </button>
+          <button
+            type="button"
+            onClick={handleAutoFit}
+            className="px-2.5 py-1 rounded-lg bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/40 text-[11px] font-extrabold text-[#116E67] inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Sparkles className="w-3 h-3" />
+            <span>Автоматически подогнать</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Hero animation state selector when checking feet alignment */}
+      {mode === 'hero' && heroPoseOptions && heroPoseOptions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-bold text-[#4C656C] mr-1">Проверить позу:</span>
+          {heroPoseOptions.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              disabled={!p.src}
+              onClick={() => setSelectedPoseId(p.id)}
+              className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-40 ${
+                (activeHeroPose?.id || 'idle') === p.id
+                  ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Decor placement mode selector */}
+      {mode === 'decor' && (
+        <div className="space-y-1.5" data-testid="decor-placement-mode-selector">
+          <div className="text-[11px] font-bold text-[#4C656C]">Где стоит декор в игре:</div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {DECOR_PLACEMENT_OPTIONS.map((opt) => {
+              const active = decorPlacement === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChange({ ...value, decorPlacement: opt.id })}
+                  title={opt.hint}
+                  className={`p-2 rounded-xl border text-left cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/60'
+                  }`}
+                >
+                  <div className="text-[11px] font-extrabold leading-tight">{opt.label}</div>
+                  <div className="text-[10px] text-[#667D82] leading-tight mt-0.5">{opt.hint}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Preview Canvas + Editor Overlay Toggles */}
+      <div className="rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] p-2 space-y-2">
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          aria-label={`Область настройки положения (${imageAlt})`}
+          className="w-full h-auto rounded-lg cursor-grab active:cursor-grabbing block touch-none"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+          <span className="text-[#4C656C] font-semibold">
+            Потяни мышкой объект на холсте или используй кнопки ниже
+          </span>
+          <div className="flex flex-wrap items-center gap-1">
+            {[
+              { id: 'grid', label: 'Сетка', active: showGrid, toggle: () => setShowGrid((v) => !v), icon: Grid3x3 },
+              { id: 'line', label: 'Линия опоры', active: showSupportLine, toggle: () => setShowSupportLine((v) => !v), icon: Layers },
+              { id: 'bounds', label: 'Границы', active: showBounds, toggle: () => setShowBounds((v) => !v), icon: Eye },
+              ...(mode !== 'hero'
+                ? [
+                    {
+                      id: 'hero',
+                      label: 'Герой рядом',
+                      active: showHeroRef,
+                      toggle: () => setShowHeroRef((v) => !v),
+                      icon: Maximize2,
+                    },
+                  ]
+                : []),
+              {
+                id: 'frame',
+                label: 'Рамка клетки',
+                active: showContainerFrame,
+                toggle: () => setShowContainerFrame((v) => !v),
+                icon: Minimize2,
+              },
+            ].map((tog) => {
+              const Icon = tog.icon;
+              return (
+                <button
+                  key={tog.id}
+                  type="button"
+                  onClick={tog.toggle}
+                  aria-pressed={tog.active}
+                  className={`px-2 py-1 rounded-lg border font-bold inline-flex items-center gap-1 cursor-pointer ${
+                    tog.active
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                      : 'bg-white border-[#DFE9E7] text-[#667D82]'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{tog.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Size & Position Controls */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        {/* Size Controls */}
+        <div className="p-2.5 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-[#263D45]">Размер в кадре</span>
+            <span className="font-extrabold text-[#168E86] tabular-nums">
+              {Math.round(visualScale * 100)}%
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Уменьшить размер"
+              onClick={() => stepSize(-0.05)}
+              className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] font-extrabold cursor-pointer shrink-0"
+            >
+              −
+            </button>
+            <input
+              type="range"
+              aria-label="Размер объекта"
+              min={0.5}
+              max={1.8}
+              step={0.02}
+              value={visualScale}
+              onChange={(e) =>
+                onChange({ ...value, visualScale: Number(e.target.value) })
+              }
+              className="flex-1 accent-[#20B5A7]"
+            />
+            <button
+              type="button"
+              aria-label="Увеличить размер"
+              onClick={() => stepSize(0.05)}
+              className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] font-extrabold cursor-pointer shrink-0"
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        {/* Position / Vertical Surface Alignment Controls */}
+        <div className="p-2.5 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-[#263D45]">
+              {mode === 'hero'
+                ? 'Положение ног над опорой'
+                : mode === 'platform'
+                  ? 'Выравнивание верха опоры'
+                  : 'Смещение X / Y'}
+            </span>
+            <span className="font-extrabold text-[#168E86] tabular-nums">
+              {mode === 'hero'
+                ? `${verticalDisplayValue > 0 ? '+' : ''}${verticalDisplayValue} px`
+                : `X ${visualOffsetX} · Y ${verticalDisplayValue} px`}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {mode === 'hero' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => nudgeY(1)}
+                  className="flex-1 min-h-[32px] px-2.5 py-1 rounded-lg border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F2EE] text-[#116E67] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                  <span>Опустить героя</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => nudgeY(-1)}
+                  className="flex-1 min-h-[32px] px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-[#263D45] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                  <span>Поднять героя</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  aria-label="Сдвинуть влево"
+                  onClick={() => nudgeX(-2)}
+                  className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Сдвинуть вправо"
+                  onClick={() => nudgeX(2)}
+                  className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Поднять вверх"
+                  onClick={() => nudgeY(-2)}
+                  className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Опустить вниз"
+                  onClick={() => nudgeY(2)}
+                  className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+          {mode === 'platform' && (
+            <p className="text-[10px] text-[#667D82] leading-snug">
+              Сдвиг только визуальный — хитбокс опоры остаётся ровным по зелёной линии.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Action Footer: Reset position & Reversible Original Restore */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EDF3F2]">
+        <button
+          type="button"
+          onClick={handleResetPlacement}
+          className="px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-xs font-bold text-[#4C656C] hover:text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>Сбросить положение</span>
+        </button>
+
+        {canRevertOriginal && onRevertOriginal && (
+          <button
+            type="button"
+            disabled={revertingOriginal}
+            onClick={onRevertOriginal}
+            data-testid="revert-original-asset-btn"
+            className="px-3 py-1.5 rounded-xl border border-[#9679DD]/45 bg-[#F8F5FD] hover:bg-[#EFE8FC] text-xs font-extrabold text-[#5B3FA8] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span>
+              {revertingOriginal ? 'Возвращаем…' : 'Вернуть исходное изображение'}
+            </span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

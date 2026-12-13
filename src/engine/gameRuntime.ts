@@ -73,6 +73,48 @@ export interface RunnerAssetStatus {
   errorRef?: string;
 }
 
+export interface PhysicsDiagnosticsSnapshot {
+  active: boolean;
+  standingPlatformId: string;
+  isGrounded: boolean;
+  playerX: number;
+  playerY: number;
+  playerVx: number;
+  playerVy: number;
+  animState: string;
+  hitbox: { x: number; y: number; w: number; h: number };
+  footSupportBox: { x: number; y: number; w: number; h: number; halfW: number };
+  spriteRect: { x: number; y: number; w: number; h: number } | null;
+  lastSupportLossEvent: {
+    t: number;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    reason: string;
+  } | null;
+  lastFallFramesSnapshot: Array<{
+    t: number;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    grounded: boolean;
+    anim: string;
+    platId: string;
+  }> | null;
+  recentFrames: Array<{
+    t: number;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    grounded: boolean;
+    anim: string;
+    platId: string;
+  }>;
+}
+
 export interface RunnerEngineInstance {
   startGame: (fromLevelIdx?: number) => void;
   restartCurrentLevel?: () => void;
@@ -84,6 +126,7 @@ export interface RunnerEngineInstance {
   respawnAtCheckpoint?: () => void;
   togglePause: () => void;
   setShowHitboxes: (val: boolean) => void;
+  getPhysicsDiagnostics?: () => PhysicsDiagnosticsSnapshot;
   updateConfig: (
     nextCfg: RunnerGameConfig,
     nextAssetUrls?: Record<string, string>,
@@ -116,6 +159,7 @@ export function createRunnerEngineInstance(options: {
   initialState?: 'menu' | 'playing';
   initialLevelIndex?: number;
   showHitboxes?: boolean;
+  allowPhysicsDiagnostics?: boolean;
   useExternalThemedHud?: boolean;
   onStateChange: (snap: RunnerEngineSnapshot) => void;
   onAssetStatusChange?: (status: RunnerAssetStatus) => void;

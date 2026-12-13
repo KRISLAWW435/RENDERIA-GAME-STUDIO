@@ -358,3 +358,246 @@ export async function normalizePlatformImageFile(
     URL.revokeObjectURL(srcUrl);
   }
 }
+
+export interface ObjectGenerationFormatSpec {
+  ratio: string;
+  formatName: string;
+  hint: string;
+  explanation: string;
+  fillRule: string;
+}
+
+export type GeneratableObjectKind =
+  | 'platform'
+  | 'collectible'
+  | 'decor'
+  | 'hazard'
+  | 'enemy'
+  | 'hero'
+  | 'attack'
+  | 'panorama';
+
+export function getGenerationFormatSpecForKind(
+  kind: GeneratableObjectKind,
+  platformSize: PlatformSizeId = '2x1',
+  panoramaPreset: '21:9' | '4:1' | '8:1' = '4:1',
+): ObjectGenerationFormatSpec {
+  if (kind === 'platform') {
+    const spec = getPlatformSizeSpec(platformSize);
+    return {
+      ratio: spec.generationFormatRatio,
+      formatName: spec.generationFormatName,
+      hint: spec.generationFormatHint,
+      explanation: spec.generationFormatExplanation,
+      fillRule: spec.promptFormatRequirement,
+    };
+  }
+  if (kind === 'panorama') {
+    const labelMap: Record<'21:9' | '4:1' | '8:1', { name: string; desc: string }> = {
+      '21:9': {
+        name: 'Кинопанорама',
+        desc: 'Подходит для компактного и среднего уровня с плавным обзором.',
+      },
+      '4:1': {
+        name: 'Панорама',
+        desc: 'Оптимальный широкий формат для длинной прокрутки фона без повторов.',
+      },
+      '8:1': {
+        name: 'Сверхширокая панорама',
+        desc: 'Для длинного путешествия через несколько сменяющихся пейзажей.',
+      },
+    };
+    const info = labelMap[panoramaPreset];
+    return {
+      ratio: panoramaPreset,
+      formatName: info.name,
+      hint: `Формат для генерации: ${panoramaPreset} · ${info.name}`,
+      explanation: info.desc,
+      fillRule: 'единый непрерывный горизонтальный пейзаж без склеек и рамок',
+    };
+  }
+  if (kind === 'decor') {
+    return {
+      ratio: '1:1',
+      formatName: 'Профиль',
+      hint: 'Формат для генерации: 1:1 · Профиль',
+      explanation:
+        'Для декора лучше всего подходит квадратный формат 1:1 — предмет не обрежется и не станет слишком мелким.',
+      fillRule:
+        'один крупный объект по центру (75–85% высоты кадра), с аккуратным отступом от краёв и ровной нижней линией основания',
+    };
+  }
+  if (kind === 'hero' || kind === 'attack') {
+    return {
+      ratio: '1:1',
+      formatName: 'Профиль',
+      hint: 'Формат для генерации: 1:1 · Профиль',
+      explanation:
+        'Выбери квадратный формат 1:1 — герой, хвост, крылья и оружие целиком поместятся в кадр без обрезки.',
+      fillRule:
+        'герой целиком (от макушки/ушей до подошв ног, включая хвост и оружие), с отступом ~10% от краёв',
+    };
+  }
+  return {
+    ratio: '1:1',
+    formatName: 'Профиль',
+    hint: 'Формат для генерации: 1:1 · Профиль',
+    explanation:
+      'Выбери квадратный формат 1:1 — значки, бонусы, преграды и враги в нём получаются крупными и чёткими.',
+    fillRule:
+      'один выразительный объект по центру (занимает 75–85% кадра) без лишних пустых полей и мелкого мусора вокруг',
+  };
+}
+
+export interface NormalizedObjectSpriteResult {
+  file: File;
+  originalWidth: number;
+  originalHeight: number;
+  trimmedWidth: number;
+  trimmedHeight: number;
+  normalizedWidth: number;
+  normalizedHeight: number;
+  trimmedMarginPercent: number;
+  hasAlpha: boolean;
+}
+
+/**
+ * Normalizes collectibles, decor, hazards, and enemies proportionally by trimming
+ * excess empty transparent padding while leaving a 2px safety edge so wings, tails,
+ * glows, and outlines are never clipped.
+ */
+export async function normalizeObjectSpriteFile(
+  file: File,
+  maxOutputDim = 512,
+): Promise<NormalizedObjectSpriteResult> {
+  const srcUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Не удалось загрузить изображение объекта'));
+      el.src = srcUrl;
+    });
+
+    const origW = Math.max(1, img.naturalWidth);
+    const origH = Math.max(1, img.naturalHeight);
+    const workScale = Math.min(1, 1536 / Math.max(origW, origH));
+    const workW = Math.max(1, Math.round(origW * workScale));
+    const workH = Math.max(1, Math.round(origH * workScale));
+
+    const srcCanvas = document.createElement('canvas');
+    srcCanvas.width = workW;
+    srcCanvas.height = workH;
+    const srcCtx = srcCanvas.getContext('2d');
+    if (!srcCtx) {
+      throw new Error('Не удалось подготовить холст для обработки объекта');
+    }
+    srcCtx.imageSmoothingEnabled = workScale < 1;
+    if (workScale < 1) srcCtx.imageSmoothingQuality = 'high';
+    srcCtx.clearRect(0, 0, workW, workH);
+    srcCtx.drawImage(img, 0, 0, workW, workH);
+
+    const rgba = srcCtx.getImageData(0, 0, workW, workH).data;
+    const trimmed = trimTransparentBordersFromRgba(rgba, workW, workH, 20, 2);
+
+    let transparentCount = 0;
+    const totalPx = workW * workH;
+    for (let i = 3; i < rgba.length; i += 4) {
+      if (rgba[i] < 200) transparentCount++;
+    }
+    const hasAlpha = totalPx > 0 && transparentCount / totalPx >= 0.03;
+
+    // Only crop if there is alpha transparency; never crop opaque RGB screenshots blindly
+    const srcX = hasAlpha ? trimmed.x : 0;
+    const srcY = hasAlpha ? trimmed.y : 0;
+    const srcW = hasAlpha ? trimmed.width : workW;
+    const srcH = hasAlpha ? trimmed.height : workH;
+
+    const targetScale = Math.min(1, maxOutputDim / Math.max(srcW, srcH));
+    const outW = Math.max(1, Math.round(srcW * targetScale));
+    const outH = Math.max(1, Math.round(srcH * targetScale));
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outW;
+    outCanvas.height = outH;
+    const outCtx = outCanvas.getContext('2d');
+    if (!outCtx) {
+      throw new Error('Не удалось создать итоговый PNG объекта');
+    }
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+    outCtx.clearRect(0, 0, outW, outH);
+    outCtx.drawImage(srcCanvas, srcX, srcY, srcW, srcH, 0, 0, outW, outH);
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      outCanvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Не удалось сохранить подготовленный PNG'))),
+        'image/png',
+      );
+    });
+
+    const baseName = file.name.replace(/\.[^.]+$/, '');
+    const outFile = new File([blob], `${baseName}_prep.png`, { type: 'image/png' });
+    return {
+      file: outFile,
+      originalWidth: origW,
+      originalHeight: origH,
+      trimmedWidth: Math.round(srcW / workScale),
+      trimmedHeight: Math.round(srcH / workScale),
+      normalizedWidth: outW,
+      normalizedHeight: outH,
+      trimmedMarginPercent: hasAlpha ? Math.round(trimmed.emptyMarginRatio * 100) : 0,
+      hasAlpha,
+    };
+  } finally {
+    URL.revokeObjectURL(srcUrl);
+  }
+}
+
+/**
+ * Exact content bounds mapper matching runtime and editor coordinate space without
+ * ceil-padding hover gaps below the lowest sole/base row.
+ */
+export function mapSampledBoundsToNaturalRect(params: {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  sampleWidth: number;
+  sampleHeight: number;
+  naturalWidth: number;
+  naturalHeight: number;
+}): { x: number; y: number; w: number; h: number } {
+  const natW = Math.max(1, params.naturalWidth);
+  const natH = Math.max(1, params.naturalHeight);
+  const sw = Math.max(1, params.sampleWidth);
+  const sh = Math.max(1, params.sampleHeight);
+  if (params.maxX < params.minX || params.maxY < params.minY) {
+    return { x: 0, y: 0, w: natW, h: natH };
+  }
+  const scaleX = natW / sw;
+  const scaleY = natH / sh;
+  const x0 = Math.max(0, Math.round(params.minX * scaleX));
+  const y0 = Math.max(0, Math.round(params.minY * scaleY));
+  const x1 = Math.min(natW, Math.round((params.maxX + 1) * scaleX));
+  const y1 = Math.min(natH, Math.round((params.maxY + 1) * scaleY));
+  return {
+    x: x0,
+    y: y0,
+    w: Math.max(1, x1 - x0),
+    h: Math.max(1, y1 - y0),
+  };
+}
+
+export function resolveLevelBackgroundContrastVeil(
+  contrast?: 'natural' | 'softer' | 'lighter',
+): { alpha: number; color: string; label: string } {
+  if (contrast === 'softer') {
+    return { alpha: 0.24, color: 'rgba(244, 248, 247, 0.24)', label: 'Мягче' };
+  }
+  if (contrast === 'lighter') {
+    return { alpha: 0.42, color: 'rgba(255, 255, 255, 0.42)', label: 'Светлее' };
+  }
+  return { alpha: 0, color: 'rgba(255, 255, 255, 0)', label: 'Естественный' };
+}
+

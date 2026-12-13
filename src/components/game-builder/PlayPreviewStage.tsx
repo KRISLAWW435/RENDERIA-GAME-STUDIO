@@ -488,6 +488,7 @@ export function PlayPreviewStage({
       initialState: autoStartLevel ? 'playing' : 'menu',
       initialLevelIndex: activeLevelIndex,
       showHitboxes,
+      allowPhysicsDiagnostics: allowDebugToggles,
       useExternalThemedHud: !neutralTestMode,
       onStateChange: (nextSnap) => {
         setSnap(nextSnap);
@@ -846,6 +847,20 @@ export function PlayPreviewStage({
       >
         {editorPlaytestMinimal && onExitEditorPlaytest && (snap.mode === 'playing' || snap.mode === 'paused') && (
           <div className="absolute bottom-3 right-3 z-25 flex items-center gap-1.5">
+            {allowDebugToggles && (
+              <button
+                type="button"
+                data-testid="playtest-hitboxes-btn"
+                onClick={() => setShowHitboxes((v) => !v)}
+                className={`min-h-[34px] px-3 py-1.5 rounded-xl border text-xs font-extrabold cursor-pointer backdrop-blur-xs shadow-lg ${
+                  showHitboxes
+                    ? 'bg-[#FFF3EF] border-[#F28C69] text-[#B54325]'
+                    : 'bg-slate-950/78 hover:bg-slate-900/95 border-white/25 text-white/90'
+                }`}
+              >
+                Хитбоксы
+              </button>
+            )}
             <button
               type="button"
               data-testid="exit-playtest-btn"

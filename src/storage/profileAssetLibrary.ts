@@ -14,6 +14,7 @@ import type {
   AssetPurpose,
   AssetRecord,
   AudioSubcategory,
+  DecorPlacementMode,
   LibraryCategoryId,
   PlatformMaterialId,
   PlatformPlacementMode,
@@ -127,6 +128,12 @@ export interface UnifiedLibraryEntry {
   platformShape?: PlatformShapeId;
   platformMaterial?: PlatformMaterialId;
   platformPlacementMode?: PlatformPlacementMode;
+  decorPlacement?: DecorPlacementMode;
+  visualScale?: number;
+  visualOffsetX?: number;
+  visualOffsetY?: number;
+  surfaceOffsetPx?: number;
+  originalAssetId?: string;
   attackType?: 'melee' | 'ranged';
   aspectPreset?: '21:9' | '4:1' | '8:1';
   audioSubcategory?: AudioSubcategory;
@@ -345,6 +352,12 @@ export function profileAssetToLibraryEntry(asset: ProfileLibraryAsset): UnifiedL
     platformShape: asset.platformShape,
     platformMaterial: asset.platformMaterial,
     platformPlacementMode: asset.platformPlacementMode,
+    decorPlacement: asset.decorPlacement,
+    visualScale: asset.visualScale,
+    visualOffsetX: asset.visualOffsetX,
+    visualOffsetY: asset.visualOffsetY,
+    surfaceOffsetPx: asset.surfaceOffsetPx,
+    originalAssetId: asset.originalAssetId,
     attackType: asset.attackType,
     aspectPreset: asset.aspectPreset,
     audioSubcategory: asset.audioSubcategory,
@@ -394,6 +407,12 @@ export async function saveCustomAssetToLibrary(params: {
   platformShape?: PlatformShapeId;
   platformMaterial?: PlatformMaterialId;
   platformPlacementMode?: PlatformPlacementMode;
+  decorPlacement?: DecorPlacementMode;
+  visualScale?: number;
+  visualOffsetX?: number;
+  visualOffsetY?: number;
+  surfaceOffsetPx?: number;
+  originalAssetId?: string;
   attackType?: 'melee' | 'ranged';
   aspectPreset?: '21:9' | '4:1' | '8:1';
   audioSubcategory?: AudioSubcategory;
@@ -429,6 +448,12 @@ export async function saveCustomAssetToLibrary(params: {
     platformShape: params.platformShape,
     platformMaterial: params.platformMaterial,
     platformPlacementMode: params.platformPlacementMode,
+    decorPlacement: params.decorPlacement,
+    visualScale: params.visualScale,
+    visualOffsetX: params.visualOffsetX,
+    visualOffsetY: params.visualOffsetY,
+    surfaceOffsetPx: params.surfaceOffsetPx,
+    originalAssetId: params.originalAssetId,
     attackType: params.attackType,
     aspectPreset: params.aspectPreset,
     audioSubcategory: params.audioSubcategory,
@@ -593,6 +618,12 @@ export async function attachLibraryEntryToProject(params: {
     platformShape: entry.profileAsset.platformShape,
     platformMaterial: entry.profileAsset.platformMaterial,
     platformPlacementMode: entry.profileAsset.platformPlacementMode,
+    decorPlacement: entry.profileAsset.decorPlacement,
+    visualScale: entry.profileAsset.visualScale,
+    visualOffsetX: entry.profileAsset.visualOffsetX,
+    visualOffsetY: entry.profileAsset.visualOffsetY,
+    surfaceOffsetPx: entry.profileAsset.surfaceOffsetPx,
+    originalAssetId: entry.profileAsset.originalAssetId,
     createdAt: now,
   };
 

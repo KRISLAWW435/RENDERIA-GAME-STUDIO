@@ -543,7 +543,7 @@ export function UnifiedStudioView({
         worldTitle={worldTitle}
         initialCategory={creatorCategory}
         onClose={() => setCreatorOpen(false)}
-        onCreated={({ assetRecord, ref, category, enemyProfile, collectibleEffect }) => {
+        onCreated={({ assetRecord, backupRecord, ref, category, enemyProfile, collectibleEffect }) => {
           const tileCategory: TileCategory =
             category === 'block' ? 'platform' : category === 'decor' ? 'decor' : 'object';
           const tileKind: NonNullable<TilemapCell['kind']> =
@@ -585,7 +585,7 @@ export function UnifiedStudioView({
 
             return {
               ...prev,
-              assets: [assetRecord, ...prev.assets],
+              assets: backupRecord ? [assetRecord, backupRecord, ...prev.assets] : [assetRecord, ...prev.assets],
               runnerGame: {
                 ...prev.runnerGame,
                 levels: nextLevels,
@@ -594,6 +594,11 @@ export function UnifiedStudioView({
                   [ref]: {
                     ...(prev.runnerGame.objectSettings?.[ref] ?? {}),
                     title: assetRecord.label,
+                    visualScale: assetRecord.visualScale ?? 1,
+                    visualOffsetX: assetRecord.visualOffsetX ?? 0,
+                    visualOffsetY: assetRecord.visualOffsetY ?? 0,
+                    surfaceOffsetPx: assetRecord.surfaceOffsetPx ?? 0,
+                    ...(assetRecord.decorPlacement ? { decorPlacement: assetRecord.decorPlacement } : {}),
                     ...(collectibleEffect ? { effect: collectibleEffect } : {}),
                     ...(resolvedEnemyProfile ? { enemyConfig: resolvedEnemyProfile } : {}),
                   },

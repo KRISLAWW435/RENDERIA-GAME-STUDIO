@@ -29,6 +29,7 @@ import {
   getProjectUpdatedLabel,
   upsertProjectRecordInList,
 } from '../../utils/projectStatus';
+import { LESSON3_DESIGNER_PROMPTS } from '../../utils/markReflections';
 import { soundFx } from '../../utils/soundFx';
 import { ProjectPreviewThumb } from '../common/ProjectPreviewThumb';
 import { AssetBlobImage } from '../common/SpriteImage';
@@ -545,6 +546,64 @@ export function PortfolioView({
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Designer Reflections: «Мои решения как геймдизайнера» */}
+      <div
+        data-testid="portfolio-designer-reflections"
+        className="bg-white rounded-3xl border border-[#DFE9E7] p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display font-extrabold text-lg text-[#263D45] flex items-center gap-2">
+            <MessageSquare className="w-5 h-5 text-[#168E86]" />
+            <span>Мои решения как геймдизайнера</span>
+          </h2>
+          <span className="text-xs font-bold text-[#667D82]">
+            {detailProject.designerReflections?.length
+              ? `Записей: ${detailProject.designerReflections.length}`
+              : 'Урок 3'}
+          </span>
+        </div>
+
+        {detailProject.designerReflections && detailProject.designerReflections.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {detailProject.designerReflections.map((entry) => {
+              const badge = LESSON3_DESIGNER_PROMPTS[entry.trigger]?.badge || 'Решение автора';
+              return (
+                <div
+                  key={entry.id}
+                  className="p-4 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2 text-xs"
+                >
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#6E52B8]">
+                    {badge}
+                  </div>
+                  <div className="font-extrabold text-[#263D45] leading-snug">
+                    {entry.question}
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-[#DFE9E7] space-y-1">
+                    {entry.selectedOptionLabel && (
+                      <div className="font-bold text-[#168E86]">
+                        Ответ: {entry.selectedOptionLabel}
+                      </div>
+                    )}
+                    {entry.answerText && (
+                      <div className="text-[#4C656C]">«{entry.answerText}»</div>
+                    )}
+                  </div>
+                  {entry.markFeedback && (
+                    <div className="p-2.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/35 text-[#116E67] font-semibold leading-relaxed">
+                      Марк: {entry.markFeedback}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-xs text-[#667D82]">
+            Отвечай на вопросы Марка во время настройки миссии и проверки Уровня 2 — все твои дизайнерские решения появятся здесь.
+          </p>
+        )}
       </div>
 
       {/* Student Reflection (interactive for active project, read-only history otherwise) */}

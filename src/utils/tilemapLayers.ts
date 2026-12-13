@@ -1,4 +1,4 @@
-import type { TilemapCell, TilemapLevelData } from '../types/project';
+import type { DecorPlacementMode, TilemapCell, TilemapLevelData } from '../types/project';
 
 export type DecorSupportMode = 'ground' | 'air';
 
@@ -59,14 +59,24 @@ export function getTilemapGameplayCells(
   return tilemap.cells.filter((c) => c && resolveCellLayerKind(c) !== 'decor');
 }
 
-export function getDecorSupportMode(ref: string, title?: string): DecorSupportMode {
+export function getDecorSupportMode(
+  ref: string,
+  title?: string,
+  decorPlacement?: DecorPlacementMode,
+): DecorSupportMode {
+  if (decorPlacement === 'floating' || decorPlacement === 'background') {
+    return 'air';
+  }
+  if (decorPlacement === 'ground' || decorPlacement === 'platform') {
+    return 'ground';
+  }
   const lowerRef = (ref || '').toLowerCase();
   const lowerTitle = (title || '').toLowerCase();
   if (
     lowerRef.includes('decor-crystals') ||
     lowerRef.includes('decor-glow') ||
     lowerRef.includes('decor-lantern') ||
-    /кристалл|crystal|glow|sparkle|effect|эффект|свеч|огон|фонар|облак|звезд|маги|aurora|particle/i.test(
+    /кристалл|crystal|glow|sparkle|effect|эффект|свеч|огон|фонар|облак|звезд|маги|aurora|particle|парящ|floating/i.test(
       lowerTitle,
     )
   ) {
@@ -81,6 +91,7 @@ export function validateDecorPlacement(
   row: number,
   ref: string,
   title?: string,
+  decorPlacement?: DecorPlacementMode,
 ): { ok: boolean; reason?: string } {
   if (col < 0 || col >= tilemap.cols || row < 0 || row >= tilemap.rows) {
     return { ok: false, reason: 'Координаты выходят за пределы карты.' };
@@ -94,13 +105,13 @@ export function validateDecorPlacement(
   const hasSolidAtTarget = (tilemap.cells || []).some(
     (c) => c.col === col && c.row === row && resolveCellLayerKind(c) === 'solid',
   );
-  if (hasSolidAtTarget) {
+  if (hasSolidAtTarget && decorPlacement !== 'background') {
     return {
       ok: false,
       reason: 'Нельзя поставить декор внутрь твёрдого блока — ставь его на поверхность или рядом с объектами.',
     };
   }
-  if (getDecorSupportMode(ref, title) === 'ground') {
+  if (getDecorSupportMode(ref, title, decorPlacement) === 'ground') {
     const hasSupportBelow = (tilemap.cells || []).some(
       (c) => c.col === col && c.row === row + 1 && resolveCellLayerKind(c) === 'solid',
     );
@@ -123,7 +134,14 @@ export function placeDecorCellOnTilemap(
   newCell: TilemapCell,
   title?: string,
 ): { ok: boolean; tilemap: TilemapLevelData; changed: boolean; reason?: string } {
-  const validation = validateDecorPlacement(tilemap, newCell.col, newCell.row, newCell.ref, title);
+  const validation = validateDecorPlacement(
+    tilemap,
+    newCell.col,
+    newCell.row,
+    newCell.ref,
+    title,
+    newCell.decorPlacement,
+  );
   if (!validation.ok) {
     return { ok: false, tilemap, changed: false, reason: validation.reason };
   }
@@ -136,7 +154,11 @@ export function placeDecorCellOnTilemap(
 
   const existingDecor = getTilemapDecorCells(tilemap);
   const alreadySame = existingDecor.some(
-    (c) => c.col === normalizedNew.col && c.row === normalizedNew.row && c.ref === normalizedNew.ref,
+    (c) =>
+      c.col === normalizedNew.col &&
+      c.row === normalizedNew.row &&
+      c.ref === normalizedNew.ref &&
+      c.decorPlacement === normalizedNew.decorPlacement,
   );
   // Migrate any legacy decor out of `cells` while keeping ALL non-decor gameplay cells (bombs, coins, enemies, etc.) untouched
   const nextGameplayCells = getTilemapGameplayCells(tilemap);
@@ -217,7 +239,7 @@ export function buildSpanPlatformCells(params: {
 /**
  * Places non-decor gameplay cells (solid blocks or foreground objects) onto `cells`
  * while preserving the separate `decorCells` visual layer for non-solid objects.
- * If replacing any cell of an existing multi-cell platform group, clears the whole old group cleanly.
+ * Background decor survives even when solid blocks are placed over it.
  */
 export function placeGameplayCellsOnTilemap(
   tilemap: TilemapLevelData,
@@ -246,7 +268,10 @@ export function placeGameplayCellsOnTilemap(
   }
 
   const nextDecorCells = placesSolid
-    ? allDecor.filter((d) => !(d.row === row && targetCols.includes(d.col)))
+    ? allDecor.filter(
+        (d) =>
+          !(d.row === row && targetCols.includes(d.col) && d.decorPlacement !== 'background'),
+      )
     : allDecor;
 
   return {

@@ -1041,15 +1041,10 @@ export function evaluateStepRequirements(
   if (step.interactionType === 'game-rules') {
     const rules = project.runnerGame.gameRules;
     const primaryType = rules?.primaryGoal?.type || rules?.goalTemplateId;
-    const hasGoal = Boolean(primaryType);
-    const customNote =
-      rules?.primaryGoal?.type === 'custom'
-        ? rules.primaryGoal.customNote
-        : rules?.customGoalNote;
-    const customOk = primaryType !== 'custom' || (customNote?.trim().length ?? 0) >= 2;
+    const hasGoal = Boolean(primaryType && primaryType !== 'custom');
     const rulesConfirmed = Boolean(stepState?.interactionData?.rulesConfirmed);
     const items: DirectorChecklistItem[] = [
-      { id: 'rules-goal', label: 'Выбрана главная цель прохождения уровня', done: hasGoal && customOk },
+      { id: 'rules-goal', label: 'Выбрана главная цель прохождения уровня', done: hasGoal },
       {
         id: 'rules-confirm',
         label: 'Правила и цели настроены или явно подтверждены',

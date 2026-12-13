@@ -414,9 +414,41 @@ export function resolveLevelPrimaryGoal(
 }
 
 export function describeLevelGoalForChild(goal: PrimaryGoalConfig): string {
+  const hasMultiConditions = Boolean(
+    goal.collectCount ||
+      goal.collectObjectRef ||
+      (goal.enemyGoalMode && goal.enemyGoalMode !== 'none') ||
+      goal.defeatEnemyCount ||
+      goal.defeatBoss ||
+      goal.activateAllCheckpoints ||
+      goal.collectKey,
+  );
+  if (hasMultiConditions) {
+    const parts: string[] = [];
+    const cnt = Math.max(0, Number(goal.collectCount ?? goal.targetCount ?? 0) || 0);
+    if (cnt > 0) {
+      parts.push(`собрать ${cnt} ${cnt === 1 ? 'предмет' : cnt < 5 ? 'предмета' : 'предметов'}`);
+    }
+    if (goal.enemyGoalMode === 'count' && (goal.defeatEnemyCount || 0) > 0) {
+      const eCnt = Math.max(1, Number(goal.defeatEnemyCount) || 1);
+      parts.push(`победить ${eCnt} ${eCnt === 1 ? 'врага' : 'врагов'}`);
+    } else if (goal.enemyGoalMode === 'all') {
+      parts.push('победить всех врагов');
+    }
+    if (goal.defeatBoss) parts.push('победить босса');
+    if (goal.activateAllCheckpoints) parts.push('активировать все чекпоинты');
+    if (goal.collectKey) parts.push('найти специальный ключ');
+    if ((goal.timerSeconds || 0) > 0) {
+      parts.push(`успеть за ${Math.max(10, Number(goal.timerSeconds) || 45)} сек.`);
+    }
+    if (parts.length > 0) {
+      const text = parts.join(', ');
+      return `${text.charAt(0).toUpperCase()}${text.slice(1)} и добраться до финишного портала.`;
+    }
+  }
   if (goal.type === 'collect_n') {
     const cnt = Math.max(1, Number(goal.targetCount) || 3);
-    return `Собери ${cnt} ${cnt === 1 ? 'предмет' : cnt < 5 ? 'предмета' : 'предметов'} на маршруте, чтобы сразу победить.`;
+    return `Собери ${cnt} ${cnt === 1 ? 'предмет' : cnt < 5 ? 'предмета' : 'предметов'} на маршруте и доберись до финишного портала.`;
   }
   if (goal.type === 'collect_and_portal') {
     const cnt = Math.max(1, Number(goal.targetCount) || 3);
@@ -427,10 +459,7 @@ export function describeLevelGoalForChild(goal: PrimaryGoalConfig): string {
     return `Доберись до финишного портала быстрее чем за ${secs} секунд.`;
   }
   if (goal.type === 'defeat_boss') {
-    return 'Победи босса на арене уровня.';
-  }
-  if (goal.type === 'custom') {
-    return goal.customNote?.trim() || goal.label || 'Выполни особую цель уровня и доберись до финиша.';
+    return 'Победи босса уровня и доберись до финишного портала.';
   }
   return 'Пройди созданный маршрут и доберись до финишного портала.';
 }

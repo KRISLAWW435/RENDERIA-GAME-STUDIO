@@ -13,6 +13,7 @@ import {
   ensureLesson3Level2FromLevel1,
 } from '../../../storage/projectFactory';
 import type {
+  DesignerReflectionTrigger,
   Lesson3QuestId,
   LibraryCategoryId,
   Project,
@@ -23,6 +24,7 @@ import type {
 } from '../../../types/project';
 import { resolveEffectiveHeroConfig } from '../../../utils/heroConfig';
 import { LESSON3_LEVEL2_QUESTS } from '../../../utils/lesson3Prompts';
+import { resolveNormalizedMissionConfig } from '../../../utils/missionConstructor';
 import { analyzePlatformerPassability } from '../../../utils/platformerPassability';
 import { soundFx } from '../../../utils/soundFx';
 import { getMarkSpriteKey } from '../../../utils/spriteAssets';
@@ -33,6 +35,7 @@ import {
 } from '../../game-builder/CustomObjectCreatorModal';
 import { TilemapEditor } from '../../game-builder/TilemapEditor';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
+import { MarkReflectionCard } from '../MarkReflectionCard';
 
 interface Lesson3Level2StepProps {
   project: Project;
@@ -63,6 +66,21 @@ export function Lesson3Level2Step({
     nonce: number;
   } | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [activeReflectionTrigger, setActiveReflectionTrigger] =
+    useState<DesignerReflectionTrigger | null>(null);
+  const [dismissedReflections, setDismissedReflections] = useState<
+    Record<string, boolean>
+  >({});
+
+  const savedReflectionTriggers = useMemo(
+    () => new Set((project.designerReflections ?? []).map((r) => r.trigger)),
+    [project.designerReflections],
+  );
+
+  const maybeOpenReflection = (trigger: DesignerReflectionTrigger) => {
+    if (savedReflectionTriggers.has(trigger) || dismissedReflections[trigger]) return;
+    setActiveReflectionTrigger((prev) => prev || trigger);
+  };
 
   // Ensure Level 2 exists safely via deep clone of Level 1 without overwriting Level 1
   useEffect(() => {
@@ -160,6 +178,21 @@ export function Lesson3Level2Step({
     eventLabel?: string,
     eventDetail?: string,
   ) => {
+    if (patch.primaryGoal) {
+      maybeOpenReflection('mission_configured');
+    } else if (patch.tilemap) {
+      const prevCount = level2?.tilemap?.cells?.length ?? 0;
+      const nextCount = patch.tilemap.cells?.length ?? 0;
+      const interactivePlaced = (patch.tilemap.cells ?? []).filter(
+        (c) =>
+          c.kind === 'collectible' ||
+          c.kind === 'enemy' ||
+          c.kind === 'checkpoint',
+      ).length;
+      if (nextCount > prevCount && interactivePlaced >= 2) {
+        maybeOpenReflection('objects_placed');
+      }
+    }
     onUpdateProject((prev) => {
       const nextLevels = prev.runnerGame.levels.map((lvl, idx) =>
         idx === 1 ? { ...lvl, ...patch } : lvl,
@@ -393,6 +426,26 @@ export function Lesson3Level2Step({
         )}
       </div>
 
+      {/* Non-blocking single-question Mark reflection card */}
+      {activeReflectionTrigger && (
+        <MarkReflectionCard
+          project={project}
+          trigger={activeReflectionTrigger}
+          missionSummary={
+            resolveNormalizedMissionConfig(level2, project.runnerGame.gameRules)
+              .label
+          }
+          onUpdateProject={onUpdateProject}
+          onDismiss={() => {
+            setDismissedReflections((prev) => ({
+              ...prev,
+              [activeReflectionTrigger]: true,
+            }));
+            setActiveReflectionTrigger(null);
+          }}
+        />
+      )}
+
       {/* Embedded TilemapEditor Locked to Level 2 (preserves Level 1) */}
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-2 sm:p-3">
         <div className="px-2 pb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#667D82]">
@@ -430,7 +483,18 @@ export function Lesson3Level2Step({
             setCustomCreatorCategory(cat || 'block');
             setCustomCreatorOpen(true);
           }}
+          onPlayTested={() => {
+            maybeOpenReflection('first_playtest');
+          }}
           onPlayProgressExtra={(info) => {
+            if (info.completed) {
+              if (
+                !savedReflectionTriggers.has('level_completed') &&
+                !dismissedReflections.level_completed
+              ) {
+                setActiveReflectionTrigger('level_completed');
+              }
+            }
             if (!info.completed && !info.attacked) return;
             onUpdateProject((prev) => {
               const prevM3 = prev.missions['mission-03'] ?? {
@@ -474,7 +538,7 @@ export function Lesson3Level2Step({
         worldTitle={project.gameBrief.world || 'Игровой мир'}
         initialCategory={customCreatorCategory}
         onClose={() => setCustomCreatorOpen(false)}
-        onCreated={({ ref, assetRecord, category, collectibleEffect, enemyProfile }) => {
+        onCreated={({ ref, assetRecord, backupRecord, category, collectibleEffect, enemyProfile }) => {
           const tileCategory: TileCategory =
             category === 'block'
               ? 'platform'
@@ -493,7 +557,7 @@ export function Lesson3Level2Step({
                     : 'hazard';
           onUpdateProject((prev) => ({
             ...prev,
-            assets: [assetRecord, ...prev.assets],
+            assets: backupRecord ? [assetRecord, backupRecord, ...prev.assets] : [assetRecord, ...prev.assets],
             runnerGame: {
               ...prev.runnerGame,
               objectSettings: {
@@ -501,6 +565,11 @@ export function Lesson3Level2Step({
                 [ref]: {
                   ...(prev.runnerGame.objectSettings?.[ref] ?? {}),
                   title: assetRecord.label,
+                  visualScale: assetRecord.visualScale ?? 1,
+                  visualOffsetX: assetRecord.visualOffsetX ?? 0,
+                  visualOffsetY: assetRecord.visualOffsetY ?? 0,
+                  surfaceOffsetPx: assetRecord.surfaceOffsetPx ?? 0,
+                  ...(assetRecord.decorPlacement ? { decorPlacement: assetRecord.decorPlacement } : {}),
                   ...(collectibleEffect ? { effect: collectibleEffect } : {}),
                   ...(enemyProfile ? { enemyConfig: enemyProfile } : {}),
                 },

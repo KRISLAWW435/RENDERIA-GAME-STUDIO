@@ -14,6 +14,8 @@ import {
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
+import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
+import { restoreOriginalAssetFile } from '../../../storage/assetOriginalBackup';
 import type {
   EnemyAttackType,
   EnemyBehavior,
@@ -36,6 +38,10 @@ import {
 import { getBuiltinEnemyFrameRefs } from '../../../utils/enemySprites';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage } from '../../common/SpriteImage';
+import {
+  UnifiedAssetTransformEditor,
+  type UnifiedAssetTransformValue,
+} from '../../common/UnifiedAssetTransformEditor';
 
 interface EnemyStudioPanelProps {
   project: Project;
@@ -68,6 +74,10 @@ export function EnemyStudioPanel({
   const [movementFilter, setMovementFilter] = useState<'all' | EnemyMovementType>('all');
   const [selectedRef, setSelectedRef] = useState<string>(BUILTIN_ENEMY_CATALOG[0].ref);
   const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
+  const [resolvedCustomUrls, setResolvedCustomUrls] = useState<Record<string, string>>({});
+  const [heroRefUrl, setHeroRefUrl] = useState<string | undefined>(undefined);
+  const [surfaceRefUrl, setSurfaceRefUrl] = useState<string | undefined>(undefined);
+  const [revertingOriginal, setRevertingOriginal] = useState(false);
   const [animFrameIdx, setAnimFrameIdx] = useState(0);
 
   useEffect(() => {
@@ -160,6 +170,58 @@ export function EnemyStudioPanel({
 
   const activeProfile = activeEntry.profile;
   const activeCapabilities = activeEntry.caps;
+
+  useEffect(() => {
+    let active = true;
+    const objectUrls: string[] = [];
+    const resolveAny = async (ref?: string): Promise<string | undefined> => {
+      if (!ref) return undefined;
+      if (ref.startsWith('blob:')) {
+        const rec = await getAssetBlob(project.projectId, ref.slice(5));
+        if (!rec?.blob) return undefined;
+        const url = URL.createObjectURL(rec.blob);
+        objectUrls.push(url);
+        return url;
+      }
+      if (ref.startsWith('preset:')) {
+        return (await resolvePresetAssetDataUrlAsync(ref)) || resolvePresetAssetDataUrl(ref);
+      }
+      return ref;
+    };
+
+    const firstSolidRef =
+      project.runnerGame.levels[0]?.tilemap?.cells.find((c) => c.kind === 'solid')?.ref || '';
+    const surfaceRef =
+      project.runnerGame.levels[0]?.groundRef || firstSolidRef || 'preset:tile:forest-ground';
+
+    void (async () => {
+      const [enemyUrl, heroUrl, surfUrl] = await Promise.all([
+        resolveAny(activeEntry.ref),
+        resolveAny(project.runnerGame.character.poses.idle),
+        resolveAny(surfaceRef),
+      ]);
+      if (!active) {
+        objectUrls.forEach((u) => URL.revokeObjectURL(u));
+        return;
+      }
+      if (enemyUrl) {
+        setResolvedCustomUrls((prev) => ({ ...prev, [activeEntry.ref]: enemyUrl }));
+      }
+      setHeroRefUrl(heroUrl);
+      setSurfaceRefUrl(surfUrl);
+    })();
+
+    return () => {
+      active = false;
+      objectUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [
+    project.projectId,
+    project.assets.length,
+    activeEntry.ref,
+    project.runnerGame.character.poses.idle,
+    project.runnerGame.levels,
+  ]);
 
   const updateEnemyProfile = (ref: string, patch: Partial<EnemyProfileConfig>) => {
     const merged: EnemyProfileConfig = {
@@ -718,6 +780,124 @@ export function EnemyStudioPanel({
               </span>
             </div>
           )}
+
+          {(() => {
+            const activeObjSetting = project.runnerGame.objectSettings?.[activeEntry.ref];
+            const customAsset = activeEntry.isCustom
+              ? project.assets.find((a) => a.assetId === activeEntry.assetId)
+              : undefined;
+            const enemyImageUrl = activeEntry.isCustom
+              ? resolvedCustomUrls[activeEntry.ref]
+              : resolvedCustomUrls[activeEntry.ref] ||
+                thumbUrls[activeEntry.ref] ||
+                resolvePresetAssetDataUrl(activeEntry.ref);
+            const transformValue: UnifiedAssetTransformValue = {
+              visualScale: activeObjSetting?.visualScale ?? customAsset?.visualScale ?? 1,
+              visualOffsetX: activeObjSetting?.visualOffsetX ?? customAsset?.visualOffsetX ?? 0,
+              visualOffsetY: activeObjSetting?.visualOffsetY ?? customAsset?.visualOffsetY ?? 0,
+            };
+            const canRevert = Boolean(activeEntry.isCustom && customAsset?.originalAssetId);
+
+            return (
+              <UnifiedAssetTransformEditor
+                mode="enemy"
+                compact
+                title="Размер и положение врага относительно героя и опоры"
+                imageSrc={enemyImageUrl}
+                imageAlt={activeProfile.name}
+                heroReferenceSrc={heroRefUrl}
+                platformSurfaceSrc={surfaceRefUrl}
+                enemyMovementType={activeCapabilities.movementType}
+                value={transformValue}
+                canRevertOriginal={canRevert}
+                revertingOriginal={revertingOriginal}
+                onChange={(next) => {
+                  onUpdateProject((prev) => ({
+                    ...prev,
+                    assets: prev.assets.map((a) =>
+                      `blob:${a.assetId}` === activeEntry.ref
+                        ? {
+                            ...a,
+                            visualScale: next.visualScale,
+                            visualOffsetX: next.visualOffsetX,
+                            visualOffsetY: next.visualOffsetY,
+                          }
+                        : a,
+                    ),
+                    runnerGame: {
+                      ...prev.runnerGame,
+                      objectSettings: {
+                        ...(prev.runnerGame.objectSettings ?? {}),
+                        [activeEntry.ref]: {
+                          ...(prev.runnerGame.objectSettings?.[activeEntry.ref] ?? {}),
+                          title: activeProfile.name,
+                          visualScale: next.visualScale,
+                          visualOffsetX: next.visualOffsetX,
+                          visualOffsetY: next.visualOffsetY,
+                        },
+                      },
+                    },
+                  }));
+                }}
+                onRevertOriginal={
+                  canRevert && customAsset?.originalAssetId
+                    ? async () => {
+                        setRevertingOriginal(true);
+                        try {
+                          const restored = await restoreOriginalAssetFile({
+                            projectId: project.projectId,
+                            originalAssetId: customAsset.originalAssetId!,
+                            fallbackAssetId: activeEntry.assetId,
+                          });
+                          if (!restored) return;
+                          await saveAssetBlob(
+                            project.projectId,
+                            activeEntry.assetId,
+                            restored,
+                            restored.name,
+                          );
+                          const objUrl = URL.createObjectURL(restored);
+                          setResolvedCustomUrls((prev) => ({
+                            ...prev,
+                            [activeEntry.ref]: objUrl,
+                          }));
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            assets: prev.assets.map((a) =>
+                              a.assetId === activeEntry.assetId
+                                ? {
+                                    ...a,
+                                    fileName: restored.name,
+                                    size: restored.size,
+                                    visualScale: 1,
+                                    visualOffsetX: 0,
+                                    visualOffsetY: 0,
+                                  }
+                                : a,
+                            ),
+                            runnerGame: {
+                              ...prev.runnerGame,
+                              objectSettings: {
+                                ...(prev.runnerGame.objectSettings ?? {}),
+                                [activeEntry.ref]: {
+                                  ...(prev.runnerGame.objectSettings?.[activeEntry.ref] ?? {}),
+                                  visualScale: 1,
+                                  visualOffsetX: 0,
+                                  visualOffsetY: 0,
+                                },
+                              },
+                            },
+                          }));
+                          soundFx.playSuccess();
+                        } finally {
+                          setRevertingOriginal(false);
+                        }
+                      }
+                    : undefined
+                }
+              />
+            );
+          })()}
         </div>
       </div>
     </div>

@@ -33,6 +33,7 @@ import { introVoice } from '../../audio/introVoiceEngine';
 import { getBuiltinMeleeAudioMap, getBuiltinShootAudioMap } from '../../audio/audioEngine';
 import { GameIntroOverlay } from './GameIntroOverlay';
 import { GameUiStageOverlay } from './GameUiStageOverlay';
+import { MissionBriefingOverlay } from './MissionBriefingOverlay';
 
 interface PlayPreviewStageProps {
   project: Project;
@@ -119,6 +120,8 @@ export function PlayPreviewStage({
   const launchInProgressRef = useRef(false);
   const lastLaunchAtRef = useRef(0);
   const [introScreenOpen, setIntroScreenOpen] = useState(false);
+  const [missionBriefingOpen, setMissionBriefingOpen] = useState(false);
+  const [briefingLevelIndex, setBriefingLevelIndex] = useState(0);
 
   const [stageScale, setStageScale] = useState(1);
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(fullscreenOnly);
@@ -555,9 +558,10 @@ export function PlayPreviewStage({
       onLaunchPhaseChangeRef.current?.(introScreenOpen ? 'intro' : 'menu');
     } else {
       if (introScreenOpen) setIntroScreenOpen(false);
+      if (missionBriefingOpen) setMissionBriefingOpen(false);
       onLaunchPhaseChangeRef.current?.('level');
     }
-  }, [snap.mode, introScreenOpen]);
+  }, [snap.mode, introScreenOpen, missionBriefingOpen]);
 
   // Allow Lesson 3 Launch Sequence Preview to jump to Menu / Intro / Level 1 on demand
   useEffect(() => {
@@ -565,6 +569,7 @@ export function PlayPreviewStage({
     if (previewPhaseCommand.phase === 'menu') {
       introVoice.stop();
       setIntroScreenOpen(false);
+      setMissionBriefingOpen(false);
       launchInProgressRef.current = false;
       if (snap.mode !== 'menu') {
         engineRef.current?.returnToMenu();
@@ -573,6 +578,7 @@ export function PlayPreviewStage({
     }
     if (previewPhaseCommand.phase === 'intro') {
       launchInProgressRef.current = false;
+      setMissionBriefingOpen(false);
       if (snap.mode !== 'menu') {
         engineRef.current?.returnToMenu();
       }
@@ -582,6 +588,7 @@ export function PlayPreviewStage({
     if (previewPhaseCommand.phase === 'level') {
       introVoice.stop();
       setIntroScreenOpen(false);
+      setMissionBriefingOpen(false);
       launchInProgressRef.current = false;
       engineRef.current?.startGame(0);
     }
@@ -629,10 +636,21 @@ export function PlayPreviewStage({
     lastLaunchAtRef.current = now;
     introVoice.stop();
     setIntroScreenOpen(false);
+    setMissionBriefingOpen(false);
     tryLockLandscapeOrientation();
     onPlayTested?.();
     engineRef.current?.startGame(levelIdx);
     canvasRef.current?.focus({ preventScroll: true });
+  };
+
+  const openMissionBriefingOrStart = (levelIdx = 0) => {
+    if (!neutralTestMode && !autoStartLevel && cfg.levels[levelIdx]) {
+      setIntroScreenOpen(false);
+      setBriefingLevelIndex(levelIdx);
+      setMissionBriefingOpen(true);
+      return;
+    }
+    commitStartLevel(levelIdx);
   };
 
   const handleLaunch = (levelIdx = 0) => {
@@ -646,9 +664,16 @@ export function PlayPreviewStage({
         (intro.text?.trim() || intro.title?.trim()),
     );
     if (isFromMenu && previewTarget === 'menu' && levelIdx === 0 && hasEnabledIntro) {
-      if (introScreenOpen || launchInProgressRef.current) return;
+      if (introScreenOpen || missionBriefingOpen || launchInProgressRef.current) return;
       tryLockLandscapeOrientation();
+      setBriefingLevelIndex(0);
       setIntroScreenOpen(true);
+      return;
+    }
+    if (isFromMenu && !neutralTestMode && !autoStartLevel) {
+      if (missionBriefingOpen || launchInProgressRef.current) return;
+      tryLockLandscapeOrientation();
+      openMissionBriefingOrStart(levelIdx);
       return;
     }
     commitStartLevel(levelIdx);
@@ -1014,7 +1039,7 @@ export function PlayPreviewStage({
             uiConfig={project.runnerGame.uiConfig}
             snap={snap}
             stageScale={stageScale}
-            suppressPauseOverlay={introScreenOpen}
+            suppressPauseOverlay={introScreenOpen || missionBriefingOpen}
             onTogglePause={() => {
               engineRef.current?.togglePause();
               canvasRef.current?.focus({ preventScroll: true });
@@ -1042,6 +1067,7 @@ export function PlayPreviewStage({
             onReturnToMenu={() => {
               introVoice.stop();
               setIntroScreenOpen(false);
+              setMissionBriefingOpen(false);
               launchInProgressRef.current = false;
               engineRef.current?.returnToMenu();
             }}
@@ -1049,15 +1075,26 @@ export function PlayPreviewStage({
           />
         )}
 
-        {/* Cinematic Game Opening Story Screen (Main Menu PLAY -> Intro -> Level 1) */}
+        {/* Cinematic Game Opening Story Screen (Main Menu PLAY -> Intro -> Mission Briefing -> Level 1) */}
         {introScreenOpen && snap.mode === 'menu' && (
           <GameIntroOverlay
             project={project}
             stageScale={stageScale}
             audioUrlMap={blobUrls}
             voicePreviewEnabled={introVoicePreviewEnabled}
-            onSkip={() => commitStartLevel(0)}
-            onStartAdventure={() => commitStartLevel(0)}
+            onSkip={() => openMissionBriefingOrStart(0)}
+            onStartAdventure={() => openMissionBriefingOrStart(0)}
+          />
+        )}
+
+        {/* Pre-Level "ТВОЯ МИССИЯ" Briefing Card */}
+        {missionBriefingOpen && snap.mode === 'menu' && (
+          <MissionBriefingOverlay
+            project={project}
+            levelIndex={briefingLevelIndex}
+            stageScale={stageScale}
+            onStart={() => commitStartLevel(briefingLevelIndex)}
+            onSkip={() => commitStartLevel(briefingLevelIndex)}
           />
         )}
       </div>

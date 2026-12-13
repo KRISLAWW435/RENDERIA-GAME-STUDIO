@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Eye, Gamepad2, Grid, Play, Sparkles } from 'lucide-react';
 import { getAssetBlob } from '../../storage/indexeddb';
-import type { PlatformSizeId, Project, ThemeId } from '../../types/project';
+import type { ObjectItemSettings, PlatformSizeId, Project, ThemeId } from '../../types/project';
 import { getPlatformSizeSpec } from '../../utils/lesson3Prompts';
 import { inferThemeIdFromWorld } from '../../utils/levelEditorLibrary';
 import { BACKGROUND_PRESETS, resolvePresetAssetDataUrl } from '../../assets/starterLibrary';
-import { computeProportionalPlatformFit } from '../../utils/platformNormalization';
+import {
+  computeProportionalPlatformFit,
+  mapSampledBoundsToNaturalRect,
+  resolveLevelBackgroundContrastVeil,
+} from '../../utils/platformNormalization';
 import { soundFx } from '../../utils/soundFx';
 
 export type PlatformPreviewTab = 'transparency' | 'grid' | 'ingame';
@@ -25,6 +29,10 @@ interface PlatformPreviewPanelProps {
   large?: boolean;
   normalizationNote?: string;
   aspectWarning?: string;
+  transformOverride?: Pick<
+    ObjectItemSettings,
+    'visualScale' | 'visualOffsetX' | 'visualOffsetY' | 'surfaceOffsetPx'
+  >;
 }
 
 const WORLD_SKY_COLORS: Record<ThemeId, [string, string]> = {
@@ -42,7 +50,7 @@ function computeOpaqueCropBounds(img: HTMLImageElement) {
   const h = Math.max(1, img.naturalHeight || 1);
   const fallback = { sx: 0, sy: 0, sw: w, sh: h };
   try {
-    const scale = Math.min(1, 160 / Math.max(w, h));
+    const scale = Math.min(1, 200 / Math.max(w, h));
     const sw = Math.max(1, Math.round(w * scale));
     const sh = Math.max(1, Math.round(h * scale));
     const c = document.createElement('canvas');
@@ -50,6 +58,7 @@ function computeOpaqueCropBounds(img: HTMLImageElement) {
     c.height = sh;
     const g = c.getContext('2d');
     if (!g) return fallback;
+    g.clearRect(0, 0, sw, sh);
     g.drawImage(img, 0, 0, sw, sh);
     const data = g.getImageData(0, 0, sw, sh).data;
     let minX = sw;
@@ -58,7 +67,7 @@ function computeOpaqueCropBounds(img: HTMLImageElement) {
     let maxY = -1;
     for (let y = 0; y < sh; y++) {
       for (let x = 0; x < sw; x++) {
-        if (data[(y * sw + x) * 4 + 3] > 60) {
+        if (data[(y * sw + x) * 4 + 3] >= 24) {
           if (x < minX) minX = x;
           if (y < minY) minY = y;
           if (x > maxX) maxX = x;
@@ -66,12 +75,21 @@ function computeOpaqueCropBounds(img: HTMLImageElement) {
         }
       }
     }
-    if (maxX < minX || maxY < minY) return fallback;
+    const mapped = mapSampledBoundsToNaturalRect({
+      minX,
+      minY,
+      maxX,
+      maxY,
+      sampleWidth: sw,
+      sampleHeight: sh,
+      naturalWidth: w,
+      naturalHeight: h,
+    });
     return {
-      sx: Math.floor(minX / scale),
-      sy: Math.floor(minY / scale),
-      sw: Math.max(1, Math.ceil((maxX - minX + 1) / scale)),
-      sh: Math.max(1, Math.ceil((maxY - minY + 1) / scale)),
+      sx: mapped.x,
+      sy: mapped.y,
+      sw: mapped.w,
+      sh: mapped.h,
     };
   } catch {
     return fallback;
@@ -128,6 +146,7 @@ export function PlatformPreviewPanel({
   large = false,
   normalizationNote,
   aspectWarning,
+  transformOverride,
 }: PlatformPreviewPanelProps) {
   const isDark = variant === 'dark';
   const sizeSpec = useMemo(() => getPlatformSizeSpec(sizeId), [sizeId]);
@@ -258,6 +277,12 @@ export function PlatformPreviewPanel({
           ctx.drawImage(bgRes.img, (W - drawW) / 2, 0, drawW, H);
           ctx.restore();
         }
+        const contrastLevel = project.runnerGame.levels[1] ?? project.runnerGame.levels[0];
+        const contrastVeil = resolveLevelBackgroundContrastVeil(contrastLevel?.backgroundContrast);
+        if (contrastVeil.alpha > 0) {
+          ctx.fillStyle = contrastVeil.color;
+          ctx.fillRect(0, 0, W, H);
+        }
 
         // Subtle grid guide behind scene
         ctx.save();
@@ -293,7 +318,22 @@ export function PlatformPreviewPanel({
         drawNeighborBlock(leftPlatX, leftPlatY, 2);
         drawNeighborBlock(rightPlatX, rightPlatY, 2);
 
-        // 3. Created Platform (proportional top-aligned fit inside exact spanCols * cellPx grid box)
+        // 3. Created Platform (proportional top-aligned fit inside exact spanCols * cellPx grid box + manual visual transform)
+        const storedPlatSettings = platformRef
+          ? project.runnerGame.objectSettings?.[platformRef]
+          : undefined;
+        const pVisScale = Math.max(
+          0.5,
+          Math.min(1.8, transformOverride?.visualScale ?? storedPlatSettings?.visualScale ?? 1),
+        );
+        const unitScale = cellPx / 96;
+        const pOffX =
+          (transformOverride?.visualOffsetX ?? storedPlatSettings?.visualOffsetX ?? 0) * unitScale;
+        const pOffY =
+          ((transformOverride?.surfaceOffsetPx ?? storedPlatSettings?.surfaceOffsetPx ?? 0) +
+            (transformOverride?.visualOffsetY ?? storedPlatSettings?.visualOffsetY ?? 0)) *
+          unitScale;
+
         if (platRes.img && platBounds) {
           const fit = computeProportionalPlatformFit(
             platBounds.sw,
@@ -301,6 +341,10 @@ export function PlatformPreviewPanel({
             platColsTotalW,
             cellPx,
           );
+          const drawW = fit.drawW * pVisScale;
+          const drawH = fit.drawH * pVisScale;
+          const drawX = platX + (platColsTotalW - drawW) / 2 + pOffX;
+          const drawY = platY + pOffY;
           ctx.save();
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
@@ -310,10 +354,10 @@ export function PlatformPreviewPanel({
             platBounds.sy,
             platBounds.sw,
             platBounds.sh,
-            platX + fit.offsetX,
-            platY + fit.offsetY,
-            fit.drawW,
-            fit.drawH,
+            drawX,
+            drawY,
+            drawW,
+            drawH,
           );
           ctx.restore();
         } else {
@@ -348,7 +392,7 @@ export function PlatformPreviewPanel({
         ctx.stroke();
         ctx.restore();
 
-        // 4. Hero standing / jumping onto the platform
+        // 4. Hero standing / jumping onto the platform (aligned to platform top & hero foot baseline)
         let heroCenterX = platX + platColsTotalW / 2;
         let heroFeetY = platY;
         if (jumpDemoActive) {
@@ -376,8 +420,13 @@ export function PlatformPreviewPanel({
           }
         }
 
-        const heroBoxH = cellPx * 1.55;
-        const heroBoxW = cellPx * 1.25;
+        const charCfg = project.runnerGame.character;
+        const heroScale = Math.max(0.6, Math.min(1.8, charCfg.scale ?? 1));
+        const heroBaselineY =
+          (charCfg.baselineOffset ?? charCfg.spriteSettings?.offsetY ?? 0) * unitScale;
+        const heroOffsetX = (charCfg.spriteSettings?.offsetX ?? 0) * unitScale;
+        const heroBoxH = cellPx * 1.58 * heroScale;
+        const heroBoxW = cellPx * 1.38 * heroScale;
         if (heroRes.img && heroBounds) {
           const scale = Math.min(
             heroBoxW / Math.max(1, heroBounds.sw),
@@ -391,14 +440,14 @@ export function PlatformPreviewPanel({
             heroBounds.sy,
             heroBounds.sw,
             heroBounds.sh,
-            heroCenterX - dw / 2,
-            heroFeetY - dh,
+            heroCenterX - dw / 2 + heroOffsetX,
+            heroFeetY + heroBaselineY - dh,
             dw,
             dh,
           );
         } else {
           ctx.fillStyle = '#F59E0B';
-          ctx.fillRect(heroCenterX - 14, heroFeetY - 46, 28, 46);
+          ctx.fillRect(heroCenterX - 14 + heroOffsetX, heroFeetY + heroBaselineY - 46, 28, 46);
         }
 
         // Size & scale pill label inside preview footer
@@ -428,7 +477,17 @@ export function PlatformPreviewPanel({
       if (rafId) cancelAnimationFrame(rafId);
       ownedUrls.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [activeTab, activeThemeId, jumpDemoActive, large, platformRef, project, resolvedPlatformSrc, sizeSpec]);
+  }, [
+    activeTab,
+    activeThemeId,
+    jumpDemoActive,
+    large,
+    platformRef,
+    project,
+    resolvedPlatformSrc,
+    sizeSpec,
+    transformOverride,
+  ]);
 
   const tabBtnClass = (active: boolean) =>
     `min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${

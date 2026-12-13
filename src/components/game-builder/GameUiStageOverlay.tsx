@@ -184,18 +184,51 @@ export function GameUiStageOverlay({
   const hpPct = Math.round((livesClamped / maxLives) * 100);
   const vis = cfg.visibility;
 
+  const formatMmSs = (secRaw: number): string => {
+    const s = Math.max(0, Math.round(secRaw || 0));
+    const mm = Math.floor(s / 60);
+    const ss = s % 60;
+    return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  };
+
+  const activeMissionTasks = (snap.missionTasks || []).filter((t) => t.kind !== 'timer');
+  const activeSubtasks = activeMissionTasks.filter((t) => t.kind !== 'portal');
+  const doneSubtasksCount = activeSubtasks.filter((t) => t.done).length;
+
   const hasGoalTarget = snap.goalType === 'collect_n' || snap.goalType === 'collect_and_portal';
   const goalCurrent = snap.goalCurrent ?? snap.collectedCount;
   const goalTarget = Math.max(1, snap.goalTarget ?? 5);
-  const goalPct = hasGoalTarget
-    ? Math.min(100, Math.round((goalCurrent / goalTarget) * 100))
-    : snap.goalAchieved
-      ? 100
-      : Math.min(95, Math.round(snap.progress * 100));
+  const goalPct =
+    activeSubtasks.length > 1
+      ? Math.round((doneSubtasksCount / activeSubtasks.length) * 100)
+      : activeSubtasks.length === 1
+        ? Math.min(100, Math.round((activeSubtasks[0].current / Math.max(1, activeSubtasks[0].target)) * 100))
+        : hasGoalTarget
+          ? Math.min(100, Math.round((goalCurrent / goalTarget) * 100))
+          : snap.goalAchieved
+            ? 100
+            : Math.min(95, Math.round(snap.progress * 100));
 
-  const goalSummaryText = hasGoalTarget
-    ? `${goalCurrent}/${goalTarget}${snap.goalType === 'collect_and_portal' ? (snap.goalAchieved ? ' → Портал!' : ' + портал') : ''}`
-    : snap.primaryGoalLabel || 'К финишу!';
+  const formatTaskHudChip = (t: NonNullable<RunnerEngineSnapshot['missionTasks']>[number]) => {
+    if (t.kind === 'defeat_boss') {
+      return `${t.shortHudLabel}: ${t.done ? '✓' : '0/1'}`;
+    }
+    if (t.kind === 'portal') {
+      return snap.allSubtasksDone && activeSubtasks.length > 0 ? 'Портал открыт!' : 'Портал';
+    }
+    return `${t.shortHudLabel}: ${t.current}/${t.target}`;
+  };
+
+  const goalSummaryText =
+    activeSubtasks.length === 1
+      ? `${formatTaskHudChip(activeSubtasks[0])}${snap.allSubtasksDone ? ' → Портал!' : ' + портал'}`
+      : activeSubtasks.length > 1
+        ? snap.allSubtasksDone
+          ? 'Всё готово → Портал!'
+          : `Задания: ${doneSubtasksCount}/${activeSubtasks.length}`
+        : hasGoalTarget
+          ? `${goalCurrent}/${goalTarget}${snap.goalType === 'collect_and_portal' ? (snap.goalAchieved ? ' → Портал!' : ' + портал') : ''}`
+          : snap.primaryGoalLabel || 'Доберись до портала';
 
   const totalCoinsForVictory =
     snap.mode === 'victory' ? (snap.totalCoinsCount ?? coinsVal) : coinsVal;
@@ -303,10 +336,23 @@ export function GameUiStageOverlay({
                   <GameUiSvgIcon themeId={cfg.themeId} kind="goal" tokens={tokens} />
                 </span>
                 <div className="rgs-metric-col">
-                  <span className="rgs-metric-label">Цель уровня</span>
-                  <span className="rgs-goal-text" title={snap.primaryGoalLabel || goalSummaryText}>
+                  <span className="rgs-metric-label">Миссия</span>
+                  <span className="rgs-goal-text tabular-nums" title={snap.primaryGoalLabel || goalSummaryText}>
                     {goalSummaryText}
                   </span>
+                  {activeSubtasks.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-bold tabular-nums opacity-90">
+                      {activeSubtasks.map((task) => (
+                        <span
+                          key={task.id}
+                          style={{ color: task.done ? '#4ADE80' : undefined }}
+                        >
+                          {task.done ? '✓ ' : ''}
+                          {formatTaskHudChip(task)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="rgs-goal-track">
                     <div className="rgs-goal-fill" style={{ width: `${goalPct}%` }} />
                   </div>
@@ -444,19 +490,28 @@ export function GameUiStageOverlay({
           </div>
         )}
 
-        {/* Energy boost / Door key / Portal Hint / Checkpoint Toast */}
+        {/* Energy boost / Door key / Portal Hint / Mission Toast / Checkpoint Toast */}
         {(snap.energyBoostSec ?? 0) > 0 && (
           <div className="rgs-panel rgs-toast-banner" style={{ borderColor: '#F59E0B', color: '#FEF3C7' }}>
-            ⚡ Ускорение: {Math.ceil(snap.energyBoostSec || 0)}с
+            Ускорение: {Math.ceil(snap.energyBoostSec || 0)}с
           </div>
         )}
-        {(snap.keysRequiredCount ?? 0) > 0 && (
+        {(snap.keysRequiredCount ?? 0) > 0 && !activeSubtasks.some((t) => t.kind === 'key') && (
           <div className="rgs-panel rgs-toast-banner" style={{ borderColor: (snap.keysCollectedCount ?? 0) >= (snap.keysRequiredCount ?? 1) ? '#10B981' : '#F59E0B' }}>
-            🔑 Ключи: {snap.keysCollectedCount ?? 0}/{snap.keysRequiredCount ?? 1}
+            Ключи: {snap.keysCollectedCount ?? 0}/{snap.keysRequiredCount ?? 1}
           </div>
         )}
         {snap.portalHintText && (
-          <div className="rgs-panel rgs-toast-banner">{snap.portalHintText}</div>
+          <div className="rgs-panel rgs-toast-banner" data-testid="hud-portal-hint">{snap.portalHintText}</div>
+        )}
+        {!snap.portalHintText && snap.missionToastText && (
+          <div
+            className="rgs-panel rgs-toast-banner"
+            style={{ borderColor: '#10B981', color: '#D1FAE5' }}
+            data-testid="hud-mission-toast"
+          >
+            {snap.missionToastText}
+          </div>
         )}
         {snap.checkpointToast && (
           <div className="rgs-panel rgs-toast-banner">✓ {snap.checkpointToast}</div>
@@ -536,13 +591,56 @@ export function GameUiStageOverlay({
             </div>
 
             {(snap.mode === 'levelComplete' || snap.mode === 'victory') && (
-              <div className="w-full text-xs font-bold" style={{ color: 'var(--rgs-accent)' }}>
-                {snap.collectedCount !== totalCoinsForVictory &&
-                  `Предметов собрано: ${snap.collectedCount} · `}
-                {snap.bonusPoints > 0 && `Бонус: +${snap.bonusPoints} · `}
-                {snap.earnedStar && '★ Звезда выполнена!'}
-                {snap.timeElapsed > 0 && ` · Время: ${snap.timeElapsed}с`}
-              </div>
+              <>
+                <div
+                  className="w-full grid grid-cols-2 sm:grid-cols-4 gap-2 text-left text-[11px] font-bold tabular-nums"
+                  data-testid="victory-run-stats"
+                >
+                  <div className="rounded-xl px-2.5 py-1.5 bg-white/10">
+                    <div className="opacity-75 text-[10px]">Предметы</div>
+                    <div className="text-sm font-extrabold">{snap.collectedCount}</div>
+                  </div>
+                  <div className="rounded-xl px-2.5 py-1.5 bg-white/10">
+                    <div className="opacity-75 text-[10px]">Побеждено врагов</div>
+                    <div className="text-sm font-extrabold">{snap.defeatedEnemyCount ?? 0}</div>
+                  </div>
+                  <div className="rounded-xl px-2.5 py-1.5 bg-white/10">
+                    <div className="opacity-75 text-[10px]">Время</div>
+                    <div className="text-sm font-extrabold">{formatMmSs(snap.timeElapsed)}</div>
+                  </div>
+                  <div className="rounded-xl px-2.5 py-1.5 bg-white/10">
+                    <div className="opacity-75 text-[10px]">Жизни</div>
+                    <div className="text-sm font-extrabold">{livesClamped}/{maxLives}</div>
+                  </div>
+                </div>
+                {snap.missionTasks && snap.missionTasks.length > 0 && (
+                  <div className="rgs-bonus-list" data-testid="victory-mission-checklist">
+                    {snap.missionTasks.map((mt) => (
+                      <div
+                        key={mt.id}
+                        className="flex items-center justify-between gap-2 tabular-nums"
+                        style={{
+                          color: mt.done ? '#22C55E' : 'var(--rgs-muted)',
+                          fontWeight: mt.done ? 700 : 500,
+                        }}
+                      >
+                        <span>
+                          {mt.done ? '✓' : '○'} {mt.label}
+                        </span>
+                        {mt.kind !== 'portal' && mt.kind !== 'timer' && (
+                          <span>
+                            {mt.current}/{mt.target}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="w-full text-xs font-bold" style={{ color: 'var(--rgs-accent)' }}>
+                  {snap.bonusPoints > 0 && `Бонус: +${snap.bonusPoints} · `}
+                  {snap.earnedStar && '★ Звезда выполнена!'}
+                </div>
+              </>
             )}
 
             {snap.mode !== 'paused' &&

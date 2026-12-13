@@ -145,6 +145,7 @@ export async function buildProjectZipBlob(
   await addJsonFile('learning/missions.json', project.missions);
   await addJsonFile('learning/achievements.json', project.achievements);
   await addJsonFile('learning/reflections.json', project.reflections);
+  await addJsonFile('learning/designer-reflections.json', project.designerReflections || []);
   await addJsonFile('mentor/approvals.json', project.mentorApprovals);
   await addJsonFile('mentor/feedback.json', project.mentorFeedback);
 

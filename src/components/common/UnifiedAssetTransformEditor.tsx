@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type {
   DecorPlacementMode,
+  EnemyMovementType,
   PlatformSizeId,
 } from '../../types/project';
 import {
@@ -41,8 +42,10 @@ export interface UnifiedAssetTransformValue {
   baselineOffset?: number;
 }
 
+export type HeroEditorPoseId = 'idle' | 'run' | 'jump' | 'fall' | 'attack';
+
 export interface HeroPreviewPoseOption {
-  id: 'idle' | 'run' | 'jump' | 'fall';
+  id: HeroEditorPoseId;
   label: string;
   src?: string;
 }
@@ -55,12 +58,18 @@ export interface UnifiedAssetTransformEditorProps {
   onChange: (next: UnifiedAssetTransformValue) => void;
   /** Optional hero reference image to compare scale & feet placement on platforms/decor/objects */
   heroReferenceSrc?: string;
-  /** Optional hero pose list for Hero mode (Idle / Run / Jump / Fall) */
+  /** Optional hero pose list for Hero mode (Idle / Run / Jump / Fall / Attack) */
   heroPoseOptions?: HeroPreviewPoseOption[];
+  /** Controlled active hero pose id */
+  activeHeroPoseId?: HeroEditorPoseId;
+  /** Callback when switching hero pose inside hero mode */
+  onSelectHeroPose?: (poseId: HeroEditorPoseId) => void;
   /** Optional active platform image for Hero / Decor mode */
   platformSurfaceSrc?: string;
   /** Optional platform size when mode === 'platform' */
   platformSize?: PlatformSizeId;
+  /** Optional enemy movement type when mode === 'enemy' */
+  enemyMovementType?: EnemyMovementType;
   /** Whether original unedited PNG backup exists */
   canRevertOriginal?: boolean;
   onRevertOriginal?: () => void;
@@ -150,8 +159,11 @@ export function UnifiedAssetTransformEditor({
   onChange,
   heroReferenceSrc,
   heroPoseOptions,
+  activeHeroPoseId,
+  onSelectHeroPose,
   platformSurfaceSrc,
   platformSize = '2x1',
+  enemyMovementType,
   canRevertOriginal = false,
   onRevertOriginal,
   revertingOriginal = false,
@@ -169,12 +181,14 @@ export function UnifiedAssetTransformEditor({
     initSurfaceOffset: number;
   } | null>(null);
 
-  const [selectedPoseId, setSelectedPoseId] = useState<'idle' | 'run' | 'jump' | 'fall'>('idle');
+  const [selectedPoseId, setSelectedPoseId] = useState<HeroEditorPoseId>('idle');
   const [showGrid, setShowGrid] = useState(true);
   const [showSupportLine, setShowSupportLine] = useState(true);
   const [showBounds, setShowBounds] = useState(true);
   const [showContainerFrame, setShowContainerFrame] = useState(true);
-  const [showHeroRef, setShowHeroRef] = useState(mode === 'platform' || mode === 'decor');
+  const [showHeroRef, setShowHeroRef] = useState(
+    mode !== 'hero' && (mode === 'platform' || mode === 'decor' || Boolean(heroReferenceSrc)),
+  );
   const [backdropTone, setBackdropTone] = useState<'checker' | 'game'>('game');
   const [loadedImgs, setLoadedImgs] = useState<{
     main?: HTMLImageElement;
@@ -182,10 +196,11 @@ export function UnifiedAssetTransformEditor({
     platform?: HTMLImageElement;
   }>({});
 
+  const effectivePoseId = activeHeroPoseId ?? selectedPoseId;
   const activeHeroPose = useMemo(() => {
     if (mode !== 'hero' || !heroPoseOptions?.length) return undefined;
-    return heroPoseOptions.find((p) => p.id === selectedPoseId) || heroPoseOptions[0];
-  }, [mode, heroPoseOptions, selectedPoseId]);
+    return heroPoseOptions.find((p) => p.id === effectivePoseId) || heroPoseOptions[0];
+  }, [mode, heroPoseOptions, effectivePoseId]);
 
   const effectiveMainSrc =
     mode === 'hero' && activeHeroPose?.src ? activeHeroPose.src : imageSrc;
@@ -271,7 +286,15 @@ export function UnifiedAssetTransformEditor({
     const totalBoxW = spanCols * cellPx;
     const boxX = Math.round((W - totalBoxW) / 2);
     const groundTopY = mode === 'platform' ? Math.round(H * 0.48) : Math.round(H * 0.72);
-    const boxY = mode === 'platform' ? groundTopY : groundTopY - cellPx;
+    const isFloatingDecor =
+      mode === 'decor' && (decorPlacement === 'floating' || decorPlacement === 'background');
+    const isAirEnemy = mode === 'enemy' && enemyMovementType === 'air';
+    const boxY =
+      mode === 'platform'
+        ? groundTopY
+        : isFloatingDecor || isAirEnemy
+          ? Math.max(14, groundTopY - Math.round(cellPx * 1.46))
+          : groundTopY - cellPx;
 
     // 1. Optional Grid
     if (showGrid) {
@@ -370,6 +393,7 @@ export function UnifiedAssetTransformEditor({
     // 4. Target Sprite Rendering (matching runtime & editor formulas!)
     const mainImg = loadedImgs.main;
     let drawnRect: { x: number; y: number; w: number; h: number } | null = null;
+    let heroFootLineY: number | null = null;
     if (mainImg && mainImg.complete && mainImg.naturalWidth > 0) {
       const mb = computeImageOpaqueRect(mainImg);
       ctx.save();
@@ -396,14 +420,14 @@ export function UnifiedAssetTransformEditor({
         const drawY = footY - drawH;
         ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
         drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
+        heroFootLineY = footY;
       } else {
-        const isDecorFloating =
-          mode === 'decor' &&
-          (decorPlacement === 'floating' || decorPlacement === 'background');
         const anchorBottom =
           mode === 'decor'
-            ? !isDecorFloating
-            : mode !== 'collectible';
+            ? !isFloatingDecor
+            : mode === 'enemy'
+              ? !isAirEnemy
+              : mode !== 'collectible';
         const availW = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
         const availH = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
         const baseScale = Math.min(availW / Math.max(1, mb.w), availH / Math.max(1, mb.h));
@@ -472,7 +496,7 @@ export function UnifiedAssetTransformEditor({
       ctx.restore();
     }
 
-    // 7. Support / Collision Surface Line
+    // 7. Support / Collision Surface Line & Hero Foot Line
     if (showSupportLine) {
       ctx.save();
       ctx.strokeStyle = '#10B981';
@@ -483,22 +507,48 @@ export function UnifiedAssetTransformEditor({
       ctx.stroke();
 
       ctx.fillStyle = '#065F46';
-      ctx.fillRect(8, groundTopY - 19, 136, 16);
+      ctx.fillRect(8, groundTopY - 19, 148, 16);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '700 10px Onest, sans-serif';
       ctx.fillText(
-        mode === 'platform' ? 'Линия опоры (верх)' : 'Поверхность земли',
+        mode === 'platform' || mode === 'hero' ? 'Верх платформы' : 'Поверхность земли',
         14,
         groundTopY - 7,
       );
+
+      if (mode === 'hero' && heroFootLineY !== null) {
+        ctx.strokeStyle = '#F59E0B';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(W / 2) - 86, heroFootLineY + 0.5);
+        ctx.lineTo(Math.round(W / 2) + 86, heroFootLineY + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = '#B45309';
+        ctx.fillRect(W - 96, heroFootLineY - 17, 88, 15);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('Линия стоп', W - 90, heroFootLineY - 6);
+      }
       ctx.restore();
     }
+
+    // 8. Real game scale badge
+    ctx.save();
+    ctx.fillStyle = 'rgba(38, 61, 69, 0.78)';
+    ctx.fillRect(8, 8, 148, 18);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 10px Onest, sans-serif';
+    ctx.fillText(`Масштаб: ${Math.round(visualScale * 100)}% · 1 кл`, 14, 20);
+    ctx.restore();
   }, [
     compact,
     backdropTone,
     mode,
     spanCols,
     platformSize,
+    enemyMovementType,
     showGrid,
     showContainerFrame,
     showBounds,
@@ -534,9 +584,11 @@ export function UnifiedAssetTransformEditor({
 
     if (mode === 'hero') {
       const nextBase = Math.max(-24, Math.min(24, drag.initBaseline + dy));
+      const nextX = Math.max(-40, Math.min(40, drag.initOffsetX + dx));
       onChange({
         ...value,
         baselineOffset: nextBase,
+        visualOffsetX: nextX,
       });
     } else if (mode === 'platform') {
       const nextSurf = Math.max(-16, Math.min(16, drag.initSurfaceOffset + dy));
@@ -674,7 +726,10 @@ export function UnifiedAssetTransformEditor({
               key={p.id}
               type="button"
               disabled={!p.src}
-              onClick={() => setSelectedPoseId(p.id)}
+              onClick={() => {
+                setSelectedPoseId(p.id);
+                onSelectHeroPose?.(p.id);
+              }}
               className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-40 ${
                 (activeHeroPose?.id || 'idle') === p.id
                   ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
@@ -838,6 +893,22 @@ export function UnifiedAssetTransformEditor({
               <>
                 <button
                   type="button"
+                  aria-label="Сдвинуть героя влево"
+                  onClick={() => nudgeX(-2)}
+                  className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Сдвинуть героя вправо"
+                  onClick={() => nudgeX(2)}
+                  className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => nudgeY(1)}
                   className="flex-1 min-h-[32px] px-2.5 py-1 rounded-lg border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F2EE] text-[#116E67] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
                 >
@@ -919,7 +990,7 @@ export function UnifiedAssetTransformEditor({
           >
             <Undo2 className="w-3.5 h-3.5" />
             <span>
-              {revertingOriginal ? 'Возвращаем…' : 'Вернуть исходное изображение'}
+              {revertingOriginal ? 'Возвращаем…' : 'Вернуть оригинал'}
             </span>
           </button>
         )}

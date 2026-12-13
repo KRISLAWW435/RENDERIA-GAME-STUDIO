@@ -111,7 +111,15 @@ export type PrimaryGoalType =
 
 export interface PrimaryGoalConfig {
   type: PrimaryGoalType;
+  reachPortal?: boolean;
   targetCount?: number;
+  collectCount?: number;
+  collectObjectRef?: string;
+  enemyGoalMode?: 'none' | 'count' | 'all';
+  defeatEnemyCount?: number;
+  defeatBoss?: boolean;
+  activateAllCheckpoints?: boolean;
+  collectKey?: boolean;
   timerSeconds?: number;
   label: string;
   customNote?: string;
@@ -1019,6 +1027,12 @@ export interface ProfileLibraryAsset {
   platformShape?: PlatformShapeId;
   platformMaterial?: PlatformMaterialId;
   platformPlacementMode?: PlatformPlacementMode;
+  decorPlacement?: DecorPlacementMode;
+  visualScale?: number;
+  visualOffsetX?: number;
+  visualOffsetY?: number;
+  surfaceOffsetPx?: number;
+  originalAssetId?: string;
   attackType?: 'melee' | 'ranged';
   aspectPreset?: '21:9' | '4:1' | '8:1';
   audioSubcategory?: AudioSubcategory;
@@ -1156,6 +1170,31 @@ export interface ReflectionRecord {
   createdAt: string;
 }
 
+export type DesignerReflectionFormat =
+  | 'single-choice'
+  | 'short-text'
+  | 'choice-with-why';
+
+export type DesignerReflectionTrigger =
+  | 'mission_configured'
+  | 'objects_placed'
+  | 'first_playtest'
+  | 'level_completed';
+
+export interface DesignerReflectionEntry {
+  id: string;
+  trigger: DesignerReflectionTrigger;
+  missionId: string;
+  levelIndex?: number;
+  format: DesignerReflectionFormat;
+  question: string;
+  selectedOptionId?: string;
+  selectedOptionLabel?: string;
+  answerText?: string;
+  markFeedback: string;
+  createdAt: string;
+}
+
 export interface CheckpointRecord {
   checkpointId: string;
   label: string;
@@ -1217,6 +1256,7 @@ export interface Project {
   coins: CoinWallet;
   achievements: AchievementRecord[];
   reflections: ReflectionRecord[];
+  designerReflections?: DesignerReflectionEntry[];
   checkpoints: CheckpointRecord[];
   experienceMode?: 'base' | 'pro';
   migratedFromV2?: boolean;

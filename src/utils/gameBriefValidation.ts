@@ -185,11 +185,7 @@ export function validateBriefTab3(project: Project): ValidationResult {
 
   const goal = (brief.goal || '').trim();
   if (goal.length < 2) {
-    missing.push(
-      brief.goalTemplateId === 'custom'
-        ? 'Основная цель игры (напиши свой вариант)'
-        : 'Основная цель игры',
-    );
+    missing.push('Основная цель игры');
   }
 
   if ((brief.title || '').trim().length < 2) {

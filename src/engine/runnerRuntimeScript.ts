@@ -724,6 +724,15 @@ export const STANDALONE_RUNNER_JS = `
       levelStartCoins: 0,
       rareCollectedCount: 0,
       collectedByRef: {},
+      defeatedEnemyIds: {},
+      defeatedEnemyCount: 0,
+      defeatableEnemyTotal: 0,
+      bossDefeated: false,
+      checkpointsTotal: 0,
+      missionToastText: '',
+      missionToastTimer: 0,
+      missionCompletedIds: {},
+      missionAllReadyAnnounced: false,
       damageTaken: 0,
       bonusPoints: 0,
       earnedStar: false,
@@ -941,9 +950,311 @@ export const STANDALONE_RUNNER_JS = `
         return { type: 'defeat_boss', label: 'Победить босса уровня' };
       }
       if (tpl === 'custom') {
-        return { type: 'custom', label: (rules && rules.customGoalNote) || 'Особая цель уровня' };
+        return { type: 'portal', reachPortal: true, label: 'Добраться до финишного портала' };
       }
       return { type: 'portal', label: 'Добежать до портала' };
+    }
+
+    function resolveCollectibleTitleRuntime(ref) {
+      if (!ref) return '';
+      var objSettings = projectConfig.objectSettings || {};
+      if (objSettings[ref] && objSettings[ref].title) return String(objSettings[ref].title).trim();
+      var assets = Array.isArray(projectConfig.assets) ? projectConfig.assets : [];
+      if (ref.indexOf('blob:') === 0) {
+        var aid = ref.slice(5);
+        for (var ai = 0; ai < assets.length; ai++) {
+          if (assets[ai] && assets[ai].assetId === aid && assets[ai].label) return String(assets[ai].label).trim();
+        }
+      }
+      return '';
+    }
+
+    function resolveMissionConfig(lvl, rules) {
+      var rawGoal = (lvl && lvl.primaryGoal && lvl.primaryGoal.type && lvl.primaryGoal.type !== 'custom')
+        ? lvl.primaryGoal
+        : (rules && rules.primaryGoal && rules.primaryGoal.type && rules.primaryGoal.type !== 'custom')
+          ? rules.primaryGoal
+          : null;
+      var fallbackType = (rawGoal && rawGoal.type) || ((rules && rules.goalTemplateId && rules.goalTemplateId !== 'custom') ? rules.goalTemplateId : 'portal');
+      if (fallbackType === 'stars_bonus') fallbackType = 'collect_and_portal';
+      if (fallbackType === 'reach_zone') fallbackType = 'portal';
+
+      var hasStructured = Boolean(
+        rawGoal && (
+          rawGoal.reachPortal !== undefined ||
+          rawGoal.collectCount !== undefined ||
+          rawGoal.collectObjectRef !== undefined ||
+          rawGoal.enemyGoalMode !== undefined ||
+          rawGoal.defeatEnemyCount !== undefined ||
+          rawGoal.defeatBoss !== undefined ||
+          rawGoal.activateAllCheckpoints !== undefined ||
+          rawGoal.collectKey !== undefined ||
+          rawGoal.timerSeconds !== undefined
+        )
+      );
+
+      var collectCount = 0;
+      var collectObjectRef = (rawGoal && rawGoal.collectObjectRef) || '';
+      var enemyGoalMode = 'none';
+      var defeatEnemyCount = 0;
+      var defeatBoss = false;
+      var activateAllCheckpoints = false;
+      var collectKey = false;
+      var timerSeconds = 0;
+
+      if (hasStructured && rawGoal) {
+        collectCount = Math.max(0, Number(rawGoal.collectCount !== undefined ? rawGoal.collectCount : ((fallbackType === 'collect_n' || fallbackType === 'collect_and_portal') ? (rawGoal.targetCount || (rules && rules.goalTargetCount) || 5) : 0)) || 0);
+        if (collectCount <= 0) collectObjectRef = '';
+        enemyGoalMode = rawGoal.enemyGoalMode || 'none';
+        if (enemyGoalMode === 'count') {
+          defeatEnemyCount = Math.max(1, Number(rawGoal.defeatEnemyCount) || 1);
+        }
+        defeatBoss = Boolean(rawGoal.defeatBoss || fallbackType === 'defeat_boss');
+        activateAllCheckpoints = Boolean(rawGoal.activateAllCheckpoints);
+        collectKey = Boolean(rawGoal.collectKey);
+        if (Number(rawGoal.timerSeconds) > 0) {
+          timerSeconds = Math.max(10, Number(rawGoal.timerSeconds));
+        } else if (fallbackType === 'timed') {
+          timerSeconds = Math.max(15, Number(rules && rules.timerSeconds) || 45);
+        } else if (rules && rules.timerMode && rules.timerMode !== 'off') {
+          timerSeconds = Math.max(10, Number(rules.timerSeconds) || 45);
+        }
+      } else {
+        if (fallbackType === 'collect_n' || fallbackType === 'collect_and_portal') {
+          collectCount = Math.max(1, Number((rawGoal && rawGoal.targetCount) || (rules && rules.goalTargetCount) || 5) || 5);
+        }
+        if (fallbackType === 'defeat_boss') {
+          defeatBoss = true;
+        }
+        if (fallbackType === 'timed') {
+          timerSeconds = Math.max(15, Number((rawGoal && rawGoal.timerSeconds) || (rules && rules.timerSeconds) || 45) || 45);
+        } else if (rules && rules.timerMode && rules.timerMode !== 'off') {
+          timerSeconds = Math.max(10, Number(rules.timerSeconds) || 45);
+        }
+      }
+
+      var legacyInstantGoal = Boolean(
+        (!rawGoal || rawGoal.reachPortal !== true) &&
+        !hasStructured &&
+        (fallbackType === 'collect_n' || fallbackType === 'defeat_boss')
+      );
+
+      return {
+        reachPortal: rawGoal && rawGoal.reachPortal === false ? false : !legacyInstantGoal,
+        hasStructured: hasStructured,
+        collectCount: collectCount,
+        collectObjectRef: collectObjectRef,
+        collectTargetTitle: collectObjectRef ? resolveCollectibleTitleRuntime(collectObjectRef) : '',
+        enemyGoalMode: enemyGoalMode,
+        defeatEnemyCount: defeatEnemyCount,
+        defeatBoss: defeatBoss,
+        activateAllCheckpoints: activateAllCheckpoints,
+        collectKey: collectKey,
+        timerSeconds: timerSeconds,
+        legacyType: fallbackType,
+        label: (rawGoal && rawGoal.label) || ''
+      };
+    }
+
+    function evaluateMissionStatus() {
+      var lvl = currentLevel();
+      var rules = getRules();
+      var mc = resolveMissionConfig(lvl, rules);
+      var tasks = [];
+      var blocker = '';
+
+      if (mc.collectCount > 0) {
+        var colCur = mc.collectObjectRef
+          ? (state.collectedByRef[mc.collectObjectRef] || 0)
+          : (state.collectedCount || 0);
+        var colDone = colCur >= mc.collectCount;
+        var itemTitle = mc.collectTargetTitle;
+        tasks.push({
+          id: 'collect',
+          kind: 'collect',
+          label: itemTitle ? ('Собрать ' + mc.collectCount + ' «' + itemTitle + '»') : ('Собрать ' + mc.collectCount + ' предм.'),
+          shortHudLabel: itemTitle || 'Предметы',
+          current: Math.min(colCur, mc.collectCount),
+          target: mc.collectCount,
+          done: colDone
+        });
+        if (!colDone && !blocker) {
+          var rem = Math.max(1, mc.collectCount - colCur);
+          blocker = itemTitle
+            ? ('Осталось собрать ещё ' + rem + ' «' + itemTitle + '» (' + colCur + '/' + mc.collectCount + ')!')
+            : ('Осталось собрать ещё ' + rem + ' (' + colCur + '/' + mc.collectCount + ') для портала!');
+        }
+      }
+
+      if (mc.enemyGoalMode === 'count' && mc.defeatEnemyCount > 0) {
+        var enCur = state.defeatedEnemyCount || 0;
+        var enDone = enCur >= mc.defeatEnemyCount;
+        tasks.push({
+          id: 'defeat_count',
+          kind: 'defeat_count',
+          label: 'Победить ' + mc.defeatEnemyCount + ' врагов',
+          shortHudLabel: 'Враги',
+          current: Math.min(enCur, mc.defeatEnemyCount),
+          target: mc.defeatEnemyCount,
+          done: enDone
+        });
+        if (!enDone && !blocker) {
+          blocker = 'Победи врагов (' + enCur + '/' + mc.defeatEnemyCount + '), чтобы открыть портал!';
+        }
+      } else if (mc.enemyGoalMode === 'all') {
+        var totalEn = Math.max(0, state.defeatableEnemyTotal || 0);
+        var allEnCur = state.defeatedEnemyCount || 0;
+        var allEnDone = totalEn > 0 ? (allEnCur >= totalEn) : true;
+        tasks.push({
+          id: 'defeat_all',
+          kind: 'defeat_all',
+          label: 'Победить всех врагов',
+          shortHudLabel: 'Все враги',
+          current: totalEn > 0 ? Math.min(allEnCur, totalEn) : allEnCur,
+          target: totalEn,
+          done: allEnDone
+        });
+        if (!allEnDone && !blocker) {
+          blocker = 'Победи всех врагов (' + allEnCur + '/' + totalEn + ')!';
+        }
+      }
+
+      if (mc.defeatBoss) {
+        var anyBossAlive = false;
+        for (var bi = 0; bi < state.enemies.length; bi++) {
+          if (!state.enemies[bi].dead && state.enemies[bi].tier === 'boss') {
+            anyBossAlive = true;
+            break;
+          }
+        }
+        var bossDone = Boolean(state.bossDefeated) || (state.enemies.length > 0 && !anyBossAlive);
+        tasks.push({
+          id: 'defeat_boss',
+          kind: 'defeat_boss',
+          label: 'Победить босса',
+          shortHudLabel: 'Босс',
+          current: bossDone ? 1 : 0,
+          target: 1,
+          done: bossDone
+        });
+        if (!bossDone && !blocker) {
+          blocker = 'Сначала победи босса уровня!';
+        }
+      }
+
+      var cpTotal = state.checkpoints ? state.checkpoints.length : 0;
+      var cpAct = 0;
+      if (state.checkpoints) {
+        for (var cpi = 0; cpi < state.checkpoints.length; cpi++) {
+          if (state.checkpoints[cpi] && state.checkpoints[cpi].activated) cpAct += 1;
+        }
+      }
+      if (mc.activateAllCheckpoints) {
+        var cpDone = cpTotal > 0 ? (cpAct >= cpTotal) : true;
+        tasks.push({
+          id: 'checkpoints',
+          kind: 'checkpoints',
+          label: 'Активировать все чекпоинты',
+          shortHudLabel: 'Чекпоинты',
+          current: cpAct,
+          target: cpTotal,
+          done: cpDone
+        });
+        if (!cpDone && !blocker) {
+          blocker = 'Активируй все контрольные точки (' + cpAct + '/' + cpTotal + ')!';
+        }
+      }
+
+      var needKeyGate = Boolean(mc.collectKey || (state.keysRequiredCount > 0));
+      if (needKeyGate) {
+        var kReq = Math.max(1, state.keysRequiredCount || 1);
+        var kCur = state.keysCollectedCount || 0;
+        var kDone = kCur >= kReq;
+        if (mc.collectKey) {
+          tasks.push({
+            id: 'key',
+            kind: 'key',
+            label: 'Найти специальный ключ',
+            shortHudLabel: 'Ключ',
+            current: Math.min(kCur, kReq),
+            target: kReq,
+            done: kDone
+          });
+        }
+        if (!kDone && !blocker) {
+          blocker = kReq > 1
+            ? ('Найди ключи (' + kCur + '/' + kReq + '), чтобы открыть портал!')
+            : 'Найди ключ, чтобы открыть портал!';
+        }
+      }
+
+      if (mc.timerSeconds > 0) {
+        var secsLeft = state.timeRemaining !== null ? Math.ceil(state.timeRemaining) : mc.timerSeconds;
+        tasks.push({
+          id: 'timer',
+          kind: 'timer',
+          label: 'Успеть за ' + mc.timerSeconds + 'с',
+          shortHudLabel: 'Таймер',
+          current: Math.max(0, secsLeft),
+          target: mc.timerSeconds,
+          done: !state.timeUp
+        });
+      }
+
+      var subtaskCount = 0;
+      var allSubtasksDone = !state.timeUp;
+      for (var ti = 0; ti < tasks.length; ti++) {
+        if (tasks[ti].kind === 'timer') continue;
+        subtaskCount += 1;
+        if (!tasks[ti].done) allSubtasksDone = false;
+      }
+
+      if (mc.reachPortal) {
+        var portalDone = state.mode === 'levelComplete' || state.mode === 'victory';
+        tasks.push({
+          id: 'portal',
+          kind: 'portal',
+          label: 'Добраться до портала',
+          shortHudLabel: 'Портал',
+          current: portalDone ? 1 : 0,
+          target: 1,
+          done: portalDone
+        });
+      }
+
+      return {
+        mc: mc,
+        tasks: tasks,
+        subtaskCount: subtaskCount,
+        allSubtasksDone: allSubtasksDone,
+        portalUnlocked: allSubtasksDone && !blocker,
+        firstBlockerHint: blocker,
+        checkpointsActivated: cpAct,
+        checkpointsTotal: cpTotal
+      };
+    }
+
+    function syncMissionProgressToasts() {
+      var evalRes = evaluateMissionStatus();
+      var newlyCompletedLabel = '';
+      for (var ti = 0; ti < evalRes.tasks.length; ti++) {
+        var t = evalRes.tasks[ti];
+        if (t.kind === 'portal' || t.kind === 'timer') continue;
+        if (t.done && !state.missionCompletedIds[t.id]) {
+          state.missionCompletedIds[t.id] = true;
+          newlyCompletedLabel = t.shortHudLabel || t.label;
+        }
+      }
+      if (evalRes.subtaskCount > 0 && evalRes.allSubtasksDone && !state.missionAllReadyAnnounced) {
+        state.missionAllReadyAnnounced = true;
+        state.portalOpenedSfxPlayed = true;
+        state.missionToastText = 'Все задания выполнены! Теперь доберись до портала!';
+        state.missionToastTimer = 3.8;
+        audio.playSfx('portal_open');
+      } else if (newlyCompletedLabel) {
+        state.missionToastText = '✓ Выполнено: ' + newlyCompletedLabel;
+        state.missionToastTimer = 2.4;
+      }
     }
 
     function getLevelBonusGoals(lvl, rules) {
@@ -1040,6 +1351,15 @@ export const STANDALONE_RUNNER_JS = `
       state.coinsCount = 0;
       state.rareCollectedCount = 0;
       state.collectedByRef = {};
+      state.defeatedEnemyIds = {};
+      state.defeatedEnemyCount = 0;
+      state.defeatableEnemyTotal = 0;
+      state.bossDefeated = false;
+      state.checkpointsTotal = 0;
+      state.missionToastText = '';
+      state.missionToastTimer = 0;
+      state.missionCompletedIds = {};
+      state.missionAllReadyAnnounced = false;
       state.damageTaken = 0;
       state.bonusPoints = 0;
       state.earnedStar = false;
@@ -1090,10 +1410,9 @@ export const STANDALONE_RUNNER_JS = `
 
       var rules = getRules();
       var pg = getLevelPrimaryGoal(lvl, rules);
-      if (pg.type === 'timed') {
-        state.timeRemaining = Math.max(10, Number(pg.timerSeconds || rules.timerSeconds) || 45);
-      } else if (rules.timerMode && rules.timerMode !== 'off') {
-        state.timeRemaining = Math.max(10, Number(rules.timerSeconds) || 45);
+      var mcInit = resolveMissionConfig(lvl, rules);
+      if (mcInit.timerSeconds > 0) {
+        state.timeRemaining = mcInit.timerSeconds;
       } else {
         state.timeRemaining = null;
       }
@@ -1277,6 +1596,7 @@ export const STANDALONE_RUNNER_JS = `
               state.solidMap[c + ',' + r] = sTile;
             }
           } else if (cKind === 'decor') {
+            var cDecorSet = objSettings[cell.ref] || {};
             state.decorTiles.push({
               col: c,
               row: r,
@@ -1284,7 +1604,8 @@ export const STANDALONE_RUNNER_JS = `
               y: r * ts,
               w: ts,
               h: ts,
-              ref: cell.ref
+              ref: cell.ref,
+              decorPlacement: cell.decorPlacement || cDecorSet.decorPlacement || inferRuntimeDecorPlacement(cell.ref)
             });
           } else if (cKind === 'spring') {
             state.springs.push({
@@ -1367,6 +1688,7 @@ export const STANDALONE_RUNNER_JS = `
             var dc = Math.floor(Number(dCell.col));
             var dr = Math.floor(Number(dCell.row));
             if (dc < 0 || dc >= cols || dr < 0 || dr >= rows) continue;
+            var dCellSet = objSettings[dCell.ref] || {};
             state.decorTiles.push({
               col: dc,
               row: dr,
@@ -1374,7 +1696,8 @@ export const STANDALONE_RUNNER_JS = `
               y: dr * ts,
               w: ts,
               h: ts,
-              ref: dCell.ref
+              ref: dCell.ref,
+              decorPlacement: dCell.decorPlacement || dCellSet.decorPlacement || inferRuntimeDecorPlacement(dCell.ref)
             });
           }
         }
@@ -1692,6 +2015,8 @@ export const STANDALONE_RUNNER_JS = `
             : rawStartY;
           var startY = canFly ? hoverBaseY : rawStartY;
           platEnemies.push({
+            id: 'enm-' + pe.col + '-' + pe.row + '-' + pei,
+            canDefeat: cellCfg.canDefeat !== false && esCfg.canDefeat !== false && hpVal > 0,
             baseX: startX,
             baseY: startY,
             hoverBaseY: hoverBaseY,
@@ -1775,6 +2100,17 @@ export const STANDALONE_RUNNER_JS = `
         state.obstacles = platObstacles;
         state.items = platItems;
         state.enemies = platEnemies;
+        var reqPlatKeys = 0;
+        for (var pki = 0; pki < platItems.length; pki++) {
+          if (platItems[pki] && platItems[pki].effect === 'unlock_door') reqPlatKeys += 1;
+        }
+        state.keysRequiredCount = reqPlatKeys;
+        var platDefeatable = 0;
+        for (var pdi = 0; pdi < platEnemies.length; pdi++) {
+          if (platEnemies[pdi] && platEnemies[pdi].canDefeat !== false) platDefeatable += 1;
+        }
+        state.defeatableEnemyTotal = platDefeatable;
+        state.checkpointsTotal = state.checkpoints.length;
         return;
       }
 
@@ -1848,6 +2184,8 @@ export const STANDALONE_RUNNER_JS = `
           var autoEnemyKey = eRef.indexOf('preset:enemy:') === 0 ? eRef.slice('preset:enemy:'.length) : '';
           var autoCanFly = behavior === 'fly' || eRef.indexOf('drone') !== -1 || eRef.indexOf('ghost') !== -1 || eRef.indexOf('bat') !== -1 || eRef.indexOf('dragon') !== -1 || eRef.indexOf('griffin') !== -1;
           enemies.push({
+            id: 'auto-enm-' + eIdx,
+            canDefeat: false,
             baseX: eX,
             x: eX,
             y: behavior === 'fly' ? GROUND_Y - 130 : GROUND_Y - 70,
@@ -1884,6 +2222,8 @@ export const STANDALONE_RUNNER_JS = `
         if (state.items[ki] && state.items[ki].effect === 'unlock_door') reqKeys += 1;
       }
       state.keysRequiredCount = reqKeys;
+      state.defeatableEnemyTotal = 0;
+      state.checkpointsTotal = 0;
     }
 
     function currentLevel() {
@@ -1897,6 +2237,8 @@ export const STANDALONE_RUNNER_JS = `
       var rules = getRules();
       var pg = getLevelPrimaryGoal(lvl, rules);
       var gp = getHeroGameplay();
+      var missionEval = evaluateMissionStatus();
+      var mc = missionEval.mc;
       var aliveBoss = null;
       for (var bi = 0; bi < state.enemies.length; bi++) {
         if (!state.enemies[bi].dead && !state.enemies[bi].dying && state.enemies[bi].tier === 'boss') {
@@ -1907,21 +2249,30 @@ export const STANDALONE_RUNNER_JS = `
       var prog = state.gameplayMode === 'platformer'
         ? Math.min(1, state.playerX / Math.max(1, state.levelLength))
         : Math.min(1, state.scrollX / Math.max(1, state.levelLength));
-      var goalTargetVal = (pg.type === 'collect_n' || pg.type === 'collect_and_portal')
-        ? Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5)
-        : pg.type === 'defeat_boss'
-          ? 1
-          : 1;
-      var goalCurrentVal = (pg.type === 'collect_n' || pg.type === 'collect_and_portal')
-        ? state.collectedCount
-        : pg.type === 'defeat_boss'
-          ? (aliveBoss ? 0 : 1)
-          : (state.mode === 'levelComplete' || state.mode === 'victory' ? 1 : 0);
-      var goalAchievedVal = (pg.type === 'collect_n' || pg.type === 'collect_and_portal')
-        ? state.collectedCount >= goalTargetVal
-        : pg.type === 'defeat_boss'
-          ? !aliveBoss
-          : (state.mode === 'levelComplete' || state.mode === 'victory');
+      var colSnapCur = mc.collectObjectRef
+        ? (state.collectedByRef[mc.collectObjectRef] || 0)
+        : state.collectedCount;
+      var goalTargetVal = mc.collectCount > 0
+        ? mc.collectCount
+        : (mc.enemyGoalMode === 'count' && mc.defeatEnemyCount > 0)
+          ? mc.defeatEnemyCount
+          : (mc.enemyGoalMode === 'all' && state.defeatableEnemyTotal > 0)
+            ? state.defeatableEnemyTotal
+            : (mc.activateAllCheckpoints && missionEval.checkpointsTotal > 0)
+              ? missionEval.checkpointsTotal
+              : 1;
+      var goalCurrentVal = mc.collectCount > 0
+        ? colSnapCur
+        : (mc.enemyGoalMode === 'count' || mc.enemyGoalMode === 'all')
+          ? (state.defeatedEnemyCount || 0)
+          : mc.activateAllCheckpoints
+            ? missionEval.checkpointsActivated
+            : mc.defeatBoss
+              ? (state.bossDefeated || !aliveBoss ? 1 : 0)
+              : (state.mode === 'levelComplete' || state.mode === 'victory' ? 1 : 0);
+      var goalAchievedVal = missionEval.subtaskCount > 0
+        ? missionEval.allSubtasksDone
+        : (state.mode === 'levelComplete' || state.mode === 'victory');
       onStateChange({
         mode: state.mode,
         gameplayMode: state.gameplayMode,
@@ -1949,11 +2300,21 @@ export const STANDALONE_RUNNER_JS = `
         bonusPoints: state.bonusPoints,
         earnedStar: state.earnedStar,
         bonusGoalsResults: state.bonusGoalsResults || [],
-        primaryGoalLabel: pg.label || '',
+        primaryGoalLabel: pg.label || mc.label || '',
         goalType: pg.type || 'portal',
         goalCurrent: goalCurrentVal,
         goalTarget: goalTargetVal,
         goalAchieved: goalAchievedVal,
+        missionTasks: missionEval.tasks,
+        defeatedEnemyCount: state.defeatedEnemyCount || 0,
+        defeatableEnemyTotal: state.defeatableEnemyTotal || 0,
+        bossDefeated: Boolean(state.bossDefeated),
+        checkpointsActivated: missionEval.checkpointsActivated,
+        checkpointsTotal: missionEval.checkpointsTotal,
+        allSubtasksDone: missionEval.allSubtasksDone,
+        portalUnlocked: missionEval.portalUnlocked,
+        missionToastText: (state.missionToastTimer > 0 && state.missionToastText) ? state.missionToastText : '',
+        collectTargetTitle: mc.collectTargetTitle || '',
         portalHintText: state.portalHintTimer > 0 ? state.portalHintText : '',
         timeRemaining: state.timeRemaining,
         timeElapsed: Math.round(state.timeElapsed),
@@ -3449,6 +3810,7 @@ export const STANDALONE_RUNNER_JS = `
           spawnParticles(cp.x + cp.w * 0.5, cp.y + cp.h * 0.35, '#20B5A7', 12, 135, 160);
           spawnParticles(cp.x + cp.w * 0.5, cp.y + cp.h * 0.25, '#FACC15', 8, 110, 120);
           audio.playSfx('collect');
+          syncMissionProgressToasts();
           notifyState();
         }
       }
@@ -3504,12 +3866,10 @@ export const STANDALONE_RUNNER_JS = `
           }
           spawnParticles(it.x + it.w * 0.5, it.y + it.h * 0.5, isCoin ? '#FACC15' : '#38BDF8', 10, 145, 220);
           audio.playSfx(isCoin ? 'coin_collect' : 'collect');
-          var collectGoalTarget = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
-          if (pg.type === 'collect_and_portal' && !state.portalOpenedSfxPlayed && state.collectedCount >= collectGoalTarget) {
-            state.portalOpenedSfxPlayed = true;
-            audio.playSfx('portal_open');
-          }
-          if (pg.type === 'collect_n' && state.collectedCount >= collectGoalTarget) {
+          var mcPickup = resolveMissionConfig(lvl, rules);
+          var collectGoalTarget = mcPickup.collectCount > 0 ? mcPickup.collectCount : Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
+          syncMissionProgressToasts();
+          if (!mcPickup.reachPortal && pg.type === 'collect_n' && state.collectedCount >= collectGoalTarget) {
             applyLevelCompleteRewards('Собрано нужное число предметов (' + collectGoalTarget + ')!');
             if (state.levelIndex + 1 < projectConfig.levels.length) {
               state.mode = 'levelComplete';
@@ -3746,7 +4106,9 @@ export const STANDALONE_RUNNER_JS = `
                 break;
               }
             }
-            if (!anyBossLeft && pg.type === 'defeat_boss') {
+            var mcBoss = resolveMissionConfig(lvl, rules);
+            if (!anyBossLeft && !mcBoss.reachPortal && pg.type === 'defeat_boss') {
+              state.bossDefeated = true;
               finishLevelSuccess('Босс «' + (en.name || 'Босс') + '» повержен!');
               return true;
             }
@@ -3810,6 +4172,22 @@ export const STANDALONE_RUNNER_JS = `
           en.lastDy = 0;
           if (en.deathTimer <= 0) {
             en.dead = true;
+            if (en.canDefeat !== false && en.id && !state.defeatedEnemyIds[en.id]) {
+              state.defeatedEnemyIds[en.id] = true;
+              state.defeatedEnemyCount = (state.defeatedEnemyCount || 0) + 1;
+            }
+            if (en.tier === 'boss') {
+              var anyBossStillAlive = false;
+              for (var biDead = 0; biDead < state.enemies.length; biDead++) {
+                if (!state.enemies[biDead].dead && state.enemies[biDead].tier === 'boss') {
+                  anyBossStillAlive = true;
+                  break;
+                }
+              }
+              if (!anyBossStillAlive) state.bossDefeated = true;
+            }
+            syncMissionProgressToasts();
+            notifyState();
           }
           continue;
         }
@@ -4146,16 +4524,11 @@ export const STANDALONE_RUNNER_JS = `
           playerBox.y < pb.y + pb.h &&
           playerBox.y + playerBox.h > pb.y
         ) {
-          var portalTargetCount = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
-          if (state.keysRequiredCount > 0 && state.keysCollectedCount < state.keysRequiredCount) {
-            var hadKeyHint = state.portalHintTimer > 0;
-            state.portalHintTimer = 1.8;
-            state.portalHintText = 'Найди ключ (' + state.keysCollectedCount + '/' + state.keysRequiredCount + ') чтобы открыть портал!';
-            if (!hadKeyHint) notifyState();
-          } else if (pg.type === 'collect_and_portal' && state.collectedCount < portalTargetCount) {
+          var mPortalEval = evaluateMissionStatus();
+          if (mPortalEval.firstBlockerHint) {
             var hadPortalHint = state.portalHintTimer > 0;
-            state.portalHintTimer = 1.6;
-            state.portalHintText = 'Собери все предметы (' + state.collectedCount + '/' + portalTargetCount + ') для портала!';
+            state.portalHintTimer = 2.0;
+            state.portalHintText = mPortalEval.firstBlockerHint;
             if (!hadPortalHint) notifyState();
           } else {
             var pCenterX = pb.drawX + (state.tileSize || 45) * 0.5;
@@ -4168,8 +4541,8 @@ export const STANDALONE_RUNNER_JS = `
               startY: state.playerY,
               targetX: pCenterX,
               targetY: pCenterY,
-              reasonText: pg.type === 'collect_and_portal'
-                ? 'Предметы собраны и портал достигнут!'
+              reasonText: (mPortalEval.subtaskCount > 0 && mPortalEval.allSubtasksDone)
+                ? 'Все задания миссии выполнены и портал достигнут!'
                 : 'Портал достигнут!',
               flashTriggered: false
             };
@@ -4236,6 +4609,13 @@ export const STANDALONE_RUNNER_JS = `
         state.portalHintTimer = Math.max(0, state.portalHintTimer - dt);
         if (state.portalHintTimer === 0) notifyState();
       }
+      if (state.missionToastTimer > 0) {
+        state.missionToastTimer = Math.max(0, state.missionToastTimer - dt);
+        if (state.missionToastTimer === 0) {
+          state.missionToastText = '';
+          notifyState();
+        }
+      }
 
       if (state.timeRemaining !== null) {
         var prevSec = Math.ceil(state.timeRemaining);
@@ -4245,7 +4625,8 @@ export const STANDALONE_RUNNER_JS = `
         }
         if (state.timeRemaining <= 0) {
           state.timeUp = true;
-          if (rules.timeUpOutcome === 'finish') {
+          var mcTimeout = resolveMissionConfig(lvl, rules);
+          if (!mcTimeout.hasStructured && rules.timeUpOutcome === 'finish') {
             applyLevelCompleteRewards('Время вышло — уровень завершён!');
             if (state.levelIndex + 1 < projectConfig.levels.length) {
               state.mode = 'levelComplete';
@@ -4368,12 +4749,10 @@ export const STANDALONE_RUNNER_JS = `
           }
           spawnParticles(it.x + it.w * 0.5, it.y + it.h * 0.5, isCoinAuto ? '#FACC15' : '#38BDF8', 10, 145, 220);
           audio.playSfx(isCoinAuto ? 'coin_collect' : 'collect');
-          var collectGoalTarget = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
-          if (pg.type === 'collect_and_portal' && !state.portalOpenedSfxPlayed && state.collectedCount >= collectGoalTarget) {
-            state.portalOpenedSfxPlayed = true;
-            audio.playSfx('portal_open');
-          }
-          if (pg.type === 'collect_n' && state.collectedCount >= collectGoalTarget) {
+          var mcAutoPick = resolveMissionConfig(lvl, rules);
+          var collectGoalTarget = mcAutoPick.collectCount > 0 ? mcAutoPick.collectCount : Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
+          syncMissionProgressToasts();
+          if (!mcAutoPick.reachPortal && pg.type === 'collect_n' && state.collectedCount >= collectGoalTarget) {
             applyLevelCompleteRewards('Собрано нужное число предметов (' + collectGoalTarget + ')!');
             if (state.levelIndex + 1 < projectConfig.levels.length) {
               state.mode = 'levelComplete';
@@ -4443,8 +4822,9 @@ export const STANDALONE_RUNNER_JS = `
 
       // Finish line check (never complete early on collect_and_portal if items remain!)
       if (state.scrollX >= state.levelLength && state.mode === 'playing') {
-        var portalTargetCount = Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
-        if (pg.type === 'collect_and_portal' && state.collectedCount < portalTargetCount) {
+        var autoEval = evaluateMissionStatus();
+        var mcAuto = autoEval.mc;
+        if (mcAuto.collectCount > 0 && state.collectedCount < mcAuto.collectCount) {
           var colRefs = (lvl.collectibleRefs && lvl.collectibleRefs.length) ? lvl.collectibleRefs : ['preset:col:forest-berry'];
           var extStart = state.levelLength;
           state.levelLength += 520;
@@ -4453,9 +4833,9 @@ export const STANDALONE_RUNNER_JS = `
             y: GROUND_Y - 90,
             w: 44,
             h: 44,
-            ref: colRefs[0],
+            ref: mcAuto.collectObjectRef || colRefs[0],
             collected: false,
-            effect: inferCollectibleEffect(colRefs[0], lvl.collectibleEffect),
+            effect: inferCollectibleEffect(mcAuto.collectObjectRef || colRefs[0], lvl.collectibleEffect),
             points: lvl.collectiblePoints || 1,
             isRare: false
           });
@@ -4464,9 +4844,9 @@ export const STANDALONE_RUNNER_JS = `
             y: GROUND_Y - 120,
             w: 44,
             h: 44,
-            ref: colRefs[colRefs.length > 1 ? 1 : 0],
+            ref: mcAuto.collectObjectRef || colRefs[colRefs.length > 1 ? 1 : 0],
             collected: false,
-            effect: inferCollectibleEffect(colRefs[colRefs.length > 1 ? 1 : 0], lvl.collectibleEffect),
+            effect: inferCollectibleEffect(mcAuto.collectObjectRef || colRefs[colRefs.length > 1 ? 1 : 0], lvl.collectibleEffect),
             points: lvl.collectiblePoints || 1,
             isRare: false
           });
@@ -4475,8 +4855,8 @@ export const STANDALONE_RUNNER_JS = `
         }
 
         applyLevelCompleteRewards(
-          pg.type === 'collect_and_portal'
-            ? 'Предметы собраны и портал достигнут!'
+          (autoEval.subtaskCount > 0 && autoEval.allSubtasksDone)
+            ? 'Все задания миссии выполнены и портал достигнут!'
             : 'Портал достигнут!'
         );
         if (state.levelIndex + 1 < projectConfig.levels.length) {
@@ -4498,6 +4878,35 @@ export const STANDALONE_RUNNER_JS = `
       return typeof BRIGHTNESS_ALPHA_MAP[val] === 'number' ? BRIGHTNESS_ALPHA_MAP[val] : BRIGHTNESS_ALPHA_MAP.light;
     }
 
+    function resolveLevelContrastVeil(contrast) {
+      if (contrast === 'softer') {
+        return { alpha: 0.24, color: 'rgba(244, 248, 247, 0.24)' };
+      }
+      if (contrast === 'lighter') {
+        return { alpha: 0.42, color: 'rgba(255, 255, 255, 0.42)' };
+      }
+      return { alpha: 0, color: 'rgba(255, 255, 255, 0)' };
+    }
+
+    function inferRuntimeDecorPlacement(ref) {
+      var text = String(ref || '').toLowerCase();
+      if (
+        text.indexOf('decor-crystals') !== -1 ||
+        text.indexOf('decor-glow') !== -1 ||
+        text.indexOf('decor-lantern') !== -1 ||
+        /кристалл|crystal|glow|sparkle|effect|свеч|огон|фонар|облак|звезд|маги|aurora|particle|парящ|floating/i.test(text)
+      ) {
+        return 'floating';
+      }
+      if (/фон|background|задн|дальн|горизонт/i.test(text)) {
+        return 'background';
+      }
+      if (/платформ|мостик|полк|карниз/i.test(text)) {
+        return 'platform';
+      }
+      return 'ground';
+    }
+
     function computeCoverDrawRect(srcW, srcH, dstW, dstH) {
       var safeSrcW = Math.max(1, srcW);
       var safeSrcH = Math.max(1, srcH);
@@ -4515,8 +4924,9 @@ export const STANDALONE_RUNNER_JS = `
     var platformBoundsCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
     function getSpriteContentBounds(img, alphaMinOpt) {
       if (!img) return null;
-      var alphaMin = typeof alphaMinOpt === 'number' ? alphaMinOpt : 80;
-      var activeCache = alphaMin < 80 ? platformBoundsCache : spriteBoundsCache;
+      // Unified >= 24 alpha threshold aligned with editor normalization (replaces legacy > 80 threshold)
+      var alphaMin = typeof alphaMinOpt === 'number' ? alphaMinOpt : 24;
+      var activeCache = alphaMin !== 24 ? platformBoundsCache : spriteBoundsCache;
       if (activeCache && activeCache.has(img)) {
         return activeCache.get(img);
       }
@@ -4525,7 +4935,7 @@ export const STANDALONE_RUNNER_JS = `
       var fallback = { x: 0, y: 0, w: w, h: h, footW: w, anchorXRatio: 0.5 };
       if (typeof document === 'undefined' || !document.createElement) return fallback;
       try {
-        var sampleScale = Math.min(1, 160 / Math.max(w, h));
+        var sampleScale = Math.min(1, 200 / Math.max(w, h));
         var sw = Math.max(1, Math.round(w * sampleScale));
         var sh = Math.max(1, Math.round(h * sampleScale));
         var sCanvas = document.createElement('canvas');
@@ -4543,7 +4953,7 @@ export const STANDALONE_RUNNER_JS = `
         for (var ci0 = 0; ci0 < sw; ci0++) colCounts[ci0] = 0;
         for (var y = 0; y < sh; y++) {
           for (var x = 0; x < sw; x++) {
-            if (alphaMin === 80 ? (data[(y * sw + x) * 4 + 3] > 80) : (data[(y * sw + x) * 4 + 3] > alphaMin)) {
+            if (data[(y * sw + x) * 4 + 3] >= alphaMin) {
               colCounts[x] += 1;
               if (x < minX) minX = x;
               if (y < minY) minY = y;
@@ -4577,7 +4987,7 @@ export const STANDALONE_RUNNER_JS = `
         var foundFoot = false;
         for (var fy = footStartY; fy <= maxY; fy++) {
           for (var fx = minX; fx <= maxX; fx++) {
-            if (data[(fy * sw + fx) * 4 + 3] > alphaMin) {
+            if (data[(fy * sw + fx) * 4 + 3] >= alphaMin) {
               if (fx < footMinX) footMinX = fx;
               if (fx > footMaxX) footMaxX = fx;
               footSumX += fx;
@@ -4586,24 +4996,30 @@ export const STANDALONE_RUNNER_JS = `
             }
           }
         }
-        var resW = Math.max(1, Math.ceil((maxX - minX + 1) / sampleScale));
+        var natScaleX = w / sw;
+        var natScaleY = h / sh;
+        var resX = Math.max(0, Math.round(minX * natScaleX));
+        var resY = Math.max(0, Math.round(minY * natScaleY));
+        var resX1 = Math.min(w, Math.round((maxX + 1) * natScaleX));
+        var resY1 = Math.min(h, Math.round((maxY + 1) * natScaleY));
+        var resW = Math.max(1, resX1 - resX);
+        var resH = Math.max(1, resY1 - resY);
         var resFootW = foundFoot && footMaxX >= footMinX
-          ? Math.max(1, Math.ceil((footMaxX - footMinX + 1) / sampleScale))
+          ? Math.max(1, Math.round((footMaxX - footMinX + 1) * natScaleX))
           : resW;
-        var resX = Math.floor(minX / sampleScale);
         var resAnchorRatio = 0.5;
         if (coreWeightTotal > 0) {
-          var coreCenterRaw = (coreWeightedSumX / coreWeightTotal) / sampleScale;
+          var coreCenterRaw = (coreWeightedSumX / coreWeightTotal) * natScaleX;
           resAnchorRatio = clampNum((coreCenterRaw - resX) / Math.max(1, resW), 0.15, 0.85);
         } else if (foundFoot && footCount > 0) {
-          var footCenterRaw = (footSumX / footCount + 0.5) / sampleScale;
+          var footCenterRaw = (footSumX / footCount + 0.5) * natScaleX;
           resAnchorRatio = clampNum((footCenterRaw - resX) / Math.max(1, resW), 0.15, 0.85);
         }
         var res = {
           x: resX,
-          y: Math.floor(minY / sampleScale),
+          y: resY,
           w: resW,
-          h: Math.max(1, Math.ceil((maxY - minY + 1) / sampleScale)),
+          h: resH,
           footW: resFootW,
           anchorXRatio: resAnchorRatio
         };
@@ -4637,8 +5053,8 @@ export const STANDALONE_RUNNER_JS = `
       var virtualSize = Math.max(32, Number(opts.virtualSize) || 128);
       var pxPerUnit = Math.max(8, targetH) / virtualSize;
       var anchorXRatio = clampNum((typeof b.anchorXRatio === 'number') ? b.anchorXRatio : 0.5, 0.15, 0.85);
-      var finalX = centerX + (Number(opts.offsetX) || 0) * pxPerUnit;
-      var finalY = groundY + (Number(opts.offsetY) || 0) * pxPerUnit;
+      var finalX = centerX + (Number(opts.rawOffsetX) || 0) + (Number(opts.offsetX) || 0) * pxPerUnit;
+      var finalY = groundY + (Number(opts.rawOffsetY) || 0) + (Number(opts.offsetY) || 0) * pxPerUnit;
       return {
         x: finalX - (b.x + b.w * anchorXRatio) * scale,
         y: finalY - (b.y + b.h) * scale,
@@ -4764,7 +5180,7 @@ export const STANDALONE_RUNNER_JS = `
       return built;
     }
 
-    function getCachedBgSurface(img, cacheKey, sx, sy, sw, sh, devW, devH, veilAlpha) {
+    function getCachedBgSurface(img, cacheKey, sx, sy, sw, sh, devW, devH, veilAlpha, veilColorOpt) {
       if (!bgSurfaceCache || !canUseOffscreenSurfaceCache(img)) return null;
       var bucket = bgSurfaceCache.get(img);
       if (bucket && bucket.key === cacheKey) return bucket.canvas;
@@ -4773,7 +5189,7 @@ export const STANDALONE_RUNNER_JS = `
       if (veilAlpha && veilAlpha > 0) {
         var bctx = built.getContext('2d');
         if (bctx) {
-          bctx.fillStyle = 'rgba(255, 255, 255, ' + veilAlpha + ')';
+          bctx.fillStyle = veilColorOpt || ('rgba(255, 255, 255, ' + veilAlpha + ')');
           bctx.fillRect(0, 0, devW, devH);
         }
       }
@@ -4815,23 +5231,27 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
-    function drawObjectContain(img, x, y, boxW, boxH, anchorBottom) {
+    function drawObjectContain(img, x, y, boxW, boxH, anchorBottom, visCfg) {
       var sb = getSpriteContentBounds(img);
       var sx = sb ? sb.x : 0;
       var sy = sb ? sb.y : 0;
       var natW = Math.max(1, (sb && sb.w) || img.naturalWidth || boxW);
       var natH = Math.max(1, (sb && sb.h) || img.naturalHeight || boxH);
-      var scale = Math.min(boxW / natW, boxH / natH);
+      var vScale = visCfg ? clampNum(Number(visCfg.visualScale) || 1, 0.5, 1.8) : 1;
+      var vUnit = Math.max(20, state.tileSize || 45) / 96;
+      var vOffX = visCfg ? (Number(visCfg.visualOffsetX) || 0) * vUnit : 0;
+      var vOffY = visCfg ? (Number(visCfg.visualOffsetY) || 0) * vUnit : 0;
+      var scale = Math.min(boxW / natW, boxH / natH) * vScale;
       var dw = natW * scale;
       var dh = natH * scale;
-      var dx = x + (boxW - dw) / 2;
-      var dy = anchorBottom ? (y + boxH - dh) : (y + (boxH - dh) / 2);
+      var dx = x + (boxW - dw) / 2 + vOffX;
+      var dy = (anchorBottom ? (y + boxH - dh) : (y + (boxH - dh) / 2)) + vOffY;
       ctx.save();
       drawCrispSubImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
       ctx.restore();
     }
 
-    function drawEnemySpriteFrame(img, activeFrames, x, y, boxW, boxH, anchorBottom) {
+    function drawEnemySpriteFrame(img, activeFrames, x, y, boxW, boxH, anchorBottom, visCfg) {
       var sb = getSpriteContentBounds(img);
       var sx = sb ? sb.x : 0;
       var sy = sb ? sb.y : 0;
@@ -4854,16 +5274,21 @@ export const STANDALONE_RUNNER_JS = `
       } else {
         scale = Math.min(boxW / natW, boxH / natH);
       }
-      var dw = natW * scale;
-      var dh = natH * scale;
-      var dx = x + (boxW - dw) / 2;
+      var vScale = visCfg ? clampNum(Number(visCfg.visualScale) || 1, 0.5, 1.8) : 1;
+      var vUnit = Math.max(20, state.tileSize || 45) / 96;
+      var vOffX = visCfg ? (Number(visCfg.visualOffsetX) || 0) * vUnit : 0;
+      var vOffY = visCfg ? (Number(visCfg.visualOffsetY) || 0) * vUnit : 0;
+      var scaledScale = scale * vScale;
+      var dw = natW * scaledScale;
+      var dh = natH * scaledScale;
+      var dx = x + (boxW - dw) / 2 + vOffX;
       var dy;
       if (anchorBottom) {
-        dy = y + boxH - dh;
+        dy = y + boxH - dh + vOffY;
       } else if (uBounds && uBounds.h > 0 && sb && scale <= Math.min(boxW / uBounds.w, boxH / uBounds.h) + 0.0001) {
-        dy = y + (boxH - uBounds.h * scale) * 0.5 + (sb.y - uBounds.y) * scale;
+        dy = y + (boxH - uBounds.h * scaledScale) * 0.5 + (sb.y - uBounds.y) * scaledScale + vOffY;
       } else {
-        dy = y + (boxH - dh) / 2;
+        dy = y + (boxH - dh) / 2 + vOffY;
       }
       ctx.save();
       drawCrispSubImage(img, sx, sy, natW, natH, dx, dy, dw, dh);
@@ -5441,9 +5866,17 @@ export const STANDALONE_RUNNER_JS = `
         if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
         var imgAspect = bgImg.naturalWidth / Math.max(1, bgImg.naturalHeight);
         var usePanoramaMode = cfgOpts.scrollMode === 'panorama' || (cfgOpts.scrollMode !== 'mirror' && imgAspect >= 2.0 && cfgOpts.mirrorScroll);
-        var veilAlpha = cfgOpts.applyBrightness
-          ? resolveBrightnessAlpha(projectConfig.startScreen && projectConfig.startScreen.backgroundBrightness)
-          : 0;
+        var contrastVeil = cfgOpts.backgroundContrast
+          ? resolveLevelContrastVeil(cfgOpts.backgroundContrast)
+          : {
+              alpha: cfgOpts.applyBrightness
+                ? resolveBrightnessAlpha(projectConfig.startScreen && projectConfig.startScreen.backgroundBrightness)
+                : 0,
+              color: ''
+            };
+        var veilAlpha = contrastVeil.alpha;
+        var veilCss = contrastVeil.color || ('rgba(255, 255, 255, ' + veilAlpha + ')');
+        var veilKey = (cfgOpts.backgroundContrast || 'b') + ':' + veilAlpha.toFixed(3);
         if (usePanoramaMode) {
           var panoDrawW = Math.max(W, Math.round(H * imgAspect));
           var maxPanX = Math.max(0, panoDrawW - W);
@@ -5454,16 +5887,16 @@ export const STANDALONE_RUNNER_JS = `
           var devPanoH = Math.round(H * renderBackingScale);
           var panoCache = getCachedBgSurface(
             bgImg,
-            'pano:' + devPanoW + 'x' + devPanoH + ':' + veilAlpha.toFixed(3),
+            'pano:' + devPanoW + 'x' + devPanoH + ':' + veilKey,
             0, 0, bgImg.naturalWidth, bgImg.naturalHeight,
-            devPanoW, devPanoH, veilAlpha
+            devPanoW, devPanoH, veilAlpha, veilCss
           );
           if (panoCache) {
             ctx.drawImage(panoCache, panoX, 0, panoDrawW, H);
           } else {
             ctx.drawImage(bgImg, panoX, 0, panoDrawW, H);
             if (veilAlpha > 0) {
-              ctx.fillStyle = 'rgba(255, 255, 255, ' + veilAlpha + ')';
+              ctx.fillStyle = veilCss;
               ctx.fillRect(0, 0, W, H);
             }
           }
@@ -5474,9 +5907,9 @@ export const STANDALONE_RUNNER_JS = `
           var devTileH = Math.round(H * renderBackingScale);
           var tileCache = getCachedBgSurface(
             bgImg,
-            'tile:' + devTileW + 'x' + devTileH + ':' + veilAlpha.toFixed(3),
+            'tile:' + devTileW + 'x' + devTileH + ':' + veilKey,
             0, 0, bgImg.naturalWidth, bgImg.naturalHeight,
-            devTileW, devTileH, veilAlpha
+            devTileW, devTileH, veilAlpha, veilCss
           );
           var tileSrc = tileCache || bgImg;
           for (var ti = 0; ti < tiles.length; ti++) {
@@ -5492,7 +5925,7 @@ export const STANDALONE_RUNNER_JS = `
             }
           }
           if (!tileCache && veilAlpha > 0) {
-            ctx.fillStyle = 'rgba(255, 255, 255, ' + veilAlpha + ')';
+            ctx.fillStyle = veilCss;
             ctx.fillRect(0, 0, W, H);
           }
         } else {
@@ -5501,16 +5934,16 @@ export const STANDALONE_RUNNER_JS = `
           var devCoverH = Math.round(H * renderBackingScale);
           var coverCache = getCachedBgSurface(
             bgImg,
-            'cover:' + devCoverW + 'x' + devCoverH + ':' + veilAlpha.toFixed(3),
+            'cover:' + devCoverW + 'x' + devCoverH + ':' + veilKey,
             crop.sx, crop.sy, crop.sw, crop.sh,
-            devCoverW, devCoverH, veilAlpha
+            devCoverW, devCoverH, veilAlpha, veilCss
           );
           if (coverCache) {
             ctx.drawImage(coverCache, 0, 0, W, H);
           } else {
             ctx.drawImage(bgImg, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, W, H);
             if (veilAlpha > 0) {
-              ctx.fillStyle = 'rgba(255, 255, 255, ' + veilAlpha + ')';
+              ctx.fillStyle = veilCss;
               ctx.fillRect(0, 0, W, H);
             }
           }
@@ -5950,23 +6383,31 @@ export const STANDALONE_RUNNER_JS = `
       var lvl = currentLevel();
       var isPlat = isPlatformerLevel(lvl);
       var isNeutralTest = Boolean(isPlat && lvl.tilemap && lvl.tilemap.neutralTestMode);
+      var objSettings = projectConfig.objectSettings || {};
+      var vUnitScale = Math.max(20, state.tileSize || 45) / 96;
       drawBackground(lvl.backgroundRef, {
         mirrorScroll: true,
         scrollMode: lvl.backgroundScrollMode || 'auto',
         parallaxFactor: lvl.parallaxFactor,
-        applyBrightness: true,
+        backgroundContrast: lvl.backgroundContrast || 'natural',
+        applyBrightness: false,
         neutralTestMode: isNeutralTest
       });
 
       if (isPlat) {
-        // Decorative tiles behind solids
-        for (var di = 0; di < state.decorTiles.length; di++) {
-          var dtile = state.decorTiles[di];
-          var dx = dtile.x - state.scrollX;
-          if (dx < -dtile.w - 20 || dx > W + 20) continue;
-          var dImg = getImg(dtile.ref);
-          if (dImg && dImg.complete && dImg.naturalWidth > 0) {
-            drawObjectContain(dImg, dx, dtile.y, dtile.w, dtile.h, true);
+        // Background decor pass (strictly behind solid platforms & gameplay)
+        for (var diBg = 0; diBg < state.decorTiles.length; diBg++) {
+          var dtileBg = state.decorTiles[diBg];
+          var dPlaceBg = dtileBg.decorPlacement || (objSettings[dtileBg.ref] && objSettings[dtileBg.ref].decorPlacement) || inferRuntimeDecorPlacement(dtileBg.ref);
+          if (dPlaceBg !== 'background') continue;
+          var dxBg = dtileBg.x - state.scrollX;
+          if (dxBg < -dtileBg.w - 20 || dxBg > W + 20) continue;
+          var dImgBg = getImg(dtileBg.ref);
+          if (dImgBg && dImgBg.complete && dImgBg.naturalWidth > 0) {
+            ctx.save();
+            ctx.globalAlpha = 0.88;
+            drawObjectContain(dImgBg, dxBg, dtileBg.y, dtileBg.w, dtileBg.h, false, objSettings[dtileBg.ref]);
+            ctx.restore();
           }
         }
 
@@ -6024,6 +6465,11 @@ export const STANDALONE_RUNNER_JS = `
             ctx.globalAlpha = 0.35 + 0.55 * Math.abs(Math.sin(state.runTimer * 12));
           }
 
+          var pObjSet = objSettings[stile.ref] || {};
+          var pVisScale = clampNum(Number(pObjSet.visualScale) || 1, 0.5, 1.8);
+          var pOffX = (Number(pObjSet.visualOffsetX) || 0) * vUnitScale;
+          var pOffY = ((Number(pObjSet.surfaceOffsetPx) || 0) + (Number(pObjSet.visualOffsetY) || 0)) * vUnitScale;
+
           var drawnSpecialTile = false;
           if (isNeutralTest || stile.ref.indexOf('neutral:') === 0) {
             ctx.fillStyle = stile.row === 10 ? '#DCE8E5' : '#CFDFDC';
@@ -6060,13 +6506,14 @@ export const STANDALONE_RUNNER_JS = `
               var srcW = sbW && sbW.w > 0 ? sbW.w : sImgWide.naturalWidth;
               var srcH = sbW && sbW.h > 0 ? sbW.h : sImgWide.naturalHeight;
               var fitScaleW = Math.min(spanW / Math.max(1, srcW), stile.h / Math.max(1, srcH));
-              var drawSpanW = srcW * fitScaleW;
-              var drawSpanH = srcH * fitScaleW;
-              var drawSpanX = tx + (spanW - drawSpanW) * 0.5;
-              if (drawSpanW >= spanW * 0.88) {
-                ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, tx, stile.y, spanW + 0.6, drawSpanH);
+              var drawSpanW = srcW * fitScaleW * pVisScale;
+              var drawSpanH = srcH * fitScaleW * pVisScale;
+              var drawSpanX = tx + (spanW - drawSpanW) * 0.5 + pOffX;
+              var drawSpanY = stile.y + pOffY;
+              if (drawSpanW >= spanW * 0.88 && Math.abs(pVisScale - 1) < 0.01 && Math.abs(pOffX) < 0.5) {
+                ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, tx, drawSpanY, spanW + 0.6, drawSpanH);
               } else {
-                ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, drawSpanX, stile.y, drawSpanW + 0.6, drawSpanH);
+                ctx.drawImage(sImgWide, srcX, srcY, srcW, srcH, drawSpanX, drawSpanY, drawSpanW + 0.6, drawSpanH);
               }
             } else {
               ctx.fillStyle = stile.category === 'platform'
@@ -6104,18 +6551,19 @@ export const STANDALONE_RUNNER_JS = `
                 var sb = getSpriteContentBounds(sImg);
                 if (sb && sb.w > 0 && sb.h > 0) {
                   var fit1Scale = Math.min(stile.w / Math.max(1, sb.w), stile.h / Math.max(1, sb.h));
-                  var fit1W = sb.w * fit1Scale;
-                  var fit1H = sb.h * fit1Scale;
-                  var fit1X = tx + (stile.w - fit1W) * 0.5;
-                  if (fit1W >= stile.w * 0.85 && fit1H >= stile.h * 0.85) {
+                  var fit1W = sb.w * fit1Scale * pVisScale;
+                  var fit1H = sb.h * fit1Scale * pVisScale;
+                  var fit1X = tx + (stile.w - fit1W) * 0.5 + pOffX;
+                  var fit1Y = stile.y + pOffY;
+                  if (fit1W >= stile.w * 0.85 && fit1H >= stile.h * 0.85 && Math.abs(pVisScale - 1) < 0.01 && Math.abs(pOffX) < 0.5 && Math.abs(pOffY) < 0.5) {
                     ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
-                  } else if (fit1W >= stile.w * 0.85) {
-                    ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y, stile.w + 0.6, fit1H);
+                  } else if (fit1W >= stile.w * 0.85 && Math.abs(pVisScale - 1) < 0.01 && Math.abs(pOffX) < 0.5) {
+                    ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, fit1Y, stile.w + 0.6, fit1H);
                   } else {
-                    ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, fit1X, stile.y, fit1W, fit1H);
+                    ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, fit1X, fit1Y, fit1W, fit1H);
                   }
                 } else {
-                  ctx.drawImage(sImg, tx, stile.y, stile.w + 0.6, stile.h + 0.6);
+                  ctx.drawImage(sImg, tx + pOffX, stile.y + pOffY, (stile.w + 0.6) * pVisScale, (stile.h + 0.6) * pVisScale);
                 }
               } else {
                 ctx.fillStyle = stile.category === 'platform'
@@ -6213,16 +6661,20 @@ export const STANDALONE_RUNNER_JS = `
             }
             if (!drewMovingTile) {
               var mpImg = getImg(mCellRef);
+              var mpObjSet = objSettings[mCellRef] || {};
+              var mpVisScale = clampNum(Number(mpObjSet.visualScale) || 1, 0.5, 1.8);
+              var mpOffX = (Number(mpObjSet.visualOffsetX) || 0) * vUnitScale;
+              var mpOffY = ((Number(mpObjSet.surfaceOffsetPx) || 0) + (Number(mpObjSet.visualOffsetY) || 0)) * vUnitScale;
               if (mpImg && mpImg.complete && mpImg.naturalWidth > 0) {
                 var sbMp = getSpriteContentBounds(mpImg);
                 if (sbMp && sbMp.w > 0 && sbMp.h > 0) {
-                  var fitMpScale = Math.min(mCellW / Math.max(1, sbMp.w), mCellH / Math.max(1, sbMp.h));
+                  var fitMpScale = Math.min(mCellW / Math.max(1, sbMp.w), mCellH / Math.max(1, sbMp.h)) * mpVisScale;
                   var drawMpW = sbMp.w * fitMpScale;
                   var drawMpH = sbMp.h * fitMpScale;
-                  var drawMpX = mCellX + (mCellW - drawMpW) * 0.5;
-                  ctx.drawImage(mpImg, sbMp.x, sbMp.y, sbMp.w, sbMp.h, drawMpX, mCellY, drawMpW, drawMpH);
+                  var drawMpX = mCellX + (mCellW - drawMpW) * 0.5 + mpOffX;
+                  ctx.drawImage(mpImg, sbMp.x, sbMp.y, sbMp.w, sbMp.h, drawMpX, mCellY + mpOffY, drawMpW, drawMpH);
                 } else {
-                  ctx.drawImage(mpImg, mCellX, mCellY, mCellW, mCellH);
+                  ctx.drawImage(mpImg, mCellX + mpOffX, mCellY + mpOffY, mCellW * mpVisScale, mCellH * mpVisScale);
                 }
               } else {
                 ctx.fillStyle = '#E0F2FE';
@@ -6236,6 +6688,19 @@ export const STANDALONE_RUNNER_JS = `
           ctx.textAlign = 'center';
           ctx.fillText(mpD.direction === 'horizontal' ? '↔' : '↕', mpx + mpD.w * 0.5, mpD.y + mpD.h * 0.56);
           ctx.restore();
+        }
+
+        // Ground, Platform & Floating Decor pass (respects decorPlacement & visual transforms)
+        for (var di = 0; di < state.decorTiles.length; di++) {
+          var dtile = state.decorTiles[di];
+          var dPlace = dtile.decorPlacement || (objSettings[dtile.ref] && objSettings[dtile.ref].decorPlacement) || inferRuntimeDecorPlacement(dtile.ref);
+          if (dPlace === 'background') continue;
+          var dx = dtile.x - state.scrollX;
+          if (dx < -dtile.w - 20 || dx > W + 20) continue;
+          var dImg = getImg(dtile.ref);
+          if (dImg && dImg.complete && dImg.naturalWidth > 0) {
+            drawObjectContain(dImg, dx, dtile.y, dtile.w, dtile.h, dPlace !== 'floating', objSettings[dtile.ref]);
+          }
         }
 
         // Springs
@@ -6465,7 +6930,7 @@ export const STANDALONE_RUNNER_JS = `
         var colDrawX = sx + (it.w - colDrawW) * 0.5;
         var colDrawY = it.y + bob + (it.h - colDrawH) * 0.5;
         if (img && img.complete && img.naturalWidth > 0) {
-          drawObjectContain(img, colDrawX, colDrawY, colDrawW, colDrawH, false);
+          drawObjectContain(img, colDrawX, colDrawY, colDrawW, colDrawH, false, objSettings[it.ref]);
         } else {
           ctx.fillStyle = '#F3C54A';
           ctx.beginPath();
@@ -6519,7 +6984,7 @@ export const STANDALONE_RUNNER_JS = `
             ctx.translate(-bScreenCx, -bScreenCy);
           }
           if (oImg && oImg.complete && oImg.naturalWidth > 0) {
-            drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true);
+            drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true, objSettings[ob.ref]);
           } else {
             ctx.fillStyle = ob.bombState === 'warning' ? '#EF4444' : '#334155';
             ctx.beginPath();
@@ -6560,7 +7025,7 @@ export const STANDALONE_RUNNER_JS = `
           if (ob.meteorState !== 'falling') continue;
           if (ox < -80 || ox > W + 80) continue;
           if (oImg && oImg.complete && oImg.naturalWidth > 0) {
-            drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true);
+            drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true, objSettings[ob.ref]);
           } else {
             ctx.fillStyle = '#F97316';
             ctx.beginPath();
@@ -6580,7 +7045,7 @@ export const STANDALONE_RUNNER_JS = `
           ctx.rotate(ob.rotation || 0);
           ctx.translate(-rCx, -rCy);
           if (oImg && oImg.complete && oImg.naturalWidth > 0) {
-            drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true);
+            drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true, objSettings[ob.ref]);
           } else {
             ctx.fillStyle = '#78716C';
             ctx.beginPath();
@@ -6593,7 +7058,7 @@ export const STANDALONE_RUNNER_JS = `
 
         if (ox < -80 || ox > W + 80) continue;
         if (oImg && oImg.complete && oImg.naturalWidth > 0) {
-          drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true);
+          drawObjectContain(oImg, ox, ob.y, ob.w, ob.h, true, objSettings[ob.ref]);
         } else {
           ctx.fillStyle = '#F28C69';
           ctx.fillRect(ox, ob.y, ob.w, ob.h);
@@ -6735,7 +7200,7 @@ export const STANDALONE_RUNNER_JS = `
         ctx.scale((en.facing === -1 ? -1 : 1) * animScaleX, animScaleY);
         ctx.translate(-ePivotX, -(isFlyEnemy ? (en.y + en.h * 0.5) : (en.y + en.h)));
         if (eImg && eImg.complete && eImg.naturalWidth > 0) {
-          drawEnemySpriteFrame(eImg, activeFrames, ex, en.y, en.w, en.h, !isFlyEnemy);
+          drawEnemySpriteFrame(eImg, activeFrames, ex, en.y, en.w, en.h, !isFlyEnemy, objSettings[en.ref]);
         } else {
           ctx.fillStyle = '#9679DD';
           ctx.beginPath();
@@ -7325,7 +7790,11 @@ export const STANDALONE_RUNNER_JS = `
         var stateMeta = resolvedPerFrameMeta || ((hasPerFrameMetaArr && isMultiFrameMotion)
           ? null
           : ((spriteCfg.perStateMeta && (spriteCfg.perStateMeta[metaLookupKey] || spriteCfg.perStateMeta[animState] || spriteCfg.perStateMeta[poseKey])) || null));
-        var playerFootY = state.playerY + (charCfg.baselineOffset || 0) - fallbackBob;
+        var rawHeroBaseY = (typeof charCfg.baselineOffset === 'number' && charCfg.baselineOffset !== 0)
+          ? charCfg.baselineOffset
+          : (spriteCfg.offsetY || 0);
+        var heroUnitScale = isPlat ? (Math.max(20, state.tileSize || 45) / 96) : (pTargetH / 152);
+        var playerFootY = state.playerY + rawHeroBaseY * heroUnitScale - fallbackBob;
         var tiltAngle = 0;
         if (!state.isGrounded && poseRef === charPoses.idle && animState !== 'attack' && animState !== 'hit' && animState !== 'death') {
           tiltAngle = animState === 'jump' ? -0.09 : 0.08;
@@ -7367,8 +7836,8 @@ export const STANDALONE_RUNNER_JS = `
           var pBounds = activeSequence
             ? (getRunFramesUnifiedBounds(activeSequence, pImg.naturalWidth, pImg.naturalHeight) || getSpriteContentBounds(pImg))
             : getSpriteContentBounds(pImg);
-          var totalOffsetX = spriteCfg.offsetX + ((stateMeta && Number(stateMeta.offsetX)) || 0);
-          var totalOffsetY = spriteCfg.offsetY + ((stateMeta && Number(stateMeta.offsetY)) || 0);
+          var totalOffsetX = (stateMeta && Number(stateMeta.offsetX)) || 0;
+          var totalOffsetY = (stateMeta && Number(stateMeta.offsetY)) || 0;
           var stateScaleVal = (stateMeta && Number(stateMeta.scale)) || 1;
           var pRect = computeProportionalSpriteRect(
             pImg.naturalWidth,
@@ -7381,6 +7850,7 @@ export const STANDALONE_RUNNER_JS = `
             {
               animState: animState,
               virtualSize: spriteCfg.virtualSize,
+              rawOffsetX: (spriteCfg.offsetX || 0) * heroUnitScale,
               offsetX: totalOffsetX,
               offsetY: totalOffsetY,
               stateScale: stateScaleVal
@@ -7608,12 +8078,25 @@ export const STANDALONE_RUNNER_JS = `
 
       if (state.portalHintTimer > 0) {
         ctx.fillStyle = 'rgba(243, 197, 74, 0.95)';
-        ctx.fillRect(W / 2 - 185, 62, 370, 34);
+        ctx.fillRect(W / 2 - 205, 62, 410, 34);
         ctx.fillStyle = '#263D45';
         ctx.font = '800 13px Onest, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(state.portalHintText || 'Собери нужные предметы для портала!', W / 2, 84);
         ctx.textAlign = 'left';
+      } else if (state.missionToastTimer > 0 && state.missionToastText) {
+        ctx.save();
+        ctx.globalAlpha = clampNum(Math.min(1, state.missionToastTimer * 1.8), 0, 1);
+        ctx.fillStyle = 'rgba(17, 110, 103, 0.94)';
+        ctx.fillRect(W / 2 - 210, 62, 420, 34);
+        ctx.strokeStyle = '#5EEAD4';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(W / 2 - 210, 62, 420, 34);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '800 13px Onest, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(state.missionToastText, W / 2, 84);
+        ctx.restore();
       }
 
       if (state.checkpointToastTimer > 0 && state.checkpointToastText) {

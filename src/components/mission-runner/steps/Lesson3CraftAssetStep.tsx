@@ -12,7 +12,16 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react';
-import { saveAssetBlob } from '../../../storage/indexeddb';
+import {
+  resolvePresetAssetDataUrl,
+  resolvePresetAssetDataUrlAsync,
+} from '../../../assets/starterLibrary';
+import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
+import {
+  restoreOriginalAssetFile,
+  saveOriginalAssetBackup,
+  upsertAssetRecord,
+} from '../../../storage/assetOriginalBackup';
 import {
   attachLibraryEntryToProject,
   saveCustomAssetToLibrary,
@@ -20,6 +29,7 @@ import {
 import { appendBuildEvent } from '../../../storage/projectFactory';
 import {
   UNASSIGNED_PROFILE_ID,
+  type DecorPlacementMode,
   type LibraryCategoryId,
   type PlatformMaterialId,
   type PlatformShapeId,
@@ -49,12 +59,18 @@ import {
 } from '../../../utils/platformVisuals';
 import {
   evaluatePlatformAspectMismatch,
+  inferDefaultDecorPlacement,
+  normalizeObjectSpriteFile,
   normalizePlatformImageFile,
 } from '../../../utils/platformNormalization';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBackgroundHelp } from '../../common/AssetBackgroundHelp';
 import { PlatformFormatGuideModal } from '../../common/PlatformFormatGuideModal';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
+import {
+  UnifiedAssetTransformEditor,
+  type UnifiedAssetTransformValue,
+} from '../../common/UnifiedAssetTransformEditor';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { PlatformPreviewPanel } from '../../game-builder/PlatformPreviewPanel';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
@@ -191,7 +207,12 @@ export function Lesson3CraftAssetStep({
   const [formatGuideOpen, setFormatGuideOpen] = useState(false);
   const [normalizationNote, setNormalizationNote] = useState('');
   const [aspectWarning, setAspectWarning] = useState('');
+  const [resolvedExistingUrl, setResolvedExistingUrl] = useState('');
+  const [heroReferenceUrl, setHeroReferenceUrl] = useState('');
+  const [platformSurfaceUrl, setPlatformSurfaceUrl] = useState('');
+  const [revertingOriginal, setRevertingOriginal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const rawUploadFileRef = useRef<File | null>(null);
   const lastSavedLibSigRef = useRef<string>('');
 
   useEffect(() => {
@@ -199,6 +220,56 @@ export function Lesson3CraftAssetStep({
       if (stagedPreviewUrl) URL.revokeObjectURL(stagedPreviewUrl);
     };
   }, [stagedPreviewUrl]);
+
+  const firstSolidPlatformRef =
+    project.runnerGame.levels[0]?.tilemap?.cells.find((c) => c.kind === 'solid')?.ref || '';
+  const surfaceRef =
+    project.runnerGame.levels[0]?.groundRef || firstSolidPlatformRef || 'preset:tile:forest-ground';
+
+  useEffect(() => {
+    let cancelled = false;
+    const objUrls: string[] = [];
+    const resolveAny = async (ref?: string): Promise<string> => {
+      if (!ref) return '';
+      if (ref.startsWith('blob:')) {
+        const rec = await getAssetBlob(project.projectId, ref.slice(5));
+        if (!rec?.blob) return '';
+        const u = URL.createObjectURL(rec.blob);
+        objUrls.push(u);
+        return u;
+      }
+      if (ref.startsWith('preset:')) {
+        return (await resolvePresetAssetDataUrlAsync(ref)) || resolvePresetAssetDataUrl(ref) || '';
+      }
+      return ref;
+    };
+
+    void (async () => {
+      const [assetUrl, heroUrl, surfUrl] = await Promise.all([
+        resolveAny(existingRef),
+        resolveAny(project.runnerGame.character.poses.idle),
+        resolveAny(surfaceRef),
+      ]);
+      if (cancelled) {
+        objUrls.forEach((u) => URL.revokeObjectURL(u));
+        return;
+      }
+      setResolvedExistingUrl(assetUrl);
+      setHeroReferenceUrl(heroUrl);
+      setPlatformSurfaceUrl(surfUrl);
+    })();
+
+    return () => {
+      cancelled = true;
+      objUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [
+    project.projectId,
+    project.assets.length,
+    existingRef,
+    project.runnerGame.character.poses.idle,
+    surfaceRef,
+  ]);
 
   const sizeSpec = useMemo(() => getPlatformSizeSpec(platformSize), [platformSize]);
   const recommendedMaterials = useMemo(
@@ -370,6 +441,15 @@ export function Lesson3CraftAssetStep({
         if (nextAspectWarning) {
           setUploadWarning(nextAspectWarning);
         }
+      } else {
+        const normObj = await normalizeObjectSpriteFile(file);
+        storedFile = normObj.file;
+        storedWidth = normObj.normalizedWidth;
+        storedHeight = normObj.normalizedHeight;
+        storedHasAlpha = normObj.hasAlpha || check.hasAlpha;
+        if (normObj.trimmedMarginPercent > 3) {
+          nextNormalizationNote = `Лишние прозрачные поля аккуратно обрезаны (−${normObj.trimmedMarginPercent}%), размер приведён к ${normObj.normalizedWidth}×${normObj.normalizedHeight} px.`;
+        }
       }
 
       setNormalizationNote(nextNormalizationNote);
@@ -384,8 +464,18 @@ export function Lesson3CraftAssetStep({
             customIdea.trim() ||
             directions.find((d) => d.id === directionId)?.title ||
             'Мой предмет';
+      const defaultDecorPlacement: DecorPlacementMode | undefined =
+        craftKind === 'decor' ? inferDefaultDecorPlacement(cleanTitle || ref) : undefined;
 
+      const rawOriginalFile = rawUploadFileRef.current || file;
+      rawUploadFileRef.current = null;
       await saveAssetBlob(project.projectId, id, storedFile, storedFile.name);
+      const { originalAssetId, backupRecord } = await saveOriginalAssetBackup({
+        projectId: project.projectId,
+        targetAssetId: id,
+        originalFile: rawOriginalFile,
+        label: cleanTitle,
+      });
       await saveCustomAssetToLibrary({
         ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
         category: cfg.libraryCategory,
@@ -409,6 +499,12 @@ export function Lesson3CraftAssetStep({
         height: storedHeight,
         hasAlpha: storedHasAlpha,
         source: 'lesson3-wizard',
+        originalAssetId,
+        visualScale: 1,
+        visualOffsetX: 0,
+        visualOffsetY: 0,
+        surfaceOffsetPx: 0,
+        ...(defaultDecorPlacement ? { decorPlacement: defaultDecorPlacement } : {}),
         ...(craftKind === 'platform'
           ? {
               platformStyle: platformMaterial,
@@ -467,29 +563,11 @@ export function Lesson3CraftAssetStep({
           nextL3.customDecorAssetId = id;
           nextL3.customDecorRef = ref;
         }
-        return {
-          ...prev,
-          runnerGame: {
-            ...prev.runnerGame,
-            ...(craftKind === 'bonus'
-              ? {
-                  objectSettings: {
-                    ...(prev.runnerGame.objectSettings || {}),
-                    [ref]: {
-                      ...(prev.runnerGame.objectSettings?.[ref] || {}),
-                      title: cleanTitle,
-                      effect: bonusEffect,
-                      points: activeBonusMeta.defaultPoints,
-                    },
-                  },
-                }
-              : {}),
-          },
-          assets: [
+        const nextAssets = upsertAssetRecord(
+          [
             ...prev.assets.filter((a) => a.assetId !== id),
             {
               assetId: id,
-              ref,
               fileName: storedFile.name,
               mimeType: storedFile.type || 'image/png',
               size: storedFile.size,
@@ -502,6 +580,12 @@ export function Lesson3CraftAssetStep({
               userLevelMaterial: true,
               internalWorkshopOnly: false,
               materialRole: cfg.materialRole,
+              originalAssetId,
+              visualScale: 1,
+              visualOffsetX: 0,
+              visualOffsetY: 0,
+              surfaceOffsetPx: 0,
+              ...(defaultDecorPlacement ? { decorPlacement: defaultDecorPlacement } : {}),
               ...(craftKind === 'platform'
                 ? {
                     platformSize,
@@ -516,6 +600,32 @@ export function Lesson3CraftAssetStep({
               createdAt: now,
             },
           ],
+          backupRecord,
+        );
+        return {
+          ...prev,
+          runnerGame: {
+            ...prev.runnerGame,
+            objectSettings: {
+              ...(prev.runnerGame.objectSettings || {}),
+              [ref]: {
+                ...(prev.runnerGame.objectSettings?.[ref] || {}),
+                title: cleanTitle,
+                visualScale: 1,
+                visualOffsetX: 0,
+                visualOffsetY: 0,
+                surfaceOffsetPx: 0,
+                ...(defaultDecorPlacement ? { decorPlacement: defaultDecorPlacement } : {}),
+                ...(craftKind === 'bonus'
+                  ? {
+                      effect: bonusEffect,
+                      points: activeBonusMeta.defaultPoints,
+                    }
+                  : {}),
+              },
+            },
+          },
+          assets: nextAssets,
           buildEvents: appendBuildEvent(
             prev.buildEvents,
             `Создан свой ассет (${cleanTitle})`,
@@ -695,6 +805,160 @@ export function Lesson3CraftAssetStep({
       setTimeout(() => setCopied(false), 2000);
     } catch {
       soundFx.playError();
+    }
+  };
+
+  const currentTransformValue: UnifiedAssetTransformValue = {
+    visualScale:
+      (existingRef ? project.runnerGame.objectSettings?.[existingRef]?.visualScale : undefined) ??
+      existingAssetMeta?.visualScale ??
+      1,
+    visualOffsetX:
+      (existingRef ? project.runnerGame.objectSettings?.[existingRef]?.visualOffsetX : undefined) ??
+      existingAssetMeta?.visualOffsetX ??
+      0,
+    visualOffsetY:
+      (existingRef ? project.runnerGame.objectSettings?.[existingRef]?.visualOffsetY : undefined) ??
+      existingAssetMeta?.visualOffsetY ??
+      0,
+    surfaceOffsetPx:
+      (existingRef ? project.runnerGame.objectSettings?.[existingRef]?.surfaceOffsetPx : undefined) ??
+      existingAssetMeta?.surfaceOffsetPx ??
+      0,
+    decorPlacement:
+      craftKind === 'decor'
+        ? (existingRef ? project.runnerGame.objectSettings?.[existingRef]?.decorPlacement : undefined) ??
+          existingAssetMeta?.decorPlacement ??
+          inferDefaultDecorPlacement(itemTitle || existingRef)
+        : undefined,
+  };
+
+  const handleTransformChange = (next: UnifiedAssetTransformValue) => {
+    if (!existingRef) return;
+    onUpdateProject((prev) => ({
+      ...prev,
+      assets: prev.assets.map((a) =>
+        `blob:${a.assetId}` === existingRef
+          ? {
+              ...a,
+              visualScale: next.visualScale,
+              visualOffsetX: next.visualOffsetX,
+              visualOffsetY: next.visualOffsetY,
+              surfaceOffsetPx: next.surfaceOffsetPx,
+              ...(next.decorPlacement ? { decorPlacement: next.decorPlacement } : {}),
+            }
+          : a,
+      ),
+      runnerGame: {
+        ...prev.runnerGame,
+        objectSettings: {
+          ...(prev.runnerGame.objectSettings || {}),
+          [existingRef]: {
+            ...(prev.runnerGame.objectSettings?.[existingRef] || {}),
+            title:
+              prev.runnerGame.objectSettings?.[existingRef]?.title ||
+              itemTitle.trim() ||
+              existingAssetMeta?.label ||
+              'Объект',
+            visualScale: next.visualScale,
+            visualOffsetX: next.visualOffsetX,
+            visualOffsetY: next.visualOffsetY,
+            surfaceOffsetPx: next.surfaceOffsetPx,
+            ...(next.decorPlacement ? { decorPlacement: next.decorPlacement } : {}),
+          },
+        },
+        ...(craftKind === 'decor' && next.decorPlacement
+          ? {
+              levels: prev.runnerGame.levels.map((lvl) =>
+                lvl.tilemap
+                  ? {
+                      ...lvl,
+                      tilemap: {
+                        ...lvl.tilemap,
+                        decorCells: (lvl.tilemap.decorCells ?? []).map((dc) =>
+                          dc.ref === existingRef
+                            ? { ...dc, decorPlacement: next.decorPlacement }
+                            : dc,
+                        ),
+                      },
+                    }
+                  : lvl,
+              ),
+            }
+          : {}),
+      },
+    }));
+  };
+
+  const canRevertOriginal = Boolean(existingRef && existingAssetMeta?.originalAssetId);
+
+  const handleRevertOriginal = async () => {
+    if (!existingRef || !existingAssetMeta?.originalAssetId) return;
+    setRevertingOriginal(true);
+    setUploadError('');
+    try {
+      const targetId = existingRef.startsWith('blob:') ? existingRef.slice(5) : existingAssetMeta.assetId;
+      const restored = await restoreOriginalAssetFile({
+        projectId: project.projectId,
+        originalAssetId: existingAssetMeta.originalAssetId,
+        fallbackAssetId: targetId,
+      });
+      if (!restored) return;
+      const check = await runTechnicalImageCheck(
+        restored,
+        craftKind === 'platform' ? 'platform' : 'object',
+        craftKind === 'platform' ? { expectedPlatformSize: platformSize } : undefined,
+      );
+      await saveAssetBlob(project.projectId, targetId, restored, restored.name);
+      const nextUrl = URL.createObjectURL(restored);
+      setStagedPreviewUrl((prevUrl) => {
+        if (prevUrl) URL.revokeObjectURL(prevUrl);
+        return nextUrl;
+      });
+      setLastFile(restored);
+      setLastDims({
+        width: check.width ?? existingAssetMeta.width ?? 0,
+        height: check.height ?? existingAssetMeta.height ?? 0,
+        hasAlpha: Boolean(check.hasAlpha),
+      });
+      setNormalizationNote('');
+      setAspectWarning('');
+      setUploadWarning('');
+      onUpdateProject((prev) => ({
+        ...prev,
+        assets: prev.assets.map((a) =>
+          a.assetId === targetId
+            ? {
+                ...a,
+                fileName: restored.name,
+                size: restored.size,
+                width: check.width ?? a.width,
+                height: check.height ?? a.height,
+                hasAlpha: check.hasAlpha,
+                visualScale: 1,
+                visualOffsetX: 0,
+                visualOffsetY: 0,
+                surfaceOffsetPx: 0,
+              }
+            : a,
+        ),
+        runnerGame: {
+          ...prev.runnerGame,
+          objectSettings: {
+            ...(prev.runnerGame.objectSettings || {}),
+            [existingRef]: {
+              ...(prev.runnerGame.objectSettings?.[existingRef] || {}),
+              visualScale: 1,
+              visualOffsetX: 0,
+              visualOffsetY: 0,
+              surfaceOffsetPx: 0,
+            },
+          },
+        },
+      }));
+      soundFx.playSuccess();
+    } finally {
+      setRevertingOriginal(false);
     }
   };
 
@@ -1123,7 +1387,10 @@ export function Lesson3CraftAssetStep({
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
-                if (file) void handleUploadFile(file);
+                if (file) {
+                  rawUploadFileRef.current = file;
+                  void handleUploadFile(file);
+                }
               }}
             />
 
@@ -1264,6 +1531,22 @@ export function Lesson3CraftAssetStep({
             aspectWarning={aspectWarning || undefined}
             large
           />
+
+          {(stagedPreviewUrl || resolvedExistingUrl) && (
+            <UnifiedAssetTransformEditor
+              mode="platform"
+              title={`Настройка размера и верхней линии платформы (${sizeSpec.ratioLabel})`}
+              imageSrc={stagedPreviewUrl || resolvedExistingUrl}
+              imageAlt={resolvePlatformTitle()}
+              heroReferenceSrc={heroReferenceUrl || undefined}
+              platformSize={platformSize}
+              value={currentTransformValue}
+              onChange={handleTransformChange}
+              canRevertOriginal={canRevertOriginal}
+              onRevertOriginal={() => void handleRevertOriginal()}
+              revertingOriginal={revertingOriginal}
+            />
+          )}
         </div>
 
         <PlatformFormatGuideModal
@@ -1508,7 +1791,10 @@ export function Lesson3CraftAssetStep({
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = '';
-              if (file) void handleUploadFile(file);
+              if (file) {
+                rawUploadFileRef.current = file;
+                void handleUploadFile(file);
+              }
             }}
           />
 
@@ -1612,6 +1898,26 @@ export function Lesson3CraftAssetStep({
         </div>
       </div>
 
+      {(stagedPreviewUrl || resolvedExistingUrl) && (
+        <UnifiedAssetTransformEditor
+          mode={craftKind === 'bonus' ? 'collectible' : 'decor'}
+          title={
+            craftKind === 'bonus'
+              ? 'Настройка размера и положения бонуса на сетке'
+              : 'Настройка размера и точки привязки декора'
+          }
+          imageSrc={stagedPreviewUrl || resolvedExistingUrl}
+          imageAlt={itemTitle || 'Объект'}
+          heroReferenceSrc={heroReferenceUrl || undefined}
+          platformSurfaceSrc={platformSurfaceUrl || undefined}
+          value={currentTransformValue}
+          onChange={handleTransformChange}
+          canRevertOriginal={canRevertOriginal}
+          onRevertOriginal={() => void handleRevertOriginal()}
+          revertingOriginal={revertingOriginal}
+        />
+      )}
+
       <WhiteBgRemoverModal
         isOpen={Boolean(bgModalFile)}
         sourceFile={bgModalFile}
@@ -1658,20 +1964,31 @@ export function Lesson3CraftAssetStep({
               ...prev,
               runnerGame: {
                 ...prev.runnerGame,
-                ...(craftKind === 'bonus'
-                  ? {
-                      objectSettings: {
-                        ...(prev.runnerGame.objectSettings || {}),
-                        [ref]: {
-                          ...(prev.runnerGame.objectSettings?.[ref] || {}),
-                          title: entry.title,
+                objectSettings: {
+                  ...(prev.runnerGame.objectSettings || {}),
+                  [ref]: {
+                    ...(prev.runnerGame.objectSettings?.[ref] || {}),
+                    title: entry.title,
+                    visualScale: entry.visualScale ?? 1,
+                    visualOffsetX: entry.visualOffsetX ?? 0,
+                    visualOffsetY: entry.visualOffsetY ?? 0,
+                    surfaceOffsetPx: entry.surfaceOffsetPx ?? 0,
+                    ...(craftKind === 'decor'
+                      ? {
+                          decorPlacement:
+                            entry.decorPlacement ||
+                            inferDefaultDecorPlacement(entry.title || ref),
+                        }
+                      : {}),
+                    ...(craftKind === 'bonus'
+                      ? {
                           effect: resolvedEffect || bonusEffect,
                           points:
                             entry.collectiblePoints || activeBonusMeta.defaultPoints,
-                        },
-                      },
-                    }
-                  : {}),
+                        }
+                      : {}),
+                  },
+                },
               },
               assets: assetRecord
                 ? [

@@ -19,6 +19,7 @@ import { soundFx } from '../../../utils/soundFx';
 import { getMarkSpriteKey } from '../../../utils/spriteAssets';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
+import { MarkReflectionCard } from '../MarkReflectionCard';
 
 interface Lesson3CompleteStepProps {
   project: Project;
@@ -71,6 +72,7 @@ export function Lesson3CompleteStep({
   onPlayFullGame,
 }: Lesson3CompleteStepProps) {
   const [playModalOpen, setPlayModalOpen] = useState(false);
+  const [reflectionDismissed, setReflectionDismissed] = useState(false);
   const l3 = project.missions?.['mission-03']?.lesson3;
   const level2 = project.runnerGame.levels[1];
 
@@ -280,6 +282,17 @@ export function Lesson3CompleteStep({
           </div>
         </div>
       </div>
+
+      {/* Non-blocking Lesson 3 Designer Reflection */}
+      {!reflectionDismissed && (
+        <MarkReflectionCard
+          project={project}
+          trigger="level_completed"
+          missionSummary={level2?.primaryGoal?.label}
+          onUpdateProject={onUpdateProject}
+          onDismiss={() => setReflectionDismissed(true)}
+        />
+      )}
 
       {/* Actions */}
       <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-between gap-3">

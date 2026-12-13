@@ -601,3 +601,23 @@ export function resolveLevelBackgroundContrastVeil(
   return { alpha: 0, color: 'rgba(255, 255, 255, 0)', label: 'Естественный' };
 }
 
+export function inferDefaultDecorPlacement(
+  refOrTitle?: string,
+): import('../types/project').DecorPlacementMode {
+  const text = (refOrTitle || '').toLowerCase();
+  if (
+    /decor-crystals|decor-glow|decor-lantern|кристалл|crystal|glow|sparkle|effect|эффект|свеч|огон|фонар|облак|звезд|маги|aurora|particle|парящ|floating|бабоч|птиц|комета|шар/i.test(
+      text,
+    )
+  ) {
+    return 'floating';
+  }
+  if (/фон|background|задн|дальн|горизонт/i.test(text)) {
+    return 'background';
+  }
+  if (/платформ|мостик|полк|карниз/i.test(text)) {
+    return 'platform';
+  }
+  return 'ground';
+}
+

@@ -7,6 +7,7 @@ import {
   Clock,
   Compass,
   Eraser,
+  Eye,
   Flag,
   FolderOpen,
   Grid3x3,
@@ -103,7 +104,12 @@ import {
   computeJumpVelocityForCells,
   resolveEffectiveHeroConfig,
 } from '../../utils/heroConfig';
-import { computeProportionalPlatformFit } from '../../utils/platformNormalization';
+import {
+  computeProportionalPlatformFit,
+  inferDefaultDecorPlacement,
+  mapSampledBoundsToNaturalRect,
+  resolveLevelBackgroundContrastVeil,
+} from '../../utils/platformNormalization';
 import {
   LEVEL_EDITOR_TABS,
   buildLevelEditorCatalog,
@@ -143,11 +149,18 @@ import {
   verifyAndAdvanceLesson2Quest,
   type Lesson2QuestTargetTab,
 } from '../../utils/lesson2MarkQuests';
+import { LOGICAL_STAGE_HEIGHT, LOGICAL_STAGE_WIDTH } from '../../engine/startScreenLayout';
+import {
+  buildMissionBriefingItems,
+  validateLevelMission,
+} from '../../utils/missionConstructor';
 import {
   LEVEL_EDITOR_TOUR_STORAGE_KEY,
   LevelEditorOnboarding,
 } from './LevelEditorOnboarding';
 import { Lesson2MarkQuestWidget } from './Lesson2MarkQuestWidget';
+import { MissionBriefingOverlay, MissionTaskSvgIcon } from './MissionBriefingOverlay';
+import { MissionConstructorPanel } from './MissionConstructorPanel';
 import { PlayPreviewStage } from './PlayPreviewStage';
 import { SelectedCellInspector } from './SelectedCellInspector';
 import { GameUiStudioPanel } from './panels/GameUiStudioPanel';
@@ -277,7 +290,7 @@ function getOpaqueBoundsForImg(
   const h = Math.max(1, img.naturalHeight || 1);
   const fallback = { sx: 0, sy: 0, sw: w, sh: h };
   try {
-    const scale = Math.min(1, 140 / Math.max(w, h));
+    const scale = Math.min(1, 200 / Math.max(w, h));
     const sw = Math.max(1, Math.round(w * scale));
     const sh = Math.max(1, Math.round(h * scale));
     const c = document.createElement('canvas');
@@ -285,6 +298,7 @@ function getOpaqueBoundsForImg(
     c.height = sh;
     const g = c.getContext('2d');
     if (!g) return fallback;
+    g.clearRect(0, 0, sw, sh);
     g.drawImage(img, 0, 0, sw, sh);
     const data = g.getImageData(0, 0, sw, sh).data;
     let minX = sw;
@@ -293,7 +307,7 @@ function getOpaqueBoundsForImg(
     let maxY = -1;
     for (let y = 0; y < sh; y++) {
       for (let x = 0; x < sw; x++) {
-        if (data[(y * sw + x) * 4 + 3] > 60) {
+        if (data[(y * sw + x) * 4 + 3] >= 24) {
           if (x < minX) minX = x;
           if (y < minY) minY = y;
           if (x > maxX) maxX = x;
@@ -301,15 +315,21 @@ function getOpaqueBoundsForImg(
         }
       }
     }
-    if (maxX < minX || maxY < minY) {
-      cache.set(img, fallback);
-      return fallback;
-    }
+    const mapped = mapSampledBoundsToNaturalRect({
+      minX,
+      minY,
+      maxX,
+      maxY,
+      sampleWidth: sw,
+      sampleHeight: sh,
+      naturalWidth: w,
+      naturalHeight: h,
+    });
     const res = {
-      sx: Math.floor(minX / scale),
-      sy: Math.floor(minY / scale),
-      sw: Math.max(1, Math.ceil((maxX - minX + 1) / scale)),
-      sh: Math.max(1, Math.ceil((maxY - minY + 1) / scale)),
+      sx: mapped.x,
+      sy: mapped.y,
+      sw: mapped.w,
+      sh: mapped.h,
     };
     cache.set(img, res);
     return res;
@@ -489,7 +509,30 @@ export function TilemapEditor({
   const [helpModalOpen, setHelpModalOpen] = useState(false);
   const [uiThemeModalOpen, setUiThemeModalOpen] = useState(false);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
+  const [missionPreviewOpen, setMissionPreviewOpen] = useState(false);
+  const [missionBlockerOpen, setMissionBlockerOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const missionPreviewStageRef = useRef<HTMLDivElement>(null);
+  const [missionPreviewScale, setMissionPreviewScale] = useState(0.55);
+
+  useEffect(() => {
+    if (!missionPreviewOpen) return;
+    const el = missionPreviewStageRef.current;
+    if (!el) return;
+    const syncScale = () => {
+      if (el.clientWidth > 0) {
+        setMissionPreviewScale(el.clientWidth / LOGICAL_STAGE_WIDTH);
+      }
+    };
+    syncScale();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncScale);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', syncScale);
+    return () => window.removeEventListener('resize', syncScale);
+  }, [missionPreviewOpen]);
 
   useEffect(() => {
     if (simplifiedLesson2 && (activeTab === 'hero' || activeTab === 'goal')) {
@@ -1642,6 +1685,9 @@ export function TilemapEditor({
 
       // Decor Brush (independent visual layer with support rules; never deletes gameplay objects)
       if (selectedBrush.kind === 'decor') {
+        const resolvedPlacement =
+          project.runnerGame.objectSettings?.[selectedBrush.ref]?.decorPlacement ??
+          inferDefaultDecorPlacement(`${selectedBrush.ref} ${selectedBrush.title}`);
         const res = placeDecorCellOnTilemap(
           tilemap,
           {
@@ -1650,6 +1696,7 @@ export function TilemapEditor({
             ref: selectedBrush.ref,
             category: 'decor',
             kind: 'decor',
+            decorPlacement: resolvedPlacement,
           },
           selectedBrush.title,
         );
@@ -1814,6 +1861,7 @@ export function TilemapEditor({
       selectedPlaced,
       selectedBrush,
       project.assets,
+      project.runnerGame.objectSettings,
       commitTilemapChange,
       simplifiedLesson2,
       freeBuildUnlocked,
@@ -1858,8 +1906,14 @@ export function TilemapEditor({
         }
         ctx.restore();
       }
-      ctx.fillStyle = 'rgba(11, 18, 24, 0.12)';
-      ctx.fillRect(0, 0, totalW, totalH);
+      const contrastVeil = resolveLevelBackgroundContrastVeil(level.backgroundContrast);
+      if (contrastVeil.alpha > 0) {
+        ctx.fillStyle = contrastVeil.color;
+        ctx.fillRect(0, 0, totalW, totalH);
+      } else {
+        ctx.fillStyle = 'rgba(11, 18, 24, 0.08)';
+        ctx.fillRect(0, 0, totalW, totalH);
+      }
     }
 
     // 1. Optional Grid overlay
@@ -1890,6 +1944,9 @@ export function TilemapEditor({
       ctx.restore();
     }
 
+    const unitScale = cellPx / 96;
+    const objSettings = project.runnerGame.objectSettings ?? {};
+
     const drawSpriteFlush = (
       ref: string,
       x: number,
@@ -1898,6 +1955,12 @@ export function TilemapEditor({
       h: number,
       anchorBottom: boolean,
       cropOpaque = true,
+      visualCfg?: {
+        visualScale?: number;
+        visualOffsetX?: number;
+        visualOffsetY?: number;
+        globalAlpha?: number;
+      },
     ) => {
       const src = resolveSrcForRef(ref);
       const img = getCachedCanvasImg(src);
@@ -1905,12 +1968,18 @@ export function TilemapEditor({
       const bounds = cropOpaque
         ? getOpaqueBoundsForImg(img, imgBoundsCacheRef.current)
         : { sx: 0, sy: 0, sw: img.naturalWidth, sh: img.naturalHeight };
-      const scale = Math.min(w / Math.max(1, bounds.sw), h / Math.max(1, bounds.sh));
+      const vScale = Math.max(0.5, Math.min(1.8, visualCfg?.visualScale ?? 1));
+      const vOffX = (visualCfg?.visualOffsetX ?? 0) * unitScale;
+      const vOffY = (visualCfg?.visualOffsetY ?? 0) * unitScale;
+      const scale = Math.min(w / Math.max(1, bounds.sw), h / Math.max(1, bounds.sh)) * vScale;
       const dw = bounds.sw * scale;
       const dh = bounds.sh * scale;
-      const dx = x + (w - dw) / 2;
-      const dy = anchorBottom ? y + h - dh : y + (h - dh) / 2;
+      const dx = x + (w - dw) / 2 + vOffX;
+      const dy = (anchorBottom ? y + h - dh : y + (h - dh) / 2) + vOffY;
       ctx.save();
+      if (typeof visualCfg?.globalAlpha === 'number') {
+        ctx.globalAlpha = visualCfg.globalAlpha;
+      }
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, bounds.sx, bounds.sy, bounds.sw, bounds.sh, dx, dy, dw, dh);
@@ -1918,9 +1987,19 @@ export function TilemapEditor({
       return true;
     };
 
-    // 2. Decor pass (independent visual background layer behind blocks & objects)
+    const resolveDecorPlacementForCell = (c: TilemapCell) =>
+      c.decorPlacement ?? objSettings[c.ref]?.decorPlacement ?? inferDefaultDecorPlacement(c.ref);
+
+    // 2A. Background Decor pass (behind solid terrain & platforms)
     for (const c of decorCells) {
-      drawSpriteFlush(c.ref, c.col * cellPx + 2, c.row * cellPx + 2, cellPx - 4, cellPx - 2, true);
+      if (resolveDecorPlacementForCell(c) !== 'background') continue;
+      const os = objSettings[c.ref];
+      drawSpriteFlush(c.ref, c.col * cellPx + 2, c.row * cellPx + 2, cellPx - 4, cellPx - 2, false, true, {
+        visualScale: os?.visualScale,
+        visualOffsetX: os?.visualOffsetX,
+        visualOffsetY: os?.visualOffsetY,
+        globalAlpha: 0.88,
+      });
     }
 
     // 3. Solid terrain & platforms (neighbor-aware seamless flat-top 2D tiles & organic clouds)
@@ -1954,6 +2033,10 @@ export function TilemapEditor({
       const spanCols = Math.max(1, Math.min(3, c.spanCols || 1));
       const x = c.col * cellPx;
       const y = c.row * cellPx;
+      const pSet = objSettings[c.ref];
+      const pVisScale = Math.max(0.5, Math.min(1.8, pSet?.visualScale ?? 1));
+      const pOffX = (pSet?.visualOffsetX ?? 0) * unitScale;
+      const pOffY = ((pSet?.surfaceOffsetPx ?? 0) + (pSet?.visualOffsetY ?? 0)) * unitScale;
 
       if (spanCols > 1 && isCloudTileRef(c.ref)) {
         for (let sc = 0; sc < spanCols; sc++) {
@@ -1981,6 +2064,10 @@ export function TilemapEditor({
         if (img && img.complete && img.naturalWidth > 0) {
           const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
           const fit = computeProportionalPlatformFit(b.sw, b.sh, spanW, cellPx);
+          const drawW = fit.drawW * pVisScale;
+          const drawH = fit.drawH * pVisScale;
+          const drawX = x + (spanW - drawW) / 2 + pOffX;
+          const drawY = y + pOffY;
           ctx.save();
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
@@ -1990,10 +2077,10 @@ export function TilemapEditor({
             b.sy,
             b.sw,
             b.sh,
-            x + fit.offsetX,
-            y + fit.offsetY,
-            fit.drawW + 0.6,
-            fit.drawH,
+            drawX,
+            drawY,
+            drawW + 0.6,
+            drawH,
           );
           ctx.restore();
         } else {
@@ -2026,16 +2113,20 @@ export function TilemapEditor({
           if (img && img.complete && img.naturalWidth > 0) {
             const b = getOpaqueBoundsForImg(img, imgBoundsCacheRef.current);
             const fit = computeProportionalPlatformFit(b.sw, b.sh, cellPx, cellPx);
+            const drawW = fit.drawW * pVisScale;
+            const drawH = fit.drawH * pVisScale;
+            const drawX = x + (cellPx - drawW) / 2 + pOffX;
+            const drawY = y + pOffY;
             ctx.drawImage(
               img,
               b.sx,
               b.sy,
               b.sw,
               b.sh,
-              x + fit.offsetX,
-              y + fit.offsetY,
-              fit.drawW + 0.6,
-              fit.drawH + 0.6,
+              drawX,
+              drawY,
+              drawW + 0.6,
+              drawH + 0.6,
             );
           } else {
             ctx.fillStyle = '#3E6B48';
@@ -2093,15 +2184,45 @@ export function TilemapEditor({
       }
     }
 
+    // 3.5 Ground, Platform & Floating Decor pass (honors decorPlacement & visual transforms)
+    for (const c of decorCells) {
+      const dPlacement = resolveDecorPlacementForCell(c);
+      if (dPlacement === 'background') continue;
+      const os = objSettings[c.ref];
+      const isFloating = dPlacement === 'floating';
+      drawSpriteFlush(
+        c.ref,
+        c.col * cellPx + 2,
+        c.row * cellPx + (isFloating ? 0 : 2),
+        cellPx - 4,
+        isFloating ? cellPx : cellPx - 2,
+        !isFloating,
+        true,
+        {
+          visualScale: os?.visualScale,
+          visualOffsetX: os?.visualOffsetX,
+          visualOffsetY: os?.visualOffsetY,
+        },
+      );
+    }
+
     // 4. Collectibles, Hazards, Enemies, Springs, Checkpoints
     for (const c of gameplayCells) {
       const kind = resolveTileKind(c);
       if (kind === 'solid' || kind === 'decor') continue;
       const x = c.col * cellPx;
       const y = c.row * cellPx;
+      const os = objSettings[c.ref];
+      const visCfg = os
+        ? {
+            visualScale: os.visualScale,
+            visualOffsetX: os.visualOffsetX,
+            visualOffsetY: os.visualOffsetY,
+          }
+        : undefined;
       if (kind === 'collectible') {
         const pad = Math.round(cellPx * 0.2);
-        drawSpriteFlush(c.ref, x + pad, y + pad, cellPx - pad * 2, cellPx - pad * 2, false);
+        drawSpriteFlush(c.ref, x + pad, y + pad, cellPx - pad * 2, cellPx - pad * 2, false, true, visCfg);
       } else if (kind === 'enemy') {
         const caps = getEnemyCapabilities(c.ref, c.enemyConfig);
         const isFlyer = caps.canFly;
@@ -2110,9 +2231,9 @@ export function TilemapEditor({
         const drawH = Math.round(cellPx * sizeBoost);
         const drawX = x + (cellPx - drawW) / 2;
         const drawY = isFlyer ? y + (cellPx - drawH) / 2 : y + cellPx - drawH;
-        drawSpriteFlush(c.ref, drawX, drawY, drawW, drawH, !isFlyer);
+        drawSpriteFlush(c.ref, drawX, drawY, drawW, drawH, !isFlyer, true, visCfg);
       } else {
-        drawSpriteFlush(c.ref, x + 2, y + 2, cellPx - 4, cellPx - 2, true);
+        drawSpriteFlush(c.ref, x + 2, y + 2, cellPx - 4, cellPx - 2, true, true, visCfg);
         if (kind === 'checkpoint') {
           ctx.save();
           ctx.fillStyle = '#0F766E';
@@ -2152,8 +2273,12 @@ export function TilemapEditor({
       ctx.fillRect(sx + 4, sy + cellPx - 4, cellPx - 8, 4);
       ctx.restore();
 
-      const heroBoxW = cellPx * 1.35;
-      const heroBoxH = cellPx * 1.65;
+      const charCfg = project.runnerGame.character;
+      const heroScale = Math.max(0.6, Math.min(1.8, charCfg.scale ?? 1));
+      const heroBaseY = charCfg.baselineOffset ?? charCfg.spriteSettings?.offsetY ?? 0;
+      const heroOffX = charCfg.spriteSettings?.offsetX ?? 0;
+      const heroBoxW = cellPx * 1.38 * heroScale;
+      const heroBoxH = cellPx * 1.58 * heroScale;
       const drewHero = drawSpriteFlush(
         heroIdleRef,
         sx + (cellPx - heroBoxW) / 2,
@@ -2161,6 +2286,11 @@ export function TilemapEditor({
         heroBoxW,
         heroBoxH,
         true,
+        true,
+        {
+          visualOffsetX: heroOffX,
+          visualOffsetY: heroBaseY,
+        },
       );
       if (!drewHero) {
         ctx.fillStyle = '#10B981';
@@ -2515,6 +2645,12 @@ export function TilemapEditor({
     getCachedCanvasImg,
     imgDrawTick,
     bgImageSrc,
+    level.backgroundContrast,
+    level.backgroundScrollMode,
+    project.runnerGame.objectSettings,
+    project.runnerGame.character.scale,
+    project.runnerGame.character.baselineOffset,
+    project.runnerGame.character.spriteSettings,
   ]);
 
   // Render live Minimap canvas
@@ -2886,6 +3022,29 @@ export function TilemapEditor({
     [simplifiedLesson2, project],
   );
 
+  const missionValidation = useMemo(
+    () =>
+      validateLevelMission(
+        tilemap,
+        level,
+        project.runnerGame.gameRules,
+        project.runnerGame.objectSettings,
+        project.assets,
+      ),
+    [tilemap, level, project.runnerGame.gameRules, project.runnerGame.objectSettings, project.assets],
+  );
+
+  const missionBriefingTasks = useMemo(
+    () =>
+      buildMissionBriefingItems(
+        missionValidation.normalized,
+        project.runnerGame.objectSettings,
+        project.assets,
+        missionValidation.capabilities,
+      ),
+    [missionValidation, project.runnerGame.objectSettings, project.assets],
+  );
+
   const launchPlayTest = () => {
     if (!playtestGate.allowed) {
       soundFx.playError();
@@ -2893,6 +3052,11 @@ export function TilemapEditor({
         playtestGate.reason ||
           'Сначала выполни предыдущие задания Марка, и тогда откроется тест игры.',
       );
+      return;
+    }
+    if (!missionValidation.valid && !tilemap.neutralTestMode) {
+      soundFx.playError();
+      setMissionBlockerOpen(true);
       return;
     }
     soundFx.playClick();
@@ -3166,6 +3330,11 @@ export function TilemapEditor({
 
     const heroSrc = resolveSrcForRef(heroIdleRef);
     const heroImg = heroSrc ? getCachedCanvasImg(heroSrc) : null;
+    const heroUnitScale = pTs / 96;
+    const heroTabChar = project.runnerGame.character;
+    const heroTabOffsetY =
+      (heroTabChar.baselineOffset ?? heroTabChar.spriteSettings?.offsetY ?? 0) * heroUnitScale;
+    const heroTabOffsetX = (heroTabChar.spriteSettings?.offsetX ?? 0) * heroUnitScale;
     if (heroImg && heroImg.complete && heroImg.naturalWidth > 0) {
       const hb = getOpaqueBoundsForImg(heroImg, imgBoundsCacheRef.current);
       const hs = Math.min(heroBoxW / Math.max(1, hb.sw), heroBoxH / Math.max(1, hb.sh));
@@ -3177,8 +3346,8 @@ export function TilemapEditor({
         hb.sy,
         hb.sw,
         hb.sh,
-        heroCenterX - dw / 2,
-        groundY - dh,
+        heroCenterX - dw / 2 + heroTabOffsetX,
+        groundY + heroTabOffsetY - dh,
         dw,
         dh,
       );
@@ -3206,6 +3375,7 @@ export function TilemapEditor({
     heroIdleRef,
     heroTileSize,
     heroWorldMetrics,
+    project.runnerGame.character,
     resolveSrcForRef,
     getCachedCanvasImg,
     imgDrawTick,
@@ -4208,6 +4378,96 @@ export function TilemapEditor({
               </div>
             )}
 
+            {/* Always-Visible Player Mission Strip («Миссия игрока») */}
+            <div
+              data-testid="editor-mission-bar"
+              className="px-3 py-2 bg-white border-b border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2 shrink-0"
+            >
+              <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#168E86] shrink-0">
+                  <Target className="w-3.5 h-3.5 shrink-0" />
+                  <span>Миссия игрока:</span>
+                </span>
+                <span className="text-xs font-extrabold text-[#263D45] truncate max-w-[360px]" title={missionValidation.summaryLabel}>
+                  {missionValidation.summaryLabel}
+                </span>
+                <div className="hidden xl:flex flex-wrap items-center gap-1">
+                  {missionBriefingTasks.map((task) => (
+                    <span
+                      key={task.id}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] text-[10px] font-bold text-[#263D45]"
+                    >
+                      <MissionTaskSvgIcon kind={task.kind} className="w-3.5 h-3.5 shrink-0" />
+                      <span>{task.shortHudLabel}{task.targetCount ? `: ${task.targetCount}` : ''}</span>
+                    </span>
+                  ))}
+                </div>
+                {!missionValidation.valid && missionValidation.issues[0] ? (
+                  <button
+                    type="button"
+                    data-testid="editor-mission-quickfix-btn"
+                    onClick={() => {
+                      soundFx.playClick();
+                      const issue = missionValidation.issues[0];
+                      if (issue.fixTab === 'mission') {
+                        if (simplifiedLesson2) setRulesModalOpen(true);
+                        else {
+                          setSidebarCollapsed(false);
+                          setActiveTab('goal');
+                        }
+                      } else {
+                        setSidebarCollapsed(false);
+                        setActiveTab(issue.fixTab);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FFF4DC] border border-[#F3C54A] text-[11px] font-extrabold text-[#8A5300] hover:bg-[#FEEAB8] cursor-pointer"
+                    title={missionValidation.issues[0].message}
+                  >
+                    <AlertTriangle className="w-3 h-3 text-[#D97706] shrink-0" />
+                    <span>{missionValidation.issues[0].fixLabel}</span>
+                  </button>
+                ) : (
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold text-[#168E86]">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Готово к тесту</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="editor-mission-edit-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    if (simplifiedLesson2) {
+                      setRulesModalOpen(true);
+                    } else {
+                      setSidebarCollapsed(false);
+                      setActiveTab('goal');
+                    }
+                  }}
+                  className="min-h-[30px] px-2.5 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[11px] font-extrabold text-[#263D45] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Target className="w-3 h-3 text-[#168E86] shrink-0" />
+                  <span>Изменить миссию</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="editor-mission-preview-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setMissionPreviewOpen(true);
+                  }}
+                  className="min-h-[30px] px-2.5 py-1 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D8F2EE] text-[11px] font-extrabold text-[#116E67] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Eye className="w-3 h-3 shrink-0" />
+                  <span className="hidden sm:inline">Как игрок увидит мою миссию?</span>
+                  <span className="sm:hidden">Превью миссии</span>
+                </button>
+              </div>
+            </div>
+
             {/* Contextual Hand Panning Helper Bar */}
             {effectiveCursorMode === 'hand' && (
               <div
@@ -4746,183 +5006,17 @@ export function TilemapEditor({
             <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 space-y-2">
               {!simplifiedLesson2 && activeTab === 'goal' ? (
                 <div className="space-y-3" data-testid="editor-goal-panel">
-                  <div className="p-3 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 space-y-1">
-                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
-                      Текущая цель уровня {levelIndex + 1}
-                    </div>
-                    <div className="text-xs font-extrabold text-[#263D45] leading-snug">
-                      {describeLevelGoalForChild(currentLevelGoal)}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-extrabold text-[#4C656C] px-0.5">
-                      Выбери условие победы:
-                    </div>
-                    {(
-                      [
-                        {
-                          type: 'portal',
-                          title: 'Добраться до финиша',
-                          desc: 'Пройти маршрут от старта до портала',
-                          defaultGoal: { type: 'portal', label: 'Добраться до финиша' } as PrimaryGoalConfig,
-                        },
-                        {
-                          type: 'collect_n',
-                          title: 'Собрать предметы',
-                          desc: 'Победа сразу после сбора нужного числа наград',
-                          defaultGoal: {
-                            type: 'collect_n',
-                            targetCount: currentLevelGoal.targetCount || 3,
-                            label: `Собрать ${currentLevelGoal.targetCount || 3} предметов`,
-                          } as PrimaryGoalConfig,
-                        },
-                        {
-                          type: 'collect_and_portal',
-                          title: 'Собрать предметы и в портал',
-                          desc: 'Собери награды и затем войди в финишный портал',
-                          defaultGoal: {
-                            type: 'collect_and_portal',
-                            targetCount: currentLevelGoal.targetCount || 3,
-                            label: `Собрать ${currentLevelGoal.targetCount || 3} и дойти до портала`,
-                          } as PrimaryGoalConfig,
-                        },
-                        {
-                          type: 'timed',
-                          title: 'Успеть за время',
-                          desc: 'Добежать до финишного портала до конца таймера',
-                          defaultGoal: {
-                            type: 'timed',
-                            timerSeconds: currentLevelGoal.timerSeconds || 45,
-                            label: `Добежать до финиша за ${currentLevelGoal.timerSeconds || 45}с`,
-                          } as PrimaryGoalConfig,
-                        },
-                        ...(!simplifiedLesson2
-                          ? [
-                              {
-                                type: 'defeat_boss',
-                                title: 'Победить босса',
-                                desc: 'Одолеть босса на арене уровня',
-                                defaultGoal: {
-                                  type: 'defeat_boss',
-                                  label: 'Победить босса уровня',
-                                } as PrimaryGoalConfig,
-                              },
-                            ]
-                          : []),
-                      ] as const
-                    ).map((opt) => {
-                      const active = currentLevelGoal.type === opt.type;
-                      return (
-                        <button
-                          key={opt.type}
-                          type="button"
-                          data-testid={`goal-option-${opt.type}`}
-                          onClick={() => updateLevelPrimaryGoal(opt.defaultGoal)}
-                          className={`w-full p-2.5 rounded-xl border text-left cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/25'
-                              : 'bg-white border-[#DFE9E7] hover:border-[#20B5A7]/70'
-                          }`}
-                        >
-                          <div className="text-xs font-extrabold text-[#263D45]">{opt.title}</div>
-                          <div className="text-[11px] text-[#667D82] mt-0.5 leading-snug">
-                            {opt.desc}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {(currentLevelGoal.type === 'collect_n' ||
-                    currentLevelGoal.type === 'collect_and_portal') && (
-                    <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-extrabold text-[#263D45]">
-                          Сколько предметов собрать:
-                        </span>
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const nextCount = Math.max(1, (currentLevelGoal.targetCount || 3) - 1);
-                              updateLevelPrimaryGoal({
-                                ...currentLevelGoal,
-                                targetCount: nextCount,
-                                label:
-                                  currentLevelGoal.type === 'collect_n'
-                                    ? `Собрать ${nextCount} предметов`
-                                    : `Собрать ${nextCount} и дойти до портала`,
-                              });
-                            }}
-                            className="w-7 h-7 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-extrabold cursor-pointer"
-                          >
-                            −
-                          </button>
-                          <span className="w-7 text-center font-extrabold tabular-nums text-[#168E86]">
-                            {currentLevelGoal.targetCount || 3}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const nextCount = Math.min(20, (currentLevelGoal.targetCount || 3) + 1);
-                              updateLevelPrimaryGoal({
-                                ...currentLevelGoal,
-                                targetCount: nextCount,
-                                label:
-                                  currentLevelGoal.type === 'collect_n'
-                                    ? `Собрать ${nextCount} предметов`
-                                    : `Собрать ${nextCount} и дойти до портала`,
-                              });
-                            }}
-                            className="w-7 h-7 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] font-extrabold cursor-pointer"
-                          >
-                            +
-                          </button>
-                        </div>
-                      </div>
-                      <div className="text-[11px] text-[#4C656C]">
-                        На карте сейчас наград:{' '}
-                        <strong className="text-[#263D45]">{passability.stats.collectibleCount}</strong>
-                        {passability.stats.collectibleCount < (currentLevelGoal.targetCount || 3) && (
-                          <span className="block text-[#B45309] font-bold mt-1">
-                            Добавь ещё награды во вкладке «Бонусы» или уменьши число цели.
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {currentLevelGoal.type === 'timed' && (
-                    <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2 text-xs">
-                      <div className="font-extrabold text-[#263D45]">Время на уровень:</div>
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {[30, 45, 60, 90].map((secs) => {
-                          const active = (currentLevelGoal.timerSeconds || 45) === secs;
-                          return (
-                            <button
-                              key={secs}
-                              type="button"
-                              onClick={() =>
-                                updateLevelPrimaryGoal({
-                                  type: 'timed',
-                                  timerSeconds: secs,
-                                  label: `Добежать до финиша за ${secs}с`,
-                                })
-                              }
-                              className={`min-h-[34px] rounded-xl border text-xs font-extrabold cursor-pointer tabular-nums ${
-                                active
-                                  ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
-                              }`}
-                            >
-                              {secs} с
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
+                  <MissionConstructorPanel
+                    project={project}
+                    level={level}
+                    rules={project.runnerGame.gameRules}
+                    simplifiedLesson2={simplifiedLesson2}
+                    onChangePrimaryGoal={(nextGoal) => updateLevelPrimaryGoal(nextGoal)}
+                    onJumpToEditorTab={(tab) => {
+                      setSidebarCollapsed(false);
+                      setActiveTab(tab);
+                    }}
+                  />
 
                   {simplifiedLesson2 && (
                     <button
@@ -5525,10 +5619,6 @@ export function TilemapEditor({
                     levelClearBonusPoints:
                       (nextClearPts as typeof prevR.levelClearBonusPoints) ??
                       prevR.levelClearBonusPoints,
-                    customGoalNote:
-                      nextGoal.type === 'custom'
-                        ? nextGoal.customNote || nextGoal.label
-                        : prevR.customGoalNote,
                     gameSetupConfigured: true,
                   },
                 },
@@ -5566,153 +5656,27 @@ export function TilemapEditor({
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
-                  {/* Primary Goal */}
-                  <div className="space-y-2">
-                    <div className="font-extrabold text-[#263D45] flex items-center gap-1.5">
-                      <Target className="w-4 h-4 text-[#20B5A7]" />
-                      <span>Главная цель уровня</span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {(
-                        [
-                          { id: 'portal', label: 'Добраться до финиша' },
-                          { id: 'collect_and_portal', label: 'Собрать сокровища и добраться до финиша' },
-                          { id: 'timed', label: 'Пройти маршрут за ограниченное время' },
-                          { id: 'custom', label: 'Выполнить особое задание' },
-                        ] as const
-                      ).map((opt) => {
-                        const active =
-                          currentLevelGoal.type === opt.id ||
-                          (opt.id === 'collect_and_portal' && currentLevelGoal.type === 'collect_n');
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            data-testid={`compact-goal-${opt.id}`}
-                            onClick={() => {
-                              soundFx.playClick();
-                              if (opt.id === 'portal') {
-                                updateCompactRules({ type: 'portal', label: 'Добраться до финиша' });
-                              } else if (opt.id === 'collect_and_portal') {
-                                const suggested = Math.max(
-                                  1,
-                                  Math.min(
-                                    20,
-                                    passability.stats.collectibleCount > 0
-                                      ? passability.stats.collectibleCount
-                                      : currentLevelGoal.targetCount || 3,
-                                  ),
-                                );
-                                updateCompactRules({
-                                  type: 'collect_and_portal',
-                                  targetCount: suggested,
-                                  label: `Собрать ${suggested} и добраться до финиша`,
-                                });
-                              } else if (opt.id === 'timed') {
-                                const secs = currentTimerMode !== 'off' ? rules.timerSeconds || 60 : 60;
-                                updateCompactRules(
-                                  {
-                                    type: 'timed',
-                                    timerSeconds: secs,
-                                    label: `Пройти маршрут за ${secs} сек`,
-                                  },
-                                  currentTimerMode === 'off' ? '60' : currentTimerMode,
-                                  secs,
-                                );
-                              } else {
-                                updateCompactRules({
-                                  type: 'custom',
-                                  customNote: currentLevelGoal.customNote || '',
-                                  label: currentLevelGoal.customNote || 'Особое задание уровня',
-                                });
-                              }
-                            }}
-                            className={`p-2.5 rounded-xl border-2 text-left font-bold cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {(currentLevelGoal.type === 'collect_and_portal' ||
-                      currentLevelGoal.type === 'collect_n') && (
-                      <div className="p-3 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-extrabold text-[#263D45]">
-                            Сколько предметов нужно собрать:
-                          </span>
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              data-testid="compact-goal-count-dec"
-                              onClick={() => {
-                                const n = Math.max(1, (currentLevelGoal.targetCount || 3) - 1);
-                                updateCompactRules({
-                                  ...currentLevelGoal,
-                                  targetCount: n,
-                                  label: `Собрать ${n} и добраться до финиша`,
-                                });
-                              }}
-                              className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white font-extrabold cursor-pointer"
-                            >
-                              −
-                            </button>
-                            <span
-                              data-testid="compact-goal-count-val"
-                              className="w-8 text-center font-extrabold tabular-nums text-[#168E86] text-sm"
-                            >
-                              {currentLevelGoal.targetCount || 3}
-                            </span>
-                            <button
-                              type="button"
-                              data-testid="compact-goal-count-inc"
-                              onClick={() => {
-                                const n = Math.min(20, (currentLevelGoal.targetCount || 3) + 1);
-                                updateCompactRules({
-                                  ...currentLevelGoal,
-                                  targetCount: n,
-                                  label: `Собрать ${n} и добраться до финиша`,
-                                });
-                              }}
-                              className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white font-extrabold cursor-pointer"
-                            >
-                              +
-                            </button>
-                          </div>
-                        </div>
-                        <div className="text-[11px] text-[#4C656C]">
-                          На карте сейчас наград: <strong className="text-[#263D45]">{passability.stats.collectibleCount}</strong>
-                          {passability.stats.collectibleCount < (currentLevelGoal.targetCount || 3) && (
-                            <span className="block text-[#B45309] font-bold mt-0.5">
-                              Добавь ещё сокровища на уровень или уменьши нужное число.
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {currentLevelGoal.type === 'custom' && (
-                      <input
-                        type="text"
-                        value={currentLevelGoal.customNote || ''}
-                        onChange={(e) => {
-                          const txt = e.target.value;
-                          updateCompactRules({
-                            type: 'custom',
-                            customNote: txt,
-                            label: txt.trim() || 'Особое задание уровня',
-                          });
-                        }}
-                        placeholder="Опиши своё особое задание для игрока"
-                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs text-[#263D45]"
-                      />
-                    )}
-                  </div>
+                  {/* Primary Goal Mission Constructor */}
+                  <MissionConstructorPanel
+                    project={project}
+                    level={level}
+                    rules={rules}
+                    simplifiedLesson2={simplifiedLesson2}
+                    compact
+                    onChangePrimaryGoal={(nextGoal) => {
+                      const hasGoalTimer = (Number(nextGoal.timerSeconds) || 0) > 0;
+                      updateCompactRules(
+                        nextGoal,
+                        hasGoalTimer ? 'custom' : 'off',
+                        hasGoalTimer ? nextGoal.timerSeconds : rules.timerSeconds,
+                      );
+                    }}
+                    onJumpToEditorTab={(tab) => {
+                      setRulesModalOpen(false);
+                      setSidebarCollapsed(false);
+                      setActiveTab(tab);
+                    }}
+                  />
 
                   {/* Lives & Clear Points */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -5875,6 +5839,174 @@ export function TilemapEditor({
             </div>
           );
         })()}
+
+        {missionPreviewOpen && (
+          <div
+            data-testid="editor-mission-preview-modal"
+            role="dialog"
+            aria-modal="true"
+            className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[57] bg-[#14282E]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5`}
+            onClick={() => setMissionPreviewOpen(false)}
+          >
+            <div
+              className="w-full max-w-3xl max-h-[92dvh] rounded-3xl bg-white border-2 border-[#20B5A7]/45 text-[#263D45] shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 bg-[#EAF8F6] border-b border-[#BCE6E0] flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2">
+                  <Eye className="w-5 h-5 text-[#168E86]" />
+                  <h3 className="font-display font-extrabold text-base text-[#263D45]">
+                    Как игрок увидит миссию
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMissionPreviewOpen(false)}
+                  className="p-1.5 rounded-xl bg-white text-[#4C656C] hover:text-[#263D45] cursor-pointer"
+                  aria-label="Закрыть предпросмотр миссии"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                <div
+                  ref={missionPreviewStageRef}
+                  className="relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#10222A] shadow-md select-none"
+                >
+                  <MissionBriefingOverlay
+                    project={project}
+                    levelIndex={levelIndex}
+                    stageScale={missionPreviewScale}
+                    previewOnly
+                    onStart={() => setMissionPreviewOpen(false)}
+                    onSkip={() => setMissionPreviewOpen(false)}
+                  />
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2">
+                  <div className="text-xs font-extrabold text-[#263D45]">
+                    Так задачи отобразятся на экране во время игры (HUD):
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {missionBriefingTasks.map((task) => (
+                      <div
+                        key={task.id}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold tabular-nums"
+                      >
+                        <MissionTaskSvgIcon kind={task.kind} className="w-4 h-4 shrink-0" />
+                        <span>{task.shortHudLabel}</span>
+                        {task.kind !== 'portal' && task.kind !== 'timer' && (
+                          <span className="text-[#5EEAD4]">
+                            0/{task.targetCount ?? 1}
+                          </span>
+                        )}
+                        {task.kind === 'timer' && task.targetCount && (
+                          <span className="text-[#7DD3FC]">{task.targetCount}с</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {missionBlockerOpen && (
+          <div
+            data-testid="editor-mission-blocker-modal"
+            role="dialog"
+            aria-modal="true"
+            className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[58] bg-[#14282E]/65 backdrop-blur-xs flex items-center justify-center p-4`}
+            onClick={() => setMissionBlockerOpen(false)}
+          >
+            <div
+              className="w-full max-w-lg rounded-3xl bg-white border-2 border-[#F3C54A] text-[#263D45] p-5 space-y-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-14 h-14 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-end justify-center">
+                  <SpriteImage
+                    spriteKey={getMarkSpriteKey('thinking')}
+                    alt="Марк"
+                    className="w-full h-full object-contain object-bottom"
+                  />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#B45309]">
+                    Проверка миссии перед тестом
+                  </div>
+                  <h3 className="font-display font-extrabold text-base text-[#263D45] leading-snug">
+                    На карте ещё не хватает элементов для выбранной миссии
+                  </h3>
+                  <p className="text-xs text-[#4C656C] leading-relaxed">
+                    Чтобы игрок мог выполнить все задания, добавь недостающие объекты на карту или измени условия миссии.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {missionValidation.issues.map((issue) => (
+                  <div
+                    key={issue.code}
+                    className="p-3 rounded-2xl bg-[#FFF8EB] border border-[#F3C54A] flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-bold text-[#6E4900] flex-1 min-w-[200px]">
+                      {issue.message}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setMissionBlockerOpen(false);
+                        if (issue.fixTab === 'mission') {
+                          if (simplifiedLesson2) setRulesModalOpen(true);
+                          else {
+                            setSidebarCollapsed(false);
+                            setActiveTab('goal');
+                          }
+                        } else {
+                          setSidebarCollapsed(false);
+                          setActiveTab(issue.fixTab);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-[#F3C54A] text-[#263D45] font-extrabold hover:bg-[#FFF3CC] cursor-pointer shrink-0"
+                    >
+                      {issue.fixLabel}
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setMissionBlockerOpen(false);
+                    if (simplifiedLesson2) {
+                      setRulesModalOpen(true);
+                    } else {
+                      setSidebarCollapsed(false);
+                      setActiveTab('goal');
+                    }
+                  }}
+                  className="min-h-[40px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-xs font-extrabold text-[#263D45] cursor-pointer"
+                >
+                  Изменить миссию
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMissionBlockerOpen(false)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Вернуться к карте
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <LevelEditorOnboarding
           open={tourOpen && !isPlayTesting}

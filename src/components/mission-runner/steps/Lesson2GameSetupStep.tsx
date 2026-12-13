@@ -54,8 +54,8 @@ interface Lesson2GameSetupStepProps {
 }
 
 interface GoalChoice {
-  id: Extract<GameGoalTemplateId, 'portal' | 'collect_and_portal' | 'timed' | 'custom'>;
-  primaryType: Extract<PrimaryGoalType, 'portal' | 'collect_and_portal' | 'timed' | 'custom'>;
+  id: Extract<GameGoalTemplateId, 'portal' | 'collect_and_portal' | 'timed'>;
+  primaryType: Extract<PrimaryGoalType, 'portal' | 'collect_and_portal' | 'timed'>;
   title: string;
   description: string;
   badge: string;
@@ -85,13 +85,6 @@ const STEP6_GOAL_CHOICES: GoalChoice[] = [
     title: 'Пройти маршрут за ограниченное время',
     description: 'Динамичный забег на скорость: успей добраться до финиша до конца таймера.',
     badge: 'На время',
-  },
-  {
-    id: 'custom',
-    primaryType: 'custom',
-    title: 'Выполнить особое задание',
-    description: 'Напиши собственное особое задание для первого уровня своей игры.',
-    badge: 'Своя цель',
   },
 ];
 
@@ -283,10 +276,6 @@ export function Lesson2GameSetupStep({
             primaryGoal: nextGoal,
             timerMode: nextTimerMode,
             timerSeconds: nextTimerSec,
-            customGoalNote:
-              nextGoal.type === 'custom'
-                ? nextGoal.customNote || nextGoal.label
-                : prevRules.customGoalNote,
             gameSetupConfigured: true,
           },
           levels: prev.runnerGame.levels.map((lvl, idx) =>
@@ -573,13 +562,11 @@ export function Lesson2GameSetupStep({
   );
 
   const activeGoalLabel =
-    currentPrimaryGoal.type === 'portal'
-      ? 'Добраться до финиша'
-      : currentPrimaryGoal.type === 'collect_and_portal' || currentPrimaryGoal.type === 'collect_n'
-        ? 'Собрать сокровища и добраться до финиша'
-        : currentPrimaryGoal.type === 'timed'
-          ? `Успеть до финиша (${rules.timerSeconds || 60} сек)`
-          : currentPrimaryGoal.label || 'Особое задание';
+    currentPrimaryGoal.type === 'collect_and_portal' || currentPrimaryGoal.type === 'collect_n'
+      ? 'Собрать сокровища и добраться до финиша'
+      : currentPrimaryGoal.type === 'timed'
+        ? `Успеть до финиша (${rules.timerSeconds || 60} сек)`
+        : currentPrimaryGoal.label || 'Добраться до финиша';
 
   const difficultyLabel = DIFFICULTY_CARDS.find((d) => d.id === currentDifficulty)?.title || 'Лёгкая';
 
@@ -623,7 +610,7 @@ export function Lesson2GameSetupStep({
             1. Главная цель игры
           </h3>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {STEP6_GOAL_CHOICES.map((choice) => {
             const isSelected =
               currentPrimaryGoal.type === choice.primaryType ||
@@ -636,31 +623,25 @@ export function Lesson2GameSetupStep({
                 onClick={() => {
                   const nextGoal: PrimaryGoalConfig =
                     choice.id === 'portal'
-                      ? { type: 'portal', label: 'Добраться до финиша' }
+                      ? { type: 'portal', reachPortal: true, label: 'Добраться до финишного портала' }
                       : choice.id === 'collect_and_portal'
                         ? {
                             type: 'collect_and_portal',
-                            targetCount: currentPrimaryGoal.targetCount ?? 3,
-                            label: 'Собрать сокровища и добраться до финиша',
+                            reachPortal: true,
+                            collectCount: currentPrimaryGoal.collectCount ?? currentPrimaryGoal.targetCount ?? 3,
+                            targetCount: currentPrimaryGoal.collectCount ?? currentPrimaryGoal.targetCount ?? 3,
+                            label: 'Собрать сокровища и добраться до финишного портала',
                           }
-                        : choice.id === 'timed'
-                          ? {
-                              type: 'timed',
-                              timerSeconds:
-                                currentTimerMode !== 'off'
-                                  ? rules.timerSeconds || 60
-                                  : 60,
-                              label: `Пройти маршрут за ${currentTimerMode !== 'off' ? rules.timerSeconds || 60 : 60} сек`,
-                            }
-                          : {
-                              type: 'custom',
-                              customNote: currentPrimaryGoal.customNote || '',
-                              label: currentPrimaryGoal.customNote || 'Особое задание уровня',
-                            };
-                  applyPrimaryGoal(
-                    nextGoal,
-                    choice.id === 'custom' ? undefined : choice.title,
-                  );
+                        : {
+                            type: 'timed',
+                            reachPortal: true,
+                            timerSeconds:
+                              currentTimerMode !== 'off'
+                                ? rules.timerSeconds || 60
+                                : 60,
+                            label: `Пройти маршрут за ${currentTimerMode !== 'off' ? rules.timerSeconds || 60 : 60} сек`,
+                          };
+                  applyPrimaryGoal(nextGoal, choice.title);
                 }}
                 className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                   isSelected
@@ -697,32 +678,6 @@ export function Lesson2GameSetupStep({
           currentPrimaryGoal.type === 'collect_n') && (
           <div className="p-3 rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/70 text-xs text-[#6E5109] leading-relaxed">
             Отличный выбор! Ты выбрал сбор сокровищ. Когда построишь уровень на следующем шаге и поставишь награды на карту, сможешь указать точное количество предметов в окне <strong>«Правила игры»</strong>.
-          </div>
-        )}
-
-        {currentPrimaryGoal.type === 'custom' && (
-          <div className="p-3.5 rounded-2xl bg-[#F8F5FD] border border-[#9679DD]/40 space-y-1.5">
-            <label className="block text-xs font-extrabold text-[#263D45]">
-              Опиши своё особое задание для игрока:
-            </label>
-            <input
-              type="text"
-              data-testid="setup-custom-goal-input"
-              value={currentPrimaryGoal.customNote || ''}
-              onChange={(e) => {
-                const txt = e.target.value;
-                applyPrimaryGoal(
-                  {
-                    type: 'custom',
-                    customNote: txt,
-                    label: txt.trim() || 'Особое задание уровня',
-                  },
-                  txt,
-                );
-              }}
-              placeholder="Например: перепрыгнуть все препятствия и зажечь финишный маяк"
-              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-white text-sm text-[#263D45]"
-            />
           </div>
         )}
       </section>

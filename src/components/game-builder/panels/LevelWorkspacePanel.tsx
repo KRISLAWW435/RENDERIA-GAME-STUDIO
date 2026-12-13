@@ -1928,6 +1928,52 @@ export function LevelWorkspacePanel({
         </div>
       </div>
 
+      <div
+        className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 space-y-2"
+        data-testid="level-background-contrast-picker"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-extrabold text-[#263D45]">
+            Выразительность фона ({currentLevel.name})
+          </span>
+          <span className="text-[11px] font-semibold text-[#667D82]">
+            Только задний фон
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'natural', label: 'Естественный' },
+              { id: 'softer', label: 'Мягче' },
+              { id: 'lighter', label: 'Светлее' },
+            ] as const
+          ).map((opt) => {
+            const active = (currentLevel.backgroundContrast || 'natural') === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`level-bg-contrast-${opt.id}`}
+                onClick={() => {
+                  soundFx.playClick();
+                  updateCurrentLevel(
+                    { backgroundContrast: opt.id },
+                    `Выразительность фона (${opt.label})`,
+                  );
+                }}
+                className={`min-h-[34px] px-2 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#168E86]'
+                    : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {renderGroundAndPortalPickers()}
 
       {/* Collapsible theme switcher + brightness */}

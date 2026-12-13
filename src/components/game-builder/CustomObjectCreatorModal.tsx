@@ -13,12 +13,18 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { saveAssetBlob } from '../../storage/indexeddb';
+import {
+  resolvePresetAssetDataUrl,
+  resolvePresetAssetDataUrlAsync,
+} from '../../assets/starterLibrary';
+import { getAssetBlob, saveAssetBlob } from '../../storage/indexeddb';
+import { saveOriginalAssetBackup } from '../../storage/assetOriginalBackup';
 import { saveCustomAssetToLibrary } from '../../storage/profileAssetLibrary';
 import {
   UNASSIGNED_PROFILE_ID,
   type AssetPurpose,
   type AssetRecord,
+  type DecorPlacementMode,
   type EnemyAttackType,
   type EnemyBehavior,
   type EnemyCustomFrames,
@@ -52,10 +58,18 @@ import {
   getPlatformShapeSvgDataUrl,
   getPlatformSizeSvgDataUrl,
 } from '../../utils/platformVisuals';
-import { normalizePlatformImageFile } from '../../utils/platformNormalization';
+import {
+  inferDefaultDecorPlacement,
+  normalizeObjectSpriteFile,
+  normalizePlatformImageFile,
+} from '../../utils/platformNormalization';
 import { soundFx } from '../../utils/soundFx';
 import { AssetBackgroundHelp } from '../common/AssetBackgroundHelp';
 import { PlatformFormatGuideModal } from '../common/PlatformFormatGuideModal';
+import {
+  UnifiedAssetTransformEditor,
+  type UnifiedAssetTransformValue,
+} from '../common/UnifiedAssetTransformEditor';
 import { WhiteBgRemoverModal } from '../common/WhiteBgRemoverModal';
 import { PlatformPreviewPanel } from './PlatformPreviewPanel';
 
@@ -74,6 +88,7 @@ interface CustomObjectCreatorModalProps {
   onClose: () => void;
   onCreated: (created: {
     assetRecord: AssetRecord;
+    backupRecord?: AssetRecord;
     ref: string;
     category: CustomMaterialCategory;
     objectUrl: string;
@@ -467,13 +482,77 @@ export function CustomObjectCreatorModal({
     note: string;
     aspectWarning?: string;
   } | null>(null);
+  const [normalizedSpriteFile, setNormalizedSpriteFile] = useState<File | null>(null);
+  const [normalizedSpriteUrl, setNormalizedSpriteUrl] = useState('');
+  const [heroRefUrl, setHeroRefUrl] = useState<string | undefined>(undefined);
+  const [surfaceRefUrl, setSurfaceRefUrl] = useState<string | undefined>(undefined);
+  const rawMainFileRef = useRef<File | null>(null);
+  const skipAutoNormRef = useRef(false);
+  const [transformValue, setTransformValue] = useState<UnifiedAssetTransformValue>({
+    visualScale: 1,
+    visualOffsetX: 0,
+    visualOffsetY: 0,
+    surfaceOffsetPx: 0,
+    decorPlacement: 'ground',
+  });
 
   useEffect(() => {
     if (isOpen) {
       setCategory(initialCategory);
       setErrorMsg('');
+      setTransformValue({
+        visualScale: 1,
+        visualOffsetX: 0,
+        visualOffsetY: 0,
+        surfaceOffsetPx: 0,
+        decorPlacement:
+          initialCategory === 'decor'
+            ? inferDefaultDecorPlacement(name || idea || mainFile?.name)
+            : undefined,
+      });
     }
   }, [isOpen, initialCategory]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const objectUrls: string[] = [];
+    const resolveAny = async (ref?: string): Promise<string | undefined> => {
+      if (!ref) return undefined;
+      if (ref.startsWith('blob:')) {
+        const rec = await getAssetBlob(project.projectId, ref.slice(5));
+        if (!rec?.blob) return undefined;
+        const u = URL.createObjectURL(rec.blob);
+        objectUrls.push(u);
+        return u;
+      }
+      if (ref.startsWith('preset:')) {
+        return (await resolvePresetAssetDataUrlAsync(ref)) || resolvePresetAssetDataUrl(ref);
+      }
+      return ref;
+    };
+    const firstSolidRef =
+      project.runnerGame.levels[0]?.tilemap?.cells.find((c) => c.kind === 'solid')?.ref || '';
+    const surfaceRef =
+      project.runnerGame.levels[0]?.groundRef || firstSolidRef || 'preset:tile:forest-ground';
+
+    void (async () => {
+      const [heroUrl, surfUrl] = await Promise.all([
+        resolveAny(project.runnerGame.character.poses.idle),
+        resolveAny(surfaceRef),
+      ]);
+      if (!active) {
+        objectUrls.forEach((u) => URL.revokeObjectURL(u));
+        return;
+      }
+      setHeroRefUrl(heroUrl);
+      setSurfaceRefUrl(surfUrl);
+    })();
+    return () => {
+      active = false;
+      objectUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [isOpen, project.projectId, project.runnerGame.character.poses.idle, project.runnerGame.levels]);
 
   useEffect(() => {
     if (!mainFile) {
@@ -482,12 +561,15 @@ export function CustomObjectCreatorModal({
       setNormalizedBlockFile(null);
       setNormalizedBlockUrl('');
       setNormalizedBlockDims(null);
+      setNormalizedSpriteFile(null);
+      setNormalizedSpriteUrl('');
       return;
     }
     const url = URL.createObjectURL(mainFile);
     setMainPreviewUrl(url);
     let active = true;
     let createdNormUrl = '';
+    let createdSpriteNormUrl = '';
 
     void (async () => {
       try {
@@ -498,12 +580,23 @@ export function CustomObjectCreatorModal({
         );
         if (!active) return;
         setQualityReport(rep);
+        if (skipAutoNormRef.current) {
+          skipAutoNormRef.current = false;
+          setNormalizedBlockFile(null);
+          setNormalizedBlockUrl('');
+          setNormalizedBlockDims(null);
+          setNormalizedSpriteFile(null);
+          setNormalizedSpriteUrl('');
+          return;
+        }
         if (category === 'block' && !rep.isJpeg && rep.hasAlpha) {
           const norm = await normalizePlatformImageFile(mainFile, platformSize);
           if (!active) return;
           createdNormUrl = URL.createObjectURL(norm.file);
           setNormalizedBlockFile(norm.file);
           setNormalizedBlockUrl(createdNormUrl);
+          setNormalizedSpriteFile(null);
+          setNormalizedSpriteUrl('');
           const curSpec = getPlatformSizeSpec(platformSize);
           setNormalizedBlockDims({
             width: norm.normalizedWidth,
@@ -514,10 +607,21 @@ export function CustomObjectCreatorModal({
                 : `Платформа нормализована с сохранением пропорций (${norm.normalizedWidth}×${norm.normalizedHeight} px под ${curSpec.ratioLabel}).`,
             aspectWarning: norm.aspectEvaluation.warning,
           });
+        } else if (category !== 'block' && !rep.isJpeg && rep.hasAlpha) {
+          const normObj = await normalizeObjectSpriteFile(mainFile);
+          if (!active) return;
+          createdSpriteNormUrl = URL.createObjectURL(normObj.file);
+          setNormalizedSpriteFile(normObj.file);
+          setNormalizedSpriteUrl(createdSpriteNormUrl);
+          setNormalizedBlockFile(null);
+          setNormalizedBlockUrl('');
+          setNormalizedBlockDims(null);
         } else {
           setNormalizedBlockFile(null);
           setNormalizedBlockUrl('');
           setNormalizedBlockDims(null);
+          setNormalizedSpriteFile(null);
+          setNormalizedSpriteUrl('');
         }
       } catch {
         if (active) {
@@ -525,6 +629,8 @@ export function CustomObjectCreatorModal({
           setNormalizedBlockFile(null);
           setNormalizedBlockUrl('');
           setNormalizedBlockDims(null);
+          setNormalizedSpriteFile(null);
+          setNormalizedSpriteUrl('');
         }
       }
     })();
@@ -533,6 +639,7 @@ export function CustomObjectCreatorModal({
       active = false;
       URL.revokeObjectURL(url);
       if (createdNormUrl) URL.revokeObjectURL(createdNormUrl);
+      if (createdSpriteNormUrl) URL.revokeObjectURL(createdSpriteNormUrl);
     };
   }, [mainFile, category, platformSize]);
 
@@ -706,7 +813,7 @@ export function CustomObjectCreatorModal({
             width: normalizedBlockDims.width,
             height: normalizedBlockDims.height,
           };
-        } else {
+        } else if (mainFile !== rawMainFileRef.current) {
           const norm = await normalizePlatformImageFile(mainFile, platformSize);
           fileToSave = norm.file;
           dims = {
@@ -716,12 +823,25 @@ export function CustomObjectCreatorModal({
             hasAlpha: norm.hasAlpha || dims.hasAlpha,
           };
         }
+      } else if (normalizedSpriteFile) {
+        fileToSave = normalizedSpriteFile;
       }
       const assetId = `custom-${category}-${Date.now()}`;
       const selectedMeta = CATEGORY_CARDS.find((c) => c.id === category)!;
       const label = name.trim() || mainFile.name.replace(/\.[^.]+$/, '') || selectedMeta.title;
+      const resolvedDecorPlacement: DecorPlacementMode | undefined =
+        category === 'decor'
+          ? transformValue.decorPlacement || inferDefaultDecorPlacement(label || mainFile.name)
+          : undefined;
 
+      const rawOriginal = rawMainFileRef.current || mainFile;
       await saveAssetBlob(project.projectId, assetId, fileToSave, fileToSave.name);
+      const { originalAssetId, backupRecord } = await saveOriginalAssetBackup({
+        projectId: project.projectId,
+        targetAssetId: assetId,
+        originalFile: rawOriginal,
+        label,
+      });
       const objectUrl = URL.createObjectURL(fileToSave);
       const ref = `blob:${assetId}`;
       const extraObjectUrls: Record<string, string> = {};
@@ -778,9 +898,9 @@ export function CustomObjectCreatorModal({
 
       const assetRecord: AssetRecord = {
         assetId,
-        fileName: mainFile.name,
-        mimeType: mainFile.type || 'image/png',
-        size: mainFile.size,
+        fileName: fileToSave.name,
+        mimeType: fileToSave.type || 'image/png',
+        size: fileToSave.size,
         width: dims.width,
         height: dims.height,
         hasAlpha: dims.hasAlpha,
@@ -788,6 +908,12 @@ export function CustomObjectCreatorModal({
         label,
         userLevelMaterial: true,
         materialRole: category,
+        originalAssetId,
+        visualScale: transformValue.visualScale,
+        visualOffsetX: transformValue.visualOffsetX,
+        visualOffsetY: transformValue.visualOffsetY,
+        surfaceOffsetPx: transformValue.surfaceOffsetPx ?? 0,
+        ...(resolvedDecorPlacement ? { decorPlacement: resolvedDecorPlacement } : {}),
         ...(category === 'block'
           ? {
               platformSize,
@@ -834,6 +960,12 @@ export function CustomObjectCreatorModal({
           height: dims.height,
           hasAlpha: dims.hasAlpha,
           source: 'custom-creator',
+          originalAssetId,
+          visualScale: transformValue.visualScale,
+          visualOffsetX: transformValue.visualOffsetX,
+          visualOffsetY: transformValue.visualOffsetY,
+          surfaceOffsetPx: transformValue.surfaceOffsetPx ?? 0,
+          ...(resolvedDecorPlacement ? { decorPlacement: resolvedDecorPlacement } : {}),
           ...(category === 'block'
             ? {
                 platformStyle: platformMaterial,
@@ -860,6 +992,7 @@ export function CustomObjectCreatorModal({
       soundFx.playSuccess();
       onCreated({
         assetRecord,
+        backupRecord,
         ref,
         category,
         objectUrl,
@@ -927,6 +1060,12 @@ export function CustomObjectCreatorModal({
                     onClick={() => {
                       soundFx.playClick();
                       setCategory(card.id);
+                      if (card.id === 'decor') {
+                        setTransformValue((prev) => ({
+                          ...prev,
+                          decorPlacement: inferDefaultDecorPlacement(name || idea || mainFile?.name),
+                        }));
+                      }
                     }}
                     className={`min-h-[64px] text-left rounded-2xl p-3 border transition-all cursor-pointer ${
                       active
@@ -1251,7 +1390,15 @@ export function CustomObjectCreatorModal({
                         soundFx.playError();
                       } else {
                         setErrorMsg('');
+                        rawMainFileRef.current = f;
+                        skipAutoNormRef.current = false;
                         setMainFile(f);
+                        if (category === 'decor') {
+                          setTransformValue((prev) => ({
+                            ...prev,
+                            decorPlacement: inferDefaultDecorPlacement(name || idea || f.name),
+                          }));
+                        }
                       }
                     }
                     e.target.value = '';
@@ -1294,7 +1441,71 @@ export function CustomObjectCreatorModal({
                 defaultTab="grid"
                 normalizationNote={normalizedBlockDims?.note}
                 aspectWarning={normalizedBlockDims?.aspectWarning}
+                transformOverride={transformValue}
               />
+            )}
+
+            {mainFile && (
+              <div className="rounded-2xl bg-white p-3 text-[#263D45]">
+                <UnifiedAssetTransformEditor
+                  compact
+                  mode={
+                    category === 'block'
+                      ? 'platform'
+                      : category === 'collectible'
+                        ? 'collectible'
+                        : category === 'hazard'
+                          ? 'hazard'
+                          : category === 'enemy'
+                            ? 'enemy'
+                            : 'decor'
+                  }
+                  title="Настройка размера, положения и опоры на игровой сетке"
+                  imageSrc={normalizedBlockUrl || normalizedSpriteUrl || mainPreviewUrl}
+                  imageAlt={name || 'Объект'}
+                  heroReferenceSrc={heroRefUrl}
+                  platformSurfaceSrc={surfaceRefUrl}
+                  platformSize={category === 'block' ? platformSize : undefined}
+                  enemyMovementType={
+                    category === 'enemy'
+                      ? enemyTier === 'boss'
+                        ? 'boss'
+                        : enemyBehavior === 'fly'
+                          ? 'air'
+                          : enemyMovementType
+                      : undefined
+                  }
+                  value={transformValue}
+                  onChange={setTransformValue}
+                  canRevertOriginal={Boolean(
+                    rawMainFileRef.current &&
+                      (normalizedBlockFile ||
+                        normalizedSpriteFile ||
+                        mainFile !== rawMainFileRef.current),
+                  )}
+                  onRevertOriginal={() => {
+                    if (!rawMainFileRef.current) return;
+                    skipAutoNormRef.current = true;
+                    setNormalizedBlockFile(null);
+                    setNormalizedBlockUrl('');
+                    setNormalizedBlockDims(null);
+                    setNormalizedSpriteFile(null);
+                    setNormalizedSpriteUrl('');
+                    setMainFile(rawMainFileRef.current);
+                    setTransformValue({
+                      visualScale: 1,
+                      visualOffsetX: 0,
+                      visualOffsetY: 0,
+                      surfaceOffsetPx: 0,
+                      decorPlacement:
+                        category === 'decor'
+                          ? inferDefaultDecorPlacement(name || idea || rawMainFileRef.current.name)
+                          : undefined,
+                    });
+                    soundFx.playSuccess();
+                  }}
+                />
+              </div>
             )}
 
             {qualityReport && qualityReport.warnings.length > 0 && (

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import type {
+  DecorPlacementMode,
   EnemyAttackType,
   EnemyBehavior,
   EnemyProfileConfig,
@@ -10,6 +11,7 @@ import type {
   PlatformBehaviorType,
   TilemapCell,
 } from '../../types/project';
+import { inferDefaultDecorPlacement } from '../../utils/platformNormalization';
 import {
   HAZARD_BEHAVIOR_OPTIONS,
   PLATFORM_BEHAVIOR_OPTIONS,
@@ -1030,11 +1032,57 @@ export function SelectedCellInspector({
               Точка сохранения: если герой потеряет жизнь, он вернётся к последнему активному чекпоинту с сохранённым счётом и собранными предметами.
             </div>
           )}
-          {isDecor && (
-            <div className="p-2 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] text-[#4C656C] font-semibold">
-              Декор находится на заднем слое: не мешает герою и врагам и не заменяет игровые объекты.
-            </div>
-          )}
+          {isDecor &&
+            (() => {
+              const currentPlacement: DecorPlacementMode =
+                cell.decorPlacement ??
+                objectSettings?.[cell.ref]?.decorPlacement ??
+                inferDefaultDecorPlacement(cell.ref);
+              const placementOptions: Array<{
+                id: DecorPlacementMode;
+                label: string;
+                hint: string;
+              }> = [
+                { id: 'ground', label: 'На земле', hint: 'Автоматически выравнивается по низу клетки' },
+                { id: 'platform', label: 'На поверхности платформы', hint: 'Стоит точно на верхнем крае опоры' },
+                { id: 'background', label: 'На заднем плане', hint: 'Позади блоков, не удаляет платформы и врагов' },
+                { id: 'floating', label: 'Парящий объект', hint: 'Остаётся в воздухе без притяжения к земле' },
+              ];
+              return (
+                <div className="space-y-1.5" data-testid="inspector-decor-placement">
+                  <div className="text-[11px] font-bold text-[#4C656C]">
+                    Точка привязки декора:
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {placementOptions.map((opt) => {
+                      const active = currentPlacement === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateCell(cell.col, cell.row, (prev) => ({
+                              ...prev,
+                              decorPlacement: opt.id,
+                            }))
+                          }
+                          className={`px-2 py-1.5 rounded-xl border text-left text-[11px] font-bold cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                              : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="p-2 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] text-[#4C656C] font-semibold">
+                    {placementOptions.find((o) => o.id === currentPlacement)?.hint}
+                  </div>
+                </div>
+              );
+            })()}
           <p>
             Перетащи объект на другую клетку или нажми корзину, чтобы удалить только этот слой.
           </p>

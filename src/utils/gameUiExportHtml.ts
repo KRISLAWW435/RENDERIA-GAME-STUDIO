@@ -41,8 +41,9 @@ export function buildExportedGameUiBundle(rawUiConfig?: Partial<GameUiConfig> | 
           <div id="rgsGoalPanel" class="rgs-panel rgs-panel-goal">
             <span class="rgs-ui-icon">${iconSvgMap.goal}</span>
             <div class="rgs-metric-col">
-              <span class="rgs-metric-label">Цель уровня</span>
+              <span class="rgs-metric-label">Миссия</span>
               <span id="rgsGoalText" class="rgs-goal-text"></span>
+              <div id="rgsMissionSubtasks" style="display:none;flex-wrap:wrap;gap:8px;margin-top:2px;font-size:10px;font-weight:700;"></div>
               <div class="rgs-goal-track"><div id="rgsGoalFill" class="rgs-goal-fill" style="width:0%"></div></div>
             </div>
           </div>
@@ -121,6 +122,8 @@ export function buildExportedGameUiBundle(rawUiConfig?: Partial<GameUiConfig> | 
             </div>
           </div>
         </div>
+        <div id="ovMissionStats" style="display:none;width:100%;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;text-align:left;font-size:11px;font-weight:700;"></div>
+        <div id="ovMissionList" class="rgs-bonus-list" style="display:none;"></div>
         <div id="ovBonusMeta" style="font-size:12px;font-weight:700;color:var(--rgs-accent);display:none;"></div>
         <div id="ovBonusList" class="rgs-bonus-list" style="display:none;"></div>
         <div id="ovActions" class="rgs-overlay-actions"></div>

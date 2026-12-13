@@ -29,6 +29,7 @@ import type {
 } from '../../../types/project';
 import { clampHeroGameplayConfig } from '../../../utils/heroConfig';
 import { soundFx } from '../../../utils/soundFx';
+import { MissionConstructorPanel } from '../../game-builder/MissionConstructorPanel';
 
 export const GOAL_TEMPLATES: Array<{
   id: GameGoalTemplateId;
@@ -77,14 +78,6 @@ export const GOAL_TEMPLATES: Array<{
     description: 'Уровень засчитывается, когда ты победишь финального босса уровня!',
     briefGoalText: 'Победить босса уровня',
     badge: 'Босс',
-  },
-  {
-    id: 'custom',
-    primaryType: 'custom',
-    title: 'Свой вариант цели',
-    description: 'Напиши свою особую цель игры для экрана паспорта и старта.',
-    briefGoalText: '',
-    badge: 'Свой',
   },
 ];
 
@@ -185,7 +178,6 @@ export function GameRulesStep({
       rules.goalTemplateId,
       rules.goalTargetCount,
       rules.timerSeconds,
-      rules.customGoalNote,
     );
 
   const currentBonusGoals: BonusGoalConfig[] =
@@ -214,19 +206,19 @@ export function GameRulesStep({
         };
       }
       const nextTemplate = primaryGoalToLegacyTemplate(nextPrimary.type);
+      const hasTimedChallenge =
+        (Number(nextPrimary.timerSeconds) || 0) > 0 || nextPrimary.type === 'timed';
       const nextRules: GameRulesConfig = {
         ...currentRules,
         goalTemplateId: nextTemplate,
-        goalTargetCount: nextPrimary.targetCount ?? currentRules.goalTargetCount,
+        goalTargetCount: nextPrimary.collectCount ?? nextPrimary.targetCount ?? currentRules.goalTargetCount,
         timerSeconds: nextPrimary.timerSeconds ?? currentRules.timerSeconds,
         timerMode:
-          nextPrimary.type === 'timed' && currentRules.timerMode === 'off'
-            ? '45'
-            : currentRules.timerMode,
-        customGoalNote:
-          nextPrimary.type === 'custom'
-            ? nextPrimary.customNote || nextPrimary.label
-            : currentRules.customGoalNote,
+          hasTimedChallenge && currentRules.timerMode === 'off'
+            ? 'custom'
+            : !hasTimedChallenge && nextPrimary.timerSeconds === undefined && currentRules.timerMode !== 'off'
+              ? 'off'
+              : currentRules.timerMode,
         primaryGoal: nextPrimary,
         bonusGoals: nextBonuses,
       };
@@ -371,149 +363,23 @@ export function GameRulesStep({
         </div>
       )}
 
-      {/* 1. Primary Goal: Как пройти уровень? */}
+      {/* 1. Primary Goal: Конструктор миссии игрока */}
       <div className="space-y-2.5">
         <div className="flex items-center gap-2 text-xs font-extrabold text-[#263D45]">
           <Target className="w-4 h-4 text-[#20B5A7]" />
-          <span>1. Как пройти уровень? (1 обязательная главная цель):</span>
+          <span>1. Главная миссия уровня (проверяется игровым движком):</span>
         </div>
-        <div
-          className={`grid gap-2.5 ${
-            compact ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-          }`}
-        >
-          {GOAL_TEMPLATES.filter((tpl) => !(hideBossGoal && tpl.id === 'defeat_boss')).map((tpl) => {
-            const selected = currentPrimaryGoal.type === tpl.primaryType;
-            return (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  const nextPrimary = buildPrimaryGoalFromLegacy(
-                    tpl.id,
-                    currentPrimaryGoal.targetCount ?? rules.goalTargetCount ?? 5,
-                    currentPrimaryGoal.timerSeconds ?? rules.timerSeconds ?? 45,
-                    currentPrimaryGoal.customNote ?? rules.customGoalNote,
-                  );
-                  updateScopedGoals(
-                    nextPrimary,
-                    currentBonusGoals,
-                    tpl.id === 'custom' ? undefined : tpl.briefGoalText,
-                  );
-                }}
-                className={`p-3 rounded-2xl border text-left transition-all cursor-pointer relative ${
-                  selected
-                    ? 'border-[#20B5A7] bg-[#EAF8F6] ring-2 ring-[#20B5A7]/25'
-                    : 'border-[#DFE9E7] bg-white hover:border-[#20B5A7]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#F4F8F7] text-[#168E86] border border-[#DFE9E7]">
-                    {tpl.badge}
-                  </span>
-                  {selected && <CheckCircle2 className="w-4 h-4 text-[#20B5A7]" />}
-                </div>
-                <div className="font-display font-extrabold text-xs text-[#263D45]">{tpl.title}</div>
-                <p className="text-[11px] text-[#667D82] mt-1 leading-snug">{tpl.description}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        {(currentPrimaryGoal.type === 'collect_n' ||
-          currentPrimaryGoal.type === 'collect_and_portal') && (
-          <div className="p-3 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-bold text-[#263D45]">
-              Сколько предметов нужно собрать для победы:
-            </span>
-            <div className="flex items-center gap-2">
-              {[3, 5, 8, 10].map((cnt) => (
-                <button
-                  key={cnt}
-                  type="button"
-                  onClick={() => {
-                    soundFx.playClick();
-                    const nextPrimary: PrimaryGoalConfig = {
-                      ...currentPrimaryGoal,
-                      targetCount: cnt,
-                      label:
-                        currentPrimaryGoal.type === 'collect_n'
-                          ? `Собрать ${cnt} предметов`
-                          : `Собрать ${cnt} предметов и добежать до портала`,
-                    };
-                    updateScopedGoals(nextPrimary, currentBonusGoals);
-                  }}
-                  className={`min-h-[34px] px-3 rounded-lg text-xs font-bold border cursor-pointer ${
-                    (currentPrimaryGoal.targetCount ?? 5) === cnt
-                      ? 'bg-[#20B5A7] text-white border-[#20B5A7]'
-                      : 'bg-white text-[#263D45] border-[#DFE9E7]'
-                  }`}
-                >
-                  {cnt} шт.
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {currentPrimaryGoal.type === 'timed' && (
-          <div className="p-3 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs font-bold text-[#263D45]">
-              Сколько секунд даётся на прохождение:
-            </span>
-            <div className="flex items-center gap-2">
-              {[25, 35, 45, 60].map((sec) => (
-                <button
-                  key={sec}
-                  type="button"
-                  onClick={() => {
-                    soundFx.playClick();
-                    const nextPrimary: PrimaryGoalConfig = {
-                      ...currentPrimaryGoal,
-                      timerSeconds: sec,
-                      label: `Добежать до финиша за ${sec} сек.`,
-                    };
-                    updateScopedGoals(nextPrimary, currentBonusGoals);
-                  }}
-                  className={`min-h-[34px] px-3 rounded-lg text-xs font-bold border cursor-pointer ${
-                    (currentPrimaryGoal.timerSeconds ?? 45) === sec
-                      ? 'bg-[#20B5A7] text-white border-[#20B5A7]'
-                      : 'bg-white text-[#263D45] border-[#DFE9E7]'
-                  }`}
-                >
-                  {sec} сек.
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {currentPrimaryGoal.type === 'custom' && (
-          <div className="p-3 rounded-xl bg-[#F8F5FD] border border-[#9679DD]/35 space-y-1.5">
-            <label className="block text-xs font-bold text-[#263D45]">
-              Напиши свой вариант главной цели уровня:
-            </label>
-            <input
-              type="text"
-              value={currentPrimaryGoal.customNote || currentPrimaryGoal.label || ''}
-              onChange={(e) => {
-                const txt = e.target.value;
-                updateScopedGoals(
-                  {
-                    type: 'custom',
-                    label: txt || 'Особое задание уровня',
-                    customNote: txt,
-                  },
-                  currentBonusGoals,
-                  txt,
-                );
-              }}
-              placeholder="Например: собрать 7 ключей и разбудить дракона"
-              className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-sm text-[#263D45]"
-            />
-          </div>
-        )}
+        <MissionConstructorPanel
+          project={project}
+          level={activeLevel ?? levels[0] ?? null}
+          rules={rules}
+          simplifiedLesson2={compact || hideBossGoal}
+          hideBossGoal={hideBossGoal}
+          compact={compact}
+          onChangePrimaryGoal={(nextPrimary) =>
+            updateScopedGoals(nextPrimary, currentBonusGoals, nextPrimary.label)
+          }
+        />
       </div>
 
       {/* 2. Global Timer Controls */}

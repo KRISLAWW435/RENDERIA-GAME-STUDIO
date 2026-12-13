@@ -53,41 +53,46 @@ export function buildPrimaryGoalFromLegacy(
   goalTemplateId?: GameGoalTemplateId,
   targetCount = 5,
   timerSeconds = 45,
-  customNote?: string,
 ): PrimaryGoalConfig {
   switch (goalTemplateId) {
     case 'portal':
     case 'reach_zone':
-      return { type: 'portal', label: 'Добежать до финишного портала' };
+    case 'custom':
+      return {
+        type: 'portal',
+        reachPortal: true,
+        label: 'Добежать до финишного портала',
+      };
     case 'collect_n':
       return {
         type: 'collect_n',
+        reachPortal: true,
         targetCount: Math.max(1, targetCount || 5),
-        label: `Собрать ${Math.max(1, targetCount || 5)} предметов`,
+        collectCount: Math.max(1, targetCount || 5),
+        label: `Собрать ${Math.max(1, targetCount || 5)} предметов и добежать до портала`,
       };
     case 'timed':
       return {
         type: 'timed',
+        reachPortal: true,
         timerSeconds: Math.max(15, timerSeconds || 45),
         label: `Добежать до финиша за ${Math.max(15, timerSeconds || 45)} сек.`,
       };
     case 'defeat_boss':
       return {
         type: 'defeat_boss',
-        label: 'Победить босса уровня',
-      };
-    case 'custom':
-      return {
-        type: 'custom',
-        label: customNote?.trim() || 'Особая цель уровня',
-        customNote: customNote || '',
+        reachPortal: true,
+        defeatBoss: true,
+        label: 'Победить босса и добежать до портала',
       };
     case 'stars_bonus':
     case 'collect_and_portal':
     default:
       return {
         type: 'collect_and_portal',
+        reachPortal: true,
         targetCount: Math.max(1, targetCount || 5),
+        collectCount: Math.max(1, targetCount || 5),
         label: `Собрать ${Math.max(1, targetCount || 5)} предметов и добежать до портала`,
       };
   }
@@ -176,14 +181,20 @@ export function migrateGameRulesToV5(rules?: GameRulesConfig): GameRulesConfig {
     bonusRuleId: 'collect_5' as BonusRuleId,
     levelClearBonusPoints: 50 as const,
   };
+  const rawPrimary = base.primaryGoal;
+  const normalizedGoalTemplateId: GameGoalTemplateId =
+    base.goalTemplateId === 'custom' ? 'portal' : base.goalTemplateId;
   const primaryGoal: PrimaryGoalConfig =
-    base.primaryGoal ||
-    buildPrimaryGoalFromLegacy(
-      base.goalTemplateId,
-      base.goalTargetCount,
-      base.timerSeconds,
-      base.customGoalNote,
-    );
+    rawPrimary && rawPrimary.type !== 'custom'
+      ? {
+          ...rawPrimary,
+          ...(rawPrimary.reachPortal !== undefined ? { reachPortal: rawPrimary.reachPortal } : {}),
+        }
+      : buildPrimaryGoalFromLegacy(
+          normalizedGoalTemplateId,
+          base.goalTargetCount,
+          base.timerSeconds,
+        );
   const bonusGoals: BonusGoalConfig[] =
     Array.isArray(base.bonusGoals)
       ? base.bonusGoals
@@ -191,17 +202,17 @@ export function migrateGameRulesToV5(rules?: GameRulesConfig): GameRulesConfig {
 
   return {
     ...base,
+    goalTemplateId: normalizedGoalTemplateId,
     primaryGoal,
     bonusGoals,
   };
 }
 
 export function primaryGoalToLegacyTemplate(type: PrimaryGoalType): GameGoalTemplateId {
-  if (type === 'portal') return 'portal';
+  if (type === 'portal' || type === 'custom') return 'portal';
   if (type === 'collect_n') return 'collect_n';
   if (type === 'timed') return 'timed';
   if (type === 'defeat_boss') return 'defeat_boss';
-  if (type === 'custom') return 'custom';
   return 'collect_and_portal';
 }
 
@@ -235,7 +246,10 @@ export function migrateLegacyBriefGenreAndMood(brief: Partial<GameBrief> | undef
     heroAppearance: brief?.heroAppearance,
     world: brief?.world || '',
     goal: brief?.goal || '',
-    goalTemplateId: brief?.goalTemplateId,
+    goalTemplateId:
+      (brief?.goalTemplateId as string | undefined) === 'custom'
+        ? 'portal'
+        : brief?.goalTemplateId,
     obstacle: brief?.obstacle || '',
     item: brief?.item || '',
     finale: brief?.finale || '',
@@ -1922,9 +1936,30 @@ export function normalizeLoadedProject(project: Project): Project {
         }
       : undefined;
     const { introStory: _legacyLevelIntroStory, ...lvlWithoutIntro } = lvl;
+    const migratedLevelGoal: PrimaryGoalConfig | undefined =
+      lvl.primaryGoal?.type === 'custom'
+        ? {
+            type: 'portal',
+            reachPortal: true,
+            label: 'Добежать до финишного портала',
+          }
+        : lvl.primaryGoal
+          ? {
+              ...lvl.primaryGoal,
+              ...(lvl.primaryGoal.reachPortal !== undefined
+                ? { reachPortal: lvl.primaryGoal.reachPortal }
+                : {}),
+            }
+          : undefined;
     return {
       ...lvlWithoutIntro,
+      ...(migratedLevelGoal ? { primaryGoal: migratedLevelGoal } : {}),
       gameplayMode: lvl.gameplayMode || (normalizedTilemap ? 'platformer' : 'auto-runner'),
+      ...(lvl.backgroundContrast === 'natural' ||
+      lvl.backgroundContrast === 'softer' ||
+      lvl.backgroundContrast === 'lighter'
+        ? { backgroundContrast: lvl.backgroundContrast }
+        : {}),
       groundRef: lvl.groundRef || (hasScene ? getDefaultGroundRefForTheme(lvlTheme) : ''),
       portalRef: lvl.portalRef || (hasScene ? getDefaultPortalRefForTheme(lvlTheme) : ''),
       enemyRefs: Array.isArray(lvl.enemyRefs) ? lvl.enemyRefs : [],
@@ -2037,6 +2072,9 @@ export function normalizeLoadedProject(project: Project): Project {
     activeStepId: nextActiveStepId,
     missions: nextMissions,
     schemaVersion: Math.max(project.schemaVersion || 1, CURRENT_SCHEMA_VERSION),
+    ...(Array.isArray(project.designerReflections)
+      ? { designerReflections: project.designerReflections }
+      : {}),
     gameBrief: {
       ...migratedBrief,
       collectibleIds:

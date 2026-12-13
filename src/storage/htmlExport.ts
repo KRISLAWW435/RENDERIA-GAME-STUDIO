@@ -17,6 +17,12 @@ import { getBuiltinEnemyFrameRefs } from '../utils/enemySprites';
 import { resolveGameIntroVisualStyle } from '../utils/gameIntroTheme';
 import { buildExportedGameUiBundle } from '../utils/gameUiExportHtml';
 import { resolveEffectiveHeroConfig } from '../utils/heroConfig';
+import {
+  buildMissionBriefingItems,
+  inspectLevelMissionCapabilities,
+  resolveNormalizedMissionConfig,
+} from '../utils/missionConstructor';
+import { normalizeGameUiConfig, resolveGameUiTokens } from '../utils/gameUiThemes';
 import { getAllProjectBlobs } from './indexeddb';
 import { OFFLINE_EXPORT_FONT_CSS } from './offlineFonts';
 
@@ -236,6 +242,15 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   const safeTitle = escapeHtml(cfg.startScreen.title || 'Моя игра');
   const safeAuthor = escapeHtml(project.studentDisplayName);
   const exportedUi = buildExportedGameUiBundle(cfg.uiConfig);
+  const uiTokens = resolveGameUiTokens(normalizeGameUiConfig(cfg.uiConfig));
+  const missionBriefings = cfg.levels.map((lvl, idx) => {
+    const normalized = resolveNormalizedMissionConfig(lvl, cfg.gameRules);
+    const caps = inspectLevelMissionCapabilities(lvl.tilemap, cfg.objectSettings, project.assets);
+    return {
+      levelName: lvl.name?.trim() || `Уровень ${idx + 1}`,
+      tasks: buildMissionBriefingItems(normalized, cfg.objectSettings, project.assets, caps),
+    };
+  });
   const introVisual = resolveGameIntroVisualStyle(
     cfg.uiConfig,
     cfg.levels[0]?.themeId || cfg.themeId || 'forest',
@@ -469,6 +484,23 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           </div>
         </div>
       </div>
+      <div id="missionBriefingModal" role="dialog" aria-modal="true" style="display:none;position:absolute;inset:0;z-index:34;overflow:hidden;">
+        <div class="logical-layer" style="pointer-events:auto;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 35%, rgba(16,44,52,0.72) 0%, rgba(10,22,28,0.88) 100%);">
+          <div style="width:100%;max-width:600px;border-radius:24px;padding:24px;background:${escapeHtml(uiTokens.panelBg)};color:${escapeHtml(uiTokens.panelText)};border:2px solid ${escapeHtml(uiTokens.accentColor)};box-shadow:0 22px 55px rgba(0,0,0,0.45);text-align:left;">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding-bottom:14px;border-bottom:1px solid ${escapeHtml(uiTokens.secondaryBorder)};">
+              <div>
+                <div id="missionBriefingMeta" style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:${escapeHtml(uiTokens.accentColor)};"></div>
+                <h2 style="margin:4px 0 0 0;font-size:24px;line-height:1.15;font-weight:800;">ТВОЯ МИССИЯ</h2>
+              </div>
+            </div>
+            <div id="missionBriefingList" style="margin-top:16px;display:flex;flex-direction:column;gap:8px;"></div>
+            <div style="margin-top:20px;display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+              <button id="missionBriefingSkipBtn" type="button" style="min-height:40px;padding:8px 16px;border-radius:12px;background:rgba(255,255,255,0.12);color:${escapeHtml(uiTokens.panelText)};border:1px solid ${escapeHtml(uiTokens.secondaryBorder)};font-size:12px;font-weight:800;">Пропустить</button>
+              <button id="missionBriefingStartBtn" type="button" style="min-height:42px;padding:8px 22px;border-radius:12px;background:${escapeHtml(uiTokens.accentColor)};color:${escapeHtml(uiTokens.accentText)};font-size:14px;font-weight:800;">Начать приключение</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="touch-bar">
@@ -511,8 +543,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var menuPlayBtn = document.getElementById('menuPlayBtn');
       var rgsUiRoot = document.getElementById('rgsUiRoot');
       var rgsHealthPanel = document.getElementById('rgsHealthPanel');
+      var MISSION_BRIEFINGS = ${JSON.stringify(missionBriefings).replace(/</g, '\\u003c')};
       var rgsGoalPanel = document.getElementById('rgsGoalPanel');
       var rgsGoalText = document.getElementById('rgsGoalText');
+      var rgsMissionSubtasks = document.getElementById('rgsMissionSubtasks');
       var rgsGoalFill = document.getElementById('rgsGoalFill');
       var rgsTimerPanel = document.getElementById('rgsTimerPanel');
       var rgsTimerVal = document.getElementById('rgsTimerVal');
@@ -538,6 +572,8 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var ovSub = document.getElementById('ovSub');
       var ovCoinsVal = document.getElementById('ovCoinsVal');
       var ovScoreVal = document.getElementById('ovScoreVal');
+      var ovMissionStats = document.getElementById('ovMissionStats');
+      var ovMissionList = document.getElementById('ovMissionList');
       var ovBonusMeta = document.getElementById('ovBonusMeta');
       var ovBonusList = document.getElementById('ovBonusList');
       var ovActions = document.getElementById('ovActions');
@@ -592,8 +628,14 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var storyVoiceReplayBtn = document.getElementById('storyVoiceReplayBtn');
       var storySkipBtn = document.getElementById('storySkipBtn');
       var storyStartBtn = document.getElementById('storyStartBtn');
+      var missionBriefingModal = document.getElementById('missionBriefingModal');
+      var missionBriefingMeta = document.getElementById('missionBriefingMeta');
+      var missionBriefingList = document.getElementById('missionBriefingList');
+      var missionBriefingSkipBtn = document.getElementById('missionBriefingSkipBtn');
+      var missionBriefingStartBtn = document.getElementById('missionBriefingStartBtn');
       var INTRO_BG_REF = ${JSON.stringify(resolvedIntroBgRef).replace(/</g, '\\u003c')};
       var storyOpen = false;
+      var briefingOpen = false;
       var launchLocked = false;
       var introVoiceMuted = false;
       var introVoiceAudio = null;
@@ -701,8 +743,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           if (snap.mode === 'menu' || snap.mode === 'ready') {
             launchLocked = false;
             storyOpen = false;
+            briefingOpen = false;
             stopIntroVoice();
             if (storyIntroModal) storyIntroModal.style.display = 'none';
+            if (missionBriefingModal) missionBriefingModal.style.display = 'none';
             prevLives = snap.lives;
             prevCoins = 0;
             displayedScore = snap.score;
@@ -712,6 +756,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           if (storyOpen) {
             storyOpen = false;
             if (storyIntroModal) storyIntroModal.style.display = 'none';
+          }
+          if (briefingOpen) {
+            briefingOpen = false;
+            if (missionBriefingModal) missionBriefingModal.style.display = 'none';
           }
 
           var vis = UI_CFG.visibility || {};
@@ -746,19 +794,50 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           }
           prevLives = curL;
 
+          var mTasksAll = (snap.missionTasks || []).filter(function(t) { return t.kind !== 'timer'; });
+          var mSubtasks = mTasksAll.filter(function(t) { return t.kind !== 'portal'; });
+          var doneSubCnt = mSubtasks.filter(function(t) { return t.done; }).length;
           var hasGoalTgt = snap.goalType === 'collect_n' || snap.goalType === 'collect_and_portal';
           var gCur = snap.goalCurrent != null ? snap.goalCurrent : (snap.collectedCount || 0);
           var gTgt = Math.max(1, snap.goalTarget || 5);
-          var gPct = hasGoalTgt ? Math.min(100, Math.round((gCur / gTgt) * 100)) : (snap.goalAchieved ? 100 : Math.min(95, Math.round((snap.progress || 0) * 100)));
-          var gLabel = hasGoalTgt
-            ? (gCur + '/' + gTgt + (snap.goalType === 'collect_and_portal' ? (snap.goalAchieved ? ' → Портал!' : ' + портал') : ''))
-            : (snap.primaryGoalLabel || 'К финишу!');
+          var gPct = mSubtasks.length > 1
+            ? Math.round((doneSubCnt / mSubtasks.length) * 100)
+            : mSubtasks.length === 1
+              ? Math.min(100, Math.round((mSubtasks[0].current / Math.max(1, mSubtasks[0].target)) * 100))
+              : hasGoalTgt
+                ? Math.min(100, Math.round((gCur / gTgt) * 100))
+                : (snap.goalAchieved ? 100 : Math.min(95, Math.round((snap.progress || 0) * 100)));
+          function fmtSubChip(t) {
+            if (t.kind === 'defeat_boss') return t.shortHudLabel + ': ' + (t.done ? '✓' : '0/1');
+            return t.shortHudLabel + ': ' + t.current + '/' + t.target;
+          }
+          var gLabel = mSubtasks.length === 1
+            ? (fmtSubChip(mSubtasks[0]) + (snap.allSubtasksDone ? ' → Портал!' : ' + портал'))
+            : mSubtasks.length > 1
+              ? (snap.allSubtasksDone ? 'Всё готово → Портал!' : ('Задания: ' + doneSubCnt + '/' + mSubtasks.length))
+              : hasGoalTgt
+                ? (gCur + '/' + gTgt + (snap.goalType === 'collect_and_portal' ? (snap.goalAchieved ? ' → Портал!' : ' + портал') : ''))
+                : (snap.primaryGoalLabel || 'Доберись до портала');
 
           if (rgsGoalPanel && rgsGoalText && rgsGoalFill) {
             rgsGoalPanel.style.display = (vis.showGoal !== false && UI_CFG.hudLayout !== 'compact-split') ? 'inline-flex' : 'none';
             rgsGoalText.textContent = gLabel;
             rgsGoalFill.style.width = gPct + '%';
             rgsGoalPanel.classList.toggle('is-done', Boolean(snap.goalAchieved));
+            if (rgsMissionSubtasks) {
+              if (mSubtasks.length > 1) {
+                rgsMissionSubtasks.innerHTML = '';
+                mSubtasks.forEach(function(st) {
+                  var sp = document.createElement('span');
+                  sp.textContent = (st.done ? '✓ ' : '') + fmtSubChip(st);
+                  if (st.done) sp.style.color = '#4ADE80';
+                  rgsMissionSubtasks.appendChild(sp);
+                });
+                rgsMissionSubtasks.style.display = 'flex';
+              } else {
+                rgsMissionSubtasks.style.display = 'none';
+              }
+            }
           }
           if (rgsCompactGoalPanel && rgsCompactGoalText) {
             rgsCompactGoalPanel.style.display = (vis.showGoal !== false && UI_CFG.hudLayout === 'compact-split') ? 'inline-flex' : 'none';
@@ -822,9 +901,11 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
 
           if (rgsToastBanner) {
             var extraBadges = [];
-            if ((snap.energyBoostSec || 0) > 0) extraBadges.push('⚡ Ускорение: ' + Math.ceil(snap.energyBoostSec) + 'с');
-            if ((snap.keysRequiredCount || 0) > 0) extraBadges.push('🔑 Ключи: ' + (snap.keysCollectedCount || 0) + '/' + snap.keysRequiredCount);
-            var toastMsg = snap.portalHintText || (snap.checkpointToast ? ('✓ ' + snap.checkpointToast) : '') || extraBadges.join(' · ');
+            if ((snap.energyBoostSec || 0) > 0) extraBadges.push('Ускорение: ' + Math.ceil(snap.energyBoostSec) + 'с');
+            if ((snap.keysRequiredCount || 0) > 0 && !mSubtasks.some(function(t) { return t.kind === 'key'; })) {
+              extraBadges.push('Ключи: ' + (snap.keysCollectedCount || 0) + '/' + snap.keysRequiredCount);
+            }
+            var toastMsg = snap.portalHintText || snap.missionToastText || (snap.checkpointToast ? ('✓ ' + snap.checkpointToast) : '') || extraBadges.join(' · ');
             if (toastMsg) {
               rgsToastBanner.style.display = 'inline-flex';
               rgsToastBanner.textContent = toastMsg;
@@ -834,7 +915,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           }
 
           if (!overlay) return;
-          if (!storyOpen && (snap.mode === 'paused' || snap.mode === 'levelComplete' || snap.mode === 'gameOver' || snap.mode === 'victory')) {
+          if (!storyOpen && !briefingOpen && (snap.mode === 'paused' || snap.mode === 'levelComplete' || snap.mode === 'gameOver' || snap.mode === 'victory')) {
             overlay.style.display = 'flex';
             var totalCoins = snap.mode === 'victory' ? (snap.totalCoinsCount != null ? snap.totalCoinsCount : cVal) : cVal;
             if (ovCoinsVal) ovCoinsVal.textContent = String(totalCoins);
@@ -843,13 +924,60 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
               ovEmblem.className = 'rgs-overlay-emblem' + ((snap.mode === 'victory' || snap.mode === 'levelComplete') ? ' is-victory' : '');
               ovEmblem.innerHTML = '<span style="width:32px;height:32px;display:inline-flex;">' + (snap.mode === 'paused' ? UI_ICONS.pause : snap.mode === 'gameOver' ? UI_ICONS.defeat : UI_ICONS.victory) + '</span>';
             }
+            function fmtMmSsExport(secRaw) {
+              var s = Math.max(0, Math.round(secRaw || 0));
+              var mm = Math.floor(s / 60);
+              var ss = s % 60;
+              return (mm < 10 ? '0' : '') + mm + ':' + (ss < 10 ? '0' : '') + ss;
+            }
+            if (ovMissionStats) {
+              if (snap.mode === 'levelComplete' || snap.mode === 'victory') {
+                ovMissionStats.innerHTML = '';
+                var statItems = [
+                  { k: 'Предметы', v: String(snap.collectedCount || 0) },
+                  { k: 'Враги', v: String(snap.defeatedEnemyCount || 0) },
+                  { k: 'Время', v: fmtMmSsExport(snap.timeElapsed) },
+                  { k: 'Жизни', v: curL + '/' + maxL }
+                ];
+                statItems.forEach(function(si) {
+                  var box = document.createElement('div');
+                  box.style.cssText = 'border-radius:12px;padding:6px 10px;background:rgba(255,255,255,0.1);';
+                  box.innerHTML = '<div style="opacity:0.75;font-size:10px;"></div><div style="font-size:13px;font-weight:800;"></div>';
+                  box.children[0].textContent = si.k;
+                  box.children[1].textContent = si.v;
+                  ovMissionStats.appendChild(box);
+                });
+                ovMissionStats.style.display = 'grid';
+              } else {
+                ovMissionStats.style.display = 'none';
+              }
+            }
+            if (ovMissionList) {
+              if ((snap.mode === 'levelComplete' || snap.mode === 'victory') && snap.missionTasks && snap.missionTasks.length) {
+                ovMissionList.innerHTML = '';
+                snap.missionTasks.forEach(function(mt) {
+                  var row = document.createElement('div');
+                  row.style.cssText = 'display:flex;justify-content:space-between;gap:8px;color:' + (mt.done ? '#22C55E' : 'var(--rgs-muted)') + ';font-weight:' + (mt.done ? '700' : '500');
+                  var lbl = document.createElement('span');
+                  lbl.textContent = (mt.done ? '✓ ' : '○ ') + mt.label;
+                  row.appendChild(lbl);
+                  if (mt.kind !== 'portal' && mt.kind !== 'timer') {
+                    var cntEl = document.createElement('span');
+                    cntEl.textContent = mt.current + '/' + mt.target;
+                    row.appendChild(cntEl);
+                  }
+                  ovMissionList.appendChild(row);
+                });
+                ovMissionList.style.display = 'flex';
+              } else {
+                ovMissionList.style.display = 'none';
+              }
+            }
             if (ovBonusMeta) {
               if (snap.mode === 'levelComplete' || snap.mode === 'victory') {
                 var metaParts = [];
-                if ((snap.collectedCount || 0) !== totalCoins) metaParts.push('Предметов собрано: ' + (snap.collectedCount || 0));
                 if (snap.bonusPoints) metaParts.push('Бонус: +' + snap.bonusPoints);
                 if (snap.earnedStar) metaParts.push('★ Звезда выполнена!');
-                if (snap.timeElapsed > 0) metaParts.push('Время: ' + snap.timeElapsed + 'с');
                 ovBonusMeta.textContent = metaParts.join(' · ');
                 ovBonusMeta.style.display = metaParts.length ? 'block' : 'none';
               } else {
@@ -919,13 +1047,48 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         }
       });
 
-      function commitStartFromIntro() {
+      function commitStartFromBriefing() {
         if (launchLocked) return;
         launchLocked = true;
         storyOpen = false;
+        briefingOpen = false;
         stopIntroVoice();
         if (storyIntroModal) storyIntroModal.style.display = 'none';
+        if (missionBriefingModal) missionBriefingModal.style.display = 'none';
         engine.startGame(0);
+      }
+
+      function openMissionBriefingModal() {
+        var mb = (MISSION_BRIEFINGS && MISSION_BRIEFINGS[0]) || null;
+        if (!mb || !missionBriefingModal || !missionBriefingList) {
+          commitStartFromBriefing();
+          return;
+        }
+        storyOpen = false;
+        briefingOpen = true;
+        stopIntroVoice();
+        if (storyIntroModal) storyIntroModal.style.display = 'none';
+        if (missionBriefingMeta) {
+          missionBriefingMeta.textContent = mb.levelName + ' · Задание перед стартом';
+        }
+        missionBriefingList.innerHTML = '';
+        mb.tasks.forEach(function(item) {
+          var row = document.createElement('div');
+          var isPortal = item.kind === 'portal';
+          row.style.cssText = 'display:flex;align-items:center;gap:10px;border-radius:14px;padding:10px 14px;background:' +
+            (isPortal ? 'rgba(32,181,167,0.14)' : 'rgba(15,23,42,0.24)') +
+            ';border:1.5px solid ' + (isPortal ? '${escapeHtml(uiTokens.accentColor)}' : '${escapeHtml(uiTokens.secondaryBorder)}') + ';font-size:14px;font-weight:' + (isPortal ? '800' : '700') + ';';
+          var mark = document.createElement('span');
+          mark.textContent = isPortal ? '◎' : '◆';
+          mark.style.color = '${escapeHtml(uiTokens.accentColor)}';
+          var txt = document.createElement('span');
+          txt.textContent = item.text;
+          row.appendChild(mark);
+          row.appendChild(txt);
+          missionBriefingList.appendChild(row);
+        });
+        missionBriefingModal.style.display = 'block';
+        syncStageScale();
       }
 
       menuPlayBtn.addEventListener('click', function() {
@@ -937,7 +1100,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         var intro = GAME_CONFIG.introStory;
         var hasIntro = Boolean(intro && intro.enabled && (String(intro.text || '').trim() || String(intro.title || '').trim()));
         if (hasIntro && storyIntroModal) {
-          if (storyOpen || launchLocked) return;
+          if (storyOpen || briefingOpen || launchLocked) return;
           storyOpen = true;
           var gameTitle = (GAME_CONFIG.startScreen && GAME_CONFIG.startScreen.title) ? GAME_CONFIG.startScreen.title : 'Начало приключения';
           var bgRef = (intro && intro.backgroundAssetId) || INTRO_BG_REF;
@@ -974,7 +1137,8 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           startIntroVoice();
           return;
         }
-        commitStartFromIntro();
+        if (briefingOpen || launchLocked) return;
+        openMissionBriefingModal();
       });
       if (storyVoiceToggleBtn) {
         storyVoiceToggleBtn.addEventListener('click', function() {
@@ -991,8 +1155,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           startIntroVoice();
         });
       }
-      if (storySkipBtn) storySkipBtn.addEventListener('click', commitStartFromIntro);
-      if (storyStartBtn) storyStartBtn.addEventListener('click', commitStartFromIntro);
+      if (storySkipBtn) storySkipBtn.addEventListener('click', openMissionBriefingModal);
+      if (storyStartBtn) storyStartBtn.addEventListener('click', openMissionBriefingModal);
+      if (missionBriefingSkipBtn) missionBriefingSkipBtn.addEventListener('click', commitStartFromBriefing);
+      if (missionBriefingStartBtn) missionBriefingStartBtn.addEventListener('click', commitStartFromBriefing);
       if (rgsHudPauseBtn) {
         rgsHudPauseBtn.addEventListener('click', function() { engine.togglePause(); });
       }

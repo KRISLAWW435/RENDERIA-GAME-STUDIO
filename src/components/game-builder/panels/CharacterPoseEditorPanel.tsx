@@ -19,7 +19,12 @@ import {
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
-import { saveAssetBlob } from '../../../storage/indexeddb';
+import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
+import {
+  restoreOriginalAssetFile,
+  saveOriginalAssetBackup,
+  upsertAssetRecord,
+} from '../../../storage/assetOriginalBackup';
 import {
   appendBuildEvent,
   unlockAchievementOnce,
@@ -46,6 +51,12 @@ import {
   clampCharacterScale,
 } from '../../common/CharacterScaleControl';
 import { SpriteNormalizationPreviewModal } from '../../common/SpriteNormalizationPreviewModal';
+import {
+  UnifiedAssetTransformEditor,
+  type HeroEditorPoseId,
+  type HeroPreviewPoseOption,
+  type UnifiedAssetTransformValue,
+} from '../../common/UnifiedAssetTransformEditor';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { VideoRunAnimationPanel } from '../../mission-runner/steps/VideoRunAnimationPanel';
 
@@ -114,6 +125,9 @@ export function CharacterPoseEditorPanel({
   const [advancedSlotsOpen, setAdvancedSlotsOpen] = useState(() => project.experienceMode === 'pro' || !compact);
   const [animSettingsOpen, setAnimSettingsOpen] = useState(false);
   const [localRasterUrls, setLocalRasterUrls] = useState<Record<string, string>>({});
+  const [resolvedBlobUrls, setResolvedBlobUrls] = useState<Record<string, string>>({});
+  const [revertingOriginal, setRevertingOriginal] = useState(false);
+  const rawPoseFileRef = useRef<Partial<Record<CharacterPoseSlotKey, File | null>>>({});
 
   const rasterUrls = externalRasterUrls ?? localRasterUrls;
   const spriteSettings = clampCharacterSpriteSettings(
@@ -156,9 +170,83 @@ export function CharacterPoseEditorPanel({
     };
   }, [externalRasterUrls]);
 
+  const firstSolidPlatformRef =
+    project.runnerGame.levels[0]?.tilemap?.cells.find((c) => c.kind === 'solid')?.ref || '';
+  const platformSurfaceRef =
+    project.runnerGame.levels[0]?.groundRef || firstSolidPlatformRef || 'preset:tile:forest-ground';
+
+  useEffect(() => {
+    let active = true;
+    const objectUrls: string[] = [];
+    const candidateRefs = Array.from(
+      new Set(
+        [
+          cfg.character.poses.idle,
+          cfg.character.runFrames?.[0] || cfg.character.poses.runA,
+          cfg.character.poses.jump,
+          cfg.character.poses.fall,
+          cfg.character.poses.attack || cfg.character.attackFrames?.[0],
+          platformSurfaceRef,
+        ].filter((r): r is string => Boolean(r)),
+      ),
+    );
+
+    async function loadRefs() {
+      const next: Record<string, string> = {};
+      await Promise.all(
+        candidateRefs.map(async (ref) => {
+          if (ref.startsWith('blob:')) {
+            const rec = await getAssetBlob(project.projectId, ref.slice(5));
+            if (rec?.blob) {
+              const url = URL.createObjectURL(rec.blob);
+              objectUrls.push(url);
+              next[ref] = url;
+            }
+          } else if (ref.startsWith('preset:')) {
+            const url =
+              rasterUrls[ref] ||
+              (await resolvePresetAssetDataUrlAsync(ref)) ||
+              resolvePresetAssetDataUrl(ref);
+            if (url) next[ref] = url;
+          } else {
+            next[ref] = ref;
+          }
+        }),
+      );
+      if (!active) {
+        objectUrls.forEach((u) => URL.revokeObjectURL(u));
+        return;
+      }
+      setResolvedBlobUrls(next);
+    }
+
+    void loadRefs();
+    return () => {
+      active = false;
+      objectUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [
+    project.projectId,
+    project.assets.length,
+    cfg.character.poses.idle,
+    cfg.character.poses.runA,
+    cfg.character.poses.jump,
+    cfg.character.poses.fall,
+    cfg.character.poses.attack,
+    cfg.character.runFrames,
+    cfg.character.attackFrames,
+    platformSurfaceRef,
+    rasterUrls,
+  ]);
+
   const resolveThumb = (ref: string): string | undefined => {
     if (!ref) return undefined;
-    return rasterUrls[ref] || (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : undefined) || undefined;
+    return (
+      resolvedBlobUrls[ref] ||
+      rasterUrls[ref] ||
+      (ref.startsWith('preset:') ? resolvePresetAssetDataUrl(ref) : undefined) ||
+      undefined
+    );
   };
 
   const hasCustomPose = Object.values(cfg.character.poses).some(
@@ -210,7 +298,15 @@ export function CharacterPoseEditorPanel({
     normalizationMeta?: SpriteNormalizationMeta,
   ) => {
     const assetId = `pose-${targetPose}-${Date.now()}`;
+    const rawOriginalFile = rawPoseFileRef.current[targetPose] || file;
+    rawPoseFileRef.current[targetPose] = null;
     await saveAssetBlob(project.projectId, assetId, file, file.name);
+    const { originalAssetId, backupRecord } = await saveOriginalAssetBackup({
+      projectId: project.projectId,
+      targetAssetId: assetId,
+      originalFile: rawOriginalFile,
+      label: `Поза ${targetPose}`,
+    });
     const ref = `blob:${assetId}`;
     const now = new Date().toISOString();
     const stateKey = poseSlotToStateKey(targetPose);
@@ -239,9 +335,8 @@ export function CharacterPoseEditorPanel({
               ? { deathFrames: [ref] }
               : {};
 
-      return {
-        ...prev,
-        assets: [
+      const nextAssets = upsertAssetRecord(
+        [
           {
             assetId,
             fileName: file.name,
@@ -253,11 +348,18 @@ export function CharacterPoseEditorPanel({
             alphaRatio: technicalCheck?.alphaRatio,
             poseSlot: targetPose,
             purpose: 'character',
+            originalAssetId,
             label: `Поза ${targetPose}: ${file.name}`,
             createdAt: now,
           },
           ...prev.assets,
         ],
+        backupRecord,
+      );
+
+      return {
+        ...prev,
+        assets: nextAssets,
         runnerGame: {
           ...prev.runnerGame,
           character: {
@@ -666,7 +768,7 @@ export function CharacterPoseEditorPanel({
         </div>
       </div>
 
-      {/* 3. Hero Scale Slider */}
+      {/* 3. Hero Scale Slider + Unified Transform & Platform Foot Alignment */}
       <CharacterScaleControl
         scale={cfg.character.scale ?? 1}
         onChangeScale={(nextScale) =>
@@ -682,6 +784,170 @@ export function CharacterPoseEditorPanel({
           }))
         }
       />
+
+      {(() => {
+        const heroPoseOptions: HeroPreviewPoseOption[] = [
+          { id: 'idle', label: 'Idle', src: resolveThumb(cfg.character.poses.idle) },
+          {
+            id: 'run',
+            label: 'Run',
+            src: resolveThumb(cfg.character.runFrames?.[0] || cfg.character.poses.runA || cfg.character.poses.idle),
+          },
+          {
+            id: 'jump',
+            label: 'Jump',
+            src: resolveThumb(cfg.character.poses.jump || cfg.character.poses.idle),
+          },
+          {
+            id: 'fall',
+            label: 'Fall',
+            src: resolveThumb(cfg.character.poses.fall || cfg.character.poses.jump || cfg.character.poses.idle),
+          },
+        ];
+        const attackPoseRef = cfg.character.poses.attack || cfg.character.attackFrames?.[0];
+        if (attackPoseRef) {
+          heroPoseOptions.push({
+            id: 'attack',
+            label: 'Attack',
+            src: resolveThumb(attackPoseRef),
+          });
+        }
+        const activeHeroPoseId: HeroEditorPoseId =
+          previewState === 'idle' ||
+          previewState === 'run' ||
+          previewState === 'jump' ||
+          previewState === 'fall' ||
+          (previewState === 'attack' && Boolean(attackPoseRef))
+            ? previewState
+            : 'idle';
+        const activePoseRef =
+          activeHeroPoseId === 'run'
+            ? cfg.character.runFrames?.[0] || cfg.character.poses.runA
+            : activeHeroPoseId === 'jump'
+              ? cfg.character.poses.jump
+              : activeHeroPoseId === 'fall'
+                ? cfg.character.poses.fall
+                : activeHeroPoseId === 'attack'
+                  ? attackPoseRef
+                  : cfg.character.poses.idle;
+        const activeAssetId = activePoseRef?.startsWith('blob:') ? activePoseRef.slice(5) : '';
+        const activeAssetRec = activeAssetId
+          ? project.assets.find((a) => a.assetId === activeAssetId)
+          : undefined;
+        const canRevertPose = Boolean(activeAssetId && activeAssetRec?.originalAssetId);
+        const heroTransformValue: UnifiedAssetTransformValue = {
+          visualScale: cfg.character.scale ?? 1,
+          visualOffsetX: spriteSettings.offsetX ?? 0,
+          visualOffsetY: 0,
+          baselineOffset: cfg.character.baselineOffset ?? spriteSettings.offsetY ?? 0,
+        };
+
+        return (
+          <UnifiedAssetTransformEditor
+            mode="hero"
+            title="Настройка положения стоп и размера героя на платформе"
+            imageSrc={resolveThumb(activePoseRef || cfg.character.poses.idle)}
+            imageAlt={cfg.character.name || 'Герой'}
+            heroPoseOptions={heroPoseOptions}
+            activeHeroPoseId={activeHeroPoseId}
+            onSelectHeroPose={(poseId) => setPreviewState(poseId)}
+            platformSurfaceSrc={resolveThumb(platformSurfaceRef)}
+            value={heroTransformValue}
+            canRevertOriginal={canRevertPose}
+            revertingOriginal={revertingOriginal}
+            onChange={(next) => {
+              const nextBaseline = Math.round(next.baselineOffset ?? 0);
+              const nextOffsetX = Math.round(next.visualOffsetX ?? 0);
+              const nextScale = clampCharacterScale(next.visualScale ?? 1);
+              onUpdateProject((prev) => {
+                const prevSettings = clampCharacterSpriteSettings(
+                  prev.runnerGame.character.spriteSettings,
+                  prev.runnerGame.character.runVideoMeta?.fps,
+                );
+                return {
+                  ...prev,
+                  runnerGame: {
+                    ...prev.runnerGame,
+                    character: {
+                      ...prev.runnerGame.character,
+                      scale: nextScale,
+                      baselineOffset: nextBaseline,
+                      spriteSettings: clampCharacterSpriteSettings({
+                        ...prevSettings,
+                        offsetX: nextOffsetX,
+                        offsetY: nextBaseline,
+                      }),
+                    },
+                  },
+                };
+              });
+            }}
+            onRevertOriginal={
+              canRevertPose && activeAssetRec?.originalAssetId
+                ? async () => {
+                    setRevertingOriginal(true);
+                    try {
+                      const restored = await restoreOriginalAssetFile({
+                        projectId: project.projectId,
+                        originalAssetId: activeAssetRec.originalAssetId!,
+                        fallbackAssetId: activeAssetId,
+                      });
+                      if (!restored) return;
+                      await saveAssetBlob(project.projectId, activeAssetId, restored, restored.name);
+                      const check = await analyzeUploadedCharacterSpriteFile(restored, {
+                        virtualSize: spriteSettings.virtualSize,
+                      });
+                      const restoredUrl = URL.createObjectURL(restored);
+                      setResolvedBlobUrls((prev) => ({
+                        ...prev,
+                        [`blob:${activeAssetId}`]: restoredUrl,
+                      }));
+                      onUpdateProject((prev) => {
+                        const prevSettings = clampCharacterSpriteSettings(
+                          prev.runnerGame.character.spriteSettings,
+                          prev.runnerGame.character.runVideoMeta?.fps,
+                        );
+                        const nextPerState = { ...(prevSettings.perStateMeta || {}) };
+                        delete nextPerState[activeHeroPoseId];
+                        return {
+                          ...prev,
+                          assets: prev.assets.map((a) =>
+                            a.assetId === activeAssetId
+                              ? {
+                                  ...a,
+                                  fileName: restored.name,
+                                  size: restored.size,
+                                  width: check.technicalCheck?.width ?? a.width,
+                                  height: check.technicalCheck?.height ?? a.height,
+                                }
+                              : a,
+                          ),
+                          runnerGame: {
+                            ...prev.runnerGame,
+                            character: {
+                              ...prev.runnerGame.character,
+                              scale: 1,
+                              baselineOffset: 0,
+                              spriteSettings: clampCharacterSpriteSettings({
+                                ...prevSettings,
+                                offsetX: 0,
+                                offsetY: 0,
+                                perStateMeta: nextPerState,
+                              }),
+                            },
+                          },
+                        };
+                      });
+                      soundFx.playSuccess();
+                    } finally {
+                      setRevertingOriginal(false);
+                    }
+                  }
+                : undefined
+            }
+          />
+        );
+      })()}
 
       {alphaWarning && (
         <div
@@ -853,7 +1119,10 @@ export function CharacterPoseEditorPanel({
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) void handleSinglePoseUpload(f);
+          if (f) {
+            rawPoseFileRef.current[uploadPoseTarget] = f;
+            void handleSinglePoseUpload(f);
+          }
           e.target.value = '';
         }}
       />

@@ -9,6 +9,24 @@ export interface BonusGoalSnapshotResult {
   isNote?: boolean;
 }
 
+export interface MissionTaskSnapshot {
+  id: string;
+  kind:
+    | 'collect'
+    | 'defeat_count'
+    | 'defeat_all'
+    | 'defeat_boss'
+    | 'checkpoints'
+    | 'key'
+    | 'timer'
+    | 'portal';
+  label: string;
+  shortHudLabel: string;
+  current: number;
+  target: number;
+  done: boolean;
+}
+
 export interface RunnerEngineSnapshot {
   mode: 'menu' | 'ready' | 'playing' | 'paused' | 'levelComplete' | 'gameOver' | 'victory';
   gameplayMode?: GamePlayMode;
@@ -41,6 +59,16 @@ export interface RunnerEngineSnapshot {
   goalCurrent?: number;
   goalTarget?: number;
   goalAchieved?: boolean;
+  missionTasks?: MissionTaskSnapshot[];
+  defeatedEnemyCount?: number;
+  defeatableEnemyTotal?: number;
+  bossDefeated?: boolean;
+  checkpointsActivated?: number;
+  checkpointsTotal?: number;
+  allSubtasksDone?: boolean;
+  portalUnlocked?: boolean;
+  missionToastText?: string;
+  collectTargetTitle?: string;
   portalHintText?: string;
   timeRemaining: number | null;
   timeElapsed: number;

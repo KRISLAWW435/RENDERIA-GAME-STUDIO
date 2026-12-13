@@ -22,6 +22,11 @@ import {
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
 import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
+import {
+  restoreOriginalAssetFile,
+  saveOriginalAssetBackup,
+  upsertAssetRecord,
+} from '../../../storage/assetOriginalBackup';
 import { saveCustomAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import { appendBuildEvent } from '../../../storage/projectFactory';
 import { triggerBlobDownload } from '../../../storage/zipExport';
@@ -40,6 +45,7 @@ import {
 import {
   DEFAULT_CHARACTER_SPRITE_SETTINGS,
   analyzeUploadedCharacterSpriteFile,
+  clampCharacterSpriteSettings,
   type SpriteUploadAnalysisResult,
 } from '../../../utils/characterSprites';
 import {
@@ -66,6 +72,11 @@ import { getMarkSpriteKey } from '../../../utils/spriteAssets';
 import { AssetBackgroundHelp } from '../../common/AssetBackgroundHelp';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { SpriteNormalizationPreviewModal } from '../../common/SpriteNormalizationPreviewModal';
+import {
+  UnifiedAssetTransformEditor,
+  type HeroEditorPoseId,
+  type UnifiedAssetTransformValue,
+} from '../../common/UnifiedAssetTransformEditor';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
@@ -226,8 +237,14 @@ export function Lesson3AttackStep({
     presetIdleFallback,
   ]);
 
-  // ---- Active Attack Pose Display URL ----
+  // ---- Active Attack Pose & Platform Surface Display URLs ----
   const [savedAttackUrl, setSavedAttackUrl] = useState<string>('');
+  const [platformSurfaceUrl, setPlatformSurfaceUrl] = useState<string>('');
+  const [heroEditorPoseId, setHeroEditorPoseId] = useState<HeroEditorPoseId>('attack');
+  const [revertingOriginal, setRevertingOriginal] = useState(false);
+  const rawAttackUploadFileRef = useRef<File | null>(null);
+  const rawIdleUploadFileRef = useRef<File | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     let objUrl = '';
@@ -251,6 +268,30 @@ export function Lesson3AttackStep({
       if (objUrl) URL.revokeObjectURL(objUrl);
     };
   }, [project.projectId, char.poses.attack, project.assets.length]);
+
+  const firstSolidPlatformRef =
+    project.runnerGame.levels[0]?.tilemap?.cells.find((c) => c.kind === 'solid')?.ref || '';
+  const activeSurfaceRef =
+    project.runnerGame.levels[0]?.groundRef || firstSolidPlatformRef || 'preset:tile:forest-ground';
+
+  useEffect(() => {
+    let cancelled = false;
+    let objUrl = '';
+    async function loadSurface() {
+      const res = await resolveRefToDisplayUrl(project.projectId, activeSurfaceRef);
+      if (cancelled) {
+        if (res?.isObjectUrl) URL.revokeObjectURL(res.url);
+        return;
+      }
+      if (res?.isObjectUrl) objUrl = res.url;
+      setPlatformSurfaceUrl(res?.url || '');
+    }
+    void loadSurface();
+    return () => {
+      cancelled = true;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [project.projectId, activeSurfaceRef, project.assets.length]);
 
   // ---- Locomotion Selection (All 6 options always open, no auto-detection) ----
   const savedLocomotion = char.locomotionProfile;
@@ -512,7 +553,15 @@ export function Lesson3AttackStep({
       const check = await runTechnicalImageCheck(file, 'character');
       const id = `l1-hero-${Date.now()}`;
       const ref = `blob:${id}`;
+      const rawOriginal = rawIdleUploadFileRef.current || file;
+      rawIdleUploadFileRef.current = null;
       await saveAssetBlob(project.projectId, id, file, file.name);
+      const { originalAssetId, backupRecord } = await saveOriginalAssetBackup({
+        projectId: project.projectId,
+        targetAssetId: id,
+        originalFile: rawOriginal,
+        label: heroDisplayName || 'Герой Idle',
+      });
       await saveCustomAssetToLibrary({
         ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
         category: 'characters',
@@ -548,23 +597,27 @@ export function Lesson3AttackStep({
             },
           },
         },
-        assets: [
-          ...prev.assets.filter((a) => a.assetId !== id),
-          {
-            assetId: id,
-            fileName: file.name,
-            mimeType: file.type || 'image/png',
-            size: file.size,
-            width: check.width,
-            height: check.height,
-            hasAlpha: check.hasAlpha,
-            alphaRatio: check.alphaRatio,
-            poseSlot: 'idle',
-            purpose: 'character',
-            label: `Базовый спрайт (${heroDisplayName})`,
-            createdAt: now,
-          },
-        ],
+        assets: upsertAssetRecord(
+          [
+            ...prev.assets.filter((a) => a.assetId !== id),
+            {
+              assetId: id,
+              fileName: file.name,
+              mimeType: file.type || 'image/png',
+              size: file.size,
+              width: check.width,
+              height: check.height,
+              hasAlpha: check.hasAlpha,
+              alphaRatio: check.alphaRatio,
+              poseSlot: 'idle',
+              purpose: 'character',
+              originalAssetId,
+              label: `Базовый спрайт (${heroDisplayName})`,
+              createdAt: now,
+            },
+          ],
+          backupRecord,
+        ),
       }));
       soundFx.playSuccess();
     } finally {
@@ -585,7 +638,15 @@ export function Lesson3AttackStep({
           pendingCandidate.technicalCheck || (await runTechnicalImageCheck(file, 'character'));
         const id = `l3-attack-${Date.now()}`;
         const ref = `blob:${id}`;
+        const rawOriginal = rawAttackUploadFileRef.current || file;
+        rawAttackUploadFileRef.current = null;
         await saveAssetBlob(project.projectId, id, file, file.name);
+        const { originalAssetId, backupRecord } = await saveOriginalAssetBackup({
+          projectId: project.projectId,
+          targetAssetId: id,
+          originalFile: rawOriginal,
+          label: `Поза атаки (${heroDisplayName})`,
+        });
         await saveCustomAssetToLibrary({
           ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
           category: 'attacks',
@@ -644,24 +705,28 @@ export function Lesson3AttackStep({
                 },
               },
             },
-            assets: [
-              ...prev.assets.filter((a) => a.assetId !== id),
-              {
-                assetId: id,
-                fileName: file.name,
-                mimeType: file.type || 'image/png',
-                size: file.size,
-                width: check.width,
-                height: check.height,
-                hasAlpha: check.hasAlpha,
-                alphaRatio: check.alphaRatio,
-                poseSlot: 'attack',
-                purpose: 'character',
-                internalWorkshopOnly: true,
-                label: `Поза атаки (${heroDisplayName})`,
-                createdAt: now,
-              },
-            ],
+            assets: upsertAssetRecord(
+              [
+                ...prev.assets.filter((a) => a.assetId !== id),
+                {
+                  assetId: id,
+                  fileName: file.name,
+                  mimeType: file.type || 'image/png',
+                  size: file.size,
+                  width: check.width,
+                  height: check.height,
+                  hasAlpha: check.hasAlpha,
+                  alphaRatio: check.alphaRatio,
+                  poseSlot: 'attack',
+                  purpose: 'character',
+                  originalAssetId,
+                  internalWorkshopOnly: true,
+                  label: `Поза атаки (${heroDisplayName})`,
+                  createdAt: now,
+                },
+              ],
+              backupRecord,
+            ),
             buildEvents: appendBuildEvent(
               prev.buildEvents,
               'Добавлена поза атаки героя',
@@ -957,7 +1022,10 @@ export function Lesson3AttackStep({
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
-          if (file) void startSpriteNormalization(file, 'idle');
+          if (file) {
+            rawIdleUploadFileRef.current = file;
+            void startSpriteNormalization(file, 'idle');
+          }
         }}
       />
       <input
@@ -968,7 +1036,10 @@ export function Lesson3AttackStep({
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
-          if (file) void startSpriteNormalization(file, 'attack');
+          if (file) {
+            rawAttackUploadFileRef.current = file;
+            void startSpriteNormalization(file, 'attack');
+          }
         }}
       />
 
@@ -1568,6 +1639,178 @@ export function Lesson3AttackStep({
             <span>{uploadError}</span>
           </div>
         )}
+
+        {(displayedAttackUrl || resolvedIdleUrl) &&
+          (() => {
+            const poseOptions = [
+              ...(resolvedIdleUrl
+                ? [{ id: 'idle' as const, label: 'Idle (опора)', src: resolvedIdleUrl }]
+                : []),
+              ...(displayedAttackUrl
+                ? [{ id: 'attack' as const, label: 'Attack (атака)', src: displayedAttackUrl }]
+                : []),
+            ];
+            const activePoseId: HeroEditorPoseId =
+              heroEditorPoseId === 'idle' && resolvedIdleUrl
+                ? 'idle'
+                : displayedAttackUrl
+                  ? 'attack'
+                  : 'idle';
+            const activeSpriteSettings = clampCharacterSpriteSettings(
+              char.spriteSettings,
+              char.runVideoMeta?.fps,
+            );
+            const attackAssetId =
+              activePoseId === 'attack' && !pendingCandidate && char.poses.attack?.startsWith('blob:')
+                ? char.poses.attack.slice(5)
+                : activePoseId === 'idle' && resolvedIdleRef.startsWith('blob:')
+                  ? resolvedIdleRef.slice(5)
+                  : '';
+            const activeAssetRec = attackAssetId
+              ? project.assets.find((a) => a.assetId === attackAssetId)
+              : undefined;
+            const canRevertSaved = Boolean(attackAssetId && activeAssetRec?.originalAssetId);
+            const canRevertPending = Boolean(
+              activePoseId === 'attack' &&
+                pendingCandidate?.sourceKind === 'upload' &&
+                rawAttackUploadFileRef.current &&
+                pendingCandidate.file !== rawAttackUploadFileRef.current,
+            );
+            const transformValue: UnifiedAssetTransformValue = {
+              visualScale: char.scale ?? 1,
+              visualOffsetX: activeSpriteSettings.offsetX ?? 0,
+              visualOffsetY: 0,
+              baselineOffset: char.baselineOffset ?? activeSpriteSettings.offsetY ?? 0,
+            };
+
+            return (
+              <UnifiedAssetTransformEditor
+                mode="hero"
+                title="Точная подгонка позы атаки и стоп героя на платформе"
+                imageSrc={
+                  activePoseId === 'idle'
+                    ? resolvedIdleUrl
+                    : displayedAttackUrl || resolvedIdleUrl
+                }
+                imageAlt={heroDisplayName}
+                heroReferenceSrc={resolvedIdleUrl || undefined}
+                heroPoseOptions={poseOptions}
+                activeHeroPoseId={activePoseId}
+                onSelectHeroPose={(poseId) => setHeroEditorPoseId(poseId)}
+                platformSurfaceSrc={platformSurfaceUrl || undefined}
+                value={transformValue}
+                canRevertOriginal={canRevertSaved || canRevertPending}
+                revertingOriginal={revertingOriginal}
+                onChange={(next) => {
+                  const nextBaseline = Math.round(next.baselineOffset ?? 0);
+                  const nextOffsetX = Math.round(next.visualOffsetX ?? 0);
+                  const nextScale = Math.max(0.65, Math.min(1.6, Number(next.visualScale || 1)));
+                  onUpdateProject((prev) => {
+                    const prevSettings = clampCharacterSpriteSettings(
+                      prev.runnerGame.character.spriteSettings,
+                      prev.runnerGame.character.runVideoMeta?.fps,
+                    );
+                    return {
+                      ...prev,
+                      runnerGame: {
+                        ...prev.runnerGame,
+                        character: {
+                          ...prev.runnerGame.character,
+                          scale: nextScale,
+                          baselineOffset: nextBaseline,
+                          spriteSettings: clampCharacterSpriteSettings({
+                            ...prevSettings,
+                            offsetX: nextOffsetX,
+                            offsetY: nextBaseline,
+                          }),
+                        },
+                      },
+                    };
+                  });
+                }}
+                onRevertOriginal={
+                  canRevertPending && rawAttackUploadFileRef.current
+                    ? () => {
+                        const rawFile = rawAttackUploadFileRef.current!;
+                        const previewUrl = URL.createObjectURL(rawFile);
+                        setPendingCandidate((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                file: rawFile,
+                                previewUrl,
+                                normMeta: undefined,
+                              }
+                            : prev,
+                        );
+                        soundFx.playSuccess();
+                      }
+                    : canRevertSaved && activeAssetRec?.originalAssetId
+                      ? async () => {
+                          setRevertingOriginal(true);
+                          try {
+                            const restored = await restoreOriginalAssetFile({
+                              projectId: project.projectId,
+                              originalAssetId: activeAssetRec.originalAssetId!,
+                              fallbackAssetId: attackAssetId,
+                            });
+                            if (!restored) return;
+                            await saveAssetBlob(
+                              project.projectId,
+                              attackAssetId,
+                              restored,
+                              restored.name,
+                            );
+                            const restoredUrl = URL.createObjectURL(restored);
+                            if (activePoseId === 'attack') {
+                              setSavedAttackUrl(restoredUrl);
+                            } else {
+                              setResolvedIdleUrl(restoredUrl);
+                            }
+                            onUpdateProject((prev) => {
+                              const prevSettings = clampCharacterSpriteSettings(
+                                prev.runnerGame.character.spriteSettings,
+                                prev.runnerGame.character.runVideoMeta?.fps,
+                              );
+                              const nextPerState = { ...(prevSettings.perStateMeta || {}) };
+                              delete nextPerState[activePoseId];
+                              return {
+                                ...prev,
+                                assets: prev.assets.map((a) =>
+                                  a.assetId === attackAssetId
+                                    ? {
+                                        ...a,
+                                        fileName: restored.name,
+                                        size: restored.size,
+                                      }
+                                    : a,
+                                ),
+                                runnerGame: {
+                                  ...prev.runnerGame,
+                                  character: {
+                                    ...prev.runnerGame.character,
+                                    scale: 1,
+                                    baselineOffset: 0,
+                                    spriteSettings: clampCharacterSpriteSettings({
+                                      ...prevSettings,
+                                      offsetX: 0,
+                                      offsetY: 0,
+                                      perStateMeta: nextPerState,
+                                    }),
+                                  },
+                                },
+                              };
+                            });
+                            soundFx.playSuccess();
+                          } finally {
+                            setRevertingOriginal(false);
+                          }
+                        }
+                      : undefined
+                }
+              />
+            );
+          })()}
       </div>
 
       {/* Melee Attack Visual Effects Customization */}

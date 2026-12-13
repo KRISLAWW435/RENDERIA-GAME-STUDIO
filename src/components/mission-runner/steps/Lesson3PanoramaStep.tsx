@@ -25,6 +25,7 @@ import {
   calculatePanoramaSizing,
   evaluatePanoramaDimensions,
 } from '../../../utils/lesson3Prompts';
+import { resolveLevelBackgroundContrastVeil } from '../../../utils/platformNormalization';
 import { soundFx } from '../../../utils/soundFx';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 
@@ -271,6 +272,28 @@ export function Lesson3PanoramaStep({
     }
   };
 
+  const activeContrast = level2?.backgroundContrast || 'natural';
+  const contrastVeil = resolveLevelBackgroundContrastVeil(activeContrast);
+
+  const updatePanoramaContrast = (nextContrast: 'natural' | 'softer' | 'lighter') => {
+    soundFx.playClick();
+    onUpdateProject((prev) => {
+      const ensuredLevels = ensureLesson3Level2FromLevel1(prev.runnerGame, {
+        panoramaRef: activePanoramaRef || undefined,
+        panoramaAspect: presetId,
+      }).map((lvl, idx) =>
+        idx === 1 ? { ...lvl, backgroundContrast: nextContrast } : lvl,
+      );
+      return {
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          levels: ensuredLevels,
+        },
+      };
+    });
+  };
+
   const containerAspect = previewDims && previewDims.height > 0 ? previewDims.width / previewDims.height : 4;
   const maxTravelFactor = Math.max(0, 1 - 1.777 / Math.max(1.777, containerAspect));
 
@@ -453,6 +476,36 @@ export function Lesson3PanoramaStep({
           )}
         </div>
 
+        <div className="space-y-1.5" data-testid="lesson3-panorama-contrast">
+          <div className="text-xs font-extrabold text-[#263D45]">
+            Выразительность фона (влияет только на задний фон, персонаж и платформы остаются яркими)
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'natural', label: 'Естественный', hint: 'Как нарисовано' },
+                { id: 'softer', label: 'Мягче', hint: 'Спокойнее для глаз' },
+                { id: 'lighter', label: 'Светлее', hint: 'Чётче читается герой' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`panorama-contrast-${opt.id}`}
+                onClick={() => updatePanoramaContrast(opt.id)}
+                className={`p-2.5 rounded-xl border text-left cursor-pointer transition-colors ${
+                  activeContrast === opt.id
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                    : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                }`}
+              >
+                <div className="text-xs font-extrabold">{opt.label}</div>
+                <div className="text-[10px] text-[#667D82]">{opt.hint}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
         {previewSrc ? (
           <div className="space-y-3">
             <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-[#DFE9E7] bg-[#162B31]">
@@ -464,6 +517,13 @@ export function Lesson3PanoramaStep({
                   transform: `translateX(-${(scrollPct * maxTravelFactor).toFixed(2)}%)`,
                 }}
               />
+              {contrastVeil.alpha > 0 && (
+                <div
+                  data-testid="panorama-contrast-veil"
+                  className="absolute inset-0 pointer-events-none"
+                  style={{ backgroundColor: contrastVeil.color }}
+                />
+              )}
             </div>
 
             <div className="flex items-center gap-3">

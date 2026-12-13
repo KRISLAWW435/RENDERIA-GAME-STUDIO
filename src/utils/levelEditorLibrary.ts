@@ -125,6 +125,7 @@ export function inferThemeIdFromWorld(
 }
 
 const TECHNICAL_ID_PREFIXES = [
+  'orig-',
   'run-orig-',
   'run-automask-',
   'run-effmask-',

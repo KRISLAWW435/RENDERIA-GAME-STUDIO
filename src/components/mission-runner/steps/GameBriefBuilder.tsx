@@ -209,14 +209,13 @@ export function GameBriefBuilder({
         tplId,
         prevRules.goalTargetCount,
         prevRules.timerSeconds,
-        prevRules.customGoalNote,
       );
       return {
         ...prev,
         gameBrief: {
           ...prev.gameBrief,
           goalTemplateId: tplId,
-          goal: tplId === 'custom' ? prev.gameBrief.goal : goalText,
+          goal: goalText,
         },
         runnerGame: {
           ...prev.runnerGame,
@@ -655,10 +654,10 @@ export function GameBriefBuilder({
       {/* Step 3: Goal Templates + Items + Obstacles + Finale + Title */}
       {wizardStep === 2 && (
         <div className="space-y-4">
-          {/* Illustrated Goal Templates */}
+          {/* Structured Engine-Verified Goal Templates */}
           <div className="space-y-2">
             <label className="block text-xs font-extrabold text-[#263D45]">
-              Выбери главную цель игры (или задай свой вариант):
+              Выбери главную цель игры (движок умеет проверять каждую из них):
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               {GOAL_TEMPLATES.slice(0, 4).map((tpl) => {
@@ -685,13 +684,9 @@ export function GameBriefBuilder({
                 );
               })}
             </div>
-            <input
-              type="text"
-              value={brief.goal}
-              onChange={(e) => updateField('goal', e.target.value, { goalTemplateId: 'custom' })}
-              placeholder="Свой вариант цели игры..."
-              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm"
-            />
+            <p className="text-[11px] text-[#667D82]">
+              Сюжет и название игры задаются отдельно ниже, а точные условия миссии можно будет дополнить при сборке уровня.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

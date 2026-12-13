@@ -968,4 +968,281 @@ test('Edge jump (coyote time) and airborne ledge-catch land cleanly on nearby hi
   }
 });
 
+test('Jump landing regression: airborne corner hitbox overlap, top-lip graze, sub-pixel overshoot, and descending cloud never drop hero past platform', () => {
+  const sim = createPhysicsHarness();
+  try {
+    // Platform at cols 6..8 row 8 -> x = 270..405, top y = 360
+    const cells: TilemapCell[] = [
+      { col: 2, row: 9, kind: 'solid', category: 'platform', ref: 'preset:tile:grass' },
+      { col: 6, row: 8, kind: 'solid', category: 'platform', ref: 'preset:tile:set:stone' },
+      { col: 7, row: 8, kind: 'solid', category: 'platform', ref: 'preset:tile:set:stone' },
+      { col: 8, row: 8, kind: 'solid', category: 'platform', ref: 'preset:tile:set:stone' },
+    ];
 
+    // 1. Stationary corner descent where core foot/leg overlaps tile edge x=270 (x=260..264)
+    for (const cornerX of [260, 262, 264]) {
+      const proj = makeProject(cells, { col: 6, row: 6 });
+      const eng = sim.engineNs.createRunnerEngine({
+        canvas: sim.mockCanvas,
+        config: proj.runnerGame,
+        assetUrls: {},
+        initialState: 'playing',
+      });
+      try {
+        const st0 = eng.getState();
+        st0.playerX = cornerX;
+        st0.playerY = 356;
+        st0.playerVy = 120;
+        st0.playerVx = 0;
+        st0.isGrounded = false;
+        sim.stepFrames(15, 16);
+        const st = eng.getState();
+        assert.equal(st.lives, 3, `Corner overlap x=${cornerX} must not fall past platform`);
+        assert.equal(st.isGrounded, true, `Corner overlap x=${cornerX} must land on platform`);
+        assert.equal(st.playerY, 360, `Corner overlap x=${cornerX} must rest on row 8 top (y=360)`);
+      } finally {
+        eng.destroy();
+      }
+    }
+
+    // 2. Diagonal jump grazing top 4px lip of platform corner (x=250 -> moving right at y=364, vy=40)
+    {
+      const proj = makeProject(cells, { col: 2, row: 8 });
+      const eng = sim.engineNs.createRunnerEngine({
+        canvas: sim.mockCanvas,
+        config: proj.runnerGame,
+        assetUrls: {},
+        initialState: 'playing',
+      });
+      try {
+        const st0 = eng.getState();
+        st0.playerX = 250;
+        st0.playerY = 364;
+        st0.playerVx = 240;
+        st0.playerVy = 40;
+        st0.isGrounded = false;
+        sim.dispatchKey('keydown', 'ArrowRight');
+        sim.stepFrames(12, 16);
+        sim.dispatchKey('keyup', 'ArrowRight');
+        const st = eng.getState();
+        assert.equal(st.lives, 3, 'Top-lip graze during jump must step onto platform instead of dropping');
+        assert.equal(st.isGrounded, true);
+        assert.equal(st.playerY, 360);
+      } finally {
+        eng.destroy();
+      }
+    }
+
+    // 3. Core sub-pixel overshoot (preMoveBottom = tileTop + 1.8) must catch instead of tunneling through
+    {
+      const proj = makeProject(cells, { col: 7, row: 6 });
+      const eng = sim.engineNs.createRunnerEngine({
+        canvas: sim.mockCanvas,
+        config: proj.runnerGame,
+        assetUrls: {},
+        initialState: 'playing',
+      });
+      try {
+        const st0 = eng.getState();
+        st0.playerX = 337;
+        st0.playerY = 361.8;
+        st0.playerVy = 160;
+        st0.isGrounded = false;
+        sim.stepFrames(10, 16);
+        const st = eng.getState();
+        assert.equal(st.lives, 3);
+        assert.equal(st.isGrounded, true);
+        assert.equal(st.playerY, 360);
+      } finally {
+        eng.destroy();
+      }
+    }
+
+    // 4. Descending vertical moving cloud must catch jumping hero cleanly without falling through
+    {
+      const mpCells: TilemapCell[] = [
+        {
+          col: 6,
+          row: 7,
+          kind: 'solid',
+          category: 'platform',
+          ref: 'preset:tile:cloud-moving',
+          spanCols: 2,
+          anchorCol: 6,
+          platformConfig: { type: 'moving', direction: 'vertical', distanceCells: 2, speedPxSec: 90 },
+        },
+      ];
+      const proj = makeProject(mpCells, { col: 6, row: 5 });
+      const eng = sim.engineNs.createRunnerEngine({
+        canvas: sim.mockCanvas,
+        config: proj.runnerGame,
+        assetUrls: {},
+        initialState: 'playing',
+      });
+      try {
+        sim.stepFrames(8, 20); // let cloud move downward
+        const mp = eng.getState().movingPlatforms[0];
+        const st0 = eng.getState();
+        st0.playerX = mp.x + 45;
+        st0.playerY = mp.y + 1.5;
+        st0.playerVy = 180;
+        st0.isGrounded = false;
+        sim.stepFrames(12, 20);
+        const st = eng.getState();
+        assert.equal(st.lives, 3, 'Hero landing on descending vertical cloud must not fall through');
+        assert.equal(st.isGrounded, true);
+        assert.ok(st.ridingPlatformId !== null);
+      } finally {
+        eng.destroy();
+      }
+    }
+
+    // 5. Cloud obstacle + lower platform (row 10) + higher adjacent right platform (row 8):
+    //    Falling down in the chute/gap next to row 8 (including under an overhead cloud) must descend cleanly to row 10
+    //    without teleporting onto row 8 or hover-stuttering in mid-air.
+    {
+      const chuteCells: TilemapCell[] = [
+        // Upper cloud on left & overhead
+        { col: 4, row: 6, kind: 'solid', category: 'platform', ref: 'preset:tile:cloud-soft' },
+        { col: 6, row: 6, kind: 'solid', category: 'platform', ref: 'preset:tile:cloud-soft' },
+        // Lower target platform across cols 4..6, row 10 (y=450)
+        { col: 4, row: 10, kind: 'solid', category: 'surface', ref: 'preset:tile:grass' },
+        { col: 5, row: 10, kind: 'solid', category: 'surface', ref: 'preset:tile:grass' },
+        { col: 6, row: 10, kind: 'solid', category: 'surface', ref: 'preset:tile:grass' },
+        // Higher adjacent platform on right: cols 6..8, row 8 (x=270.., y=360)
+        { col: 6, row: 8, kind: 'solid', category: 'platform', ref: 'preset:tile:set:stone' },
+        { col: 7, row: 8, kind: 'solid', category: 'platform', ref: 'preset:tile:set:stone' },
+        { col: 8, row: 8, kind: 'solid', category: 'platform', ref: 'preset:tile:set:stone' },
+      ];
+      // 5a: Falling inside col 5 gap (x=248..254) even while steering slightly or falling past y=360
+      for (const testCase of [
+        { x: 252, y: 345, vy: 180, holdKey: 'ArrowRight' as const, label: 'falling past wall while holding right' },
+        { x: 254, y: 356, vy: 140, holdKey: 'ArrowLeft' as const, label: 'falling beside higher platform while steering left' },
+        { x: 258, y: 357, vy: 140, holdKey: null, label: 'falling under overhead cloud where inward nudge is blocked' },
+      ]) {
+        const proj = makeProject(chuteCells, { col: 4, row: 5 });
+        const eng = sim.engineNs.createRunnerEngine({
+          canvas: sim.mockCanvas,
+          config: proj.runnerGame,
+          assetUrls: {},
+          initialState: 'playing',
+        });
+        try {
+          const st0 = eng.getState();
+          st0.playerX = testCase.x;
+          st0.playerY = testCase.y;
+          st0.playerVy = testCase.vy;
+          st0.isGrounded = false;
+          if (testCase.holdKey) sim.dispatchKey('keydown', testCase.holdKey);
+          let keyReleased = false;
+          for (let f = 0; f < 35; f++) {
+            sim.stepFrames(1, 16);
+            const cur = eng.getState();
+            if (testCase.holdKey && !keyReleased && cur.playerY > 385) {
+              sim.dispatchKey('keyup', testCase.holdKey);
+              keyReleased = true;
+            }
+            assert.ok(
+              !(cur.isGrounded && cur.playerY === 360),
+              `${testCase.label}: must NOT snap/hover on higher right platform y=360 (frame ${f}, x=${cur.playerX.toFixed(1)})`,
+            );
+          }
+          if (testCase.holdKey && !keyReleased) sim.dispatchKey('keyup', testCase.holdKey);
+          const finalSt = eng.getState();
+          assert.equal(finalSt.isGrounded, true, `${testCase.label}: must land cleanly on lower platform`);
+          assert.equal(finalSt.playerY, 450, `${testCase.label}: must reach lower platform row 10 (y=450)`);
+        } finally {
+          eng.destroy();
+        }
+      }
+    }
+  } finally {
+    sim.restore();
+  }
+});
+
+test('Wooden bridge (1x1 diagonal/isolated) landing: stops cleanly without edge slide-off or razor-thin overhang', () => {
+  const sim = createPhysicsHarness();
+  try {
+    // 1. Isolated 1x1 wooden bridge at col 4 row 8 (x=180..225, y=360) over abyss
+    const isolatedWood: TilemapCell[] = [
+      { col: 4, row: 8, kind: 'solid', category: 'platform', ref: 'preset:tile:wood' },
+    ];
+    for (const dropX of [168, 174, 180, 195, 210, 215, 218, 220]) {
+      const proj = makeProject(isolatedWood, { col: 4, row: 7 });
+      const eng = sim.engineNs.createRunnerEngine({
+        canvas: sim.mockCanvas,
+        config: proj.runnerGame,
+        assetUrls: {},
+        initialState: 'playing',
+      });
+      try {
+        const st0 = eng.getState();
+        st0.playerX = dropX;
+        st0.playerY = 352;
+        st0.playerVx = 240;
+        st0.playerVy = 140;
+        st0.isGrounded = false;
+        sim.stepFrames(40, 20);
+        const st = eng.getState();
+        assert.equal(st.lives, 3, `Isolated 1x1 wood drop x=${dropX} must not slide off into abyss`);
+        assert.equal(st.isGrounded, true, `Isolated 1x1 wood drop x=${dropX} must remain grounded`);
+        assert.equal(st.playerY, 360, `Isolated 1x1 wood drop x=${dropX} must stay at row 8 top`);
+        assert.equal(st.playerVx, 0, `Isolated 1x1 wood drop x=${dropX} must stop cleanly on release`);
+        assert.ok(
+          st.playerX >= 186 && st.playerX <= 219,
+          `Isolated 1x1 wood drop x=${dropX} must settle safely inside [186..219], got x=${st.playerX.toFixed(1)}`,
+        );
+      } finally {
+        eng.destroy();
+      }
+    }
+
+    // 2. Diagonal 1x1 wooden bridge staircase flanked by grass & cloud (exact user layout)
+    const staircaseCells: TilemapCell[] = [
+      { col: 1, row: 10, kind: 'solid', category: 'surface', ref: 'preset:tile:grass' },
+      { col: 2, row: 10, kind: 'solid', category: 'platform', ref: 'preset:tile:wood' },
+      { col: 3, row: 9, kind: 'solid', category: 'platform', ref: 'preset:tile:wood' },
+      { col: 4, row: 8, kind: 'solid', category: 'platform', ref: 'preset:tile:wood' },
+      { col: 5, row: 9, kind: 'solid', category: 'platform', ref: 'preset:tile:wood' },
+      { col: 6, row: 10, kind: 'solid', category: 'platform', ref: 'preset:tile:wood' },
+      { col: 7, row: 10, kind: 'solid', category: 'platform', ref: 'preset:tile:cloud-soft' },
+    ];
+    for (const relX of [175, 185, 195]) {
+      const proj = makeProject(staircaseCells, { col: 3, row: 8 });
+      const eng = sim.engineNs.createRunnerEngine({
+        canvas: sim.mockCanvas,
+        config: proj.runnerGame,
+        assetUrls: {},
+        initialState: 'playing',
+      });
+      try {
+        sim.stepFrames(2, 20);
+        sim.dispatchKey('keydown', 'ArrowRight');
+        eng.jump();
+        let released = false;
+        for (let f = 0; f < 50; f++) {
+          sim.stepFrames(1, 20);
+          const cur = eng.getState();
+          if (!released && cur.playerX >= relX) {
+            sim.dispatchKey('keyup', 'ArrowRight');
+            released = true;
+          }
+        }
+        sim.dispatchKey('keyup', 'ArrowRight');
+        const st = eng.getState();
+        assert.equal(st.lives, 3, `Staircase jump relX=${relX} must not fall off wood bridge`);
+        assert.equal(st.isGrounded, true, `Staircase jump relX=${relX} must settle grounded`);
+        assert.equal(st.playerY, 360, `Staircase jump relX=${relX} must rest on peak 1x1 bridge (y=360)`);
+        assert.ok(
+          st.playerX >= 186 && st.playerX <= 219,
+          `Staircase jump relX=${relX} must stay inside [186..219] instead of teetering past edge (got ${st.playerX.toFixed(1)})`,
+        );
+      } finally {
+        eng.destroy();
+      }
+    }
+  } finally {
+    sim.restore();
+  }
+});

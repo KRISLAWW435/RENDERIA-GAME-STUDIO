@@ -841,6 +841,22 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
             ? 'background-image: linear-gradient(180deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0) 52%);'
             : '';
 
+  const hudPanelBorder =
+    cfg.themeId === 'minimal'
+      ? '1px solid var(--rgs-border)'
+      : cfg.themeId === 'pixel'
+        ? '2px solid var(--rgs-border)'
+        : cfg.themeId === 'cute'
+          ? `1.5px solid ${hexToRgba(cfg.accentColor, 0.45)}`
+          : '1.5px solid var(--rgs-border)';
+
+  const hudPanelShadow =
+    cfg.panelShape === 'pixel' || cfg.themeId === 'pixel'
+      ? `0 3px 0 ${mixHexColors(cfg.primaryColor, '#000000', 0.5)}, 0 0 0 2px ${t.borderColor}`
+      : t.isLightPanel
+        ? '0 2px 10px rgba(15, 23, 42, 0.14)'
+        : '0 4px 14px rgba(2, 6, 23, 0.30)';
+
   return `
 .rgs-ui-root {
   --rgs-panel-bg: ${t.panelBg};
@@ -855,6 +871,7 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
   --rgs-radius: ${t.radiusPx};
   --rgs-clip: ${t.clipPathCss};
   --rgs-shadow: ${t.panelShadowCss};
+  --rgs-hud-shadow: ${hudPanelShadow};
   --rgs-btn-shadow: ${t.buttonShadowCss};
   --rgs-hud-scale: ${hudScale};
   --rgs-icon-scale: ${iconScale};
@@ -874,79 +891,104 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
   height: calc(100% / var(--rgs-hud-scale));
   transform: scale(var(--rgs-hud-scale));
   transform-origin: top left;
-  padding: 12px 14px;
+  padding: 10px 12px;
   pointer-events: none;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 8px;
+  gap: 6px;
   z-index: 12;
   box-sizing: border-box;
 }
 
 .rgs-hud-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 10px;
+  flex-wrap: nowrap;
+  gap: 6px;
   width: 100%;
 }
 
 .rgs-hud-wrap[data-layout="top-bar"] .rgs-hud-row {
   background: var(--rgs-panel-bg);
   ${adventurePattern}
-  border: 2px solid var(--rgs-border);
+  border: ${hudPanelBorder};
   border-radius: var(--rgs-radius);
   clip-path: var(--rgs-clip);
-  box-shadow: var(--rgs-shadow);
-  padding: 6px 10px;
+  box-shadow: var(--rgs-hud-shadow);
+  padding: 4px 10px;
   align-items: center;
 }
 
-.rgs-hud-wrap[data-layout="top-bar"] .rgs-panel {
+.rgs-hud-wrap[data-layout="top-bar"] .rgs-panel,
+.rgs-hud-wrap[data-layout="top-bar"] .rgs-hud-group {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
   clip-path: none;
   filter: none;
   padding: 2px 6px;
+  min-height: 30px;
 }
 
 .rgs-hud-cluster {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
   min-width: 0;
+  flex-shrink: 1;
 }
 
-.rgs-hud-cluster-left { justify-content: flex-start; }
-.rgs-hud-cluster-center { justify-content: center; }
-.rgs-hud-cluster-right { justify-content: flex-end; margin-left: auto; }
+.rgs-hud-cluster-left { justify-content: flex-start; flex: 0 1 auto; }
+.rgs-hud-cluster-center { justify-content: center; flex: 0 0 auto; }
+.rgs-hud-cluster-right { justify-content: flex-end; margin-left: auto; flex: 0 0 auto; }
 
 .rgs-panel {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 9px;
+  box-sizing: border-box;
   background: var(--rgs-panel-bg);
   ${adventurePattern}
   color: var(--rgs-text);
-  border: ${cfg.themeId === 'minimal' ? '1px solid var(--rgs-border)' : '2px solid var(--rgs-border)'};
+  border: ${hudPanelBorder};
   border-radius: var(--rgs-radius);
   clip-path: var(--rgs-clip);
-  box-shadow: var(--rgs-shadow);
-  ${cfg.panelShape === 'chamfer' ? `filter: drop-shadow(0 5px 12px rgba(2, 6, 23, 0.45)) drop-shadow(0 0 8px ${hexToRgba(cfg.accentColor, 0.28)});` : ''}
-  backdrop-filter: ${cfg.themeId === 'minimal' || cfg.themeId === 'cyber' ? 'blur(8px)' : 'none'};
+  box-shadow: var(--rgs-hud-shadow);
+  ${cfg.panelShape === 'chamfer' ? `filter: drop-shadow(0 3px 8px rgba(2, 6, 23, 0.35)) drop-shadow(0 0 6px ${hexToRgba(cfg.accentColor, 0.22)});` : ''}
+  backdrop-filter: ${cfg.themeId === 'minimal' || cfg.themeId === 'cyber' || t.isLightPanel ? 'blur(8px)' : 'none'};
   pointer-events: auto;
   transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
 }
 
+.rgs-hud-group {
+  gap: 0;
+  padding: 4px 10px;
+}
+
+.rgs-hud-group-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.rgs-hud-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--rgs-border-soft);
+  margin: 0 9px;
+  flex-shrink: 0;
+}
+
 .rgs-panel-goal {
-  max-width: 245px;
-  gap: 8px;
+  max-width: 230px;
+  gap: 6px;
 }
 
 .rgs-panel-goal.is-done {
@@ -958,8 +1000,8 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(20px * var(--rgs-icon-scale));
-  height: calc(20px * var(--rgs-icon-scale));
+  width: calc(18px * var(--rgs-icon-scale));
+  height: calc(18px * var(--rgs-icon-scale));
   flex-shrink: 0;
 }
 
@@ -972,13 +1014,13 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
 .rgs-hearts-list {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .rgs-heart-slot {
   display: inline-flex;
-  width: calc(20px * var(--rgs-icon-scale));
-  height: calc(20px * var(--rgs-icon-scale));
+  width: calc(17px * var(--rgs-icon-scale));
+  height: calc(17px * var(--rgs-icon-scale));
   transition: transform 0.2s ease, opacity 0.2s ease;
 }
 
@@ -996,8 +1038,8 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
 }
 
 .rgs-hp-bar-track {
-  width: 96px;
-  height: 12px;
+  width: 84px;
+  height: 10px;
   background: var(--rgs-panel-deep);
   border: 1.5px solid var(--rgs-border-soft);
   border-radius: ${cfg.panelShape === 'pixel' ? '0px' : '999px'};
@@ -1015,7 +1057,7 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
 .rgs-coin-spin {
   transform-style: preserve-3d;
   animation: rgsCoinSpin 2.8s linear infinite;
-  filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.55));
+  filter: drop-shadow(0 0 4px rgba(250, 204, 21, 0.45));
 }
 
 .rgs-coin-pop {
@@ -1029,26 +1071,29 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
 .rgs-metric-col {
   display: flex;
   flex-direction: column;
-  line-height: 1.1;
+  line-height: 1.08;
+  min-width: 0;
 }
 
 .rgs-metric-label {
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--rgs-muted);
+  white-space: nowrap;
 }
 
 .rgs-metric-val {
-  font-size: 16px;
+  font-size: 14.5px;
   font-weight: 800;
   font-family: var(--rgs-display-font);
   color: var(--rgs-text);
+  white-space: nowrap;
 }
 
 .rgs-goal-text {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   color: var(--rgs-text);
   white-space: nowrap;
@@ -1059,9 +1104,9 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
 
 .rgs-goal-track {
   width: 100%;
-  min-width: 110px;
-  height: 6px;
-  margin-top: 3px;
+  min-width: 72px;
+  height: 5px;
+  margin-top: 2px;
   background: var(--rgs-panel-deep);
   border-radius: ${cfg.panelShape === 'pixel' ? '0px' : '999px'};
   overflow: hidden;
@@ -1077,19 +1122,20 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-width: 38px;
+  gap: 5px;
+  min-width: 34px;
   min-height: 36px;
-  padding: 6px 11px;
+  padding: 5px 10px;
   background: var(--rgs-accent);
   color: var(--rgs-accent-text);
-  border: 2px solid rgba(255,255,255,0.28);
+  border: 1.5px solid rgba(255,255,255,0.28);
   border-radius: var(--rgs-radius);
   clip-path: var(--rgs-clip);
-  box-shadow: var(--rgs-btn-shadow);
+  box-shadow: var(--rgs-hud-shadow);
   font-family: var(--rgs-display-font);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
+  white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
   transition: transform 0.14s ease, filter 0.14s ease;
@@ -1099,20 +1145,28 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
 .rgs-pause-btn:active { transform: translateY(2px); }
 
 .rgs-boss-bar {
-  align-self: center;
-  min-width: 270px;
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 300px;
+  min-width: 240px;
   max-width: 360px;
   flex-direction: column;
   align-items: stretch;
-  gap: 4px;
-  padding: 6px 12px;
-  border-color: #EF4444;
+  gap: 3px;
+  padding: 5px 11px;
+  min-height: 0;
+  border-color: rgba(239, 68, 68, 0.78);
+  pointer-events: none;
+  z-index: 12;
 }
 
 .rgs-toast-banner {
   align-self: center;
-  padding: 6px 14px;
-  font-size: 12px;
+  padding: 4px 12px;
+  min-height: 0;
+  font-size: 11.5px;
   font-weight: 800;
   border-color: var(--rgs-accent);
   animation: rgsOverlayIn 0.2s ease;
@@ -1121,15 +1175,15 @@ export function buildGameUiCss(rawConfig?: Partial<GameUiConfig> | null): string
 .rgs-level-prog-wrap {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  min-width: 112px;
+  gap: 2px;
+  min-width: 58px;
 }
 
 .rgs-level-name {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   white-space: nowrap;
-  max-width: 150px;
+  max-width: 110px;
   overflow: hidden;
   text-overflow: ellipsis;
 }

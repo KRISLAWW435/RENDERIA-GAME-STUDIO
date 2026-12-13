@@ -76,7 +76,6 @@ import type {
   TimerMode,
 } from '../../types/project';
 import {
-  buildPlaytestRouteFeedback,
   resolveCellPlatformType,
   updateCellAtCoordinates,
 } from '../../utils/cellProperties';
@@ -413,7 +412,6 @@ export function TilemapEditor({
       setBrowserFullscreen(Boolean(fsEl && (!editorRootRef.current || fsEl === editorRootRef.current)));
       if (!fsEl && enteredPlaytestFsRef.current && isPlayTestingRef.current) {
         enteredPlaytestFsRef.current = false;
-        setShowPlaytestRouteDialog(false);
         setIsPlayTesting(false);
         const saved = savedPlaytestScrollRef.current;
         if (saved) {
@@ -503,9 +501,6 @@ export function TilemapEditor({
   const [uploadRole, setUploadRole] = useState<'block' | 'decor' | 'collectible' | 'hazard' | 'enemy'>('block');
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [techSettingsOpen, setTechSettingsOpen] = useState(false);
-  const [passabilityModalOpen, setPassabilityModalOpen] = useState(false);
-  const [testedLevelIds, setTestedLevelIds] = useState<Record<string, boolean>>({});
-  const [showPlaytestRouteDialog, setShowPlaytestRouteDialog] = useState(false);
   const [helpModalOpen, setHelpModalOpen] = useState(false);
   const [uiThemeModalOpen, setUiThemeModalOpen] = useState(false);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
@@ -915,15 +910,6 @@ export function TilemapEditor({
         scale: project.runnerGame?.character?.scale,
       }),
     [tilemap, level, project.runnerGame?.character?.gameplay, project.runnerGame?.character?.scale],
-  );
-  const hasTestedCurrentLevel = Boolean(testedLevelIds[level.id]);
-  const visibleProblemCells = useMemo(
-    () => (hasTestedCurrentLevel ? passability.problemCells : []),
-    [hasTestedCurrentLevel, passability.problemCells],
-  );
-  const playtestFeedback = useMemo(
-    () => buildPlaytestRouteFeedback(passability, simplifiedLesson2),
-    [passability, simplifiedLesson2],
   );
   const selectedActiveLayer: 'foreground' | 'decor' | undefined =
     selectedPlaced?.type === 'cell'
@@ -1494,7 +1480,6 @@ export function TilemapEditor({
 
       if (e.key === 'Escape') {
         if (settingsModalOpen) setSettingsModalOpen(false);
-        else if (passabilityModalOpen) setPassabilityModalOpen(false);
         else if (helpModalOpen) setHelpModalOpen(false);
         else if (selectedPlaced) setSelectedPlaced(null);
         else if (isFullscreen) setIsFullscreen(false);
@@ -1564,7 +1549,6 @@ export function TilemapEditor({
     hoverCell,
     selectedPlaced,
     settingsModalOpen,
-    passabilityModalOpen,
     helpModalOpen,
     tilemap,
     commitTilemapChange,
@@ -1906,12 +1890,9 @@ export function TilemapEditor({
         }
         ctx.restore();
       }
-      const contrastVeil = resolveLevelBackgroundContrastVeil(level.backgroundContrast);
+      const contrastVeil = resolveLevelBackgroundContrastVeil(level.backgroundContrast ?? 'softer');
       if (contrastVeil.alpha > 0) {
         ctx.fillStyle = contrastVeil.color;
-        ctx.fillRect(0, 0, totalW, totalH);
-      } else {
-        ctx.fillStyle = 'rgba(11, 18, 24, 0.08)';
         ctx.fillRect(0, 0, totalW, totalH);
       }
     }
@@ -2369,34 +2350,6 @@ export function TilemapEditor({
       ctx.restore();
     }
 
-    // 6.5 Highlight problemCells from playtest route check (after test only)
-    if (visibleProblemCells.length > 0) {
-      for (const p of visibleProblemCells) {
-        const px = p.col * cellPx;
-        const py = p.row * cellPx;
-        ctx.save();
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.24)';
-        ctx.fillRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
-        ctx.strokeStyle = '#F87171';
-        ctx.setLineDash([4, 3]);
-        ctx.lineWidth = 2.2;
-        ctx.strokeRect(px + 1.5, py + 1.5, cellPx - 3, cellPx - 3);
-        ctx.setLineDash([]);
-        const cx = px + cellPx - 8;
-        const cy = py + 8;
-        ctx.fillStyle = '#EF4444';
-        ctx.beginPath();
-        ctx.arc(cx, cy, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = '800 9px Onest, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('!', cx, cy + 0.5);
-        ctx.restore();
-      }
-    }
-
     // 7. Hover / Selected / Drag-move overlays
     if (hoverCell && effectiveCursorMode === 'brush') {
       const span = Math.max(1, Math.min(3, selectedBrush.brushSpanCols || 1));
@@ -2633,7 +2586,6 @@ export function TilemapEditor({
     cellMap,
     foregroundCellMap,
     decorCellMap,
-    visibleProblemCells,
     heroIdleRef,
     portalRef,
     hoverCell,
@@ -2705,23 +2657,6 @@ export function TilemapEditor({
     ctx.fillStyle = '#F59E0B';
     ctx.fillRect(tilemap.portal.col * cw, tilemap.portal.row * ch, Math.max(3, cw * 1.2), Math.max(3, ch * 1.2));
 
-    // Problem cells marker on minimap (after test only)
-    if (visibleProblemCells.length > 0) {
-      ctx.save();
-      for (const p of visibleProblemCells) {
-        const mx = p.col * cw;
-        const my = p.row * ch;
-        const mw = Math.max(4, cw);
-        const mh = Math.max(4, ch);
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.88)';
-        ctx.fillRect(mx, my, mw, mh);
-        ctx.strokeStyle = '#FEF08A';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(mx, my, mw, mh);
-      }
-      ctx.restore();
-    }
-
     // Viewport indicator rectangle (white/amber Pixel style)
     const totalW = Math.max(1, viewportScroll.scrollWidth);
     const viewX = (viewportScroll.scrollLeft / totalW) * w;
@@ -2732,7 +2667,7 @@ export function TilemapEditor({
     ctx.strokeStyle = '#F59E0B';
     ctx.lineWidth = 1.8;
     ctx.strokeRect(clampedX, 1, viewW - 1, h - 2);
-  }, [tilemap, viewportScroll, visibleProblemCells]);
+  }, [tilemap, viewportScroll]);
 
   const panFromMinimapPointer = (clientX: number) => {
     const mini = minimapCanvasRef.current;
@@ -3066,12 +3001,6 @@ export function TilemapEditor({
         top: canvasScrollRef.current.scrollTop,
       };
     }
-    const report = analyzePlatformerPassability(tilemap, level, {
-      gameplay: project.runnerGame?.character?.gameplay,
-      scale: project.runnerGame?.character?.scale,
-    });
-    setTestedLevelIds((prev) => ({ ...prev, [level.id]: true }));
-    setShowPlaytestRouteDialog(report.status === 'unpassable' || report.issues.length > 0);
     setPlayTestNonce((n) => n + 1);
     setIsPlayTesting(true);
     const fsRoot = editorRootRef.current;
@@ -3116,7 +3045,6 @@ export function TilemapEditor({
 
   const closePlayTest = useCallback(() => {
     soundFx.playClick();
-    setShowPlaytestRouteDialog(false);
     setIsPlayTesting(false);
     if (
       enteredPlaytestFsRef.current &&
@@ -3441,7 +3369,7 @@ export function TilemapEditor({
     }
   };
 
-  // Sequential 1-at-a-time hint for Lesson 2 Level 1 builder (no unpassable warnings before playtest)
+  // Sequential 1-at-a-time hint for Lesson 2 Level 1 builder
   const lesson2SequentialHint = useMemo(() => {
     if (!simplifiedLesson2) return null;
     const solidCount = tilemap.cells.filter((c) => resolveTileKind(c) === 'solid').length;
@@ -3458,9 +3386,6 @@ export function TilemapEditor({
     if (solidCount < 10) {
       return '2. Платформы и препятствия: выбери блоки справа и проложи маршрут вправо.';
     }
-    if (hasTestedCurrentLevel && passability.status === 'unpassable') {
-      return '4. Проверка игры: посмотри подсвеченные места на карте и доработай маршрут.';
-    }
     if (hazardCount === 0 && passability.stats.collectibleCount === 0) {
       return '2. Платформы и препятствия: добавь монетки и до 3 простых преград.';
     }
@@ -3468,7 +3393,7 @@ export function TilemapEditor({
       return '3. Финишный портал: убедись, что под порталом есть прочная площадка.';
     }
     return '4. Проверка игры: нажми «Тест игры» и проверь, сможет ли герой пройти весь маршрут!';
-  }, [simplifiedLesson2, tilemap.cells, tilemap.portal, tilemap.spawn, hasTestedCurrentLevel, passability]);
+  }, [simplifiedLesson2, tilemap.cells, tilemap.portal, tilemap.spawn, passability]);
 
   const toolbarButtons: Array<{
     id: EditorTool;
@@ -3509,6 +3434,42 @@ export function TilemapEditor({
                 }`}
               >
                 {p.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className={`text-xs font-extrabold ${dark ? 'text-slate-100' : 'text-[#263D45]'}`}>
+          Яркость фона уровня:
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'natural', label: 'Насыщенный' },
+              { id: 'softer', label: 'Светлее' },
+              { id: 'lighter', label: 'Очень светлый' },
+            ] as const
+          ).map((opt) => {
+            const active = (level.backgroundContrast ?? 'softer') === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  onUpdateLevel({ backgroundContrast: opt.id }, `Яркость фона (${opt.label})`);
+                }}
+                className={`min-h-[32px] px-2.5 py-1 rounded-xl border text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                    : dark
+                      ? 'bg-[#182634] border-slate-700 text-slate-200 hover:border-[#20B5A7]'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                }`}
+              >
+                {opt.label}
               </button>
             );
           })}
@@ -3831,18 +3792,18 @@ export function TilemapEditor({
 
       {/* Main Editor Root (Fullscreen in Lesson 2 or inline in Lesson 3 / full mode) */}
       {(isFullscreen || !simplifiedLesson2) && (
-      <div
+        <div
         ref={editorRootRef}
         className={
           isFullscreen || browserFullscreen
-            ? 'fixed inset-0 z-50 w-screen h-[100dvh] bg-[#F4F8F7] text-[#263D45] flex flex-col overflow-hidden'
-            : 'relative h-[calc(100dvh-180px)] min-h-[480px] max-h-[820px] rounded-2xl border border-[#DFE9E7] bg-[#F4F8F7] text-[#263D45] overflow-hidden shadow-sm flex flex-col'
+            ? 'fixed inset-0 z-50 w-full h-[100dvh] bg-[#F4F8F7] text-[#263D45] flex flex-col overflow-hidden'
+            : 'relative h-[calc(100dvh-148px)] min-h-[440px] max-h-[820px] rounded-2xl border border-[#DFE9E7] bg-[#F4F8F7] text-[#263D45] overflow-hidden shadow-sm flex flex-col'
         }
         data-testid="level-editor-root"
         data-fullscreen={isFullscreen || browserFullscreen ? 'true' : 'false'}
       >
         {/* Clean 3-Zone Top Studio Bar (Left: Back & Title | Center: Core Tools | Right: Save & Playtest) */}
-        <header className="relative z-30 px-2.5 sm:px-3 py-1.5 bg-white border-b border-[#DFE9E7] flex items-center justify-between gap-2 shrink-0 shadow-2xs min-w-0">
+        <header className="relative z-30 px-2 sm:px-3 py-1.5 bg-white border-b border-[#DFE9E7] flex items-center justify-between gap-2 shrink-0 shadow-2xs min-w-0">
           {/* Zone 1 (Left): Back / Fullscreen + Readable Project & Level Title */}
           <div className="flex items-center gap-2 min-w-0 shrink">
             {isFullscreen && !hideBackButtonInFullscreen ? (
@@ -3855,11 +3816,12 @@ export function TilemapEditor({
                   }
                   setIsFullscreen(false);
                 }}
-                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F0EE] border border-[#DFE9E7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                title="Вернуться в урок"
+                className="min-h-[32px] px-2.5 py-1 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F0EE] border border-[#DFE9E7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">Вернуться в урок</span>
-                <span className="md:hidden">Назад</span>
+                <span className="hidden lg:inline">В урок</span>
+                <span className="lg:hidden">Назад</span>
               </button>
             ) : !isFullscreen ? (
               <button
@@ -3869,7 +3831,7 @@ export function TilemapEditor({
                   setIsFullscreen(true);
                 }}
                 title="Открыть редактор на весь экран"
-                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[32px] px-2.5 py-1 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Maximize2 className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden xl:inline">На весь экран</span>
@@ -3877,7 +3839,7 @@ export function TilemapEditor({
             ) : null}
 
             <div
-              className="hidden sm:flex flex-col min-w-0 max-w-[140px] lg:max-w-[190px] xl:max-w-[260px] 2xl:max-w-[320px]"
+              className="hidden sm:flex flex-col min-w-0 max-w-[120px] md:max-w-[155px] xl:max-w-[205px]"
               title={`${gameDisplayTitle} · ${level.name || `Уровень ${levelIndex + 1}`} · ${currentWorldName}`}
             >
               <span className="font-display font-extrabold text-xs text-[#263D45] truncate leading-tight">
@@ -3889,8 +3851,8 @@ export function TilemapEditor({
             </div>
           </div>
 
-          {/* Zone 2 (Center): Core Tools + Undo/Redo + Zoom/Grid/Fit + Overflow Menu */}
-          <div className="flex items-center gap-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {/* Zone 2 (Center): Core Tools + Undo/Redo + Zoom/Grid/Fit + Rules/HUD + Overflow Menu */}
+          <div className="flex items-center gap-1 min-w-0 shrink-0">
             <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] shrink-0">
               {toolbarButtons.map((tool) => {
                 const Icon = tool.icon;
@@ -3907,7 +3869,7 @@ export function TilemapEditor({
                       soundFx.playClick();
                       setActiveTool(tool.id);
                     }}
-                    className={`min-h-[32px] px-1.5 xl:px-2 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-all ${
+                    className={`min-h-[30px] px-2 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-all ${
                       active
                         ? tool.id === 'erase'
                           ? 'bg-[#EF4444] text-white shadow-2xs'
@@ -3916,7 +3878,7 @@ export function TilemapEditor({
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden 2xl:inline">{tool.label}</span>
+                    {active && <span className="hidden md:inline">{tool.label}</span>}
                   </button>
                 );
               })}
@@ -3929,7 +3891,7 @@ export function TilemapEditor({
                 disabled={undoStack.length === 0}
                 title="Отменить (Ctrl+Z)"
                 aria-label="Отменить"
-                className="min-h-[32px] min-w-[30px] px-1.5 rounded-lg text-[#263D45] hover:bg-white cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
+                className="min-h-[30px] min-w-[28px] px-1 rounded-lg text-[#263D45] hover:bg-white cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
               >
                 <Undo2 className="w-3.5 h-3.5" />
               </button>
@@ -3939,19 +3901,19 @@ export function TilemapEditor({
                 disabled={redoStack.length === 0}
                 title="Повторить (Ctrl+Y)"
                 aria-label="Повторить"
-                className="min-h-[32px] min-w-[30px] px-1.5 rounded-lg text-[#263D45] hover:bg-white cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
+                className="min-h-[30px] min-w-[28px] px-1 rounded-lg text-[#263D45] hover:bg-white cursor-pointer disabled:opacity-35 inline-flex items-center justify-center shrink-0"
               >
                 <Redo2 className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="inline-flex items-center rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] overflow-hidden shrink-0">
+            <div className="hidden sm:inline-flex items-center rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] overflow-hidden shrink-0">
               <button
                 type="button"
                 onClick={() => handleZoomDelta(-1)}
                 title="Отдалить (-)"
                 aria-label="Отдалить"
-                className="min-h-[32px] px-1.5 inline-flex items-center justify-center hover:bg-white cursor-pointer text-[#263D45]"
+                className="min-h-[30px] px-1.5 inline-flex items-center justify-center hover:bg-white cursor-pointer text-[#263D45]"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
@@ -3963,7 +3925,7 @@ export function TilemapEditor({
                 onClick={() => handleZoomDelta(1)}
                 title="Приблизить (+)"
                 aria-label="Приблизить"
-                className="min-h-[32px] px-1.5 inline-flex items-center justify-center hover:bg-white cursor-pointer text-[#263D45]"
+                className="min-h-[30px] px-1.5 inline-flex items-center justify-center hover:bg-white cursor-pointer text-[#263D45]"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
@@ -3975,7 +3937,7 @@ export function TilemapEditor({
               aria-pressed={showGrid}
               title="Показать или скрыть сетку (G)"
               aria-label="Сетка"
-              className={`min-h-[34px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`min-h-[32px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                 showGrid
                   ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
                   : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C]'
@@ -3989,28 +3951,10 @@ export function TilemapEditor({
               onClick={handleFitToScreen}
               title="Вместить весь уровень на экран (0)"
               aria-label="Вместить"
-              className="min-h-[34px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[32px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Scan className="w-3.5 h-3.5" />
             </button>
-
-            {(freeBuildUnlocked || !simplifiedLesson2) && (
-              <button
-                type="button"
-                data-testid="expand-map-width-btn"
-                onClick={() => handleExpandMapWidth(16)}
-                disabled={tilemap.cols >= maxLevelCols}
-                title={
-                  tilemap.cols >= maxLevelCols
-                    ? `Достигнута максимальная длина уровня (${maxLevelCols} кл.)`
-                    : `Расширить длину уровня (+16 клеток, сейчас ${tilemap.cols}, макс. ${maxLevelCols})`
-                }
-                className="hidden 2xl:inline-flex min-h-[34px] px-2 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>+16 кл.</span>
-              </button>
-            )}
 
             {!simplifiedLesson2 && onUpdateProject && (
               <button
@@ -4026,10 +3970,10 @@ export function TilemapEditor({
                 }}
                 title="Оформление и интерфейс игры (HUD, монеты, пауза, победа)"
                 aria-label="Интерфейс игры"
-                className="min-h-[34px] px-2 xl:px-2.5 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[32px] px-2 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Palette className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden xl:inline">Интерфейс игры</span>
+                <span className="hidden lg:inline">HUD игры</span>
               </button>
             )}
 
@@ -4041,51 +3985,55 @@ export function TilemapEditor({
                   soundFx.playClick();
                   setRulesModalOpen(true);
                 }}
-                title="Проверить и настроить правила игры: цель, жизни, таймер, награда и сложность"
+                title="Правила игры: цель, жизни, таймер и сложность"
                 aria-label="Правила игры"
-                className="min-h-[34px] px-2.5 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[32px] px-2 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>Правила игры</span>
+                <span className="hidden md:inline">Правила</span>
               </button>
             )}
 
-            {/* Secondary & Overflow actions menu («Ещё») */}
+            {/* Structured Overflow Menu («Ещё») */}
             <div className="relative shrink-0" ref={moreMenuRef}>
               <button
                 type="button"
                 data-testid="editor-more-btn"
                 onClick={() => setMoreMenuOpen((v) => !v)}
                 aria-expanded={moreMenuOpen}
-                title="Дополнительные действия и настройки"
+                title="Дополнительные настройки карты и редактора"
                 aria-label="Ещё"
-                className={`min-h-[34px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[32px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                   moreMenuOpen
                     ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
                     : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7] hover:text-[#263D45]'
                 }`}
               >
                 <MoreHorizontal className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">Ещё</span>
+                <span className="hidden lg:inline">Ещё</span>
               </button>
 
               {moreMenuOpen && (
                 <div className="absolute right-0 top-full mt-1.5 w-64 rounded-2xl bg-white border border-[#DFE9E7] shadow-xl p-1.5 z-50 space-y-1">
+                  <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#667D82]">
+                    Карта и уровень
+                  </div>
                   {(freeBuildUnlocked || !simplifiedLesson2) && (
                     <button
                       type="button"
+                      data-testid="expand-map-width-btn"
                       disabled={tilemap.cols >= maxLevelCols}
                       onClick={() => {
                         setMoreMenuOpen(false);
                         handleExpandMapWidth(16);
                       }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Plus className="w-3.5 h-3.5 text-[#168E86]" />
                       <span>
                         {tilemap.cols >= maxLevelCols
                           ? `Макс. длина (${maxLevelCols} кл.)`
-                          : `Расширить карту (+16 кл., сейчас ${tilemap.cols})`}
+                          : `Расширить карту (+16 кл., ${tilemap.cols})`}
                       </span>
                     </button>
                   )}
@@ -4093,26 +4041,13 @@ export function TilemapEditor({
                     type="button"
                     onClick={() => {
                       setMoreMenuOpen(false);
-                      setPassabilityModalOpen(true);
+                      setSettingsModalOpen(true);
                     }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                    className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
                   >
-                    <Compass className="w-3.5 h-3.5 text-[#168E86]" />
-                    <span>Проверка маршрута</span>
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#168E86]" />
+                    <span>Настройки, яркость фона и сброс</span>
                   </button>
-                  {simplifiedLesson2 && onUpdateProject && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        setRulesModalOpen(true);
-                      }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#168E86]" />
-                      <span>Правила игры</span>
-                    </button>
-                  )}
                   {onOpenAssetLibrary && (
                     <button
                       type="button"
@@ -4120,10 +4055,28 @@ export function TilemapEditor({
                         setMoreMenuOpen(false);
                         onOpenAssetLibrary('backgrounds');
                       }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                      className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
                     >
                       <FolderOpen className="w-3.5 h-3.5 text-[#168E86]" />
-                      <span>Библиотека ассетов (фоны и объекты)</span>
+                      <span>Библиотека ассетов</span>
+                    </button>
+                  )}
+
+                  <div className="my-1 border-t border-[#EDF3F2]" />
+                  <div className="px-2.5 pt-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#667D82]">
+                    Игра и окно
+                  </div>
+                  {simplifiedLesson2 && onUpdateProject && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setRulesModalOpen(true);
+                      }}
+                      className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#168E86]" />
+                      <span>Правила игры</span>
                     </button>
                   )}
                   {!simplifiedLesson2 && onUpdateProject && (
@@ -4137,7 +4090,7 @@ export function TilemapEditor({
                           setUiThemeModalOpen(true);
                         }
                       }}
-                      className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                      className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
                     >
                       <Palette className="w-3.5 h-3.5 text-[#168E86]" />
                       <span>Интерфейс игры (HUD)</span>
@@ -4147,20 +4100,9 @@ export function TilemapEditor({
                     type="button"
                     onClick={() => {
                       setMoreMenuOpen(false);
-                      setSettingsModalOpen(true);
-                    }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#168E86]" />
-                    <span>Настройки уровня и сброс</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
                       handleToggleBrowserFullscreen();
                     }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                    className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
                   >
                     <Maximize2 className="w-3.5 h-3.5 text-[#168E86]" />
                     <span>
@@ -4173,17 +4115,17 @@ export function TilemapEditor({
                       setMoreMenuOpen(false);
                       setHelpModalOpen(true);
                     }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                    className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
                   >
                     <HelpCircle className="w-3.5 h-3.5 text-[#168E86]" />
-                    <span>Справка и обучение</span>
+                    <span>Справка и горячие клавиши</span>
                   </button>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Zone 3 (Right): Materials Toggle + Save & Status + Playtest */}
+          {/* Zone 3 (Right): Materials Toggle + Save & Playtest */}
           <div
             data-testid="editor-persistent-actions"
             className="flex items-center gap-1.5 shrink-0"
@@ -4194,19 +4136,20 @@ export function TilemapEditor({
               onClick={() => setSidebarCollapsed((v) => !v)}
               title={sidebarCollapsed ? 'Показать панель материалов' : 'Свернуть панель материалов'}
               aria-label={sidebarCollapsed ? 'Показать материалы' : 'Свернуть материалы'}
-              className="hidden lg:inline-flex min-h-[34px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden lg:inline-flex min-h-[32px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               {sidebarCollapsed ? (
                 <PanelRightOpen className="w-3.5 h-3.5 text-[#168E86]" />
               ) : (
                 <PanelRightClose className="w-3.5 h-3.5 text-[#4C656C]" />
               )}
+              <span className="hidden xl:inline text-[11px]">Материалы</span>
             </button>
 
             <button
               type="button"
               onClick={() => setMobilePaletteOpen((v) => !v)}
-              className={`lg:hidden min-h-[34px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`lg:hidden min-h-[32px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                 mobilePaletteOpen
                   ? 'bg-[#F59E0B] border-[#F59E0B] text-[#263D45]'
                   : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
@@ -4216,7 +4159,7 @@ export function TilemapEditor({
               <span>Материалы</span>
             </button>
 
-            <div className="inline-flex items-center gap-1.5 shrink-0">
+            <div className="inline-flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 data-testid="editor-save-btn"
@@ -4224,7 +4167,7 @@ export function TilemapEditor({
                 disabled={saveStatus === 'saving'}
                 title={`Сохранить уровень (Ctrl+S) · ${saveStatusText}`}
                 aria-label="Сохранить"
-                className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[32px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                   saveStatus === 'error'
                     ? 'bg-[#FFF3EF] border-[#F28C69] text-[#B54325] hover:bg-[#FFE6DF]'
                     : saveStatus === 'saving'
@@ -4243,7 +4186,7 @@ export function TilemapEditor({
               </button>
               <span
                 data-testid="editor-save-status"
-                className={`hidden xl:inline text-[11px] font-bold whitespace-nowrap ${
+                className={`hidden 2xl:inline text-[11px] font-bold whitespace-nowrap ${
                   saveStatus === 'error'
                     ? 'text-[#B54325]'
                     : saveStatus === 'saving'
@@ -4268,7 +4211,7 @@ export function TilemapEditor({
                     ? 'Запустить тест уровня'
                     : playtestGate.reason || 'Сначала выполни задания 1–6'
                 }
-                className={`min-h-[34px] px-2.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
+                className={`min-h-[32px] px-2.5 sm:px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition-colors ${
                   playtestGate.allowed
                     ? 'bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] cursor-pointer'
                     : 'bg-[#E5ECEB] border border-[#CFDCD9] text-[#6E858C] cursor-not-allowed'
@@ -4378,30 +4321,30 @@ export function TilemapEditor({
               </div>
             )}
 
-            {/* Always-Visible Player Mission Strip («Миссия игрока») */}
+            {/* Always-Visible Player Mission Strip («Миссия игрока») — strictly single-line on laptops */}
             <div
               data-testid="editor-mission-bar"
-              className="px-3 py-2 bg-white border-b border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2 shrink-0"
+              className="px-2.5 sm:px-3 py-1 bg-white border-b border-[#DFE9E7] flex items-center justify-between gap-2 shrink-0 min-w-0"
             >
-              <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#168E86] shrink-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#168E86] shrink-0">
                   <Target className="w-3.5 h-3.5 shrink-0" />
-                  <span>Миссия игрока:</span>
+                  <span>Миссия:</span>
                 </span>
-                <span className="text-xs font-extrabold text-[#263D45] truncate max-w-[360px]" title={missionValidation.summaryLabel}>
+                <span className="text-xs font-extrabold text-[#263D45] truncate min-w-0" title={missionValidation.summaryLabel}>
                   {missionValidation.summaryLabel}
                 </span>
-                <div className="hidden xl:flex flex-wrap items-center gap-1">
-                  {missionBriefingTasks.map((task) => (
-                    <span
-                      key={task.id}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] text-[10px] font-bold text-[#263D45]"
-                    >
-                      <MissionTaskSvgIcon kind={task.kind} className="w-3.5 h-3.5 shrink-0" />
-                      <span>{task.shortHudLabel}{task.targetCount ? `: ${task.targetCount}` : ''}</span>
-                    </span>
-                  ))}
-                </div>
+                {missionBriefingTasks.length > 0 && (
+                  <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#4C656C] shrink-0 tabular-nums">
+                    <span>·</span>
+                    {missionBriefingTasks.map((task, idx) => (
+                      <span key={task.id} className="inline-flex items-center gap-1">
+                        {idx > 0 && <span className="text-[#C2D4D1]">·</span>}
+                        <span>{task.shortHudLabel}{task.targetCount ? `: ${task.targetCount}` : ''}</span>
+                      </span>
+                    ))}
+                  </span>
+                )}
                 {!missionValidation.valid && missionValidation.issues[0] ? (
                   <button
                     type="button"
@@ -4420,16 +4363,16 @@ export function TilemapEditor({
                         setActiveTab(issue.fixTab);
                       }
                     }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FFF4DC] border border-[#F3C54A] text-[11px] font-extrabold text-[#8A5300] hover:bg-[#FEEAB8] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FFF4DC] border border-[#F3C54A] text-[11px] font-extrabold text-[#8A5300] hover:bg-[#FEEAB8] cursor-pointer shrink-0 whitespace-nowrap"
                     title={missionValidation.issues[0].message}
                   >
                     <AlertTriangle className="w-3 h-3 text-[#D97706] shrink-0" />
                     <span>{missionValidation.issues[0].fixLabel}</span>
                   </button>
                 ) : (
-                  <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold text-[#168E86]">
+                  <span className="hidden md:inline-flex items-center gap-1 text-[11px] font-bold text-[#168E86] shrink-0 whitespace-nowrap">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>Готово к тесту</span>
+                    <span>Готово</span>
                   </span>
                 )}
               </div>
@@ -4438,6 +4381,7 @@ export function TilemapEditor({
                 <button
                   type="button"
                   data-testid="editor-mission-edit-btn"
+                  title="Изменить миссию игрока"
                   onClick={() => {
                     soundFx.playClick();
                     if (simplifiedLesson2) {
@@ -4447,23 +4391,23 @@ export function TilemapEditor({
                       setActiveTab('goal');
                     }
                   }}
-                  className="min-h-[30px] px-2.5 py-1 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[11px] font-extrabold text-[#263D45] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="min-h-[28px] px-2 py-0.5 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[11px] font-extrabold text-[#263D45] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Target className="w-3 h-3 text-[#168E86] shrink-0" />
-                  <span>Изменить миссию</span>
+                  <span>Изменить</span>
                 </button>
                 <button
                   type="button"
                   data-testid="editor-mission-preview-btn"
+                  title="Как игрок увидит мою миссию?"
                   onClick={() => {
                     soundFx.playClick();
                     setMissionPreviewOpen(true);
                   }}
-                  className="min-h-[30px] px-2.5 py-1 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D8F2EE] text-[11px] font-extrabold text-[#116E67] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="min-h-[28px] px-2 py-0.5 rounded-lg border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D8F2EE] text-[11px] font-extrabold text-[#116E67] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Eye className="w-3 h-3 shrink-0" />
-                  <span className="hidden sm:inline">Как игрок увидит мою миссию?</span>
-                  <span className="sm:hidden">Превью миссии</span>
+                  <span className="hidden sm:inline">Превью миссии</span>
                 </button>
               </div>
             </div>
@@ -4729,14 +4673,14 @@ export function TilemapEditor({
             )}
 
             {/* Bottom Full-Width Minimap Bar */}
-            <div className="px-2.5 sm:px-3 py-1.5 bg-white border-t border-[#DFE9E7] flex items-center gap-2 sm:gap-3 shrink-0 h-[48px]">
+            <div className="px-2.5 sm:px-3 py-1 bg-white border-t border-[#DFE9E7] flex items-center gap-2 sm:gap-3 shrink-0 h-[38px]">
               <button
                 type="button"
                 onClick={handleCenterOnSpawn}
                 title="Перейти к старту героя"
                 className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86] hover:text-[#116E67] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span className="hidden sm:inline">КАРТА УРОВНЯ:</span>
+                <span className="hidden sm:inline">КАРТА:</span>
                 <span className="sm:hidden">КАРТА:</span>
               </button>
               <canvas
@@ -4752,24 +4696,15 @@ export function TilemapEditor({
                     panFromMinimapPointer(e.clientX);
                   }
                 }}
-                className="flex-1 min-w-[120px] h-[34px] rounded-lg border border-[#C6D8D5] cursor-pointer touch-none"
+                className="flex-1 min-w-[120px] h-[26px] rounded-md border border-[#C6D8D5] cursor-pointer touch-none"
                 title="Нажми или потяни, чтобы быстро перейти к другой части уровня"
               />
-              <button
-                type="button"
-                onClick={() => setPassabilityModalOpen(true)}
-                className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F8FBFA] border border-[#DFE9E7] hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] cursor-pointer shrink-0 whitespace-nowrap"
-                title="Открыть проверку маршрута"
-              >
-                <Compass className="w-3.5 h-3.5 text-[#168E86]" />
-                <span>{hasTestedCurrentLevel ? passability.label : 'Маршрут'}</span>
-              </button>
             </div>
 
             {/* Single Compact Non-Overlapping Bottom Hint & Status Bar */}
             <div
               data-testid="editor-status-bar"
-              className="px-2.5 sm:px-3 py-1 bg-[#F8FBFA] border-t border-[#DFE9E7] flex items-center justify-between gap-3 text-[11px] shrink-0 min-w-0"
+              className="px-2.5 sm:px-3 py-1 bg-[#F8FBFA] border-t border-[#DFE9E7] flex items-center justify-between gap-2 text-[11px] shrink-0 min-w-0"
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <span className="text-[#168E86] font-extrabold whitespace-nowrap shrink-0">
@@ -4790,16 +4725,16 @@ export function TilemapEditor({
                     {selectedPlaced.type === 'spawn' ? 'Выбран Старт' : 'Выбран Финиш'}
                   </span>
                 )}
-                <span className="hidden lg:inline text-[#C2D4D1] shrink-0">|</span>
-                <span className="hidden lg:inline text-[#4C656C] truncate">{activeHintBarText}</span>
+                <span className="hidden xl:inline text-[#C2D4D1] shrink-0">|</span>
+                <span className="hidden xl:inline text-[#4C656C] truncate">{activeHintBarText}</span>
               </div>
-              <div className="flex items-center gap-2.5 text-[11px] font-mono-code text-[#4C656C] tabular-nums shrink-0">
+              <div className="flex items-center gap-2 text-[11px] font-mono-code text-[#4C656C] tabular-nums shrink-0">
                 <span className="text-[#263D45] font-bold">
-                  X: {hoverCell ? hoverCell.col : '-'} Y: {hoverCell ? hoverCell.row : '-'}
+                  X:{hoverCell ? hoverCell.col : '-'} Y:{hoverCell ? hoverCell.row : '-'}
                 </span>
-                <span className="hidden sm:inline text-[#C2D4D1]">|</span>
-                <span className="hidden sm:inline">Блоков: {gameplayCells.filter((c) => resolveTileKind(c) === 'solid').length}</span>
-                <span className="hidden sm:inline">Бонусов: {passability.stats.collectibleCount}</span>
+                <span className="hidden sm:inline text-[#C2D4D1]">·</span>
+                <span className="hidden sm:inline">Блоки: {gameplayCells.filter((c) => resolveTileKind(c) === 'solid').length}</span>
+                <span className="hidden sm:inline">Бонусы: {passability.stats.collectibleCount}</span>
                 <span className="hidden sm:inline">Опасн.: {passability.stats.hazardCount + passability.stats.enemyCount}</span>
               </div>
             </div>
@@ -4836,15 +4771,15 @@ export function TilemapEditor({
               className="hidden lg:flex absolute left-0 inset-y-0 w-1.5 -ml-0.5 cursor-col-resize hover:bg-[#20B5A7]/40 active:bg-[#20B5A7] z-20 transition-colors"
             />
             {/* World Header + All Worlds Filter + Resize Toggle */}
-            <div className="p-2.5 xl:p-3 bg-white border-b border-[#DFE9E7] space-y-2 shrink-0">
+            <div className="p-2 bg-white border-b border-[#DFE9E7] space-y-1.5 shrink-0">
               <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
-                    Материалы уровня
-                  </div>
-                  <div className="text-xs font-bold text-[#263D45] truncate" title={currentWorldName}>
-                    Мир: «{currentWorldName}»
-                  </div>
+                <div className="min-w-0 flex items-center gap-1.5">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86] shrink-0">
+                    Материалы
+                  </span>
+                  <span className="text-[11px] font-bold text-[#4C656C] truncate" title={currentWorldName}>
+                    · {currentWorldName}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4C656C] cursor-pointer select-none">
@@ -4878,7 +4813,7 @@ export function TilemapEditor({
               </div>
 
               {/* Library Tabs (All 6 tabs including Enemies, plus Мой герой and Цель уровня) */}
-              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Разделы библиотеки уровня">
+              <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы библиотеки уровня">
                 {visibleTabs.map((tab) => {
                   const active = activeTab === tab.id;
                   const count = catalog[tab.id]?.length ?? 0;
@@ -4893,7 +4828,7 @@ export function TilemapEditor({
                         soundFx.playClick();
                         setActiveTab(tab.id);
                       }}
-                      className={`min-h-[32px] px-2 py-1 rounded-xl border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                      className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
                           : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
@@ -4916,7 +4851,7 @@ export function TilemapEditor({
                         soundFx.playClick();
                         setActiveTab('hero');
                       }}
-                      className={`min-h-[32px] px-2 py-1 rounded-xl border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                      className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
                         activeTab === 'hero'
                           ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
                           : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
@@ -4935,7 +4870,7 @@ export function TilemapEditor({
                         soundFx.playClick();
                         setActiveTab('goal');
                       }}
-                      className={`min-h-[32px] px-2 py-1 rounded-xl border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                      className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
                         activeTab === 'goal'
                           ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
                           : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
@@ -5204,7 +5139,7 @@ export function TilemapEditor({
                       </div>
                     </div>
                   )}
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {onOpenCustomCreator &&
                       (() => {
                         const categoryButtonMeta: Record<
@@ -5218,31 +5153,31 @@ export function TilemapEditor({
                         > = {
                           blocks: {
                             category: 'block',
-                            label: '+ Добавить платформу',
+                            label: '+ Платформа',
                             hint: 'Создай или загрузи свою платформу с прозрачным фоном',
                             testId: 'add-custom-block-btn',
                           },
                           decor: {
                             category: 'decor',
-                            label: '+ Добавить декор',
+                            label: '+ Декор',
                             hint: 'Создай или загрузи своё украшение для уровня',
                             testId: 'add-custom-decor-btn',
                           },
                           bonuses: {
                             category: 'collectible',
-                            label: '+ Добавить бонус',
+                            label: '+ Бонус',
                             hint: 'Создай свою монету, кристалл или награду',
                             testId: 'add-custom-collectible-btn',
                           },
                           hazards: {
                             category: 'hazard',
-                            label: '+ Добавить опасность',
+                            label: '+ Опасность',
                             hint: 'Создай своё препятствие или ловушку',
                             testId: 'add-custom-hazard-btn',
                           },
                           enemies: {
                             category: 'enemy',
-                            label: '+ Добавить врага',
+                            label: '+ Враг',
                             hint: 'Создай собственного противника с поведением ИИ',
                             testId: 'add-custom-enemy-btn',
                           },
@@ -5262,6 +5197,7 @@ export function TilemapEditor({
                                 ? 'my-materials-create-card'
                                 : cfg.testId
                             }
+                            title={cfg.hint}
                             onClick={() => {
                               soundFx.playClick();
                               if (typeof document !== 'undefined' && document.fullscreenElement) {
@@ -5269,19 +5205,10 @@ export function TilemapEditor({
                               }
                               onOpenCustomCreator(cfg.category);
                             }}
-                            className="col-span-2 p-2.5 rounded-2xl border-2 border-dashed border-[#20B5A7] bg-[#EAF8F6]/70 hover:bg-[#EAF8F6] text-left flex items-center gap-2.5 cursor-pointer transition-colors shadow-2xs"
+                            className={`${onOpenAssetLibrary ? '' : 'col-span-2'} min-h-[34px] px-2.5 py-1.5 rounded-xl border border-dashed border-[#20B5A7] bg-[#EAF8F6]/80 hover:bg-[#EAF8F6] text-[#116E67] text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors`}
                           >
-                            <div className="w-9 h-9 rounded-xl bg-[#20B5A7] text-white flex items-center justify-center shrink-0">
-                              <Plus className="w-5 h-5" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-xs font-extrabold text-[#116E67] leading-snug">
-                                {cfg.label}
-                              </div>
-                              <div className="text-[10px] text-[#4C656C] leading-snug mt-0.5">
-                                {cfg.hint}
-                              </div>
-                            </div>
+                            <Plus className="w-3.5 h-3.5 shrink-0" />
+                            <span>{cfg.label.replace(/^\+\s*/, '')}</span>
                           </button>
                         );
                       })()}
@@ -5290,6 +5217,7 @@ export function TilemapEditor({
                       <button
                         type="button"
                         data-testid="palette-open-library-btn"
+                        title="Выбрать объект из общей библиотеки"
                         onClick={() => {
                           soundFx.playClick();
                           const catMap: Record<LevelEditorLibraryTab, LibraryCategoryId> = {
@@ -5302,10 +5230,10 @@ export function TilemapEditor({
                           };
                           onOpenAssetLibrary(catMap[effectiveCatalogTab] ?? 'platforms');
                         }}
-                        className="col-span-2 min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] hover:bg-[#EAF8F6]/50 text-[#116E67] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        className={`${onOpenCustomCreator ? '' : 'col-span-2'} min-h-[34px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] hover:bg-[#EAF8F6]/50 text-[#116E67] text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors`}
                       >
                         <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                        <span>Выбрать из библиотеки</span>
+                        <span>Библиотека</span>
                       </button>
                     )}
 
@@ -5336,13 +5264,13 @@ export function TilemapEditor({
                             )
                           }
                           onClick={() => handleSelectCatalogItem(item)}
-                          className={`p-2.5 rounded-xl border flex flex-col items-center justify-between gap-1.5 text-center cursor-pointer transition-all min-h-[108px] h-full ${
+                          className={`p-2 rounded-xl border flex flex-col items-center justify-between gap-1 text-center cursor-pointer transition-all min-h-[88px] h-full ${
                             selected
                               ? 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/30 shadow-xs'
                               : 'bg-white border-[#DFE9E7] hover:border-[#20B5A7]/70 hover:shadow-2xs'
                           }`}
                         >
-                          <div className="w-11 h-11 rounded-lg bg-[#0F1822]/5 border border-[#EDF3F2] p-1 flex items-center justify-center shrink-0">
+                          <div className="w-10 h-10 rounded-lg bg-[#0F1822]/5 border border-[#EDF3F2] p-1 flex items-center justify-center shrink-0">
                             {renderPaletteVisual(
                               item.ref,
                               item.title,
@@ -5383,7 +5311,7 @@ export function TilemapEditor({
             {activeTab !== 'hero' && activeTab !== 'goal' && (
               <div
                 data-testid="catalog-item-tooltip"
-                className="px-3 py-2 border-t border-[#DFE9E7] bg-[#F8FBFA] text-[11px] text-[#263D45] leading-snug shrink-0 min-h-[64px] flex items-center gap-2.5"
+                className="px-2.5 py-1.5 border-t border-[#DFE9E7] bg-[#F8FBFA] text-[11px] text-[#263D45] leading-snug shrink-0 min-h-[46px] flex items-center gap-2"
               >
                 {(() => {
                   const previewItem =
@@ -5393,7 +5321,7 @@ export function TilemapEditor({
                   if (!previewItem) {
                     return (
                       <span className="text-[#667D82]">
-                        Наведи на любой объект выше — увидишь, зачем он нужен и как работает в игре.
+                        Наведи на объект — увидишь, как он работает в игре.
                       </span>
                     );
                   }
@@ -5401,7 +5329,7 @@ export function TilemapEditor({
                   return (
                     <>
                       {previewItem.kind === 'enemy' && (
-                        <div className="w-11 h-11 rounded-xl bg-[#0F1822] border border-slate-700 flex items-center justify-center p-1 shrink-0">
+                        <div className="w-9 h-9 rounded-lg bg-[#0F1822] border border-slate-700 flex items-center justify-center p-1 shrink-0">
                           {renderPaletteVisual(
                             previewItem.ref,
                             previewItem.title,
@@ -5429,7 +5357,7 @@ export function TilemapEditor({
                             </span>
                           )}
                         </div>
-                        <span className="text-[#4C656C] line-clamp-3 mt-0.5">
+                        <span className="text-[#4C656C] line-clamp-2 mt-0.5">
                           {previewItem.tooltipText || previewItem.description || previewItem.roleLabel}
                         </span>
                       </div>
@@ -5459,54 +5387,6 @@ export function TilemapEditor({
                 </button>
               </div>
               {renderSettingsContent(false)}
-            </div>
-          </div>
-        )}
-
-        {passabilityModalOpen && (
-          <div className={`${isFullscreen || browserFullscreen ? 'absolute' : 'fixed'} inset-0 z-[55] bg-[#14282E]/45 backdrop-blur-xs flex items-center justify-center p-4`}>
-            <div className="w-full max-w-md rounded-2xl bg-white border border-[#DFE9E7] text-[#263D45] p-5 space-y-3 shadow-2xl">
-              <div className="flex items-center justify-between">
-                <h3 className="font-display font-extrabold text-base text-[#263D45]">
-                  {!hasTestedCurrentLevel
-                    ? 'Проверка маршрута'
-                    : `Проверка маршрута: ${passability.label}`}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setPassabilityModalOpen(false)}
-                  className="p-1.5 rounded-xl bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              {!hasTestedCurrentLevel ? (
-                <div className="space-y-3">
-                  <p className="text-xs text-[#4C656C] leading-relaxed">
-                    Твой уровень ещё не проверен. Сначала построй маршрут, а затем запусти игру.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPassabilityModalOpen(false);
-                      launchPlayTest();
-                    }}
-                    className="min-h-[38px] px-4 py-2 rounded-xl bg-[#F59E0B] hover:bg-[#FBBF24] text-[#263D45] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Тест игры</span>
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <p className="text-xs text-[#4C656C] leading-relaxed">
-                    {playtestFeedback.hasProblem ? playtestFeedback.message : passability.summary}
-                  </p>
-                  {simplifiedLesson2 && playtestFeedback.solutionHint && (
-                    <p className="text-xs text-[#168E86] font-bold">{playtestFeedback.solutionHint}</p>
-                  )}
-                </>
-              )}
             </div>
           </div>
         )}
@@ -6080,130 +5960,15 @@ export function TilemapEditor({
                 }}
                 onLevelCompleted={onLevelCompleted}
               />
-
-              {showPlaytestRouteDialog && playtestFeedback.hasProblem && (
-                <div
-                  data-testid="playtest-route-dialog"
-                  role="dialog"
-                  aria-modal="true"
-                  className="absolute inset-0 z-30 rounded-2xl bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
-                >
-                  <div className="w-full max-w-md rounded-3xl bg-white border-2 border-[#20B5A7]/50 text-[#263D45] p-5 space-y-4 shadow-2xl">
-                    <div className="flex items-start gap-3">
-                      <div className="w-16 h-16 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-center justify-center">
-                        <SpriteImage
-                          spriteKey={getMarkSpriteKey(simplifiedLesson2 ? 'thinking' : 'concerned')}
-                          alt="Марк"
-                          className="w-full h-full object-contain"
-                        />
-                      </div>
-                      <div className="space-y-1 min-w-0">
-                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
-                          Марк · Проверка маршрута
-                        </div>
-                        <h3 className="font-display font-extrabold text-base text-[#263D45] leading-snug">
-                          {playtestFeedback.title}
-                        </h3>
-                        <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-                          {playtestFeedback.message}
-                        </p>
-                      </div>
-                    </div>
-
-                    {simplifiedLesson2 && playtestFeedback.solutionHint && (
-                      <div className="p-3 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 text-xs font-bold text-[#116E67] leading-relaxed">
-                        {playtestFeedback.solutionHint}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={closePlayTest}
-                        className="min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
-                      >
-                        Вернуться к редактированию
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFx.playClick();
-                          setShowPlaytestRouteDialog(false);
-                          setPlayTestNonce((n) => n + 1);
-                        }}
-                        className="min-h-[40px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold cursor-pointer"
-                      >
-                        Попробовать ещё раз
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         )}
       </div>
       )}
 
-      {/* Inline Collapsible Diagnostics + Settings when outside Fullscreen */}
+      {/* Inline Collapsible Settings when outside Fullscreen */}
       {!isFullscreen && (
         <>
-          {!hasTestedCurrentLevel ? (
-            <div
-              data-testid="level-route-untested-banner"
-              className="p-3.5 rounded-2xl border bg-[#F8FBFA] border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2.5"
-            >
-              <div className="flex items-center gap-2.5">
-                <Compass className="w-5 h-5 text-[#168E86] shrink-0" />
-                <div>
-                  <div className="text-xs sm:text-sm font-display font-extrabold text-[#263D45]">
-                    Проверка маршрута
-                  </div>
-                  <div className="text-xs text-[#4C656C]">
-                    Твой уровень ещё не проверен. Сначала построй маршрут, а затем запусти игру.
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div
-              data-testid="level-route-tested-banner"
-              className={`p-3.5 rounded-2xl border space-y-2 ${
-                passability.status === 'passable'
-                  ? 'bg-[#F4FBF9] border-[#A7E3DA]'
-                  : passability.status === 'risky'
-                    ? 'bg-[#FFFBF0] border-[#F3C54A]'
-                    : 'bg-[#FFF4F2] border-[#F28C69]'
-              }`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {passability.status === 'passable' ? (
-                    <CheckCircle2 className="w-5 h-5 text-[#168E86] shrink-0" />
-                  ) : passability.status === 'risky' ? (
-                    <HelpCircle className="w-5 h-5 text-[#C58610] shrink-0" />
-                  ) : (
-                    <AlertTriangle className="w-5 h-5 text-[#C64528] shrink-0" />
-                  )}
-                  <div>
-                    <div className="text-xs sm:text-sm font-display font-extrabold text-[#263D45]">
-                      Проверка маршрута: {passability.label}
-                    </div>
-                    <div className="text-xs text-[#4C656C]">
-                      {playtestFeedback.hasProblem ? playtestFeedback.message : passability.summary}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {simplifiedLesson2 && playtestFeedback.hasProblem && playtestFeedback.solutionHint && (
-                <div className="flex items-start gap-1.5 text-[11px] font-bold text-[#116E67] pt-0.5">
-                  <Sparkles className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#20B5A7]" />
-                  <span>{playtestFeedback.solutionHint}</span>
-                </div>
-              )}
-            </div>
-          )}
 
           <div className="rounded-2xl border border-[#DFE9E7] bg-white overflow-hidden">
             <button
@@ -6294,65 +6059,6 @@ export function TilemapEditor({
               }}
               onLevelCompleted={onLevelCompleted}
             />
-
-            {showPlaytestRouteDialog && playtestFeedback.hasProblem && (
-              <div
-                data-testid="playtest-route-dialog"
-                role="dialog"
-                aria-modal="true"
-                className="absolute inset-0 z-30 rounded-2xl bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
-              >
-                <div className="w-full max-w-md rounded-3xl bg-white border-2 border-[#20B5A7]/50 text-[#263D45] p-5 space-y-4 shadow-2xl">
-                  <div className="flex items-start gap-3">
-                    <div className="w-16 h-16 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-center justify-center">
-                      <SpriteImage
-                        spriteKey={getMarkSpriteKey(simplifiedLesson2 ? 'thinking' : 'concerned')}
-                        alt="Марк"
-                        className="w-full h-full object-contain"
-                      />
-                    </div>
-                    <div className="space-y-1 min-w-0">
-                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86]">
-                        Марк · Проверка маршрута
-                      </div>
-                      <h3 className="font-display font-extrabold text-base text-[#263D45] leading-snug">
-                        {playtestFeedback.title}
-                      </h3>
-                      <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-                        {playtestFeedback.message}
-                      </p>
-                    </div>
-                  </div>
-
-                  {simplifiedLesson2 && playtestFeedback.solutionHint && (
-                    <div className="p-3 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 text-xs font-bold text-[#116E67] leading-relaxed">
-                      {playtestFeedback.solutionHint}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={closePlayTest}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
-                    >
-                      Вернуться к редактированию
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundFx.playClick();
-                        setShowPlaytestRouteDialog(false);
-                        setPlayTestNonce((n) => n + 1);
-                      }}
-                      className="min-h-[40px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold cursor-pointer"
-                    >
-                      Попробовать ещё раз
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       )}

@@ -44,10 +44,29 @@ test('Stage 2 Step 6 Start Screen & No Pre-Test Unpassable / Jump Math UI', () =
     );
   }
 
+  const passabilitySrc = fs.readFileSync(
+    path.resolve('src/utils/platformerPassability.ts'),
+    'utf8',
+  );
+  const balanceSrc = fs.readFileSync(
+    path.resolve('src/utils/balanceCheck.ts'),
+    'utf8',
+  );
+
   assert.equal(
-    editorSrc.includes('Твой уровень ещё не проверен. Сначала построй маршрут, а затем запусти игру.'),
-    true,
-    'TilemapEditor must show neutral untested message before playtest',
+    editorSrc.includes('Уровень непроходим'),
+    false,
+    'TilemapEditor must NOT show misleading "Уровень непроходим" text',
+  );
+  assert.equal(
+    passabilitySrc.includes('Уровень непроходим'),
+    false,
+    'platformerPassability must NOT label a level "Уровень непроходим"',
+  );
+  assert.equal(
+    balanceSrc.includes('Может быть непроходимо'),
+    false,
+    'balanceCheck must NOT label a level "Может быть непроходимо"',
   );
   assert.equal(editorSrc.includes('jumpHeightTiles'), false, 'No jumpHeightTiles UI math');
   assert.equal(editorSrc.includes('jumpReachTiles'), false, 'No jumpReachTiles UI math');
@@ -134,7 +153,7 @@ test('Stage 2 Playtest Route Check: Lesson 2 solution hints vs Lesson 3 neutral 
   assert.equal(okFeedback.hasProblem, false);
 });
 
-test('Stage 2 Editor Contracts: Playtest dialog, problemCells on canvas & minimap, and SelectedCellInspector', () => {
+test('Stage 2 Editor Contracts: No blocking passability dialogs and SelectedCellInspector present', () => {
   const editorSrc = fs.readFileSync(
     path.resolve('src/components/game-builder/TilemapEditor.tsx'),
     'utf8',
@@ -144,13 +163,20 @@ test('Stage 2 Editor Contracts: Playtest dialog, problemCells on canvas & minima
     'utf8',
   );
 
-  for (const token of [
-    'hasTestedCurrentLevel',
-    'visibleProblemCells',
-    'showPlaytestRouteDialog',
+  for (const removedToken of [
     'playtest-route-dialog',
-    'Вернуться к редактированию',
-    'Попробовать ещё раз',
+    'level-route-tested-banner',
+    'level-route-untested-banner',
+    'Уровень непроходим',
+  ]) {
+    assert.equal(
+      editorSrc.includes(removedToken),
+      false,
+      `TilemapEditor must NOT include ${removedToken}`,
+    );
+  }
+
+  for (const token of [
     'SelectedCellInspector',
     'updateCellAtCoordinates',
     'Технические параметры движения',

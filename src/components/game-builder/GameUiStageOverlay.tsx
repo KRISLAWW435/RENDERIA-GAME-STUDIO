@@ -297,7 +297,7 @@ export function GameUiStageOverlay({
                       );
                     })}
                     {vis.showLives && cfg.hudLayout !== 'compact-split' && (
-                      <span className="rgs-metric-val" style={{ fontSize: '13px', marginLeft: '3px' }}>
+                      <span className="rgs-metric-val" style={{ fontSize: '11.5px', marginLeft: '2px', opacity: 0.82 }}>
                         {livesClamped}/{maxLives}
                       </span>
                     )}
@@ -318,7 +318,7 @@ export function GameUiStageOverlay({
                       </div>
                     </div>
                     {vis.showLives && (
-                      <span className="rgs-metric-val" style={{ fontSize: '13px' }}>
+                      <span className="rgs-metric-val" style={{ fontSize: '12px' }}>
                         ×{livesClamped}
                       </span>
                     )}
@@ -341,7 +341,7 @@ export function GameUiStageOverlay({
                     {goalSummaryText}
                   </span>
                   {activeSubtasks.length > 1 && (
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-bold tabular-nums opacity-90">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-bold tabular-nums opacity-90">
                       {activeSubtasks.map((task) => (
                         <span
                           key={task.id}
@@ -395,50 +395,64 @@ export function GameUiStageOverlay({
             )}
           </div>
 
-          {/* Right Cluster: Coins + Score + Level Progress + Pause */}
+          {/* Right Cluster: Grouped Stats (Coins + Score + Level Progress) + Pause */}
           <div className="rgs-hud-cluster rgs-hud-cluster-right">
-            {vis.showCoins && (
-              <div key={`coin-${coinPopKey}`} className="rgs-panel rgs-coin-pop" data-testid="hud-coins-panel">
-                <span className="rgs-ui-icon rgs-coin-spin">
-                  <GameUiSvgIcon themeId={cfg.themeId} kind="coin" tokens={tokens} />
-                </span>
-                <div className="rgs-metric-col">
-                  <span className="rgs-metric-label">Монеты</span>
-                  <span className="rgs-metric-val">{coinsVal}</span>
-                </div>
-              </div>
-            )}
-
-            {vis.showScore && (
-              <div className="rgs-panel" data-testid="hud-score-panel">
-                <span className="rgs-ui-icon">
-                  <GameUiSvgIcon themeId={cfg.themeId} kind="score" tokens={tokens} />
-                </span>
-                <div className="rgs-metric-col">
-                  <span className="rgs-metric-label">Очки</span>
-                  <span key={`sc-${scorePopKey}`} className="rgs-metric-val rgs-score-pop">
-                    {displayScore}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {vis.showLevelProgress && cfg.hudLayout !== 'compact-split' && (
-              <div className="rgs-panel" data-testid="hud-level-panel">
-                <div className="rgs-level-prog-wrap">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rgs-level-name">{snap.levelName}</span>
-                    <span className="rgs-metric-label">
-                      {snap.levelIndex + 1}/{snap.totalLevels}
+            {(vis.showCoins ||
+              vis.showScore ||
+              (vis.showLevelProgress && cfg.hudLayout !== 'compact-split')) && (
+              <div className="rgs-panel rgs-hud-group">
+                {vis.showCoins && (
+                  <div key={`coin-${coinPopKey}`} className="rgs-hud-group-item rgs-coin-pop" data-testid="hud-coins-panel">
+                    <span className="rgs-ui-icon rgs-coin-spin">
+                      <GameUiSvgIcon themeId={cfg.themeId} kind="coin" tokens={tokens} />
                     </span>
+                    <div className="rgs-metric-col">
+                      <span className="rgs-metric-label">Монеты</span>
+                      <span className="rgs-metric-val">{coinsVal}</span>
+                    </div>
                   </div>
-                  <div className="rgs-goal-track">
-                    <div
-                      className="rgs-goal-fill"
-                      style={{ width: `${Math.round(snap.progress * 100)}%` }}
-                    />
+                )}
+
+                {vis.showCoins && (vis.showScore || (vis.showLevelProgress && cfg.hudLayout !== 'compact-split')) && (
+                  <span className="rgs-hud-divider" aria-hidden="true" />
+                )}
+
+                {vis.showScore && (
+                  <div className="rgs-hud-group-item" data-testid="hud-score-panel">
+                    <span className="rgs-ui-icon">
+                      <GameUiSvgIcon themeId={cfg.themeId} kind="score" tokens={tokens} />
+                    </span>
+                    <div className="rgs-metric-col">
+                      <span className="rgs-metric-label">Очки</span>
+                      <span key={`sc-${scorePopKey}`} className="rgs-metric-val rgs-score-pop">
+                        {displayScore}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
+
+                {vis.showScore && vis.showLevelProgress && cfg.hudLayout !== 'compact-split' && (
+                  <span className="rgs-hud-divider" aria-hidden="true" />
+                )}
+
+                {vis.showLevelProgress && cfg.hudLayout !== 'compact-split' && (
+                  <div className="rgs-hud-group-item" data-testid="hud-level-panel" title={snap.levelName}>
+                    <div className="rgs-level-prog-wrap">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="rgs-metric-label">Ур.</span>
+                        <span className="rgs-level-name">
+                          {snap.levelIndex + 1}/{snap.totalLevels}
+                        </span>
+                      </div>
+                      <div className="rgs-goal-track" style={{ minWidth: '54px' }}>
+                        <div
+                          className="rgs-goal-fill"
+                          style={{ width: `${Math.round(snap.progress * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -451,14 +465,14 @@ export function GameUiStageOverlay({
                 title="Пауза (P)"
                 data-testid="hud-pause-btn"
               >
-                <span className="rgs-ui-icon" style={{ width: '16px', height: '16px' }}>
+                <span className="rgs-ui-icon" style={{ width: '15px', height: '15px' }}>
                   <GameUiSvgIcon
                     themeId={cfg.themeId}
                     kind={snap.mode === 'paused' ? 'play' : 'pause'}
                     tokens={tokens}
                   />
                 </span>
-                <span>{snap.mode === 'paused' ? 'Идет пауза' : 'Пауза'}</span>
+                <span>{snap.mode === 'paused' ? 'Пауза...' : 'Пауза'}</span>
               </button>
             )}
           </div>

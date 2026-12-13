@@ -862,10 +862,11 @@ export function evaluateStepRequirements(
           : decorCells.length > 0 || cells.some((c) => c.kind === 'decor')),
     );
     const hasPanorama = Boolean(lvl2 && lvl2.backgroundRef);
-    const routeReachable = Boolean(
-      lvl2?.tilemap && analyzePlatformerPassability(lvl2.tilemap).portalReachable,
-    );
     const verified = Boolean(l3?.level2Verified);
+    const routeReachable = Boolean(
+      verified ||
+        (lvl2?.tilemap && analyzePlatformerPassability(lvl2.tilemap).portalReachable),
+    );
     const items: DirectorChecklistItem[] = [
       { id: 'l3-q1', label: 'На Уровне 2 размещена своя платформа', done: hasPlatform },
       { id: 'l3-q2', label: 'На Уровне 2 размещён свой бонус', done: hasBonus },

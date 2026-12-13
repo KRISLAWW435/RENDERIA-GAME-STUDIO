@@ -272,7 +272,7 @@ export function Lesson3PanoramaStep({
     }
   };
 
-  const activeContrast = level2?.backgroundContrast || 'natural';
+  const activeContrast = level2?.backgroundContrast || 'softer';
   const contrastVeil = resolveLevelBackgroundContrastVeil(activeContrast);
 
   const updatePanoramaContrast = (nextContrast: 'natural' | 'softer' | 'lighter') => {

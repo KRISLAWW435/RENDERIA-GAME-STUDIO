@@ -420,17 +420,74 @@ const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
 const cachedDataUrls = new Map<string, Promise<string>>();
 const imageLoadCache = new Map<string, Promise<HTMLImageElement>>();
 
-function loadHtmlImage(src: string): Promise<HTMLImageElement> {
-  const existing = imageLoadCache.get(src);
-  if (existing) return existing;
+function isExternalCrossOriginUrl(src: string): boolean {
+  if (!src || src.startsWith('data:') || src.startsWith('blob:') || src.startsWith('/')) {
+    return false;
+  }
+  if (typeof window === 'undefined' || !window.location) {
+    return false;
+  }
+  try {
+    const parsed = new URL(src, window.location.href);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    return parsed.origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
 
-  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+function loadImageDirectly(src: string, useAnonymousCors: boolean): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (useAnonymousCors) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error(`Не удалось загрузить изображение ${src}`));
     img.src = src;
   });
+}
+
+async function loadImageViaCredentialedFetch(src: string): Promise<HTMLImageElement> {
+  if (
+    typeof fetch !== 'function' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    throw new Error(`Не удалось загрузить изображение ${src}`);
+  }
+  const response = await fetch(src, { credentials: 'include' });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} при загрузке изображения ${src}`);
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    return await loadImageDirectly(objectUrl, false);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function loadHtmlImage(src: string): Promise<HTMLImageElement> {
+  const existing = imageLoadCache.get(src);
+  if (existing) return existing;
+
+  const useCors = isExternalCrossOriginUrl(src);
+  const promise = loadImageDirectly(src, useCors)
+    .catch(async (err) => {
+      if (!useCors && !src.startsWith('data:') && !src.startsWith('blob:')) {
+        try {
+          return await loadImageViaCredentialedFetch(src);
+        } catch {
+          // fall through to throw original error below
+        }
+      }
+      imageLoadCache.delete(src);
+      throw err;
+    });
   imageLoadCache.set(src, promise);
   return promise;
 }
@@ -623,6 +680,7 @@ export function getExtractedSpriteUrl(spriteKey: string): Promise<string> {
   const promise = sliceSpriteCanvas(spec)
     .then((canvas) => canvas.toDataURL('image/png'))
     .catch((err) => {
+      cachedDataUrls.delete(spriteKey);
       if (import.meta.env?.DEV) {
         console.error(
           `[spriteAssets] Не удалось загрузить или подготовить спрайт "${spriteKey}" (${spec.src}):`,

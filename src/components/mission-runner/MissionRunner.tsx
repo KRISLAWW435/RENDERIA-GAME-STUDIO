@@ -2586,7 +2586,7 @@ export function MissionRunner({
           {
             id: 'levels',
             label: 'Уровни 1–3, враги и баланс',
-            desc: 'Менеджер уровней, разные фоны, враги и проверка проходимости',
+            desc: 'Менеджер уровней, разные фоны, враги и баланс сложности',
             unlocked: m3Unlocked,
             unlockHint: 'Откроется в Уроке 3',
             icon: Layers,

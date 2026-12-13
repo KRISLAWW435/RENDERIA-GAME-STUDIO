@@ -336,9 +336,9 @@ export function Lesson2MarkQuestWidget({
       {/* Compact Current-Mission Card inside Level Editor (wraps cleanly without clipping text) */}
       <div
         data-testid="lesson2-mark-quest-bar"
-        className="relative z-20 px-3 py-1.5 bg-[#F4FBF9] border-b border-[#BCE6E0] flex flex-wrap items-center justify-between gap-2 shrink-0"
+        className="relative z-20 px-2.5 sm:px-3 py-1 bg-[#F4FBF9] border-b border-[#BCE6E0] flex flex-wrap items-center justify-between gap-2 shrink-0"
       >
-        <div className="flex items-start sm:items-center gap-2 min-w-0 flex-1 basis-[280px]">
+        <div className="flex items-center gap-2 min-w-0 flex-1 basis-[240px]">
           <button
             type="button"
             onClick={() => {
@@ -347,7 +347,7 @@ export function Lesson2MarkQuestWidget({
               setSelectedQuestId(currentQuest.id);
               setPopupOpen(true);
             }}
-            className="w-8 h-8 rounded-lg bg-white border border-[#20B5A7]/40 overflow-hidden shrink-0 cursor-pointer hover:border-[#20B5A7] mt-0.5 sm:mt-0"
+            className="w-7 h-7 rounded-lg bg-white border border-[#20B5A7]/40 overflow-hidden shrink-0 cursor-pointer hover:border-[#20B5A7]"
             title="Открыть подробности задания Марка"
           >
             <SpriteImage
@@ -357,8 +357,8 @@ export function Lesson2MarkQuestWidget({
             />
           </button>
 
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 leading-tight">
               <span className="text-[11px] font-extrabold text-[#168E86] whitespace-nowrap tabular-nums">
                 {allCompleted
                   ? `Урок завершён (${totalQuests}/${totalQuests})`
@@ -367,13 +367,25 @@ export function Lesson2MarkQuestWidget({
               <span className="text-xs font-extrabold text-[#263D45] leading-snug break-words">
                 {allCompleted ? 'Свободное строительство' : currentQuest.shortTitle}
               </span>
+              {!allCompleted && (
+                <span className="hidden lg:inline text-[11px] text-[#4C656C] font-medium whitespace-normal break-words">
+                  · {COMPACT_ACTION_BY_QUEST[currentQuest.id]}
+                </span>
+              )}
+              {allCompleted && (
+                <span className="hidden xl:inline text-[11px] text-[#4C656C] font-medium whitespace-normal break-words">
+                  · {questState.freeBuildNeedsRetest
+                    ? 'Проверь обновлённый маршрут в «Тесте игры»'
+                    : 'Расширяй маршрут и экспериментируй с объектами'}
+                </span>
+              )}
               {allCompleted && questState.freeBuildNeedsRetest && (
                 <span
                   data-testid="free-build-retest-badge"
                   className="px-1.5 py-0.5 rounded bg-[#FFF4DC] border border-[#F3C54A] text-[10px] font-extrabold text-[#9A6300] inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <AlertTriangle className="w-3 h-3 shrink-0" />
-                  <span>Протестируй обновлённый уровень</span>
+                  <span>Нужен тест</span>
                 </span>
               )}
               {!allCompleted && needsRecheck.length > 0 && (
@@ -383,23 +395,21 @@ export function Lesson2MarkQuestWidget({
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-[#4C656C] font-medium leading-snug whitespace-normal break-words">
-              {allCompleted
-                ? questState.freeBuildNeedsRetest
-                  ? 'Урок завершён! Ты в режиме свободного строительства и обновил карту — проверь новый маршрут в «Тесте игры».'
-                  : 'Урок завершён · Режим свободного строительства: расширяй маршрут, улучшай испытания и экспериментируй с объектами.'
-                : COMPACT_ACTION_BY_QUEST[currentQuest.id]}
-            </p>
+            {!allCompleted && (
+              <p className="lg:hidden text-[11px] text-[#4C656C] font-medium leading-snug whitespace-normal break-words mt-0.5">
+                {COMPACT_ACTION_BY_QUEST[currentQuest.id]}
+              </p>
+            )}
           </div>
         </div>
 
         {/* Compact Progress + ReCoins + Controls */}
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <div
-            className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border border-[#DFE9E7] shrink-0"
+            className="hidden md:flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white border border-[#DFE9E7] shrink-0"
             title={`Выполнено заданий: ${completedCount} из ${totalQuests}`}
           >
-            <div className="w-14 h-1.5 rounded-full bg-[#E3EEEC] overflow-hidden">
+            <div className="w-12 h-1.5 rounded-full bg-[#E3EEEC] overflow-hidden">
               <div
                 className="h-full bg-[#20B5A7] transition-all duration-300"
                 style={{ width: `${progressPercent}%` }}
@@ -412,7 +422,7 @@ export function Lesson2MarkQuestWidget({
 
           <div
             data-testid="lesson2-recoins-badge"
-            className={`min-h-[30px] px-2 py-1 rounded-lg bg-[#FFFDF4] border border-[#F3C54A] text-[#7D5700] text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+            className={`min-h-[28px] px-2 py-0.5 rounded-lg bg-[#FFFDF4] border border-[#F3C54A] text-[#7D5700] text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
               recentCoinBurst > 0 ? 'animate-recoin-celebrate' : ''
             }`}
             title="Награда за Урок 2: до 15 ReCoins"
@@ -435,7 +445,7 @@ export function Lesson2MarkQuestWidget({
                 soundFx.playClick();
                 onNavigateEditorTarget(currentQuest.targetTab, currentQuest.targetTool);
               }}
-              className="min-h-[30px] px-2 py-1 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[28px] px-2 py-0.5 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               title={`Перейти во вкладку «${currentQuest.targetTabLabel}»`}
             >
               <Compass className="w-3.5 h-3.5 text-[#168E86] shrink-0" />
@@ -452,7 +462,7 @@ export function Lesson2MarkQuestWidget({
               setSelectedQuestId(currentQuest.id);
               setPopupOpen(true);
             }}
-            className="min-h-[30px] px-2 py-1 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[28px] px-2 py-0.5 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#263D45] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             title="Полное объяснение Марка"
           >
             <HelpCircle className="w-3.5 h-3.5 text-[#168E86] shrink-0" />
@@ -467,11 +477,11 @@ export function Lesson2MarkQuestWidget({
                 soundFx.playClick();
                 onReplayOnboarding();
               }}
-              className="min-h-[30px] px-2 py-1 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#4C656C] hover:text-[#263D45] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[28px] px-2 py-0.5 rounded-lg bg-white border border-[#DFE9E7] hover:border-[#20B5A7] text-[#4C656C] hover:text-[#263D45] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               title="Повторить обучение по кнопкам редактора"
             >
               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden 2xl:inline">Повторить обучение</span>
+              <span className="hidden xl:inline">Обучение</span>
             </button>
           )}
 
@@ -480,7 +490,7 @@ export function Lesson2MarkQuestWidget({
               type="button"
               data-testid="mark-quest-check-btn"
               onClick={() => handleCheckQuest(currentQuest.id)}
-              className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
+              className="min-h-[28px] px-2.5 py-0.5 rounded-lg bg-[#20B5A7] hover:bg-[#168E86] text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
               title="Проверить выполнение текущего задания"
             >
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -495,10 +505,11 @@ export function Lesson2MarkQuestWidget({
                 soundFx.playClick();
                 setFreeBuildModalOpen(true);
               }}
-              className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
+              className="min-h-[28px] px-2.5 py-0.5 rounded-lg bg-[#20B5A7] hover:bg-[#168E86] text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
+              title="Открыть итоги урока и режим свободного строительства"
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Свободное строительство</span>
+              <span>Итоги</span>
             </button>
           )}
         </div>

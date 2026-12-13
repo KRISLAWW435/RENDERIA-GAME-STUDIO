@@ -110,7 +110,7 @@ export function analyzeLevelBalance(level: {
     effectiveGapPx < safeClearanceGap * 0.72
   ) {
     status = 'risky';
-    label = 'Может быть непроходимо';
+    label = 'Высокая сложность';
   } else if (
     engineAdjustedGap ||
     level.speedPreset === 'fast' ||

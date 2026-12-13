@@ -552,9 +552,12 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var rgsTimerVal = document.getElementById('rgsTimerVal');
       var rgsCompactGoalPanel = document.getElementById('rgsCompactGoalPanel');
       var rgsCompactGoalText = document.getElementById('rgsCompactGoalText');
+      var rgsStatsGroup = document.getElementById('rgsStatsGroup');
       var rgsCoinsPanel = document.getElementById('rgsCoinsPanel');
+      var rgsCoinsScoreDiv = document.getElementById('rgsCoinsScoreDiv');
       var rgsCoinsVal = document.getElementById('rgsCoinsVal');
       var rgsScorePanel = document.getElementById('rgsScorePanel');
+      var rgsScoreLevelDiv = document.getElementById('rgsScoreLevelDiv');
       var rgsScoreVal = document.getElementById('rgsScoreVal');
       var rgsLevelPanel = document.getElementById('rgsLevelPanel');
       var rgsLevelName = document.getElementById('rgsLevelName');
@@ -786,7 +789,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
                 heartsHtml += '<span class="rgs-heart-slot' + (filled ? '' : ' is-empty') + lostCls + healCls + '">' + (filled ? UI_ICONS.heartFull : UI_ICONS.heartEmpty) + '</span>';
               }
               if (vis.showLives !== false && UI_CFG.hudLayout !== 'compact-split') {
-                heartsHtml += '<span class="rgs-metric-val" style="font-size:13px;margin-left:3px;">' + curL + '/' + maxL + '</span>';
+                heartsHtml += '<span class="rgs-metric-val" style="font-size:11.5px;margin-left:2px;opacity:0.82;">' + curL + '/' + maxL + '</span>';
               }
               heartsHtml += '</div>';
               rgsHealthPanel.innerHTML = heartsHtml;
@@ -856,9 +859,22 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             }
           }
 
+          var showCoinsFlag = vis.showCoins !== false;
+          var showScoreFlag = vis.showScore !== false;
+          var showLevelFlag = vis.showLevelProgress !== false && UI_CFG.hudLayout !== 'compact-split';
+          if (rgsStatsGroup) {
+            rgsStatsGroup.style.display = (showCoinsFlag || showScoreFlag || showLevelFlag) ? 'inline-flex' : 'none';
+          }
+          if (rgsCoinsScoreDiv) {
+            rgsCoinsScoreDiv.style.display = (showCoinsFlag && (showScoreFlag || showLevelFlag)) ? 'inline-block' : 'none';
+          }
+          if (rgsScoreLevelDiv) {
+            rgsScoreLevelDiv.style.display = (showScoreFlag && showLevelFlag) ? 'inline-block' : 'none';
+          }
+
           var cVal = snap.coinsCount || 0;
           if (rgsCoinsPanel && rgsCoinsVal) {
-            rgsCoinsPanel.style.display = vis.showCoins !== false ? 'inline-flex' : 'none';
+            rgsCoinsPanel.style.display = showCoinsFlag ? 'inline-flex' : 'none';
             rgsCoinsVal.textContent = String(cVal);
             if (cVal > prevCoins) {
               rgsCoinsPanel.classList.remove('rgs-coin-pop');
@@ -869,20 +885,21 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           prevCoins = cVal;
 
           if (rgsScorePanel) {
-            rgsScorePanel.style.display = vis.showScore !== false ? 'inline-flex' : 'none';
+            rgsScorePanel.style.display = showScoreFlag ? 'inline-flex' : 'none';
             animateScoreTo(snap.score || 0);
           }
 
           if (rgsLevelPanel && rgsLevelName && rgsLevelRatio && rgsLevelFill) {
-            rgsLevelPanel.style.display = (vis.showLevelProgress !== false && UI_CFG.hudLayout !== 'compact-split') ? 'inline-flex' : 'none';
-            rgsLevelName.textContent = snap.levelName || '';
+            rgsLevelPanel.style.display = showLevelFlag ? 'inline-flex' : 'none';
+            rgsLevelPanel.title = snap.levelName || '';
+            rgsLevelName.textContent = 'Ур.';
             rgsLevelRatio.textContent = (snap.levelIndex + 1) + '/' + snap.totalLevels;
             rgsLevelFill.style.width = Math.round((snap.progress || 0) * 100) + '%';
           }
 
           if (rgsHudPauseBtn) {
             rgsHudPauseBtn.style.display = vis.showPauseButton !== false ? 'inline-flex' : 'none';
-            rgsHudPauseBtn.querySelector('span:last-child').textContent = snap.mode === 'paused' ? 'Идет пауза' : 'Пауза';
+            rgsHudPauseBtn.querySelector('span:last-child').textContent = snap.mode === 'paused' ? 'Пауза...' : 'Пауза';
           }
           if (pauseBtn) {
             pauseBtn.textContent = snap.mode === 'paused' ? 'Продолжить' : 'Пауза';

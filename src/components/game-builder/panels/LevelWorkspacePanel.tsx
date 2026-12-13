@@ -1022,7 +1022,7 @@ export function LevelWorkspacePanel({
       <div className={`p-3 rounded-2xl border space-y-2 ${statusStyles}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-extrabold">
-            Проверка проходимости · {currentLevel.name}
+            Баланс скорости и прыжка · {currentLevel.name}
           </span>
           <span className="px-2 py-0.5 rounded-lg bg-white/85 text-[11px] font-extrabold">
             {report.label}
@@ -1948,7 +1948,7 @@ export function LevelWorkspacePanel({
               { id: 'lighter', label: 'Светлее' },
             ] as const
           ).map((opt) => {
-            const active = (currentLevel.backgroundContrast || 'natural') === opt.id;
+            const active = (currentLevel.backgroundContrast || 'softer') === opt.id;
             return (
               <button
                 key={opt.id}

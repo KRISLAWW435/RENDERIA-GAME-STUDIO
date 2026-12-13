@@ -212,3 +212,76 @@ test('Lesson 2 UI & Runtime Guards: No Auto-Runner toggle in Lesson 2, 12 editor
   assert.ok(runtimeSrc.includes('getSpriteContentBounds(sImg)'));
   assert.ok(runtimeSrc.includes('ctx.drawImage(sImg, sb.x, sb.y, sb.w, sb.h, tx, stile.y'));
 });
+
+test('spriteAssets: loads same-origin sprite sheets without crossOrigin="anonymous" and clears failed cache entries on retry', async () => {
+  const g = globalThis as Record<string, unknown>;
+  const prevWindow = g.window;
+  const prevDocument = g.document;
+  const prevImage = g.Image;
+  const prevFetch = g.fetch;
+
+  const seenCrossOrigin: Array<string | undefined> = [];
+  let shouldFailFirst = true;
+
+  const mockCtx = {
+    drawImage() {},
+    getImageData: (_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(Math.max(1, w * h * 4)).fill(255),
+    }),
+    putImageData() {},
+  };
+
+  class MockImage {
+    crossOrigin?: string;
+    naturalWidth = 256;
+    naturalHeight = 256;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    _src = '';
+    get src() {
+      return this._src;
+    }
+    set src(val: string) {
+      this._src = val;
+      seenCrossOrigin.push(this.crossOrigin);
+      queueMicrotask(() => {
+        if (shouldFailFirst) {
+          shouldFailFirst = false;
+          this.onerror?.();
+        } else {
+          this.onload?.();
+        }
+      });
+    }
+  }
+
+  g.window = { location: { href: 'https://ais-dev.example.run.app/', origin: 'https://ais-dev.example.run.app' } };
+  g.document = {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      getContext: () => mockCtx,
+      toDataURL: () => 'data:image/png;base64,MOCK_SPRITE',
+    }),
+  };
+  g.Image = MockImage;
+  g.fetch = async () => {
+    throw new Error('offline');
+  };
+
+  try {
+    await assert.rejects(() => getExtractedSpriteUrl('obj-coin-gold'));
+    const retryUrl = await getExtractedSpriteUrl('obj-coin-gold');
+    assert.equal(retryUrl, 'data:image/png;base64,MOCK_SPRITE');
+    assert.ok(seenCrossOrigin.length >= 2);
+    for (const co of seenCrossOrigin) {
+      assert.equal(co, undefined, 'Same-origin sprite asset must NOT set img.crossOrigin="anonymous"');
+    }
+  } finally {
+    g.window = prevWindow;
+    g.document = prevDocument;
+    g.Image = prevImage;
+    g.fetch = prevFetch;
+  }
+});
+

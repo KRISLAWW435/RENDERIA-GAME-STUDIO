@@ -106,10 +106,30 @@ export interface IdleAttackCompareMetrics {
   alphaMessage: string;
 }
 
+function isExternalCrossOriginUrl(src: string): boolean {
+  if (!src || src.startsWith('data:') || src.startsWith('blob:') || src.startsWith('/')) {
+    return false;
+  }
+  if (typeof window === 'undefined' || !window.location) {
+    return false;
+  }
+  try {
+    const parsed = new URL(src, window.location.href);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    return parsed.origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (isExternalCrossOriginUrl(src)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('Image load failed'));
     img.src = src;
@@ -312,7 +332,9 @@ export function NormalizedPoseStageCanvas({
 
     let cancelled = false;
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (isExternalCrossOriginUrl(imageUrl)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       if (cancelled) return;
       drawEmpty();
@@ -597,7 +619,9 @@ export function MeleeEffectPreviewCanvas({
     }
     let cancelled = false;
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (isExternalCrossOriginUrl(heroImageUrl)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       if (!cancelled) heroImgRef.current = img;
     };

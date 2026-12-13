@@ -62,31 +62,35 @@ export function buildExportedGameUiBundle(rawUiConfig?: Partial<GameUiConfig> | 
           </div>
         </div>
         <div class="rgs-hud-cluster rgs-hud-cluster-right">
-          <div id="rgsCoinsPanel" class="rgs-panel">
-            <span class="rgs-ui-icon rgs-coin-spin">${iconSvgMap.coin}</span>
-            <div class="rgs-metric-col">
-              <span class="rgs-metric-label">Монеты</span>
-              <span id="rgsCoinsVal" class="rgs-metric-val">0</span>
-            </div>
-          </div>
-          <div id="rgsScorePanel" class="rgs-panel">
-            <span class="rgs-ui-icon">${iconSvgMap.score}</span>
-            <div class="rgs-metric-col">
-              <span class="rgs-metric-label">Очки</span>
-              <span id="rgsScoreVal" class="rgs-metric-val">0</span>
-            </div>
-          </div>
-          <div id="rgsLevelPanel" class="rgs-panel">
-            <div class="rgs-level-prog-wrap">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span id="rgsLevelName" class="rgs-level-name"></span>
-                <span id="rgsLevelRatio" class="rgs-metric-label"></span>
+          <div id="rgsStatsGroup" class="rgs-panel rgs-hud-group">
+            <div id="rgsCoinsPanel" class="rgs-hud-group-item">
+              <span class="rgs-ui-icon rgs-coin-spin">${iconSvgMap.coin}</span>
+              <div class="rgs-metric-col">
+                <span class="rgs-metric-label">Монеты</span>
+                <span id="rgsCoinsVal" class="rgs-metric-val">0</span>
               </div>
-              <div class="rgs-goal-track"><div id="rgsLevelFill" class="rgs-goal-fill" style="width:0%"></div></div>
+            </div>
+            <span id="rgsCoinsScoreDiv" class="rgs-hud-divider" aria-hidden="true"></span>
+            <div id="rgsScorePanel" class="rgs-hud-group-item">
+              <span class="rgs-ui-icon">${iconSvgMap.score}</span>
+              <div class="rgs-metric-col">
+                <span class="rgs-metric-label">Очки</span>
+                <span id="rgsScoreVal" class="rgs-metric-val">0</span>
+              </div>
+            </div>
+            <span id="rgsScoreLevelDiv" class="rgs-hud-divider" aria-hidden="true"></span>
+            <div id="rgsLevelPanel" class="rgs-hud-group-item">
+              <div class="rgs-level-prog-wrap">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                  <span id="rgsLevelName" class="rgs-metric-label">Ур.</span>
+                  <span id="rgsLevelRatio" class="rgs-level-name"></span>
+                </div>
+                <div class="rgs-goal-track" style="min-width:54px;"><div id="rgsLevelFill" class="rgs-goal-fill" style="width:0%"></div></div>
+              </div>
             </div>
           </div>
           <button id="rgsHudPauseBtn" type="button" class="rgs-pause-btn" title="Пауза (P)">
-            <span class="rgs-ui-icon" style="width:16px;height:16px;">${iconSvgMap.pause}</span>
+            <span class="rgs-ui-icon" style="width:15px;height:15px;">${iconSvgMap.pause}</span>
             <span>Пауза</span>
           </button>
         </div>

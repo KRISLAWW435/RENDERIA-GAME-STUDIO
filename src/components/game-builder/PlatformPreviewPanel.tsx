@@ -278,7 +278,7 @@ export function PlatformPreviewPanel({
           ctx.restore();
         }
         const contrastLevel = project.runnerGame.levels[1] ?? project.runnerGame.levels[0];
-        const contrastVeil = resolveLevelBackgroundContrastVeil(contrastLevel?.backgroundContrast);
+        const contrastVeil = resolveLevelBackgroundContrastVeil(contrastLevel?.backgroundContrast ?? 'softer');
         if (contrastVeil.alpha > 0) {
           ctx.fillStyle = contrastVeil.color;
           ctx.fillRect(0, 0, W, H);

@@ -588,13 +588,13 @@ export function analyzePlatformerPassability(
   }
 
   let status: PassabilityStatus = 'passable';
-  let label = 'Уровень проходим';
+  let label = 'Маршрут готов';
   if (issues.length > 0 && (!portalReachable || !startNode || !portalValidBase || !portalHasFloor)) {
     status = 'unpassable';
-    label = 'Уровень непроходим';
+    label = 'Проверь в игре';
   } else if (issues.length > 0 || reachablePercent < 55 || jumpHeightTiles < 2.1) {
     status = 'risky';
-    label = 'Есть сложные места';
+    label = 'Есть сложные прыжки';
     if (jumpHeightTiles < 2.1) {
       hints.push('Для высоких платформ приподними силу прыжка или добавь пружину-батут.');
     }
@@ -602,17 +602,17 @@ export function analyzePlatformerPassability(
 
   const summary =
     status === 'passable'
-      ? 'Маршрут от старта до финишного портала проходим!'
+      ? 'Маршрут от старта до финишного портала готов!'
       : status === 'risky'
-        ? issues[0] || 'Часть платформ труднодоступна — проверь расстояния в тестовой игре.'
-        : issues[0] || 'От старта до финиша пока нет проходимого пути.';
+        ? issues[0] || 'Часть платформ требует точного прыжка — проверь расстояния в тестовой игре.'
+        : issues[0] || 'Запусти тест игры, чтобы проверить маршрут от старта до финиша на практике.';
 
   const markTip =
     status === 'passable'
       ? 'Отличный маршрут! Обязательно нажми «Запустить игру» и проверь уровень сам.'
       : status === 'risky'
-        ? 'Уровень можно пройти, но некоторые прыжки впритык. Проверь высокие платформы.'
-        : 'Марк подсказывает: поставь недостающую платформу или подвинь портал ближе, чтобы герой точно допрыгнул!';
+        ? 'Некоторые прыжки впритык — проверь высокие платформы в тесте игры.'
+        : 'Запусти тест игры и проверь, как герой преодолевает маршрут от старта до финиша.';
 
   const reachableCells: Array<{ col: number; row: number }> = [];
   for (const vk of visited) {

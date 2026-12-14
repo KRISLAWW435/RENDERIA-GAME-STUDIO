@@ -1095,7 +1095,7 @@ export function Lesson3CraftAssetStep({
                       : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
                   }`}
                 >
-                  <div className="w-full h-24 rounded-xl bg-white border border-[#DFE9E7] overflow-hidden flex items-center justify-center p-2">
+                  <div className="w-full h-32 rounded-xl bg-white border border-[#DFE9E7] overflow-hidden flex items-center justify-center p-2.5">
                     <img
                       src={getPlatformSizeSvgDataUrl(opt.id)}
                       alt={opt.title}
@@ -1173,7 +1173,7 @@ export function Lesson3CraftAssetStep({
                       : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
                   }`}
                 >
-                  <div className="w-full h-16 rounded-xl bg-white border border-[#DFE9E7] flex items-center justify-center p-1.5 overflow-hidden">
+                  <div className="w-full h-24 rounded-xl bg-white border border-[#DFE9E7] flex items-center justify-center p-2 overflow-hidden">
                     <img
                       src={getPlatformShapeSvgDataUrl(shape.id)}
                       alt={shape.title}
@@ -1249,7 +1249,7 @@ export function Lesson3CraftAssetStep({
                         : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
                   }`}
                 >
-                  <div className="w-full h-16 rounded-xl bg-white border border-[#DFE9E7] overflow-hidden flex items-center justify-center p-1">
+                  <div className="w-full h-24 rounded-xl bg-white border border-[#DFE9E7] overflow-hidden flex items-center justify-center p-1.5">
                     <img
                       src={getPlatformMaterialSvgDataUrl(mat.id)}
                       alt={mat.title}
@@ -1396,7 +1396,7 @@ export function Lesson3CraftAssetStep({
 
             {/* Large Checkerboard Upload & Inspection Viewer */}
             <div
-              className="relative min-h-[240px] rounded-2xl border-2 border-dashed border-[#20B5A7]/50 flex flex-col items-center justify-center p-6 overflow-hidden"
+              className="relative min-h-[280px] rounded-2xl border-2 border-dashed border-[#20B5A7]/50 flex flex-col items-center justify-center p-6 overflow-hidden"
               style={{
                 backgroundColor: '#E8EFF1',
                 backgroundImage:
@@ -1410,7 +1410,7 @@ export function Lesson3CraftAssetStep({
                   <img
                     src={stagedPreviewUrl}
                     alt={resolvePlatformTitle()}
-                    className="max-h-48 max-w-full object-contain drop-shadow-md"
+                    className="max-h-60 max-w-full object-contain drop-shadow-md"
                   />
                   <div className="rounded-xl bg-white/95 border border-[#DFE9E7] px-3.5 py-1.5 text-xs font-bold text-[#263D45] shadow-xs">
                     {resolvePlatformTitle()} · {sizeSpec.ratioLabel} ({sizeSpec.placementLabel})
@@ -1418,8 +1418,8 @@ export function Lesson3CraftAssetStep({
                 </div>
               ) : existingRef ? (
                 <div className="flex flex-col items-center gap-3 w-full">
-                  <div className="max-h-48 max-w-full flex items-center justify-center">
-                    {renderAssetPreview(existingRef, 'max-h-48 max-w-full object-contain drop-shadow-md')}
+                  <div className="max-h-60 max-w-full flex items-center justify-center">
+                    {renderAssetPreview(existingRef, 'max-h-60 max-w-full object-contain drop-shadow-md')}
                   </div>
                   <div className="rounded-xl bg-white/95 border border-[#DFE9E7] px-3.5 py-1.5 text-xs font-bold text-[#263D45] shadow-xs">
                     {resolvePlatformTitle()} · {sizeSpec.ratioLabel} ({sizeSpec.placementLabel})
@@ -1864,19 +1864,19 @@ export function Lesson3CraftAssetStep({
           </div>
 
           {!existingRef ? (
-            <div className="h-48 rounded-2xl border border-dashed border-[#B7D1CD] bg-white flex flex-col items-center justify-center p-4 text-center gap-2">
-              <Sparkles className="w-7 h-7 text-[#20B5A7]" />
+            <div className="h-56 rounded-2xl border border-dashed border-[#B7D1CD] bg-white flex flex-col items-center justify-center p-5 text-center gap-2">
+              <Sparkles className="w-8 h-8 text-[#20B5A7]" />
               <p className="text-xs text-[#667D82]">
                 Загрузи прозрачный PNG или выбери из Библиотеки — здесь сразу появится живое превью.
               </p>
             </div>
           ) : craftKind === 'bonus' ? (
             <div className="space-y-2.5">
-              <div className="h-44 rounded-2xl border border-[#DFE9E7] bg-gradient-to-b from-[#FFFDF4] to-white flex flex-col items-center justify-center gap-2 p-4">
-                <div className="w-20 h-20 rounded-2xl border border-[#F3C54A]/60 bg-white flex items-center justify-center p-2 shadow-xs">
+              <div className="h-56 rounded-2xl border border-[#DFE9E7] bg-gradient-to-b from-[#FFFDF4] to-white flex flex-col items-center justify-center gap-2.5 p-4">
+                <div className="w-28 h-28 rounded-2xl border border-[#F3C54A]/60 bg-white flex items-center justify-center p-2.5 shadow-xs">
                   {renderAssetPreview(existingRef, 'w-full h-full object-contain')}
                 </div>
-                <div className="text-xs font-extrabold text-[#263D45]">
+                <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
                   {activeBonusMeta.title}
                 </div>
               </div>
@@ -1884,11 +1884,11 @@ export function Lesson3CraftAssetStep({
             </div>
           ) : (
             <div className="space-y-2.5">
-              <div className="h-44 rounded-2xl border border-[#DFE9E7] bg-gradient-to-b from-[#EEF8F6] to-white flex flex-col items-center justify-end p-4">
-                <div className="w-24 h-24 flex items-end justify-center mb-[-2px]">
+              <div className="h-56 rounded-2xl border border-[#DFE9E7] bg-gradient-to-b from-[#EEF8F6] to-white flex flex-col items-center justify-end p-4">
+                <div className="w-32 h-32 flex items-end justify-center mb-[-2px]">
                   {renderAssetPreview(existingRef, 'max-h-full max-w-full object-contain')}
                 </div>
-                <div className="w-48 h-4 rounded-md bg-[#4E7E4C] border-t-2 border-[#7CC46B]" />
+                <div className="w-56 h-4 rounded-md bg-[#4E7E4C] border-t-2 border-[#7CC46B]" />
               </div>
               <p className="text-[11px] text-[#667D82]">
                 Слой декора · герой свободно пробегает сквозь этот объект и не задевает его.

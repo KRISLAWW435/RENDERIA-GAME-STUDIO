@@ -668,7 +668,21 @@ export function evaluateStepRequirements(
 
   if (step.interactionType === 'lesson3-intro') {
     const l3 = project.missions?.['mission-03']?.lesson3;
-    const done = Boolean(
+    const legacyDone = Boolean(
+      stepState?.status === 'self_checked' ||
+        stepState?.status === 'approved' ||
+        Boolean(project.runnerGame.introStory) ||
+        l3?.storyText !== undefined ||
+        l3?.level2Created ||
+        project.runnerGame.levels.length >= 2,
+    );
+    const challengesDone = Boolean(
+      l3?.reviewChallenge1Done && l3?.reviewChallenge2Done && l3?.reviewChallenge3Done,
+    );
+    const reviewDone = Boolean(
+      challengesDone || l3?.reviewCompleted || l3?.reviewQuizSolved || legacyDone,
+    );
+    const storyDone = Boolean(
       stepState?.status === 'self_checked' ||
         stepState?.status === 'approved' ||
         Boolean(project.runnerGame.introStory) ||
@@ -677,13 +691,20 @@ export function evaluateStepRequirements(
         project.runnerGame.levels.length >= 2,
     );
     return {
-      canAdvance: true,
-      missingItems: [],
+      canAdvance: reviewDone,
+      missingItems: reviewDone
+        ? []
+        : ['Пройди все 3 испытания на странице повторения, чтобы открыть создание вступления'],
       checklistItems: [
         {
+          id: 'l3-intro-review',
+          label: 'Пройдены 3 испытания на повторение Уроков 1 и 2',
+          done: reviewDone,
+        },
+        {
           id: 'l3-intro-story',
-          label: 'План Урока 3 и история перед началом игры настроены',
-          done,
+          label: 'Вступление перед началом игры настроено',
+          done: storyDone,
         },
       ],
     };

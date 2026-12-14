@@ -278,14 +278,17 @@ export function GoogleVidsVoiceSection({
       <div className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 max-w-3xl">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Mic className="w-4 h-4 text-[#6E52B8] shrink-0" aria-hidden="true" />
               <h4 className="font-display font-extrabold text-base text-[#263D45]">
-                Создай голос рассказчика для своей игры!
+                Хочешь, чтобы историю рассказывал голос?
               </h4>
+              <span className="px-2 py-0.5 rounded-lg bg-[#F5F2FC] border border-[#9679DD]/35 text-[11px] font-bold text-[#4B3687]">
+                Необязательно
+              </span>
             </div>
             <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-              Ты можешь добавить настоящую голосовую историю. Мы воспользуемся Google Vids: там можно выбрать голос, настроить его звучание и озвучить собственный текст.
+              Ты можешь добавить голосовую озвучку через Google Vids или оставить красивое текстовое предисловие без звука.
             </p>
           </div>
         </div>

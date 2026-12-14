@@ -251,9 +251,14 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       tasks: buildMissionBriefingItems(normalized, cfg.objectSettings, project.assets, caps),
     };
   });
+  const resolvedPanelContrast =
+    cfg.introStory?.panelContrast ||
+    project.missions?.['mission-03']?.lesson3?.storyPanelContrast ||
+    'medium';
   const introVisual = resolveGameIntroVisualStyle(
     cfg.uiConfig,
     cfg.levels[0]?.themeId || cfg.themeId || 'forest',
+    resolvedPanelContrast,
   );
   const resolvedIntroBgRef =
     cfg.introStory?.backgroundAssetId ||
@@ -1136,12 +1141,19 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             storyIntroTitle.textContent = displayTitle;
             storyIntroTitle.style.fontSize = displayTitle.length > 34 ? '19px' : '22px';
           }
+          var storyIntroPanel = document.getElementById('storyIntroPanel');
           if (storyIntroText) {
             storyIntroText.textContent = displayText;
             var len = displayText.length;
-            storyIntroText.style.fontSize = (len > 360 ? 13 : (len > 250 ? 14 : 15)) + 'px';
-            storyIntroText.style.maxHeight = len > 380 ? '150px' : '';
-            storyIntroText.style.overflowY = len > 380 ? 'auto' : 'visible';
+            storyIntroText.style.fontSize = (len > 420 ? 12 : (len > 320 ? 13 : (len > 230 ? 14 : 15))) + 'px';
+            storyIntroText.style.lineHeight = len > 340 ? '1.38' : '1.46';
+            storyIntroText.style.maxHeight = '';
+            storyIntroText.style.overflowY = 'visible';
+            if (storyIntroPanel) {
+              storyIntroPanel.style.width = len > 340 ? '748px' : '700px';
+              storyIntroPanel.style.maxWidth = len > 340 ? '82%' : '74%';
+              storyIntroPanel.style.padding = len > 340 ? '14px 20px' : '16px 22px';
+            }
           }
           if (storyVoiceControls) {
             var hasVoiceAudio = Boolean(intro && intro.voiceEnabled && intro.audioAssetId && CUSTOM_AUDIO[intro.audioAssetId]);

@@ -2184,6 +2184,11 @@ export function normalizeLoadedProject(project: Project): Project {
             ...(existingIntro.backgroundAssetId
               ? { backgroundAssetId: existingIntro.backgroundAssetId }
               : {}),
+            ...(existingIntro.panelContrast
+              ? { panelContrast: existingIntro.panelContrast }
+              : legacyL3?.storyPanelContrast
+                ? { panelContrast: legacyL3.storyPanelContrast }
+                : {}),
             ...(existingIntro.storyDirection
               ? { storyDirection: existingIntro.storyDirection }
               : {}),
@@ -2245,6 +2250,9 @@ export function normalizeLoadedProject(project: Project): Project {
               'Начало приключения',
             text: legacyLvlStory?.text || legacyL3?.storyText || '',
             ...(fallbackBg ? { backgroundAssetId: fallbackBg } : {}),
+            ...(legacyL3?.storyPanelContrast
+              ? { panelContrast: legacyL3.storyPanelContrast }
+              : {}),
             ...(legacyLvlStory?.presetId || legacyL3?.storyPresetId
               ? { storyDirection: legacyLvlStory?.presetId || legacyL3?.storyPresetId }
               : {}),
@@ -2306,6 +2314,35 @@ export function normalizeLoadedProject(project: Project): Project {
       migratedFromSixStage: pipeline.migratedFromSixStage ?? isSixStageMigration,
       mishaBuildDone: inferredMishaDone,
     },
+    ...(project.lesson3ReviewReflection
+      ? {
+          lesson3ReviewReflection: {
+            abilities: Array.isArray(project.lesson3ReviewReflection.abilities)
+              ? project.lesson3ReviewReflection.abilities.filter(
+                  (item): item is string => typeof item === 'string',
+                )
+              : [],
+            ...(typeof project.lesson3ReviewReflection.abilitiesCustom === 'string'
+              ? { abilitiesCustom: project.lesson3ReviewReflection.abilitiesCustom }
+              : {}),
+            ...(typeof project.lesson3ReviewReflection.likedMost === 'string'
+              ? { likedMost: project.lesson3ReviewReflection.likedMost }
+              : {}),
+            ...(typeof project.lesson3ReviewReflection.likedMostCustom === 'string'
+              ? { likedMostCustom: project.lesson3ReviewReflection.likedMostCustom }
+              : {}),
+            ...(typeof project.lesson3ReviewReflection.hardestPart === 'string'
+              ? { hardestPart: project.lesson3ReviewReflection.hardestPart }
+              : {}),
+            ...(typeof project.lesson3ReviewReflection.hardestPartCustom === 'string'
+              ? { hardestPartCustom: project.lesson3ReviewReflection.hardestPartCustom }
+              : {}),
+            ...(typeof project.lesson3ReviewReflection.updatedAt === 'string'
+              ? { updatedAt: project.lesson3ReviewReflection.updatedAt }
+              : {}),
+          },
+        }
+      : {}),
     experienceMode: project.experienceMode || 'base',
   };
 }

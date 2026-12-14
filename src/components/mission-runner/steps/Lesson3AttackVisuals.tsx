@@ -281,8 +281,8 @@ export function NormalizedPoseStageCanvas({
   animState,
   normMeta,
   virtualSize = DEFAULT_VIRTUAL_SPRITE_SIZE,
-  width = 220,
-  height = 180,
+  width = 300,
+  height = 220,
 }: {
   imageUrl: string;
   animState: 'idle' | 'attack';
@@ -308,7 +308,7 @@ export function NormalizedPoseStageCanvas({
           ctx.fillRect(x, y, cell, cell);
         }
       }
-      const boxSide = Math.min(height - 34, 134);
+      const boxSide = Math.min(height - 38, 168);
       const boxLeft = (width - boxSide) * 0.5;
       const groundY = height - 20;
       const boxTop = groundY - boxSide;
@@ -338,7 +338,7 @@ export function NormalizedPoseStageCanvas({
     img.onload = () => {
       if (cancelled) return;
       drawEmpty();
-      const boxSide = Math.min(height - 34, 134);
+      const boxSide = Math.min(height - 38, 168);
       const groundY = height - 20;
       const anchorX = width * 0.5;
       const rect = computeVirtualSpriteDrawRect({
@@ -379,7 +379,7 @@ export function NormalizedPoseStageCanvas({
       ref={canvasRef}
       width={width}
       height={height}
-      className="w-full max-w-[220px] h-auto rounded-xl border border-[#DFE9E7] mx-auto block"
+      className="w-full max-w-[300px] h-auto rounded-xl border border-[#DFE9E7] mx-auto block"
     />
   );
 }
@@ -909,7 +909,7 @@ export function MeleeEffectPreviewCanvas({
       ref={canvasRef}
       width={200}
       height={120}
-      className="w-full max-w-[220px] h-auto rounded-xl border border-white/10 mx-auto block"
+      className="w-full max-w-[300px] h-auto rounded-xl border border-white/10 mx-auto block"
     />
   );
 }

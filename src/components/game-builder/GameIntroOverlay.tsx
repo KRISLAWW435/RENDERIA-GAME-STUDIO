@@ -118,9 +118,15 @@ export function GameIntroOverlay({
     cfg.startScreen.backgroundRef ||
     'preset:bg:forest';
 
+  const resolvedContrast =
+    intro?.panelContrast ||
+    project.missions?.['mission-03']?.lesson3?.storyPanelContrast ||
+    'medium';
+
   const visual = resolveGameIntroVisualStyle(
     cfg.uiConfig,
     level1?.themeId || cfg.themeId || 'forest',
+    resolvedContrast,
   );
 
   const gameLabel =
@@ -248,10 +254,13 @@ export function GameIntroOverlay({
       ? propStageScale
       : measuredScale;
 
-  // Adaptive logical typography inside 960x540 space so standard stories fit in <=4 lines with zero scrollbars
+  // Adaptive logical typography inside 960x540 space so stories fit cleanly with zero internal scrollbars
   const charLen = bodyText.length;
-  const bodyFontSizePx = charLen > 360 ? 13 : charLen > 250 ? 14 : 15;
+  const bodyFontSizePx = charLen > 420 ? 12 : charLen > 320 ? 13 : charLen > 230 ? 14 : 15;
   const titleFontSizePx = displayTitle.length > 34 ? 19 : 22;
+  const panelWidthPx = charLen > 340 ? 748 : 700;
+  const panelMaxWidthPct = charLen > 340 ? '82%' : '74%';
+  const panelPaddingCss = charLen > 340 ? '14px 20px' : '16px 22px';
 
   return (
     <div
@@ -303,10 +312,10 @@ export function GameIntroOverlay({
           data-testid="game-intro-story-panel"
           className="pointer-events-auto absolute left-1/2 -translate-x-1/2 backdrop-blur-md text-left"
           style={{
-            bottom: '22px',
-            width: '700px',
-            maxWidth: '74%',
-            padding: '16px 22px',
+            bottom: '20px',
+            width: `${panelWidthPx}px`,
+            maxWidth: panelMaxWidthPct,
+            padding: panelPaddingCss,
             background: visual.panelBgCss,
             border: visual.panelBorderCss,
             borderRadius: visual.panelRadiusCss,
@@ -389,16 +398,15 @@ export function GameIntroOverlay({
             />
           </div>
 
-          {/* Story Narrative (no internal scrollbar for standard stories) */}
+          {/* Story Narrative (adaptive sizing, no internal vertical scrollbar) */}
           <p
             data-testid="game-intro-story-text"
             className="whitespace-pre-line font-medium"
             style={{
               color: visual.textColor,
               fontSize: `${bodyFontSizePx}px`,
-              lineHeight: 1.46,
-              maxHeight: charLen > 380 ? '150px' : undefined,
-              overflowY: charLen > 380 ? 'auto' : 'visible',
+              lineHeight: charLen > 340 ? 1.38 : 1.46,
+              overflowY: 'visible',
             }}
           >
             {bodyText}

@@ -740,7 +740,7 @@ export function HeroPoseWorkshopStep({
           </div>
           <p className="text-xs text-[#667D82]">
             Один промпт → одна поза → одно изображение — или создай сразу 6 кадров бега из короткого видео.
-            {project.experienceMode !== 'pro' && ' Пятая поза (Fall) — по желанию.'}
+            {' Пятая поза (Fall) — по желанию.'}
           </p>
         </div>
 
@@ -848,13 +848,13 @@ export function HeroPoseWorkshopStep({
             project={project}
             activeLevelIndex={0}
             previewTarget="level"
-            allowDebugToggles={project.experienceMode === 'pro'}
+            allowDebugToggles={false}
             defaultShowSafeZones={false}
           />
         </div>
       )}
 
-      {/* 3. Sequential Pose Cards (1..4 mandatory + 5 Fall optional/PRO) */}
+      {/* 3. Sequential Pose Cards (1..4 mandatory + 5 Fall optional) */}
       <div className="space-y-5">
         {POSE_GUIDE_ORDER.map((poseKey) => {
           const meta = POSE_GUIDE_META[poseKey];
@@ -862,9 +862,7 @@ export function HeroPoseWorkshopStep({
           const badge = STATUS_BADGE_MAP[status];
           const slotMeta = cfg.character.poseWorkflow?.[poseKey];
           const currentRef = cfg.character.poses[poseKey];
-          const isRequired =
-            meta.requiredInBase ||
-            (project.experienceMode === 'pro' && !cfg.character.singlePoseMode);
+          const isRequired = meta.requiredInBase;
 
           const singlePosePrompt = buildSinglePoseRussianPrompt(
             brief,
@@ -893,7 +891,7 @@ export function HeroPoseWorkshopStep({
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-extrabold text-[#168E86]">
-                      Поза {meta.order} из 5 · {isRequired ? 'Обязательная' : 'Бонус / PRO'}
+                      Поза {meta.order} из 5 · {isRequired ? 'Обязательная' : 'По желанию'}
                     </span>
                     <span
                       className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold ${badge.className}`}

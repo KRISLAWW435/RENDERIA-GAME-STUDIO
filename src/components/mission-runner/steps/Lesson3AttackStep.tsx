@@ -1110,14 +1110,14 @@ export function Lesson3AttackStep({
             </p>
           </div>
           {resolvedIdleUrl && (
-            <div className="flex items-center gap-2 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] px-2.5 py-1.5 shrink-0">
+            <div className="flex items-center gap-2.5 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] px-3 py-2 shrink-0">
               <img
                 src={resolvedIdleUrl}
                 alt={heroDisplayName}
                 referrerPolicy="no-referrer"
-                className="w-10 h-10 object-contain"
+                className="w-14 h-14 object-contain"
               />
-              <span className="text-[11px] font-bold text-[#4C656C] pr-1">
+              <span className="text-xs font-bold text-[#4C656C] pr-1">
                 Твой герой
               </span>
             </div>
@@ -1431,7 +1431,7 @@ export function Lesson3AttackStep({
                 virtualSize={virtualSize}
               />
             ) : (
-              <div className="h-[180px] rounded-xl bg-white border border-dashed border-[#B7D1CD] flex flex-col items-center justify-center p-4 text-center gap-2">
+              <div className="h-[220px] rounded-xl bg-white border border-dashed border-[#B7D1CD] flex flex-col items-center justify-center p-4 text-center gap-2">
                 <span className="text-xs text-[#667D82]">
                   {idleCheckDone ? 'Базовый спрайт не выбран' : 'Загружаем базовый спрайт...'}
                 </span>
@@ -1503,7 +1503,7 @@ export function Lesson3AttackStep({
                 virtualSize={virtualSize}
               />
             ) : (
-              <div className="h-[180px] rounded-xl bg-white border border-dashed border-[#20B5A7]/40 flex flex-col items-center justify-center p-4 text-center gap-1.5">
+              <div className="h-[220px] rounded-xl bg-white border border-dashed border-[#20B5A7]/40 flex flex-col items-center justify-center p-4 text-center gap-1.5">
                 <Sparkles className="w-6 h-6 text-[#20B5A7]" />
                 <div className="text-xs font-bold text-[#4C656C]">
                   Загрузи картинку позы атаки (PNG)
@@ -2143,7 +2143,7 @@ export function Lesson3AttackStep({
                     </span>
                   </div>
 
-                  <div className="relative flex items-center justify-center w-24 h-24">
+                  <div className="relative flex items-center justify-center w-28 h-28">
                     {projGlow && (
                       <div
                         className="absolute rounded-full pointer-events-none animate-pulse"
@@ -2393,7 +2393,7 @@ export function Lesson3AttackStep({
             data-testid="mark-attack-success-note"
             className="rounded-2xl border border-[#20B5A7]/45 bg-[#EAF8F6] p-3.5 flex items-center gap-3"
           >
-            <div className="w-12 h-12 rounded-xl bg-white border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-end justify-center">
+            <div className="w-16 h-16 rounded-xl bg-white border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-end justify-center">
               <SpriteImage
                 spriteKey={getMarkSpriteKey('celebrating')}
                 alt="Марк поздравляет с атакой"

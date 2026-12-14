@@ -161,3 +161,21 @@ test('Unified Lesson Mode: Lesson 2 has 8 sequential steps and Mark never points
     );
   }
 });
+
+test('Unified Lesson Mode: Lesson 3 hides left MoodboardSidebar and uses full 12-column task width', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const source = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/MissionRunner.tsx'),
+    'utf8',
+  );
+  assert.match(source, /const\s+isLesson3\s*=\s*mission\.id\s*===\s*'mission-03'/);
+  assert.match(
+    source,
+    /const\s+hideMoodboardSidebar\s*=\s*isStartScreenPipeline\s*\|\|\s*isLesson3/,
+  );
+  assert.match(
+    source,
+    /hideMoodboardSidebar\s*\?\s*'xl:col-span-12'\s*:\s*'xl:col-span-9'/,
+  );
+});

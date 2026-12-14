@@ -802,7 +802,7 @@ export function validateStoryIntroInputs(title: string, text: string): StoryVali
   }
 
   let textWarning: string | undefined;
-  if (charCount > 360 || sentenceCount > 4) {
+  if (charCount > 350 || sentenceCount > 4) {
     textWarning =
       'История получилась длинной. Попробуй сократить её до 2–4 коротких предложений (до 350 символов), чтобы текст целиком помещался на экране.';
   }

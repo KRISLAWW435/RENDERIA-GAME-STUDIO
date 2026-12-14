@@ -1,9 +1,15 @@
-import type { GameUiConfig, GameUiThemeId, ThemeId } from '../types/project';
+import type {
+  GameIntroPanelContrast,
+  GameUiConfig,
+  GameUiThemeId,
+  ThemeId,
+} from '../types/project';
 import { GAME_UI_THEMES } from './gameUiThemes';
 
 export interface GameIntroVisualStyle {
   uiThemeId: GameUiThemeId;
   worldThemeId: ThemeId;
+  panelContrast: GameIntroPanelContrast;
   fontFamilyCss: string;
   displayFontCss: string;
   scrimGradientCss: string;
@@ -87,24 +93,37 @@ function getWorldTint(worldThemeId: ThemeId): {
   }
 }
 
+function adjustPanelAlpha(rgbaColor: string, contrast: GameIntroPanelContrast): string {
+  const alphaByContrast: Record<GameIntroPanelContrast, number> = {
+    soft: 0.72,
+    medium: 0.88,
+    strong: 0.96,
+  };
+  const nextAlpha = alphaByContrast[contrast];
+  return rgbaColor.replace(/,\s*0?\.\d+\)$/, `, ${nextAlpha.toFixed(2)})`);
+}
+
 export function resolveGameIntroVisualStyle(
   uiConfig?: Partial<GameUiConfig>,
   worldThemeId: ThemeId = 'forest',
+  panelContrast: GameIntroPanelContrast = 'medium',
 ): GameIntroVisualStyle {
   const uiThemeId: GameUiThemeId = uiConfig?.themeId || 'adventure';
   const preset = GAME_UI_THEMES.find((t) => t.id === uiThemeId) ?? GAME_UI_THEMES[0];
   const worldTint = getWorldTint(worldThemeId);
-  const scrimGradientCss = `linear-gradient(180deg, ${worldTint.topRgba} 0%, ${worldTint.midRgba} 44%, ${worldTint.bottomRgba} 100%)`;
+  const midStop = panelContrast === 'strong' ? '38%' : panelContrast === 'soft' ? '52%' : '44%';
+  const scrimGradientCss = `linear-gradient(180deg, ${worldTint.topRgba} 0%, ${worldTint.midRgba} ${midStop}, ${worldTint.bottomRgba} 100%)`;
 
   if (uiThemeId === 'pixel') {
     const accent = uiConfig?.accentColor || '#FFD541';
     return {
       uiThemeId,
       worldThemeId,
+      panelContrast,
       fontFamilyCss: preset.fontFamilyCss,
       displayFontCss: preset.displayFontCss,
       scrimGradientCss,
-      panelBgCss: 'rgba(19, 23, 44, 0.92)',
+      panelBgCss: adjustPanelAlpha('rgba(19, 23, 44, 0.92)', panelContrast),
       panelBorderCss: `3px solid ${accent}`,
       panelRadiusCss: '6px',
       panelShadowCss: `0 0 0 3px #0B0E1D, 0 18px 40px rgba(0, 0, 0, 0.55)`,
@@ -130,10 +149,11 @@ export function resolveGameIntroVisualStyle(
     return {
       uiThemeId,
       worldThemeId,
+      panelContrast,
       fontFamilyCss: preset.fontFamilyCss,
       displayFontCss: preset.displayFontCss,
       scrimGradientCss,
-      panelBgCss: 'rgba(28, 17, 56, 0.88)',
+      panelBgCss: adjustPanelAlpha('rgba(28, 17, 56, 0.88)', panelContrast),
       panelBorderCss: `1.5px solid rgba(192, 132, 252, 0.55)`,
       panelRadiusCss: '22px',
       panelShadowCss: '0 22px 48px rgba(10, 6, 26, 0.62), inset 0 1px 0 rgba(255,255,255,0.18)',
@@ -159,10 +179,11 @@ export function resolveGameIntroVisualStyle(
     return {
       uiThemeId,
       worldThemeId,
+      panelContrast,
       fontFamilyCss: preset.fontFamilyCss,
       displayFontCss: preset.displayFontCss,
       scrimGradientCss,
-      panelBgCss: 'rgba(8, 19, 34, 0.90)',
+      panelBgCss: adjustPanelAlpha('rgba(8, 19, 34, 0.90)', panelContrast),
       panelBorderCss: `1.5px solid ${accent}99`,
       panelRadiusCss: '14px',
       panelShadowCss: `0 0 28px ${accent}2E, 0 20px 44px rgba(0, 0, 0, 0.58)`,
@@ -188,10 +209,11 @@ export function resolveGameIntroVisualStyle(
     return {
       uiThemeId,
       worldThemeId,
+      panelContrast,
       fontFamilyCss: preset.fontFamilyCss,
       displayFontCss: preset.displayFontCss,
       scrimGradientCss,
-      panelBgCss: 'rgba(255, 248, 251, 0.95)',
+      panelBgCss: adjustPanelAlpha('rgba(255, 248, 251, 0.95)', panelContrast === 'soft' ? 'medium' : panelContrast),
       panelBorderCss: `2px solid ${accent}66`,
       panelRadiusCss: '26px',
       panelShadowCss: '0 22px 46px rgba(42, 14, 30, 0.42)',
@@ -217,10 +239,11 @@ export function resolveGameIntroVisualStyle(
     return {
       uiThemeId,
       worldThemeId,
+      panelContrast,
       fontFamilyCss: preset.fontFamilyCss,
       displayFontCss: preset.displayFontCss,
       scrimGradientCss,
-      panelBgCss: 'rgba(15, 24, 34, 0.86)',
+      panelBgCss: adjustPanelAlpha('rgba(15, 24, 34, 0.86)', panelContrast),
       panelBorderCss: '1px solid rgba(255, 255, 255, 0.18)',
       panelRadiusCss: '20px',
       panelShadowCss: '0 20px 44px rgba(0, 0, 0, 0.45)',
@@ -246,10 +269,11 @@ export function resolveGameIntroVisualStyle(
   return {
     uiThemeId,
     worldThemeId,
+    panelContrast,
     fontFamilyCss: preset.fontFamilyCss,
     displayFontCss: preset.displayFontCss,
     scrimGradientCss,
-    panelBgCss: 'rgba(21, 31, 28, 0.88)',
+    panelBgCss: adjustPanelAlpha('rgba(21, 31, 28, 0.88)', panelContrast),
     panelBorderCss: `1.5px solid ${accent}66`,
     panelRadiusCss: '22px',
     panelShadowCss: '0 22px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255,255,255,0.12)',

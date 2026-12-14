@@ -702,6 +702,7 @@ test('Lesson 3 HTML Export: embeds game-opening introStory splash, Lower Story P
       enabled: true,
       title: 'Тайна Волшебного леса',
       text: 'В далёком Волшебном лесу исчезли светящиеся кристаллы, и наш герой отправляется на поиски.',
+      panelContrast: 'strong',
       storyDirection: 'treasure',
       voiceEnabled: true,
       voiceSource: 'tts',
@@ -713,7 +714,10 @@ test('Lesson 3 HTML Export: embeds game-opening introStory splash, Lower Story P
     assert.ok(exported.html.includes('storyVoiceControls'));
     assert.ok(exported.html.includes('startIntroVoice'));
     assert.ok(exported.html.includes('stopIntroVoice'));
-    assert.ok(exported.html.includes('commitStartFromIntro'));
+    assert.ok(exported.html.includes('openMissionBriefingModal'));
+    assert.ok(exported.html.includes('commitStartFromBriefing'));
+    assert.ok(exported.html.includes('0.96'));
+    assert.ok(!exported.html.includes("overflowY = len > 380 ? 'auto'"));
     assert.ok(exported.html.includes('launchLocked'));
     assert.ok(!exported.html.includes('menuLevelPicker'));
     assert.ok(exported.html.includes('Начать приключение'));
@@ -898,3 +902,283 @@ test('Lesson 3 Melee Attack Customization: preserves visual effects (sparks/arc/
   assert.ok(soundStepSrc.includes('melee-test-sound-btn'));
   assert.ok(soundStepSrc.includes('projectile-test-sound-btn'));
 });
+
+test('Lesson 3 Stage 1 Two-Page Rework: enforces 3 review challenges, persists reflection with custom answers, preserves contrast & backwards compatibility, and removes mode switcher', async () => {
+  const { MISSION_03_V3 } = await import('../src/data/missionsV3.ts');
+  const { evaluateStepRequirements } = await import('../src/utils/stepGating.ts');
+  const { resolveGameIntroVisualStyle } = await import('../src/utils/gameIntroTheme.ts');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  assert.equal(MISSION_03_V3.steps.length, 9);
+  const introStep = MISSION_03_V3.steps[0];
+  assert.equal(introStep.id, 'm3-s0-intro');
+  assert.equal(introStep.title, 'Ты уже создал свою игру. Что дальше?');
+
+  // Fresh project must complete all 3 review challenges before step gating marks Page 1 complete
+  const freshProj = createNewProject('Мила', 'Соколова');
+  freshProj.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+  const freshEval = evaluateStepRequirements(freshProj, MISSION_03_V3, introStep);
+  assert.equal(freshEval.canAdvance, false);
+  assert.equal(freshEval.checklistItems[0]?.id, 'l3-intro-review');
+  assert.equal(freshEval.checklistItems[0]?.done, false);
+
+  // Partial challenges (2 of 3) still keep Page 1 locked
+  freshProj.missions['mission-03'] = {
+    missionId: 'mission-03',
+    status: 'in_progress',
+    steps: {},
+    lesson3: {
+      introActivePage: 'review',
+      reviewChallenge1Done: true,
+      reviewChallenge1Matches: { bg: 'bg', title: 'title', play: 'play', hero: 'hero' },
+      reviewChallenge2Done: true,
+      reviewChallenge2Matches: { idle: 'idle', run: 'run', jump: 'jump', fall: 'fall' },
+      reviewChallenge2QuestionAnswer: 'a',
+      reviewChallenge3Done: false,
+    },
+  };
+  assert.equal(evaluateStepRequirements(freshProj, MISSION_03_V3, introStep).canAdvance, false);
+
+  // Completing all 3 challenges + structured reflection with custom answers persists across normalization without affecting coins
+  const coinsBefore = freshProj.coins.balance;
+  freshProj.missions['mission-03'].lesson3 = {
+    ...freshProj.missions['mission-03'].lesson3,
+    introActivePage: 'story',
+    reviewChallenge3Done: true,
+    reviewChallenge3Answers: ['add_platform', 'fix_obstacle'],
+    reviewCompleted: true,
+    storyPanelContrast: 'strong',
+  };
+  freshProj.lesson3ReviewReflection = {
+    abilities: ['создавать героя', 'строить игровой уровень', '__custom__'],
+    abilitiesCustom: 'Придумал историю про сову',
+    likedMost: '__custom__',
+    likedMostCustom: 'Настраивать прыжки и бонусы',
+    hardestPart: 'настроить анимацию и кадры',
+    updatedAt: '2026-12-14T10:00:00.000Z',
+  };
+  freshProj.runnerGame.introStory = {
+    enabled: true,
+    title: 'Тайна поляны',
+    text: 'Наш герой выходит из леса навстречу приключениям.',
+    panelContrast: 'strong',
+    storyDirection: 'explore',
+  };
+  const reloaded = normalizeLoadedProject(freshProj);
+  assert.equal(reloaded.coins.balance, coinsBefore);
+  assert.equal(reloaded.missions['mission-03']?.lesson3?.reviewChallenge1Done, true);
+  assert.equal(reloaded.missions['mission-03']?.lesson3?.reviewChallenge2Done, true);
+  assert.equal(reloaded.missions['mission-03']?.lesson3?.reviewChallenge3Done, true);
+  assert.deepEqual(reloaded.missions['mission-03']?.lesson3?.reviewChallenge3Answers, [
+    'add_platform',
+    'fix_obstacle',
+  ]);
+  assert.equal(reloaded.missions['mission-03']?.lesson3?.introActivePage, 'story');
+  assert.equal(reloaded.lesson3ReviewReflection?.abilitiesCustom, 'Придумал историю про сову');
+  assert.equal(reloaded.lesson3ReviewReflection?.likedMostCustom, 'Настраивать прыжки и бонусы');
+  assert.equal(reloaded.lesson3ReviewReflection?.hardestPart, 'настроить анимацию и кадры');
+  assert.equal(reloaded.runnerGame.introStory?.panelContrast, 'strong');
+  assert.equal(evaluateStepRequirements(reloaded, MISSION_03_V3, introStep).canAdvance, true);
+
+  // Legacy projects with reviewQuizSolved still pass gating seamlessly
+  const legacyQuizProj = createNewProject('Илья', 'Новиков');
+  legacyQuizProj.missions['mission-03'] = {
+    missionId: 'mission-03',
+    status: 'in_progress',
+    steps: {},
+    lesson3: { reviewQuizSolved: true },
+  };
+  assert.equal(evaluateStepRequirements(legacyQuizProj, MISSION_03_V3, introStep).canAdvance, true);
+
+  // Panel contrast modifies panel opacity smoothly
+  const softStyle = resolveGameIntroVisualStyle(reloaded.runnerGame.uiConfig, 'forest', 'soft');
+  const strongStyle = resolveGameIntroVisualStyle(reloaded.runnerGame.uiConfig, 'forest', 'strong');
+  assert.notEqual(softStyle.panelBgCss, strongStyle.panelBgCss);
+  assert.ok(strongStyle.panelBgCss.includes('0.96'));
+  assert.ok(softStyle.panelBgCss.includes('0.72'));
+
+  // Verify Page 1 content, 3 challenges, structured reflection, updated 7 cards, and Page 2 isolation
+  const reviewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3ReviewPage.tsx'),
+    'utf8',
+  );
+  assert.ok(reviewSrc.includes('Вспомни, что ты уже умеешь'));
+  assert.ok(reviewSrc.includes('А знаешь, как игра оживляет персонажа?'));
+  assert.ok(reviewSrc.includes('Проверь, что ты запомнил!'));
+  assert.ok(reviewSrc.includes('Из чего состоит стартовый экран игры?'));
+  assert.ok(reviewSrc.includes('Соедини движение и позу героя'));
+  assert.ok(
+    reviewSrc.includes(
+      'Представь, что мы оставили только одну картинку героя. Сможет ли он продолжать двигаться по уровню? Что изменится?',
+    ),
+  );
+  assert.ok(reviewSrc.includes('Сможет ли герой добраться до финиша?'));
+  assert.ok(reviewSrc.includes('Оглянись назад: что ты уже умеешь?'));
+  assert.ok(reviewSrc.includes('Напиши, что именно тебе понравилось'));
+  assert.ok(reviewSrc.includes('Создай позу атаки и научи героя побеждать противников'));
+  assert.ok(reviewSrc.includes('Собери новое приключение из созданных материалов'));
+  assert.ok(reviewSrc.includes('Я готов! Перейти к созданию вступления'));
+  assert.equal(reviewSrc.includes('GoogleVidsVoiceSection'), false);
+  assert.equal(reviewSrc.includes('PlayPreviewStage'), false);
+
+  const introSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3IntroStep.tsx'),
+    'utf8',
+  );
+  assert.ok(introSrc.includes('Зачем нужно вступление?'));
+  assert.ok(introSrc.includes('Контрастность текстовой панели'));
+  assert.ok(introSrc.includes('Сохранить и перейти к атаке героя'));
+
+  // Verify Базовый / PRO UI switcher is completely removed from MissionRunner, PromptBuilder, and HeroPoseWorkshopStep
+  const missionRunnerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/MissionRunner.tsx'),
+    'utf8',
+  );
+  assert.equal(missionRunnerSrc.includes('>Базовый<'), false);
+  assert.equal(missionRunnerSrc.includes('>PRO<'), false);
+
+  const promptBuilderSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/PromptBuilder.tsx'),
+    'utf8',
+  );
+  assert.equal(promptBuilderSrc.includes('PRO-шпаргалка'), false);
+
+  const poseWorkshopSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/HeroPoseWorkshopStep.tsx'),
+    'utf8',
+  );
+  assert.equal(poseWorkshopSrc.includes('Бонус / PRO'), false);
+});
+
+test('Lesson 3 Mark Challenges Enhancements: Challenge 1-3 evaluators, hidden Challenge 2 state names pre-match, multi-select checkboxes, and local animations', async () => {
+  const {
+    CHALLENGE1_TARGETS,
+    CHALLENGE2_QUESTION_OPTIONS,
+    CHALLENGE2_TARGETS,
+    CHALLENGE3_OPTIONS,
+    evaluateChallenge1Matches,
+    evaluateChallenge2Matches,
+    evaluateChallenge3Selection,
+  } = await import('../src/utils/lesson3ReviewChallenges.ts');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  // Challenge 1 evaluator
+  assert.equal(CHALLENGE1_TARGETS.length, 4);
+  assert.equal(
+    evaluateChallenge1Matches({ bg: 'bg', title: 'title', play: 'play', hero: 'hero' }),
+    true,
+  );
+  assert.equal(
+    evaluateChallenge1Matches({ bg: 'title', title: 'bg', play: 'play', hero: 'hero' }),
+    false,
+  );
+
+  // Challenge 2 evaluator & question options
+  assert.equal(CHALLENGE2_TARGETS.length, 4);
+  assert.equal(
+    evaluateChallenge2Matches({ idle: 'idle', run: 'run', jump: 'jump', fall: 'fall' }),
+    true,
+  );
+  assert.equal(
+    evaluateChallenge2Matches({ idle: 'run', run: 'idle', jump: 'jump', fall: 'fall' }),
+    false,
+  );
+  assert.deepEqual(
+    CHALLENGE2_QUESTION_OPTIONS.map((o) => o.id),
+    ['a', 'b', 'c'],
+  );
+
+  // Challenge 3 multi-select evaluator: must fix BOTH chasm AND landing obstacle, without change_bg
+  assert.equal(CHALLENGE3_OPTIONS.length, 4);
+  assert.deepEqual(evaluateChallenge3Selection([]), {
+    solved: false,
+    hasGapFix: false,
+    hasObstacleFix: false,
+    hasInvalidBgOption: false,
+    status: 'empty',
+  });
+  assert.equal(evaluateChallenge3Selection(['add_platform']).solved, false);
+  assert.equal(evaluateChallenge3Selection(['add_platform']).status, 'partial_gap_only');
+  assert.equal(evaluateChallenge3Selection(['shorten_gap']).solved, false);
+  assert.equal(evaluateChallenge3Selection(['shorten_gap']).status, 'partial_gap_only');
+  assert.equal(evaluateChallenge3Selection(['fix_obstacle']).solved, false);
+  assert.equal(evaluateChallenge3Selection(['fix_obstacle']).status, 'partial_obstacle_only');
+  assert.equal(
+    evaluateChallenge3Selection(['add_platform', 'fix_obstacle', 'change_bg']).solved,
+    false,
+  );
+  assert.equal(
+    evaluateChallenge3Selection(['add_platform', 'fix_obstacle', 'change_bg']).status,
+    'invalid_bg',
+  );
+  assert.equal(evaluateChallenge3Selection(['change_bg']).status, 'invalid_bg');
+  assert.equal(evaluateChallenge3Selection(['add_platform', 'fix_obstacle']).solved, true);
+  assert.equal(evaluateChallenge3Selection(['shorten_gap', 'fix_obstacle']).solved, true);
+  assert.equal(
+    evaluateChallenge3Selection(['add_platform', 'shorten_gap', 'fix_obstacle']).solved,
+    true,
+  );
+
+  // Verify UI copy, hidden state badges pre-match, checkboxes, and visual simulation controls
+  const reviewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3ReviewPage.tsx'),
+    'utf8',
+  );
+  const visualsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3ChallengeVisuals.tsx'),
+    'utf8',
+  );
+
+  // Challenge 1 updated copy (no repetition) + visual simulation
+  assert.equal(reviewSrc.includes('название знакомит игрока с названием'), false);
+  assert.ok(
+    reviewSrc.includes('Отлично! Ты правильно разобрался в устройстве игрового меню!'),
+  );
+  assert.ok(reviewSrc.includes('Название позволяет узнать, как называется твоя игра.'));
+  assert.ok(reviewSrc.includes('Challenge1StartMenuDemo'));
+  assert.ok(visualsSrc.includes('1. Появляется фон мира'));
+  assert.ok(visualsSrc.includes('6. Открывается первый уровень игры'));
+  assert.ok(visualsSrc.includes('Повторить'));
+  assert.ok(visualsSrc.includes('Остановить'));
+
+  // Challenge 2 hidden state names before match + Образец fallback badge + mode comparison demo
+  assert.ok(reviewSrc.includes('const c2ShowPoseNames = c2PosesSolved || challenge2Done'));
+  assert.ok(reviewSrc.includes('Образец'));
+  assert.ok(
+    reviewSrc.includes(
+      'Верно! Движение героя по уровню и смена его поз — разные вещи. Игра может перемещать одну картинку, но для выразительного бега нужны разные кадры.',
+    ),
+  );
+  assert.ok(reviewSrc.includes('Challenge2SpriteModeDemo'));
+  assert.ok(visualsSrc.includes('Режим 1. Один кадр'));
+  assert.ok(visualsSrc.includes('Режим 2. Несколько кадров'));
+
+  // Challenge 3 multi-select notice, real <input type="checkbox">, hints, and route simulation
+  assert.ok(
+    reviewSrc.includes('Можно выбрать несколько ответов. Отметь все подходящие решения.'),
+  );
+  assert.ok(reviewSrc.includes('type="checkbox"'));
+  assert.ok(
+    reviewSrc.includes(
+      'Ты уже исправил одну проблему. Но проверь ещё место, где герой должен приземлиться. Не забывай об опасности!',
+    ),
+  );
+  assert.ok(
+    reviewSrc.includes(
+      'Изменение фона сделает игру красивее, но сможет ли оно помочь герою перепрыгнуть пропасть?',
+    ),
+  );
+  assert.ok(
+    reviewSrc.includes(
+      'Отлично! Ты исправил маршрут и помог герою добраться до финиша. Геймдизайнер не только создаёт препятствия, но и проверяет, сможет ли игрок преодолеть их.',
+    ),
+  );
+  assert.ok(reviewSrc.includes('Challenge3RouteSimulation'));
+  assert.ok(visualsSrc.includes('Посмотреть ещё раз'));
+  assert.ok(visualsSrc.includes('Проблемный участок уровня'));
+  assert.ok(visualsSrc.includes('Исправленный маршрут'));
+});
+
+

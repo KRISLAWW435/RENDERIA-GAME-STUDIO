@@ -744,7 +744,7 @@ export function Lesson3SoundStep({
       {/* Intro Banner + Always-open "Why this matters" + Mark's 3 tasks */}
       <section className="rounded-3xl border-2 border-[#20B5A7]/40 bg-gradient-to-br from-[#EAF8F6] via-white to-[#F6F3FD] p-5 sm:p-6 space-y-5 shadow-xs">
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
-          <div className="w-20 h-20 rounded-2xl bg-white border border-[#DFE9E7] overflow-hidden shrink-0 flex items-end justify-center shadow-xs">
+          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-white border border-[#DFE9E7] overflow-hidden shrink-0 flex items-end justify-center shadow-xs">
             <SpriteImage
               spriteKey={getMarkSpriteKey('welcome')}
               alt="Марк рассказывает про звуковой дизайн"

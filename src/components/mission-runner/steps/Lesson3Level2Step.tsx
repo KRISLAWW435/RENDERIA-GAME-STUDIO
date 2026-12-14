@@ -283,7 +283,7 @@ export function Lesson3Level2Step({
         </div>
 
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3.5 rounded-2xl bg-white border border-[#DFE9E7] p-3.5">
-          <div className="w-14 h-14 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-end justify-center">
+          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/30 overflow-hidden shrink-0 flex items-end justify-center">
             <SpriteImage
               spriteKey={getMarkSpriteKey(questEval.allCompleted ? 'celebrating' : 'explaining')}
               alt="Марк помогает собрать Уровень 2"

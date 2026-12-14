@@ -835,7 +835,8 @@ export function MissionRunner({
     ? 100
     : Math.round(((activeIndex + 1) / steps.length) * 100);
   const isStartScreenPipeline = currentStep.interactionType === 'start-screen-pipeline';
-  const expMode = project.experienceMode || 'base';
+  const isLesson3 = mission.id === 'mission-03';
+  const hideMoodboardSidebar = isStartScreenPipeline || isLesson3;
   const lesson2Stage = currentStep.content.lesson2Stage as
     | 'intro-hero'
     | Lesson2WorkshopStage
@@ -867,8 +868,27 @@ export function MissionRunner({
       };
     });
   };
-  const stepHelpItems =
-    currentStep.helpSteps && currentStep.helpSteps.length > 0
+  const isLesson3Intro = currentStep.interactionType === 'lesson3-intro';
+  const m3LessonState = project.missions?.['mission-03']?.lesson3;
+  const hasLegacyL3Story = Boolean(
+    project.runnerGame.introStory || m3LessonState?.storyText?.trim() || m3LessonState?.level2Created,
+  );
+  const lesson3IntroPage: 'review' | 'story' =
+    m3LessonState?.introActivePage ?? (hasLegacyL3Story ? 'story' : 'review');
+
+  const stepHelpItems = isLesson3Intro
+    ? lesson3IntroPage === 'story'
+      ? [
+          'Выбери одно из 5 направлений истории и посмотри, как меняется завязка.',
+          'Отредактируй заголовок и 2–4 коротких предложения и проверь контрастность панели на фоне.',
+          'По желанию добавь озвучку через Google Vids или нажми «Сохранить и перейти к атаке героя».',
+        ]
+      : [
+          'Посмотри на карточках, как твой герой и уровень уже работают в игре.',
+          'Проверь живой пример смены кадров в блоке о спрайтах и анимации.',
+          'Пройди 3 испытания на повторение Уроков 1 и 2, чтобы открыть создание вступления.',
+        ]
+    : currentStep.helpSteps && currentStep.helpSteps.length > 0
       ? currentStep.helpSteps
       : currentStep.hintText
         ? [currentStep.hintText]
@@ -876,7 +896,7 @@ export function MissionRunner({
 
   return (
     <div className="space-y-4">
-      {!isStartScreenPipeline && (
+      {!hideMoodboardSidebar && (
         <div className="xl:hidden flex justify-end">
           <button
             type="button"
@@ -893,7 +913,7 @@ export function MissionRunner({
       )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {!isStartScreenPipeline && (
+        {!hideMoodboardSidebar && (
           <div
             className={`${
               sidebarOpenMobile ? 'block' : 'hidden'
@@ -906,7 +926,7 @@ export function MissionRunner({
           </div>
         )}
 
-        <div className={`${isStartScreenPipeline ? 'xl:col-span-12' : 'xl:col-span-9'} space-y-5`}>
+        <div className={`${hideMoodboardSidebar ? 'xl:col-span-12' : 'xl:col-span-9'} space-y-5`}>
       {/* Top Step Header & Progress */}
       <div className={`bg-white rounded-3xl border border-[#DFE9E7] ${isStartScreenPipeline ? 'px-4 py-3 space-y-2' : 'p-5 space-y-4'}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -962,7 +982,7 @@ export function MissionRunner({
               <span>Мои инструменты</span>
             </button>
 
-            {isStartScreenPipeline && (
+            {hideMoodboardSidebar && (
               <button
                 type="button"
                 onClick={() => {
@@ -975,37 +995,6 @@ export function MissionRunner({
                 <span>Мудборд</span>
               </button>
             )}
-
-            <div className="inline-flex rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] p-0.5 text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  onUpdateProject((prev) => ({ ...prev, experienceMode: 'base' }));
-                }}
-                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                  expMode === 'base'
-                    ? 'bg-white text-[#168E86] shadow-xs'
-                    : 'text-[#667D82]'
-                }`}
-              >
-                Базовый
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  onUpdateProject((prev) => ({ ...prev, experienceMode: 'pro' }));
-                }}
-                className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
-                  expMode === 'pro'
-                    ? 'bg-[#6E52B8] text-white shadow-xs'
-                    : 'text-[#667D82]'
-                }`}
-              >
-                PRO
-              </button>
-            </div>
           </div>
         </div>
 
@@ -1096,16 +1085,34 @@ export function MissionRunner({
               <h1
                 ref={stepHeadingRef}
                 tabIndex={-1}
-                className="font-display font-extrabold text-2xl text-[#263D45] focus:outline-none"
+                className={`font-display font-extrabold focus:outline-none ${
+                  isLesson3Intro
+                    ? 'text-[26px] sm:text-[28px] leading-tight text-[#263746]'
+                    : 'text-2xl text-[#263D45]'
+                }`}
               >
                 {isStartScreenPipeline
                   ? 'Собери стартовый экран'
-                  : `${currentStep.order}. ${currentStep.title}`}
+                  : isLesson3Intro
+                    ? lesson3IntroPage === 'story'
+                      ? '1. Придумай историю для своей игры!'
+                      : '1. Ты уже создал свою игру. Что дальше?'
+                    : `${currentStep.order}. ${currentStep.title}`}
               </h1>
-              <p className="text-sm text-[#667D82]">
+              <p
+                className={
+                  isLesson3Intro
+                    ? 'text-[15px] sm:text-base leading-relaxed text-[#52616B]'
+                    : 'text-sm text-[#667D82]'
+                }
+              >
                 {isStartScreenPipeline
                   ? 'Пройди 8 этапов: композиция, фон, герой PNG, цельная сцена, заголовок и подзаголовок, кнопка, расстановка и запуск.'
-                  : currentStep.goalSummary}
+                  : isLesson3Intro
+                    ? lesson3IntroPage === 'story'
+                      ? 'Представь, что человек впервые запускает твою игру. Прежде чем начать играть, он должен понять, в каком мире оказался и какое приключение его ждёт.'
+                      : 'В прошлых уроках ты придумал игру, создал героя, научил его двигаться и построил первый уровень. Теперь сделаем твою игру ещё интереснее!'
+                    : currentStep.goalSummary}
               </p>
             </div>
 
@@ -1163,7 +1170,9 @@ export function MissionRunner({
 
           {!isStartScreenPipeline && whyOpen && (
             <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-xs sm:text-sm text-[#263D45] leading-relaxed">
-              {currentStep.whyNeeded}
+              {isLesson3Intro && lesson3IntroPage === 'story'
+                ? 'Короткое вступление перед стартом сразу объясняет игроку, кто герой и зачем он отправляется в путь — игра ощущается как настоящая история.'
+                : currentStep.whyNeeded}
             </div>
           )}
         </div>
@@ -1929,7 +1938,7 @@ export function MissionRunner({
                   project={project}
                   activeLevelIndex={0}
                   previewTarget="level"
-                  allowDebugToggles={expMode === 'pro'}
+                  allowDebugToggles={false}
                   defaultShowSafeZones={false}
                   onPlayTested={() => markStepInteraction('posesConfirmed', true)}
                 />
@@ -2072,7 +2081,7 @@ export function MissionRunner({
                     project={project}
                     activeLevelIndex={previewLevelIdx}
                     previewTarget="level"
-                    allowDebugToggles={isLesson3Levels || expMode === 'pro'}
+                    allowDebugToggles={isLesson3Levels}
                     defaultShowSafeZones={false}
                     onPlayTested={() =>
                       markStepData(

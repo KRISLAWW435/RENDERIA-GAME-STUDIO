@@ -1088,6 +1088,28 @@ export default function App() {
       markTaskTitle = 'Твой первый уровень готов!';
       markHint =
         'Поздравляю с завершением второго урока! Сыграй в свою игру прямо сейчас или продолжай её улучшать.';
+    } else if (activeStep.id === 'm3-s0-intro') {
+      const l3 = project.missions?.['mission-03']?.lesson3;
+      const hasLegacyStory = Boolean(
+        project.runnerGame.introStory || l3?.storyText?.trim() || l3?.level2Created,
+      );
+      const activePage =
+        l3?.introActivePage ?? (hasLegacyStory ? 'story' : 'review');
+      if (activePage === 'story') {
+        markEmotion = 'explaining';
+        markTaskTitle = 'Создай вступление к игре';
+        markMessage =
+          'Игрок сначала увидит название и красивое вступление, а затем отправится в твою игру. Выбери направление сюжета, проверь контрастность панели и по желанию добавь озвучку.';
+        markHint =
+          'Нажми на кнопку запуска в предпросмотре, чтобы проверить переход от главного меню через вступление в первый уровень.';
+      } else {
+        markEmotion = l3?.reviewQuizSolved ? 'celebrating' : 'welcome';
+        markTaskTitle = 'Вспомни свои прошлые шаги';
+        markMessage =
+          'Отличная работа! Ты уже создал героя, оживил его и построил первый уровень. Теперь давай добавим в игру новые способности, собственные предметы и звуки. А сначала вспомним, как устроена твоя игра, и подготовимся к новому приключению!';
+        markHint =
+          'Посмотри, как отдельные спрайты превращаются в бег героя, и ответь на вопрос внизу, чтобы открыть создание вступления.';
+      }
     }
   } else if (section === 'achievements') {
     markEmotion = 'celebrating';

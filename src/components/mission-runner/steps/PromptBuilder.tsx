@@ -125,16 +125,13 @@ export function PromptBuilder({
 
   return (
     <div className="space-y-5">
-      {/* Kid-friendly 5-part prompt formula (expanded in PRO mode, collapsible in Base mode) */}
+      {/* Kid-friendly 5-part prompt formula */}
       <details
-        open={project.experienceMode === 'pro'}
         className="p-4 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 space-y-2"
       >
         <summary className="text-xs font-extrabold text-[#168E86] cursor-pointer list-none flex items-center justify-between gap-2">
           <span>Что такое промпт и как собрать идеальный запрос (формула из 5 частей)</span>
-          <span className="text-[11px] font-bold underline">
-            {project.experienceMode === 'pro' ? 'PRO-шпаргалка' : 'Подробнее'}
-          </span>
+          <span className="text-[11px] font-bold underline">Подробнее</span>
         </summary>
         <p className="text-xs text-[#263D45] leading-relaxed pt-1">
           <strong>Промпт</strong> — это понятное задание для нейросети. Чем точнее описание, тем чище и красивее получится картинка для игры:

@@ -745,11 +745,14 @@ export interface LevelIntroStoryConfig {
   backgroundAssetId?: string;
 }
 
+export type GameIntroPanelContrast = 'soft' | 'medium' | 'strong';
+
 export interface GameIntroStoryConfig {
   enabled: boolean;
   title: string;
   text: string;
   backgroundAssetId?: string;
+  panelContrast?: GameIntroPanelContrast;
   storyDirection?: string;
   voiceEnabled?: boolean;
   voiceSource?: 'tts' | 'audio';
@@ -1063,11 +1066,24 @@ export interface Lesson3MusicIdeaState {
 }
 
 export interface Lesson3ProgressState {
+  introActivePage?: 'review' | 'story';
+  reviewCompleted?: boolean;
+  reviewQuizAnswer?: 'a' | 'b' | 'c';
+  reviewQuizSolved?: boolean;
+  reviewReflectionFavorite?: 'hero' | 'motions' | 'world' | 'level1';
+  reviewChallenge1Done?: boolean;
+  reviewChallenge1Matches?: Record<string, string>;
+  reviewChallenge2Done?: boolean;
+  reviewChallenge2Matches?: Record<string, string>;
+  reviewChallenge2QuestionAnswer?: 'a' | 'b' | 'c';
+  reviewChallenge3Done?: boolean;
+  reviewChallenge3Answers?: string[];
   storyEnabled?: boolean;
   storyTitle?: string;
   storyText?: string;
   storyPresetId?: string;
   storyBackgroundAssetId?: string;
+  storyPanelContrast?: GameIntroPanelContrast;
   storyVoiceEnabled?: boolean;
   storyVoiceSource?: 'tts' | 'audio';
   storyVoiceName?: string;
@@ -1107,6 +1123,16 @@ export interface Lesson3ProgressState {
   level2CompletedQuests?: Lesson3QuestId[];
   level2ActiveQuestId?: Lesson3QuestId;
   level2Verified?: boolean;
+}
+
+export interface Lesson3ReviewReflectionRecord {
+  abilities: string[];
+  abilitiesCustom?: string;
+  likedMost?: string;
+  likedMostCustom?: string;
+  hardestPart?: string;
+  hardestPartCustom?: string;
+  updatedAt?: string;
 }
 
 export interface MissionProgress {
@@ -1256,6 +1282,7 @@ export interface Project {
   coins: CoinWallet;
   achievements: AchievementRecord[];
   reflections: ReflectionRecord[];
+  lesson3ReviewReflection?: Lesson3ReviewReflectionRecord;
   designerReflections?: DesignerReflectionEntry[];
   checkpoints: CheckpointRecord[];
   experienceMode?: 'base' | 'pro';

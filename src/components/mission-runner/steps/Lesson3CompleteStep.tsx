@@ -189,7 +189,7 @@ export function Lesson3CompleteStep({
     >
       {/* Mark Header */}
       <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
-        <div className="w-24 h-24 rounded-2xl bg-white border-2 border-[#20B5A7]/40 overflow-hidden shrink-0 flex items-end justify-center shadow-xs">
+        <div className="w-28 h-28 rounded-2xl bg-white border-2 border-[#20B5A7]/40 overflow-hidden shrink-0 flex items-end justify-center shadow-xs">
           <SpriteImage
             spriteKey={getMarkSpriteKey('celebrating')}
             alt="Марк поздравляет с завершением Урока 3"
@@ -244,13 +244,13 @@ export function Lesson3CompleteStep({
           <span>Твоя галерея ассетов Урока 3</span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {galleryCards.map((item) => (
             <div
               key={item.id}
-              className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3 flex flex-col items-center text-center gap-2"
+              className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 flex flex-col items-center text-center gap-2.5"
             >
-              <div className="w-full h-20 rounded-xl bg-white border border-[#DFE9E7] p-1.5 flex items-center justify-center overflow-hidden">
+              <div className="w-full h-32 rounded-xl bg-white border border-[#DFE9E7] p-2 flex items-center justify-center overflow-hidden">
                 <RefThumb
                   projectId={project.projectId}
                   assetRef={item.ref}
@@ -258,7 +258,7 @@ export function Lesson3CompleteStep({
                 />
               </div>
               <div className="min-w-0 w-full">
-                <div className="text-xs font-extrabold text-[#263D45] truncate">
+                <div className="text-xs sm:text-sm font-extrabold text-[#263D45] truncate">
                   {item.title}
                 </div>
                 <div className="text-[11px] text-[#667D82] truncate">
@@ -269,12 +269,12 @@ export function Lesson3CompleteStep({
           ))}
 
           {/* Card 6: Level 2 + Game Intro Story */}
-          <div className="rounded-2xl border border-[#20B5A7]/40 bg-[#F4FBF9] p-3 flex flex-col justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#168E86]">
-              <Gamepad2 className="w-4 h-4 shrink-0" />
+          <div className="rounded-2xl border border-[#20B5A7]/40 bg-[#F4FBF9] p-4 flex flex-col justify-between gap-2.5 min-h-[180px]">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-[#168E86]">
+              <Gamepad2 className="w-5 h-5 shrink-0" />
               <span className="truncate">{level2?.name || 'Уровень 2'}</span>
             </div>
-            <p className="text-[11px] text-[#263D45] line-clamp-3 leading-snug">
+            <p className="text-xs text-[#263D45] line-clamp-5 leading-relaxed">
               {project.runnerGame.introStory?.enabled && project.runnerGame.introStory.text
                 ? project.runnerGame.introStory.text
                 : 'Уровень 2 готов к игре и сохраняет Уровень 1'}

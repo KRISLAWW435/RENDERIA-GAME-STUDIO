@@ -282,7 +282,7 @@ export function NormalizedPoseStageCanvas({
   normMeta,
   virtualSize = DEFAULT_VIRTUAL_SPRITE_SIZE,
   width = 300,
-  height = 220,
+  height = 240,
 }: {
   imageUrl: string;
   animState: 'idle' | 'attack';
@@ -308,9 +308,9 @@ export function NormalizedPoseStageCanvas({
           ctx.fillRect(x, y, cell, cell);
         }
       }
-      const boxSide = Math.min(height - 38, 168);
+      const boxSide = Math.min(height - 52, 176);
       const boxLeft = (width - boxSide) * 0.5;
-      const groundY = height - 20;
+      const groundY = height - 22;
       const boxTop = groundY - boxSide;
       ctx.save();
       ctx.strokeStyle = 'rgba(32, 181, 167, 0.4)';
@@ -338,8 +338,8 @@ export function NormalizedPoseStageCanvas({
     img.onload = () => {
       if (cancelled) return;
       drawEmpty();
-      const boxSide = Math.min(height - 38, 168);
-      const groundY = height - 20;
+      const boxSide = Math.min(height - 52, 176);
+      const groundY = height - 22;
       const anchorX = width * 0.5;
       const rect = computeVirtualSpriteDrawRect({
         srcW: img.naturalWidth,

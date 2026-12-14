@@ -236,7 +236,7 @@ export function UnifiedAssetTransformEditor({
   const visualScale = Math.max(0.5, Math.min(1.8, value.visualScale ?? 1));
   const visualOffsetX = Math.max(-40, Math.min(40, value.visualOffsetX ?? 0));
   const visualOffsetY = Math.max(-40, Math.min(40, value.visualOffsetY ?? 0));
-  const surfaceOffsetPx = Math.max(-16, Math.min(16, value.surfaceOffsetPx ?? 0));
+  const surfaceOffsetPx = Math.max(-28, Math.min(28, value.surfaceOffsetPx ?? 0));
   const baselineOffset = Math.max(-24, Math.min(24, value.baselineOffset ?? 0));
   const decorPlacement: DecorPlacementMode = value.decorPlacement ?? 'ground';
 
@@ -256,8 +256,26 @@ export function UnifiedAssetTransformEditor({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const W = compact ? 420 : 480;
-    const H = compact ? 220 : 256;
+    const W =
+      mode === 'hero' || mode === 'platform'
+        ? compact
+          ? 440
+          : 520
+        : compact
+          ? 420
+          : 480;
+    const H =
+      mode === 'hero'
+        ? compact
+          ? 284
+          : 344
+        : mode === 'platform'
+          ? compact
+            ? 268
+            : 316
+          : compact
+            ? 220
+            : 256;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -282,10 +300,29 @@ export function UnifiedAssetTransformEditor({
       }
     }
 
-    const cellPx = mode === 'platform' ? (spanCols === 3 ? 88 : 96) : 96;
+    const cellPx =
+      mode === 'platform'
+        ? spanCols === 3
+          ? compact
+            ? 72
+            : 82
+          : compact
+            ? 78
+            : 88
+        : mode === 'hero'
+          ? compact
+            ? 72
+            : 84
+          : 96;
+    const unitScale = cellPx / 96;
     const totalBoxW = spanCols * cellPx;
     const boxX = Math.round((W - totalBoxW) / 2);
-    const groundTopY = mode === 'platform' ? Math.round(H * 0.48) : Math.round(H * 0.72);
+    const groundTopY =
+      mode === 'platform'
+        ? Math.round(H * 0.56)
+        : mode === 'hero'
+          ? Math.round(H * 0.8)
+          : Math.round(H * 0.72);
     const isFloatingDecor =
       mode === 'decor' && (decorPlacement === 'floating' || decorPlacement === 'background');
     const isAirEnemy = mode === 'enemy' && enemyMovementType === 'air';
@@ -357,7 +394,7 @@ export function UnifiedAssetTransformEditor({
           mb.w,
           mb.h,
           boxX - cellPx + fitNb.offsetX,
-          boxY + surfaceOffsetPx,
+          boxY + surfaceOffsetPx * unitScale,
           fitNb.drawW,
           fitNb.drawH,
         );
@@ -368,7 +405,7 @@ export function UnifiedAssetTransformEditor({
           mb.w,
           mb.h,
           boxX + cellPx + fitNb.offsetX,
-          boxY + surfaceOffsetPx,
+          boxY + surfaceOffsetPx * unitScale,
           fitNb.drawW,
           fitNb.drawH,
         );
@@ -404,8 +441,8 @@ export function UnifiedAssetTransformEditor({
         const baseFit = computeProportionalPlatformFit(mb.w, mb.h, totalBoxW, cellPx);
         const drawW = baseFit.drawW * visualScale;
         const drawH = baseFit.drawH * visualScale;
-        const drawX = boxX + (totalBoxW - drawW) / 2 + visualOffsetX;
-        const drawY = boxY + surfaceOffsetPx + visualOffsetY;
+        const drawX = boxX + (totalBoxW - drawW) / 2 + visualOffsetX * unitScale;
+        const drawY = boxY + (surfaceOffsetPx + visualOffsetY) * unitScale;
         ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
         drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
       } else if (mode === 'hero') {
@@ -415,8 +452,8 @@ export function UnifiedAssetTransformEditor({
         const finalScale = baseScale * visualScale;
         const drawW = mb.w * finalScale;
         const drawH = mb.h * finalScale;
-        const footY = groundTopY + baselineOffset + visualOffsetY;
-        const drawX = Math.round(W / 2) - drawW / 2 + visualOffsetX;
+        const footY = groundTopY + (baselineOffset + visualOffsetY) * unitScale;
+        const drawX = Math.round(W / 2) - drawW / 2 + visualOffsetX * unitScale;
         const drawY = footY - drawH;
         ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
         drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
@@ -434,11 +471,11 @@ export function UnifiedAssetTransformEditor({
         const finalScale = baseScale * visualScale;
         const drawW = mb.w * finalScale;
         const drawH = mb.h * finalScale;
-        const baseCenterX = boxX + totalBoxW / 2 + visualOffsetX;
+        const baseCenterX = boxX + totalBoxW / 2 + visualOffsetX * unitScale;
         const drawX = baseCenterX - drawW / 2;
         const drawY = anchorBottom
-          ? groundTopY - drawH + visualOffsetY
-          : boxY + (cellPx - drawH) / 2 + visualOffsetY;
+          ? groundTopY - drawH + visualOffsetY * unitScale
+          : boxY + (cellPx - drawH) / 2 + visualOffsetY * unitScale;
         if (mode === 'decor' && decorPlacement === 'background') {
           ctx.globalAlpha = 0.88;
         }
@@ -453,7 +490,10 @@ export function UnifiedAssetTransformEditor({
       const refHeroImg = loadedImgs.hero;
       const heroTargetH = Math.round(cellPx * 1.45);
       const heroMaxW = Math.round(cellPx * 1.18);
-      const heroCenterX = mode === 'platform' ? boxX + totalBoxW * 0.35 : boxX - 42;
+      const heroCenterX =
+        mode === 'platform'
+          ? boxX + totalBoxW * (spanCols === 1 ? 0.52 : 0.36)
+          : boxX - 42;
       if (refHeroImg && refHeroImg.complete && refHeroImg.naturalWidth > 0) {
         const hb = computeImageOpaqueRect(refHeroImg);
         const hs = Math.min(heroMaxW / Math.max(1, hb.w), heroTargetH / Math.max(1, hb.h));
@@ -591,7 +631,7 @@ export function UnifiedAssetTransformEditor({
         visualOffsetX: nextX,
       });
     } else if (mode === 'platform') {
-      const nextSurf = Math.max(-16, Math.min(16, drag.initSurfaceOffset + dy));
+      const nextSurf = Math.max(-28, Math.min(28, drag.initSurfaceOffset + dy));
       const nextX = Math.max(-32, Math.min(32, drag.initOffsetX + dx));
       onChange({
         ...value,
@@ -655,7 +695,7 @@ export function UnifiedAssetTransformEditor({
     if (mode === 'platform') {
       onChange({
         ...value,
-        surfaceOffsetPx: Math.max(-16, Math.min(16, surfaceOffsetPx + delta)),
+        surfaceOffsetPx: Math.max(-28, Math.min(28, surfaceOffsetPx + delta)),
       });
       return;
     }
@@ -767,6 +807,34 @@ export function UnifiedAssetTransformEditor({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* Kid-friendly explanation for platform surface alignment */}
+      {mode === 'platform' && (
+        <div
+          data-testid="platform-alignment-guide"
+          className="rounded-xl border border-[#20B5A7]/35 bg-[#F4FBF9] p-3 space-y-1.5 text-xs text-[#263D45]"
+        >
+          <div className="font-extrabold text-[#116E67]">
+            Как подогнать платформу под ноги героя:
+          </div>
+          <ul className="space-y-1 text-[11px] sm:text-xs text-[#4C656C] leading-snug">
+            <li>
+              <span className="font-extrabold text-[#263D45]">Что сделать: </span>
+              поставь платформу так, чтобы ботинки героя стояли прямо на её твёрдой поверхности — не висели в воздухе и не проваливались внутрь.
+            </li>
+            <li>
+              <span className="font-extrabold text-[#263D45]">Как сделать: </span>
+              потяни платформу мышкой чуть <span className="font-bold text-[#263D45]">вверх</span> или нажимай{' '}
+              <span className="font-bold text-[#116E67]">«↑ Подтянуть под ноги»</span>, пока зелёная линия{' '}
+              <span className="font-bold text-[#065F46]">«Верх платформы»</span> не совпадёт с поверхностью под ногами. Если нужно — измени «Размер в кадре».
+            </li>
+            <li>
+              <span className="font-extrabold text-[#263D45]">Зачем это нужно: </span>
+              в игре герой опирается ногами ровно на зелёную линию. Если у картинки сверху есть травинки или скруглённые края, без подгонки герой будет словно парить над платформой!
+            </li>
+          </ul>
         </div>
       )}
 
@@ -924,6 +992,41 @@ export function UnifiedAssetTransformEditor({
                   <span>Поднять героя</span>
                 </button>
               </>
+            ) : mode === 'platform' ? (
+              <>
+                <button
+                  type="button"
+                  aria-label="Сдвинуть влево"
+                  onClick={() => nudgeX(-2)}
+                  className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Сдвинуть вправо"
+                  onClick={() => nudgeX(2)}
+                  className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => nudgeY(-2)}
+                  className="flex-1 min-h-[32px] px-2.5 py-1 rounded-lg border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D5F2EE] text-[#116E67] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                  <span>Подтянуть под ноги</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => nudgeY(2)}
+                  className="flex-1 min-h-[32px] px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-[#263D45] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                  <span>Опустить</span>
+                </button>
+              </>
             ) : (
               <>
                 <button
@@ -963,7 +1066,7 @@ export function UnifiedAssetTransformEditor({
           </div>
           {mode === 'platform' && (
             <p className="text-[10px] text-[#667D82] leading-snug">
-              Сдвиг только визуальный — хитбокс опоры остаётся ровным по зелёной линии.
+              Если под ногами героя виден пустой зазор — нажми «↑ Подтянуть под ноги», чтобы зелёная линия легла на твёрдый край платформы.
             </p>
           )}
         </div>

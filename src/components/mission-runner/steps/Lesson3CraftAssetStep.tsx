@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  BookmarkPlus,
   Check,
   CheckCircle2,
   Copy,
@@ -213,7 +212,6 @@ export function Lesson3CraftAssetStep({
   const [revertingOriginal, setRevertingOriginal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const rawUploadFileRef = useRef<File | null>(null);
-  const lastSavedLibSigRef = useRef<string>('');
 
   useEffect(() => {
     return () => {
@@ -525,9 +523,6 @@ export function Lesson3CraftAssetStep({
           : {}),
       });
 
-      if (craftKind === 'platform') {
-        lastSavedLibSigRef.current = `${ref}|${cleanTitle}|${platformSize}|${platformShape}|${platformMaterial}`;
-      }
       setLastFile(file);
       setLastDims({
         width: storedWidth ?? 0,
@@ -658,143 +653,71 @@ export function Lesson3CraftAssetStep({
     }
   };
 
-  const handleSavePlatformMetadataToLibrary = async () => {
-    if (craftKind !== 'platform') return;
-    if (!existingRef) {
-      setUploadError('Сначала загрузи прозрачный PNG платформы или выбери заготовку из библиотеки.');
-      return;
-    }
-    setBusy(true);
-    setUploadError('');
-    try {
-      const cleanTitle = resolvePlatformTitle();
-      const libSig = `${existingRef}|${cleanTitle}|${platformSize}|${platformShape}|${platformMaterial}`;
-      let blobToSave: File = lastFile as File;
-      let widthToSave = lastDims?.width ?? existingAssetMeta?.width;
-      let heightToSave = lastDims?.height ?? existingAssetMeta?.height;
-      let hasAlphaToSave = lastDims?.hasAlpha ?? existingAssetMeta?.hasAlpha ?? true;
-
-      if (lastFile && lastSavedLibSigRef.current !== libSig) {
-        const norm = await normalizePlatformImageFile(lastFile, platformSize);
-        blobToSave = norm.file;
-        widthToSave = norm.normalizedWidth;
-        heightToSave = norm.normalizedHeight;
-        hasAlphaToSave = norm.hasAlpha || hasAlphaToSave;
-        const targetId =
-          project.missions['mission-03']?.lesson3?.customPlatformAssetId ||
-          existingRef.replace(/^blob:/, '');
-        await saveAssetBlob(project.projectId, targetId, blobToSave, blobToSave.name);
-        await saveCustomAssetToLibrary({
-          ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
-          category: 'platforms',
-          title: cleanTitle,
-          tags: [
-            sizeSpec.ratioLabel,
-            PLATFORM_SHAPE_OPTIONS.find((s) => s.id === platformShape)?.title || '',
-            PLATFORM_MATERIAL_OPTIONS.find((m) => m.id === platformMaterial)?.title || '',
-          ].filter(Boolean),
-          purpose: 'other',
-          materialRole: 'block',
-          blob: blobToSave,
-          fileName: blobToSave.name,
-          width: widthToSave,
-          height: heightToSave,
-          hasAlpha: hasAlphaToSave,
-          source: 'lesson3-wizard',
-          platformStyle: platformMaterial,
-          platformSize,
-          spanCols: sizeSpec.widthCells,
-          widthCells: sizeSpec.widthCells,
-          heightCells: sizeSpec.heightCells,
-          platformShape,
-          platformMaterial,
-          platformPlacementMode: sizeSpec.placementMode,
-        });
-        lastSavedLibSigRef.current = libSig;
-      }
-      onUpdateProject((prev) => {
-        const prevM3 = prev.missions['mission-03'] ?? {
-          missionId: 'mission-03',
-          status: 'in_progress' as const,
-          steps: {},
-        };
-        const targetId = prevM3.lesson3?.customPlatformAssetId || existingRef.replace(/^blob:/, '');
-        const hasAssetRecord = prev.assets.some(
-          (a) => a.assetId === targetId || `blob:${a.assetId}` === existingRef,
-        );
-        const updatedAssets = hasAssetRecord
-          ? prev.assets.map((a) =>
-              a.assetId === targetId || `blob:${a.assetId}` === existingRef
-                ? {
-                    ...a,
-                    label: cleanTitle,
-                    userLevelMaterial: true,
-                    materialRole: 'block' as const,
-                    width: widthToSave ?? a.width,
-                    height: heightToSave ?? a.height,
-                    hasAlpha: hasAlphaToSave,
-                    platformSize,
-                    spanCols: sizeSpec.widthCells,
-                    widthCells: sizeSpec.widthCells,
-                    heightCells: sizeSpec.heightCells,
-                    platformShape,
-                    platformMaterial,
-                    platformPlacementMode: sizeSpec.placementMode,
-                  }
-                : a,
-            )
-          : [
-              ...prev.assets,
-              {
-                assetId: targetId,
-                ref: existingRef,
-                fileName: `${targetId}.png`,
-                mimeType: 'image/png',
-                size: 0,
-                width: widthToSave,
-                height: heightToSave,
-                hasAlpha: hasAlphaToSave,
-                purpose: 'other' as const,
-                label: cleanTitle,
-                userLevelMaterial: true,
-                internalWorkshopOnly: false,
-                materialRole: 'block' as const,
-                platformSize,
-                spanCols: sizeSpec.widthCells,
-                widthCells: sizeSpec.widthCells,
-                heightCells: sizeSpec.heightCells,
-                platformShape,
-                platformMaterial,
-                platformPlacementMode: sizeSpec.placementMode,
-                createdAt: new Date().toISOString(),
-              },
-            ];
-
-        return {
-          ...prev,
-          assets: updatedAssets,
-          missions: {
-            ...prev.missions,
-            'mission-03': {
-              ...prevM3,
-              lesson3: {
-                ...(prevM3.lesson3 || {}),
-                customPlatformSize: platformSize,
-                customPlatformShape: platformShape,
-                customPlatformMaterial: platformMaterial,
-                customPlatformPlacementMode: sizeSpec.placementMode,
-              },
+  const syncExistingPlatformMetadata = (patch: {
+    size?: PlatformSizeId;
+    shape?: PlatformShapeId;
+    material?: PlatformMaterialId;
+    title?: string;
+  }) => {
+    if (craftKind !== 'platform' || !existingRef) return;
+    setSavedNotice('');
+    const nextSize = patch.size ?? platformSize;
+    const nextShape = patch.shape ?? platformShape;
+    const nextMaterial = patch.material ?? platformMaterial;
+    const nextSizeSpec = getPlatformSizeSpec(nextSize);
+    const nextTitle =
+      (patch.title !== undefined ? patch.title : itemTitle).trim() ||
+      PLATFORM_MATERIAL_OPTIONS.find((m) => m.id === nextMaterial)?.title ||
+      'Платформа';
+    onUpdateProject((prev) => {
+      const prevM3 = prev.missions['mission-03'] ?? {
+        missionId: 'mission-03',
+        status: 'in_progress' as const,
+        steps: {},
+      };
+      const targetId = prevM3.lesson3?.customPlatformAssetId || existingRef.replace(/^blob:/, '');
+      return {
+        ...prev,
+        assets: prev.assets.map((a) =>
+          a.assetId === targetId || `blob:${a.assetId}` === existingRef
+            ? {
+                ...a,
+                label: nextTitle,
+                platformSize: nextSize,
+                spanCols: nextSizeSpec.widthCells,
+                widthCells: nextSizeSpec.widthCells,
+                heightCells: nextSizeSpec.heightCells,
+                platformShape: nextShape,
+                platformMaterial: nextMaterial,
+                platformPlacementMode: nextSizeSpec.placementMode,
+              }
+            : a,
+        ),
+        runnerGame: {
+          ...prev.runnerGame,
+          objectSettings: {
+            ...(prev.runnerGame.objectSettings || {}),
+            [existingRef]: {
+              ...(prev.runnerGame.objectSettings?.[existingRef] || {}),
+              title: nextTitle,
             },
           },
-        };
-      });
-      setSavedNotice(
-        `Платформа «${cleanTitle}» (${sizeSpec.ratioLabel} · ${sizeSpec.placementLabel}) сохранена в библиотеку!`,
-      );
-      soundFx.playSuccess();
-    } finally {
-      setBusy(false);
-    }
+        },
+        missions: {
+          ...prev.missions,
+          'mission-03': {
+            ...prevM3,
+            lesson3: {
+              ...(prevM3.lesson3 || {}),
+              customPlatformSize: nextSize,
+              customPlatformShape: nextShape,
+              customPlatformMaterial: nextMaterial,
+              customPlatformPlacementMode: nextSizeSpec.placementMode,
+            },
+          },
+        },
+      };
+    });
   };
 
   const handleCopyPrompt = async () => {
@@ -1051,7 +974,7 @@ export function Lesson3CraftAssetStep({
                   onClick={() => {
                     soundFx.playClick();
                     setPlatformSize(opt.id);
-                    setSavedNotice('');
+                    syncExistingPlatformMetadata({ size: opt.id });
                     if (lastFile) {
                       void normalizePlatformImageFile(lastFile, opt.id)
                         .then((norm) => {
@@ -1166,6 +1089,7 @@ export function Lesson3CraftAssetStep({
                   onClick={() => {
                     soundFx.playClick();
                     setPlatformShape(shape.id);
+                    syncExistingPlatformMetadata({ shape: shape.id });
                   }}
                   className={`rounded-2xl border-2 p-2.5 text-left transition-all cursor-pointer flex flex-col gap-2 ${
                     active
@@ -1237,9 +1161,14 @@ export function Lesson3CraftAssetStep({
                   onClick={() => {
                     soundFx.playClick();
                     setPlatformMaterial(mat.id);
-                    if (!customIdea.trim()) {
-                      setItemTitle(mat.title);
+                    const nextAutoTitle = !customIdea.trim() ? mat.title : undefined;
+                    if (nextAutoTitle) {
+                      setItemTitle(nextAutoTitle);
                     }
+                    syncExistingPlatformMetadata({
+                      material: mat.id,
+                      ...(nextAutoTitle ? { title: nextAutoTitle } : {}),
+                    });
                   }}
                   className={`rounded-2xl border-2 p-2.5 text-left transition-all cursor-pointer flex flex-col gap-2 ${
                     active
@@ -1282,7 +1211,11 @@ export function Lesson3CraftAssetStep({
               <input
                 type="text"
                 value={itemTitle}
-                onChange={(e) => setItemTitle(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setItemTitle(val);
+                  syncExistingPlatformMetadata({ title: val });
+                }}
                 placeholder="Например: Небесный мостик"
                 className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm text-[#263D45]"
               />
@@ -1477,19 +1410,6 @@ export function Lesson3CraftAssetStep({
                   <span>Убрать однотонный фон</span>
                 </button>
               )}
-
-              {existingRef && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  data-testid="lesson3-save-platform-library-btn"
-                  onClick={() => void handleSavePlatformMetadataToLibrary()}
-                  className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#6E52B8] hover:bg-[#5B40A3] text-white font-display font-extrabold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer sm:ml-auto"
-                >
-                  <BookmarkPlus className="w-4 h-4" />
-                  <span>Добавить платформу в мою библиотеку</span>
-                </button>
-              )}
             </div>
 
             {uploadError && (
@@ -1506,10 +1426,13 @@ export function Lesson3CraftAssetStep({
               </div>
             )}
 
-            {savedNotice && (
+            {(savedNotice || (existingRef && !uploadError)) && (
               <div className="p-3.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/50 text-xs sm:text-sm font-bold text-[#168E86] flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{savedNotice}</span>
+                <span>
+                  {savedNotice ||
+                    `Платформа «${resolvePlatformTitle()}» (${sizeSpec.ratioLabel} · ${sizeSpec.placementLabel}) добавлена в твою библиотеку и готова к сборке уровня!`}
+                </span>
               </div>
             )}
           </div>

@@ -391,10 +391,14 @@ test('TZ Part 6 & 9A: Cohesive runtime rendering/collision contract and unified 
   assert.equal(stage4Slice.includes('AssetBackgroundHelp'), false);
   assert.equal(stage4Slice.toLowerCase().includes('photoroom'), false);
 
-  // Explicit Library Save CTA & 3-mode Preview in Lesson3CraftAssetStep
+  // Auto-save Library confirmation & 3-mode Preview in Lesson3CraftAssetStep
   const craftSrc = readSrc('src/components/mission-runner/steps/Lesson3CraftAssetStep.tsx');
-  assert.ok(craftSrc.includes('Добавить платформу в мою библиотеку'));
+  assert.equal(craftSrc.includes('Добавить платформу в мою библиотеку'), false);
+  assert.ok(craftSrc.includes('добавлена в твою библиотеку и готова к сборке уровня!'));
   assert.ok(craftSrc.includes('PlatformPreviewPanel'));
+  const transformEditorSrc = readSrc('src/components/common/UnifiedAssetTransformEditor.tsx');
+  assert.ok(transformEditorSrc.includes('Как подогнать платформу под ноги героя:'));
+  assert.ok(transformEditorSrc.includes('Подтянуть под ноги'));
   const previewSrc = readSrc('src/components/game-builder/PlatformPreviewPanel.tsx');
   assert.ok(previewSrc.includes('Посмотреть в игре'));
   assert.ok(previewSrc.includes('Фон и края'));

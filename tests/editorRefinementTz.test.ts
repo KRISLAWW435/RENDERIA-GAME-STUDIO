@@ -77,7 +77,11 @@ test('TZ 3: Physical hero hitbox width stays narrow & feet-based regardless of l
     true,
   );
   assert.equal(
-    STANDALONE_RUNNER_JS.includes('var supportHalfPlat = clampNum(Math.round(hitWPlat * 0.095), 3, 5);'),
+    STANDALONE_RUNNER_JS.includes('var supportHalfPlat = Math.min(Math.floor(hitWPlat * 0.46), Math.max(10, Math.round(hitWPlat * 0.40)));'),
+    true,
+  );
+  assert.equal(
+    STANDALONE_RUNNER_JS.includes('var airLandHalf = halfW;'),
     true,
   );
 });

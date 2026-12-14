@@ -571,8 +571,8 @@ test('Physics regression: hero falls immediately upon stepping off static or mov
       }
       assert.ok(fellAtX !== null, 'Hero must fall after walking past static platform edge');
       assert.ok(
-        fellAtX <= 230,
-        `Hero must fall right at static edge x=225 (fell at x=${fellAtX}), never standing past the edge`,
+        fellAtX >= 238 && fellAtX <= 245,
+        `Hero must stay supported while invisible box overlaps edge x=225 and fall immediately once box clears it (fell at x=${fellAtX})`,
       );
       sim.dispatchKey('keyup', 'ArrowRight');
     } finally {
@@ -619,8 +619,8 @@ test('Physics regression: hero falls immediately upon stepping off static or mov
       }
       assert.ok(fellMovingAtX !== null, 'Hero must fall after walking past moving cloud edge');
       assert.ok(
-        fellMovingAtX <= 185,
-        `Hero must fall right at moving cloud edge x=180 (fell at x=${fellMovingAtX})`,
+        fellMovingAtX >= 193 && fellMovingAtX <= 200,
+        `Hero must stay supported while invisible box overlaps moving cloud edge x=180 and fall once box clears it (fell at x=${fellMovingAtX})`,
       );
       sim.dispatchKey('keyup', 'ArrowRight');
     } finally {
@@ -1242,7 +1242,246 @@ test('Wooden bridge (1x1 diagonal/isolated) landing: stops cleanly without edge 
         eng.destroy();
       }
     }
+
+    // 3. Standing / walking near edge of 1x1 wooden bridge (180..225): invisible box keeps hero grounded
+    //    at 6..12px past tile edge while box still overlaps bridge, and drops cleanly once box clears it.
+    for (const edgeOffset of [-12, -8, 8, 12]) {
+      const proj = makeProject(isolatedWood, { col: 4, row: 7 });
+      const eng = sim.engineNs.createRunnerEngine({
+        canvas: sim.mockCanvas,
+        config: proj.runnerGame,
+        assetUrls: {},
+        initialState: 'playing',
+      });
+      try {
+        const edgeX = edgeOffset < 0 ? 180 + edgeOffset : 225 + edgeOffset;
+        const st0 = eng.getState();
+        st0.playerX = edgeX;
+        st0.playerY = 360;
+        st0.playerVx = 0;
+        st0.playerVy = 0;
+        st0.isGrounded = true;
+        sim.stepFrames(20, 20);
+        const st = eng.getState();
+        assert.equal(st.lives, 3, `1x1 wood edge x=${edgeX} must keep hero supported by invisible box`);
+        assert.equal(st.isGrounded, true, `1x1 wood edge x=${edgeX} must remain grounded while box overlaps`);
+        assert.equal(st.playerY, 360, `1x1 wood edge x=${edgeX} must remain on top row 8 (y=360)`);
+      } finally {
+        eng.destroy();
+      }
+    }
+    {
+      const proj = makeProject(isolatedWood, { col: 4, row: 7 });
+      const eng = sim.engineNs.createRunnerEngine({
+        canvas: sim.mockCanvas,
+        config: proj.runnerGame,
+        assetUrls: {},
+        initialState: 'playing',
+      });
+      try {
+        sim.dispatchKey('keydown', 'ArrowRight');
+        let fellX: number | null = null;
+        for (let f = 0; f < 45; f++) {
+          sim.stepFrames(1, 10);
+          const st = eng.getState();
+          if (!st.isGrounded && st.playerVy > 0) {
+            fellX = st.playerX;
+            break;
+          }
+        }
+        sim.dispatchKey('keyup', 'ArrowRight');
+        assert.ok(fellX !== null && fellX >= 238 && fellX <= 245, `Hero walking past 1x1 wood right edge must drop once box clears 225+14 (got ${fellX})`);
+      } finally {
+        eng.destroy();
+      }
+    }
+
+    // 4. Outer box corner landing on 1x1 wooden bridge while briefly holding movement key at touchdown
+    for (const cornerCase of [
+      { x: 165, key: 'ArrowRight' as const, label: 'left outer box corner while holding right' },
+      { x: 237, key: 'ArrowLeft' as const, label: 'right outer box corner while holding left' },
+    ]) {
+      const proj = makeProject(isolatedWood, { col: 4, row: 7 });
+      const eng = sim.engineNs.createRunnerEngine({
+        canvas: sim.mockCanvas,
+        config: proj.runnerGame,
+        assetUrls: {},
+        initialState: 'playing',
+      });
+      try {
+        const st0 = eng.getState();
+        st0.playerX = cornerCase.x;
+        st0.playerY = 356;
+        st0.playerVx = cornerCase.key === 'ArrowRight' ? 140 : -140;
+        st0.playerVy = 120;
+        st0.isGrounded = false;
+        sim.dispatchKey('keydown', cornerCase.key);
+        sim.stepFrames(3, 16);
+        sim.dispatchKey('keyup', cornerCase.key);
+        sim.stepFrames(25, 20);
+        const st = eng.getState();
+        assert.equal(st.lives, 3, `${cornerCase.label}: invisible box must catch 1x1 wood corner`);
+        assert.equal(st.isGrounded, true, `${cornerCase.label}: must settle grounded on 1x1 wood`);
+        assert.equal(st.playerY, 360, `${cornerCase.label}: must stay on top row 8 (y=360)`);
+      } finally {
+        eng.destroy();
+      }
+    }
   } finally {
     sim.restore();
+  }
+});
+
+test('Asymmetric tail sprite centers feet inside invisible box on 1x1 wooden bridge', () => {
+  const g = globalThis as Record<string, unknown>;
+  const prev = {
+    window: g.window,
+    document: g.document,
+    performance: g.performance,
+    requestAnimationFrame: g.requestAnimationFrame,
+    cancelAnimationFrame: g.cancelAnimationFrame,
+    Image: g.Image,
+    RenderiaRunnerEngine: g.RenderiaRunnerEngine,
+  };
+
+  let nowMs = 0;
+  const rafState: { cb: ((t: number) => void) | null } = { cb: null };
+  const mockCtx: Record<string, unknown> = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    globalAlpha: 1,
+    imageSmoothingEnabled: true,
+    _img: null as { src?: string } | null,
+    save() {},
+    restore() {},
+    clearRect() {},
+    fillRect() {},
+    strokeRect() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    bezierCurveTo() {},
+    arc() {},
+    ellipse() {},
+    roundRect() {},
+    clip() {},
+    stroke() {},
+    fill() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    drawImage(img: { src?: string }) {
+      mockCtx._img = img;
+    },
+    fillText() {},
+    setLineDash() {},
+    measureText: (t: string) => ({ width: String(t || '').length * 8 }),
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    getImageData: (_x: number, _y: number, w: number, h: number) => {
+      const data = new Uint8ClampedArray(Math.max(1, w * h * 4));
+      // Large tail on left (x: 4..36, y: 20..76) and narrow torso+boots on right (x: 40..56, y: 8..95)
+      for (let py = 20; py <= 76; py++) {
+        for (let px = 4; px <= 36; px++) {
+          if (py < h && px < w) data[(py * w + px) * 4 + 3] = 255;
+        }
+      }
+      for (let py = 8; py < h; py++) {
+        for (let px = 40; px <= 56; px++) {
+          if (px < w) data[(py * w + px) * 4 + 3] = 255;
+        }
+      }
+      return { data };
+    },
+  };
+
+  const mockCanvas: Record<string, unknown> = {
+    width: 960,
+    height: 540,
+    clientWidth: 960,
+    clientHeight: 540,
+    getContext: () => mockCtx,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    g.window = g;
+    g.document = {
+      activeElement: mockCanvas,
+      createElement: () => ({
+        width: 64,
+        height: 96,
+        getContext: () => mockCtx,
+      }),
+    };
+    g.performance = { now: () => nowMs };
+    g.requestAnimationFrame = (cb: (t: number) => void) => {
+      rafState.cb = cb;
+      return 1;
+    };
+    g.cancelAnimationFrame = () => {
+      rafState.cb = null;
+    };
+    g.Image = class FoxMockImage {
+      complete = true;
+      naturalWidth = 64;
+      naturalHeight = 96;
+      src = '';
+    };
+
+    const runnerFn = new Function('window', `${STANDALONE_RUNNER_JS}; return window.RenderiaRunnerEngine;`);
+    const engineNs = runnerFn(g) as {
+      createRunnerEngine: (opts: Record<string, unknown>) => {
+        getState: () => SimState & {
+          lastHeroSpriteRect: { x: number; y: number; w: number; h: number } | null;
+        };
+        destroy: () => void;
+      };
+    };
+
+    const proj = makeProject(
+      [{ col: 4, row: 8, kind: 'solid', category: 'platform', ref: 'preset:tile:wood' }],
+      { col: 4, row: 7 },
+    );
+    proj.runnerGame.character.poses.idle = 'fox://idle';
+    const eng = engineNs.createRunnerEngine({
+      canvas: mockCanvas,
+      config: proj.runnerGame,
+      assetUrls: { 'fox://idle': 'fox://idle' },
+      initialState: 'playing',
+    });
+    try {
+      for (let i = 0; i < 4; i++) {
+        nowMs += 20;
+        rafState.cb?.(nowMs);
+      }
+      const st = eng.getState();
+      assert.equal(st.isGrounded, true);
+      assert.equal(st.playerY, 360);
+      assert.ok(st.lastHeroSpriteRect !== null, 'Sprite rect must be recorded');
+      // Boots span x=40..56 (center 48.5/64 = 0.758 of image width), so rect.x + 0.75*w aligns near playerX (202.5)
+      const bootCenterScreenX = st.lastHeroSpriteRect!.x + st.lastHeroSpriteRect!.w * (48.5 / 64);
+      assert.ok(
+        Math.abs(bootCenterScreenX - st.playerX) < 6,
+        `Boots center (${bootCenterScreenX.toFixed(1)}) must align with playerX (${st.playerX.toFixed(1)}) instead of being pulled onto left tail`,
+      );
+    } finally {
+      eng.destroy();
+    }
+  } finally {
+    g.window = prev.window;
+    g.document = prev.document;
+    g.performance = prev.performance;
+    g.requestAnimationFrame = prev.requestAnimationFrame;
+    g.cancelAnimationFrame = prev.cancelAnimationFrame;
+    g.Image = prev.Image;
+    g.RenderiaRunnerEngine = prev.RenderiaRunnerEngine;
   }
 });

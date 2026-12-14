@@ -2343,9 +2343,10 @@ export const STANDALONE_RUNNER_JS = `
       var platMaxW = Math.round(clampNum(ts * gp.widthCells * 1.48 * charScale, Math.round(ts * 0.7), 240));
       var pMaxW = isPlat ? platMaxW : 118 * charScale;
       var pTargetH = isPlat ? platTargetH : 115 * charScale;
-      var hitWPlat = Math.round(clampNum(ts * gp.widthCells * charScale, 16, Math.round(ts * 1.12)));
+      var physWScale = clampNum(charScale, 0.85, 1.15);
+      var hitWPlat = Math.round(clampNum(ts * gp.widthCells * physWScale, Math.round(ts * 0.48), Math.round(ts * 0.78)));
       var hitHPlat = Math.round(clampNum(ts * gp.heightCells * charScale, Math.round(ts * 0.9), Math.round(ts * 2.4)));
-      var supportHalfPlat = clampNum(Math.round(hitWPlat * 0.095), 3, 5);
+      var supportHalfPlat = Math.min(Math.floor(hitWPlat * 0.46), Math.max(10, Math.round(hitWPlat * 0.40)));
       if (isPlat) {
         return {
           pMaxW: pMaxW,
@@ -2369,23 +2370,25 @@ export const STANDALONE_RUNNER_JS = `
           var drawScale = Math.min(effPMaxW / b.w, Math.max(8, pTargetH) / b.h);
           var visW = b.w * drawScale;
           var visH = b.h * drawScale;
+          var runnerHitW = visW * 0.64;
           return {
             pMaxW: pMaxW,
             pTargetH: pTargetH,
-            hitW: visW * 0.64,
+            hitW: runnerHitW,
             hitH: visH * 0.82,
-            supportHalf: Math.max(4, Math.round(visW * 0.16))
+            supportHalf: Math.min(Math.floor(runnerHitW * 0.46), Math.max(10, Math.round(runnerHitW * 0.40)))
           };
         }
       }
       var fallbackW = 68 * charScale;
       var fallbackH = 92 * charScale;
+      var fallbackHitW = fallbackW * 0.64;
       return {
         pMaxW: pMaxW,
         pTargetH: pTargetH,
-        hitW: fallbackW * 0.64,
+        hitW: fallbackHitW,
         hitH: fallbackH * 0.82,
-        supportHalf: Math.max(4, Math.round(fallbackW * 0.16))
+        supportHalf: Math.min(Math.floor(fallbackHitW * 0.46), Math.max(10, Math.round(fallbackHitW * 0.40)))
       };
     }
 
@@ -2407,8 +2410,8 @@ export const STANDALONE_RUNNER_JS = `
       var baseX = state.gameplayMode === 'platformer' ? state.playerX : PLAYER_X;
       var supportHalf = typeof m.supportHalf === 'number'
         ? m.supportHalf
-        : clampNum(Math.round(m.hitW * 0.095), 3, 5);
-      var supportH = 6;
+        : Math.min(Math.floor(m.hitW * 0.46), Math.max(10, Math.round(m.hitW * 0.40)));
+      var supportH = 8;
       return {
         x: baseX - supportHalf,
         y: state.playerY - supportH,
@@ -2623,7 +2626,7 @@ export const STANDALONE_RUNNER_JS = `
       }
       var tsResp = Math.max(20, state.tileSize || 45);
       var mResp = getActiveSpriteMetrics(currentLevel());
-      var supHalfResp = typeof mResp.supportHalf === 'number' ? mResp.supportHalf : 5;
+      var supHalfResp = typeof mResp.supportHalf === 'number' ? mResp.supportHalf : 14;
       var rMinC = Math.floor((state.playerX - supHalfResp) / tsResp);
       var rMaxC = Math.floor((state.playerX + supHalfResp - 0.01) / tsResp);
       var rRow = Math.round(state.playerY / tsResp);
@@ -3201,8 +3204,8 @@ export const STANDALONE_RUNNER_JS = `
         var prevGroundedPlat = Boolean(state.isGrounded);
         var supportHalf = typeof m.supportHalf === 'number'
           ? m.supportHalf
-          : clampNum(Math.round(m.hitW * 0.095), 3, 5);
-        var airLandHalf = Math.max(supportHalf, Math.min(halfW * 0.72, Math.round(ts * 0.28)));
+          : Math.min(Math.floor(m.hitW * 0.46), Math.max(10, Math.round(m.hitW * 0.40)));
+        var airLandHalf = halfW;
 
         function hasBodyClearanceAt(candX, candBottomY) {
           var cLeft = candX - halfW + 0.5;
@@ -3652,23 +3655,24 @@ export const STANDALONE_RUNNER_JS = `
                       break;
                     }
                   }
+                  var safeEdgePad = Math.min(ts * 0.28, Math.max(9.5, halfW * 0.58));
+                  var steerAwayEdgePad = Math.min(safeEdgePad, 4.5);
                   if (!hasCoreSolid) {
-                    var safeInwardPad = Math.min(ts * 0.3, halfW * 0.45, Math.max(supportHalf + 2.5, 7.5));
                     var bestNudgeX = null;
                     var bestNudgeDist = 9999;
                     for (var lcN = yMinCol; lcN <= yMaxCol; lcN++) {
                       if (!isSolidCellActive(lcN, bestLandRow) || isSolidCellActive(lcN, bestLandRow - 1)) continue;
                       var hitLeftCorner = state.playerX < lcN * ts;
                       var desiredPad = hitLeftCorner
-                        ? (moveDir < 0 ? supportHalf + 1.0 : safeInwardPad)
-                        : (moveDir > 0 ? supportHalf + 1.0 : safeInwardPad);
+                        ? (moveDir < 0 ? steerAwayEdgePad : safeEdgePad)
+                        : (moveDir > 0 ? steerAwayEdgePad : safeEdgePad);
                       var candEdgeX = hitLeftCorner
                         ? (lcN * ts + desiredPad)
                         : ((lcN + 1) * ts - desiredPad);
                       if (!hasBodyClearanceAt(candEdgeX, bestLandY)) {
                         candEdgeX = hitLeftCorner
-                          ? (lcN * ts + supportHalf + 0.5)
-                          : ((lcN + 1) * ts - supportHalf - 0.5);
+                          ? (lcN * ts + steerAwayEdgePad)
+                          : ((lcN + 1) * ts - steerAwayEdgePad);
                       }
                       var nd = Math.abs(candEdgeX - state.playerX);
                       if (nd < bestNudgeDist && hasBodyClearanceAt(candEdgeX, bestLandY)) {
@@ -3687,27 +3691,52 @@ export const STANDALONE_RUNNER_JS = `
                       state.standingPlatformId = '';
                     }
                   } else {
-                    var safeEdgePad = Math.min(ts * 0.3, halfW * 0.45, Math.max(supportHalf + 2.5, 7.5));
+                    var coreEdgeSupportOk = true;
                     for (var ccEdge = coreMinC; ccEdge <= coreMaxC; ccEdge++) {
                       if (!isSolidCellActive(ccEdge, bestLandRow) || isSolidCellActive(ccEdge, bestLandRow - 1)) continue;
                       var edgeTileL = ccEdge * ts;
                       var edgeTileR = (ccEdge + 1) * ts;
                       if (!isSolidCellActive(ccEdge - 1, bestLandRow) && state.playerX >= edgeTileL - supportHalf - 1 && state.playerX < edgeTileL + safeEdgePad) {
-                        if (moveDir === 0 || state.playerX < edgeTileL + supportHalf + 1) {
-                          var candEdgeLX = edgeTileL + (moveDir < 0 ? (supportHalf + 1.0) : safeEdgePad);
-                          if (candEdgeLX > state.playerX && hasBodyClearanceAt(candEdgeLX, bestLandY)) {
-                            state.playerX = candEdgeLX;
+                        var isOffLeftEdge = state.playerX < edgeTileL - 0.01;
+                        if (moveDir === 0 || state.playerX < edgeTileL + safeEdgePad) {
+                          var candEdgeLX = edgeTileL + (moveDir < 0 ? steerAwayEdgePad : safeEdgePad);
+                          if (!hasBodyClearanceAt(candEdgeLX, bestLandY)) {
+                            candEdgeLX = edgeTileL + steerAwayEdgePad;
+                          }
+                          if (hasBodyClearanceAt(candEdgeLX, bestLandY)) {
+                            if (candEdgeLX > state.playerX && (moveDir >= 0 || isOffLeftEdge)) {
+                              state.playerX = candEdgeLX;
+                            }
+                          } else if (isOffLeftEdge) {
+                            coreEdgeSupportOk = false;
+                            break;
                           }
                         }
                       }
                       if (!isSolidCellActive(ccEdge + 1, bestLandRow) && state.playerX <= edgeTileR + supportHalf + 1 && state.playerX > edgeTileR - safeEdgePad) {
-                        if (moveDir === 0 || state.playerX > edgeTileR - supportHalf - 1) {
-                          var candEdgeRX = edgeTileR - (moveDir > 0 ? (supportHalf + 1.0) : safeEdgePad);
-                          if (candEdgeRX < state.playerX && hasBodyClearanceAt(candEdgeRX, bestLandY)) {
-                            state.playerX = candEdgeRX;
+                        var isOffRightEdge = state.playerX > edgeTileR + 0.01;
+                        if (moveDir === 0 || state.playerX > edgeTileR - safeEdgePad) {
+                          var candEdgeRX = edgeTileR - (moveDir > 0 ? steerAwayEdgePad : safeEdgePad);
+                          if (!hasBodyClearanceAt(candEdgeRX, bestLandY)) {
+                            candEdgeRX = edgeTileR - steerAwayEdgePad;
+                          }
+                          if (hasBodyClearanceAt(candEdgeRX, bestLandY)) {
+                            if (candEdgeRX < state.playerX && (moveDir <= 0 || isOffRightEdge)) {
+                              state.playerX = candEdgeRX;
+                            }
+                          } else if (isOffRightEdge) {
+                            coreEdgeSupportOk = false;
+                            break;
                           }
                         }
                       }
+                    }
+                    if (!coreEdgeSupportOk) {
+                      state.playerY = preLandFallY;
+                      state.playerVy = preLandFallVy;
+                      state.isGrounded = false;
+                      state.ridingPlatformId = null;
+                      state.standingPlatformId = '';
                     }
                   }
                 }
@@ -3732,29 +3761,42 @@ export const STANDALONE_RUNNER_JS = `
               if (!prevGroundedPlat && bestRideSpan) {
                 var mpCoreLeft = state.playerX - supportHalf;
                 var mpCoreRight = state.playerX + supportHalf;
-                var mpSafePad = Math.min(ts * 0.3, halfW * 0.45, Math.max(supportHalf + 2.5, 7.5));
+                var mpSafePad = Math.min(ts * 0.28, Math.max(9.5, halfW * 0.58));
+                var mpSteerPad = Math.min(mpSafePad, 4.5);
                 if (mpCoreRight <= bestRideSpan.x) {
-                  var mpNudgeL = bestRideSpan.x + (moveDir < 0 ? (supportHalf + 1.0) : mpSafePad);
-                  if (!hasBodyClearanceAt(mpNudgeL, bestLandY)) mpNudgeL = bestRideSpan.x + supportHalf + 0.5;
+                  var mpNudgeL = bestRideSpan.x + (moveDir < 0 ? mpSteerPad : mpSafePad);
+                  if (!hasBodyClearanceAt(mpNudgeL, bestLandY)) mpNudgeL = bestRideSpan.x + mpSteerPad;
                   if (hasBodyClearanceAt(mpNudgeL, bestLandY)) {
                     state.playerX = mpNudgeL;
                   } else {
                     mpEdgeSupportOk = false;
                   }
                 } else if (mpCoreLeft >= bestRideSpan.x + bestRideSpan.w) {
-                  var mpNudgeR = bestRideSpan.x + bestRideSpan.w - (moveDir > 0 ? (supportHalf + 1.0) : mpSafePad);
-                  if (!hasBodyClearanceAt(mpNudgeR, bestLandY)) mpNudgeR = bestRideSpan.x + bestRideSpan.w - supportHalf - 0.5;
+                  var mpNudgeR = bestRideSpan.x + bestRideSpan.w - (moveDir > 0 ? mpSteerPad : mpSafePad);
+                  if (!hasBodyClearanceAt(mpNudgeR, bestLandY)) mpNudgeR = bestRideSpan.x + bestRideSpan.w - mpSteerPad;
                   if (hasBodyClearanceAt(mpNudgeR, bestLandY)) {
                     state.playerX = mpNudgeR;
                   } else {
                     mpEdgeSupportOk = false;
                   }
-                } else if (state.playerX < bestRideSpan.x + mpSafePad && (moveDir === 0 || state.playerX < bestRideSpan.x + supportHalf + 1)) {
-                  var mpEdgeLX = bestRideSpan.x + (moveDir < 0 ? (supportHalf + 1.0) : mpSafePad);
-                  if (mpEdgeLX > state.playerX && hasBodyClearanceAt(mpEdgeLX, bestLandY)) state.playerX = mpEdgeLX;
-                } else if (state.playerX > bestRideSpan.x + bestRideSpan.w - mpSafePad && (moveDir === 0 || state.playerX > bestRideSpan.x + bestRideSpan.w - supportHalf - 1)) {
-                  var mpEdgeRX = bestRideSpan.x + bestRideSpan.w - (moveDir > 0 ? (supportHalf + 1.0) : mpSafePad);
-                  if (mpEdgeRX < state.playerX && hasBodyClearanceAt(mpEdgeRX, bestLandY)) state.playerX = mpEdgeRX;
+                } else if (state.playerX < bestRideSpan.x + mpSafePad && (moveDir === 0 || state.playerX < bestRideSpan.x + mpSafePad)) {
+                  var isOffMpLeft = state.playerX < bestRideSpan.x - 0.01;
+                  var mpEdgeLX = bestRideSpan.x + (moveDir < 0 ? mpSteerPad : mpSafePad);
+                  if (!hasBodyClearanceAt(mpEdgeLX, bestLandY)) mpEdgeLX = bestRideSpan.x + mpSteerPad;
+                  if (hasBodyClearanceAt(mpEdgeLX, bestLandY)) {
+                    if (mpEdgeLX > state.playerX && (moveDir >= 0 || isOffMpLeft)) state.playerX = mpEdgeLX;
+                  } else if (isOffMpLeft) {
+                    mpEdgeSupportOk = false;
+                  }
+                } else if (state.playerX > bestRideSpan.x + bestRideSpan.w - mpSafePad && (moveDir === 0 || state.playerX > bestRideSpan.x + bestRideSpan.w - mpSafePad)) {
+                  var isOffMpRight = state.playerX > bestRideSpan.x + bestRideSpan.w + 0.01;
+                  var mpEdgeRX = bestRideSpan.x + bestRideSpan.w - (moveDir > 0 ? mpSteerPad : mpSafePad);
+                  if (!hasBodyClearanceAt(mpEdgeRX, bestLandY)) mpEdgeRX = bestRideSpan.x + bestRideSpan.w - mpSteerPad;
+                  if (hasBodyClearanceAt(mpEdgeRX, bestLandY)) {
+                    if (mpEdgeRX < state.playerX && (moveDir <= 0 || isOffMpRight)) state.playerX = mpEdgeRX;
+                  } else if (isOffMpRight) {
+                    mpEdgeSupportOk = false;
+                  }
                 }
               }
               if (mpEdgeSupportOk) {
@@ -5196,12 +5238,12 @@ export const STANDALONE_RUNNER_JS = `
           ? Math.max(1, Math.round((footMaxX - footMinX + 1) * natScaleX))
           : resW;
         var resAnchorRatio = 0.5;
-        if (coreWeightTotal > 0) {
-          var coreCenterRaw = (coreWeightedSumX / coreWeightTotal) * natScaleX;
-          resAnchorRatio = clampNum((coreCenterRaw - resX) / Math.max(1, resW), 0.15, 0.85);
-        } else if (foundFoot && footCount > 0) {
+        if (foundFoot && footCount > 0) {
           var footCenterRaw = (footSumX / footCount + 0.5) * natScaleX;
-          resAnchorRatio = clampNum((footCenterRaw - resX) / Math.max(1, resW), 0.15, 0.85);
+          resAnchorRatio = clampNum((footCenterRaw - resX) / Math.max(1, resW), 0.22, 0.78);
+        } else if (coreWeightTotal > 0) {
+          var coreCenterRaw = (coreWeightedSumX / coreWeightTotal) * natScaleX;
+          resAnchorRatio = clampNum((coreCenterRaw - resX) / Math.max(1, resW), 0.22, 0.78);
         }
         var res = {
           x: resX,

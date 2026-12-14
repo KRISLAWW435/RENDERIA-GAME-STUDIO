@@ -891,6 +891,7 @@ export interface RunnerGameConfig {
   themeId: ThemeId;
   gameplayMode?: GamePlayMode;
   lives: number;
+  startLives?: number;
   startScreen: RunnerStartScreenConfig;
   character: RunnerCharacterConfig;
   levels: RunnerLevelConfig[];
@@ -1125,6 +1126,10 @@ export interface Lesson3ProgressState {
   customBonusAssetId?: string;
   customBonusRef?: string;
   customBonusEffect?: 'points' | 'bonus' | 'life' | 'energy' | 'unlock_door';
+  customBonusPoints?: 1 | 5 | 10;
+  customBonusShapeId?: string;
+  customBonusTitle?: string;
+  customBonusTestedInSandbox?: boolean;
   customDecorAssetId?: string;
   customDecorRef?: string;
   customPanoramaAssetId?: string;

@@ -73,6 +73,7 @@ import {
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { PlatformPreviewPanel } from '../../game-builder/PlatformPreviewPanel';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
+import { Lesson3BonusStep } from './Lesson3BonusStep';
 
 export type Lesson3CraftKind = 'platform' | 'bonus' | 'decor';
 
@@ -130,7 +131,19 @@ const CRAFT_CONFIG: Record<
   },
 };
 
-export function Lesson3CraftAssetStep({
+export function Lesson3CraftAssetStep(props: Lesson3CraftAssetStepProps) {
+  if (props.craftKind === 'bonus') {
+    return (
+      <Lesson3BonusStep
+        project={props.project}
+        onUpdateProject={props.onUpdateProject}
+      />
+    );
+  }
+  return <Lesson3CraftAssetStepInner {...props} />;
+}
+
+function Lesson3CraftAssetStepInner({
   project,
   craftKind,
   onUpdateProject,

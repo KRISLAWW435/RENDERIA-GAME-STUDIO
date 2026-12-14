@@ -1102,7 +1102,7 @@ export function MissionRunner({
                 ref={stepHeadingRef}
                 tabIndex={-1}
                 className={`font-display font-extrabold focus:outline-none ${
-                  isLesson3Intro
+                  isLesson3Intro || currentStep.id === 'm3-s3-bonus'
                     ? 'text-[26px] sm:text-[28px] leading-tight text-[#263746]'
                     : 'text-2xl text-[#263D45]'
                 }`}
@@ -1117,8 +1117,8 @@ export function MissionRunner({
               </h1>
               <p
                 className={
-                  isLesson3Intro
-                    ? 'text-[14px] sm:text-[15px] leading-relaxed text-[#52616B]'
+                  isLesson3Intro || currentStep.id === 'm3-s3-bonus'
+                    ? 'text-[15px] sm:text-base leading-relaxed text-[#52616B]'
                     : 'text-sm text-[#667D82]'
                 }
               >
@@ -1152,7 +1152,8 @@ export function MissionRunner({
                   </button>
                 )}
 
-                {!(isLesson3Intro && lesson3IntroPage === 'story') && (
+                {!(isLesson3Intro && lesson3IntroPage === 'story') &&
+                  currentStep.id !== 'm3-s3-bonus' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1188,7 +1189,8 @@ export function MissionRunner({
 
           {!isStartScreenPipeline &&
             whyOpen &&
-            !(isLesson3Intro && lesson3IntroPage === 'story') && (
+            !(isLesson3Intro && lesson3IntroPage === 'story') &&
+            currentStep.id !== 'm3-s3-bonus' && (
               <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-xs sm:text-sm text-[#263D45] leading-relaxed">
                 {currentStep.whyNeeded}
               </div>
@@ -2407,15 +2409,18 @@ export function MissionRunner({
           />
         )}
 
-        {currentStep.interactionType === 'lesson3-asset-craft' && (
-          <Lesson3CraftAssetStep
-            project={project}
-            craftKind={
-              (currentStep.content.craftKind as 'platform' | 'bonus' | 'decor') || 'platform'
-            }
-            onUpdateProject={onUpdateProject}
-          />
-        )}
+        {currentStep.interactionType === 'lesson3-asset-craft' && (() => {
+          const craftKind =
+            (currentStep.content.craftKind as 'platform' | 'bonus' | 'decor') || 'platform';
+          return (
+            <Lesson3CraftAssetStep
+              key={craftKind}
+              project={project}
+              craftKind={craftKind}
+              onUpdateProject={onUpdateProject}
+            />
+          );
+        })()}
 
         {currentStep.interactionType === 'lesson3-panorama' && (
           <Lesson3PanoramaStep

@@ -1384,24 +1384,110 @@ export function buildLesson3PlatformPrompt(params: {
 // Stage 3: Bonus Items & Strictly Real Engine Effects
 // ============================================================
 
-export const BONUS_DIRECTION_OPTIONS: CraftDirectionOption[] = [
-  { id: 'coin', title: 'Монетка / жетон', hint: 'Классическая награда' },
-  { id: 'life', title: 'Дополнительная жизнь', hint: 'Символ шанса на победу' },
-  { id: 'heart', title: 'Аптечка / сердечко', hint: 'Лечит героя' },
-  { id: 'energy', title: 'Энергия / ускорение', hint: 'Заряд скорости на 6 секунд' },
-  { id: 'key', title: 'Ключ от портала', hint: 'Открывает выход с уровня' },
-  { id: 'artifact', title: 'Редкий артефакт', hint: 'Ценный трофей уровня' },
-  { id: 'special', title: 'Особый бонус', hint: 'Двойная награда очков' },
+export type BonusAppearanceId =
+  | 'coin'
+  | 'heart'
+  | 'crystal'
+  | 'star'
+  | 'berry'
+  | 'key'
+  | 'artifact'
+  | 'custom';
+
+export interface BonusAppearanceSpec {
+  id: BonusAppearanceId;
+  title: string;
+  hint: string;
+  promptSubject: string;
+  samplePresetRef: string;
+  recommendedThemes: ThemeId[];
+}
+
+export const BONUS_APPEARANCE_OPTIONS: BonusAppearanceSpec[] = [
+  {
+    id: 'coin',
+    title: 'Монета',
+    hint: 'Блестящий игровой жетон или монетка',
+    promptSubject: 'блестящая золотая или серебряная игровая монета с чётким рельефом',
+    samplePresetRef: 'preset:col:desert-coin',
+    recommendedThemes: ['desert', 'forest', 'clouds'],
+  },
+  {
+    id: 'heart',
+    title: 'Сердце',
+    hint: 'Светящееся сердце, эликсир или аптечка',
+    promptSubject: 'объёмное сияющее игровое сердце или флакон-сердце здоровья',
+    samplePresetRef: 'preset:col:bonus-heart',
+    recommendedThemes: ['forest', 'clouds', 'underwater'],
+  },
+  {
+    id: 'crystal',
+    title: 'Кристалл',
+    hint: 'Самоцвет, энергоядро или энергоорб',
+    promptSubject: 'гранёный светящийся энергетический кристалл с яркими гранями',
+    samplePresetRef: 'preset:col:forest-crystal',
+    recommendedThemes: ['space', 'cyber', 'ice', 'forest', 'underwater'],
+  },
+  {
+    id: 'star',
+    title: 'Звезда',
+    hint: 'Яркая звезда или небесный знак',
+    promptSubject: 'сияющая объёмная игровая звезда с аккуратными бликами',
+    samplePresetRef: 'preset:col:space-star',
+    recommendedThemes: ['space', 'clouds', 'cyber'],
+  },
+  {
+    id: 'berry',
+    title: 'Магическая ягода',
+    hint: 'Сказочный плод или лесной нектар',
+    promptSubject: 'сочная светящаяся магическая ягода с маленьким листочком',
+    samplePresetRef: 'preset:col:forest-berry',
+    recommendedThemes: ['forest', 'clouds'],
+  },
+  {
+    id: 'key',
+    title: 'Ключ',
+    hint: 'Ключ, печать или символ открытия',
+    promptSubject: 'выразительный декоративный ключ или древняя печать с узором',
+    samplePresetRef: 'preset:col:gold-key',
+    recommendedThemes: ['desert', 'forest', 'cyber', 'ice'],
+  },
+  {
+    id: 'artifact',
+    title: 'Артефакт',
+    hint: 'Сундук, реликвия, чип или жемчужина',
+    promptSubject: 'ценный игровой артефакт или редкая реликвия со свечением',
+    samplePresetRef: 'preset:col:bonus-chest',
+    recommendedThemes: ['desert', 'underwater', 'cyber', 'space'],
+  },
+  {
+    id: 'custom',
+    title: 'Своя идея',
+    hint: 'Опиши любой собственный предмет',
+    promptSubject: 'оригинальный собираемый игровой предмет',
+    samplePresetRef: 'preset:col:space-orb',
+    recommendedThemes: ['forest', 'space', 'desert', 'underwater', 'cyber', 'ice', 'clouds'],
+  },
 ];
+
+export const BONUS_DIRECTION_OPTIONS: CraftDirectionOption[] = BONUS_APPEARANCE_OPTIONS.map((a) => ({
+  id: a.id,
+  title: a.title,
+  hint: a.hint,
+}));
 
 export type SupportedBonusEffectId = 'points' | 'life' | 'energy' | 'unlock_door' | 'bonus';
 
 export interface SupportedBonusEffectMeta {
   id: SupportedBonusEffectId;
   title: string;
+  shortBadge: string;
   description: string;
+  variantsHint: string;
   defaultPoints: 1 | 5 | 10;
-  defaultDirectionId: string;
+  defaultDirectionId: BonusAppearanceId;
+  durationSec?: number;
+  promptActionVisualHint: string;
 }
 
 /**
@@ -1410,55 +1496,202 @@ export interface SupportedBonusEffectMeta {
 export const SUPPORTED_BONUS_EFFECTS: SupportedBonusEffectMeta[] = [
   {
     id: 'points',
-    title: 'Даёт очки',
-    description: 'Добавляет игровые очки и увеличивает счётчик собранных предметов.',
+    title: 'Очки',
+    shortBadge: 'Очки',
+    description: 'Добавляет выбранное количество очков (+1, +5 или +10) и увеличивает счёт игрока.',
+    variantsHint: 'Монета, звезда, кристалл, сокровище',
     defaultPoints: 5,
     defaultDirectionId: 'coin',
+    promptActionVisualHint: 'награда за очки — яркий, радостный и сразу заметный собираемый трофей',
   },
   {
     id: 'life',
-    title: 'Восстанавливает жизнь (+1)',
-    description: 'Прибавляет +1 сердце герою (до максимума +1 сверх старта) и очки.',
+    title: 'Восстановление жизни',
+    shortBadge: '+1 жизнь',
+    description: 'Восстанавливает 1 жизнь героя (не превышая установленный максимум в игре).',
+    variantsHint: 'Сердце, аптечка, эликсир',
     defaultPoints: 5,
     defaultDirectionId: 'heart',
+    promptActionVisualHint: 'предмет исцеления и восстановления жизни — тёплое мягкое свечение',
   },
   {
     id: 'energy',
-    title: 'Даёт энергию (ускорение)',
-    description: 'Ускоряет бег и повышает прыжок героя на 6 секунд с золотым свечением.',
+    title: 'Ускорение (6 сек.)',
+    shortBadge: 'Ускорение 6с',
+    description: 'Временно повышает скорость и лёгкость прыжка на 6 секунд с ярким эффектом энергии.',
+    variantsHint: 'Молния, энергетический шар, энергоорб',
     defaultPoints: 5,
-    defaultDirectionId: 'energy',
+    defaultDirectionId: 'crystal',
+    durationSec: 6,
+    promptActionVisualHint: 'энергетический заряд ускорения — динамичные искры или светящееся ядро энергии',
   },
   {
     id: 'unlock_door',
-    title: 'Ключ (открывает портал)',
-    description: 'Если такой ключ есть на уровне, финишный портал откроется только после его сбора!',
+    title: 'Ключ от портала',
+    shortBadge: 'Ключ',
+    description: 'После подбора разрешает открытие финишного портала на уровне.',
+    variantsHint: 'Золотой ключ, древняя печать, магический символ',
     defaultPoints: 10,
     defaultDirectionId: 'key',
+    promptActionVisualHint: 'предмет для открытия финишного портала — благородный металлический или магический акцент',
   },
   {
     id: 'bonus',
-    title: 'Особый бонус (×2 очки)',
-    description: 'Даёт удвоенные очки (10 вместо 5) и праздничную вспышку.',
-    defaultPoints: 10,
-    defaultDirectionId: 'special',
+    title: 'Редкая награда (×2 очки)',
+    shortBadge: 'Редкая ×2',
+    description: 'Даёт удвоенные очки (+10 при базовых 5) и праздничную вспышку частиц.',
+    variantsHint: 'Сундук сокровищ, редкий артефакт, корона',
+    defaultPoints: 5,
+    defaultDirectionId: 'artifact',
+    promptActionVisualHint: 'особенный редкий трофей — выразительные грани, золотистый или магический отблеск',
   },
 ];
 
+export function formatRussianPointsWord(points: number): string {
+  const abs = Math.abs(Math.round(points)) % 100;
+  const last = abs % 10;
+  if (abs >= 11 && abs <= 14) return 'очков';
+  if (last === 1) return 'очко';
+  if (last >= 2 && last <= 4) return 'очка';
+  return 'очков';
+}
+
+export function getBonusEffectSummarySentence(
+  effect: SupportedBonusEffectId,
+  points: 1 | 5 | 10 = 5,
+): string {
+  switch (effect) {
+    case 'points':
+      return `Твой бонус будет давать игроку +${points} ${formatRussianPointsWord(points)}.`;
+    case 'life':
+      return 'Твой бонус будет восстанавливать игроку 1 жизнь (не выше максимума).';
+    case 'energy':
+      return 'Твой бонус будет давать герою ускорение на 6 секунд.';
+    case 'unlock_door':
+      return 'Твой бонус будет ключом — после его подбора откроется финишный портал.';
+    case 'bonus': {
+      const doubled = points * 2;
+      return `Твой бонус станет редкой наградой и принесёт +${doubled} ${formatRussianPointsWord(doubled)}.`;
+    }
+  }
+}
+
+export interface WorldBonusRecommendation {
+  worldGroupLabel: string;
+  appearanceIds: BonusAppearanceId[];
+  suggestionText: string;
+}
+
+export function getRecommendedBonusAppearances(
+  world?: string,
+  themeId?: ThemeId,
+): WorldBonusRecommendation {
+  const hay = `${world || ''} ${themeId || ''}`.toLowerCase();
+  if (hay.includes('космос') || hay.includes('space') || hay.includes('планет') || hay.includes('орбит')) {
+    return {
+      worldGroupLabel: 'Космос',
+      appearanceIds: ['crystal', 'star', 'artifact'],
+      suggestionText: 'Для космоса отлично подойдут энергетический кристалл, сияющая звезда или энергоорб.',
+    };
+  }
+  if (hay.includes('лес') || hay.includes('forest') || hay.includes('джунгл') || hay.includes('сказ')) {
+    return {
+      worldGroupLabel: 'Лесной мир',
+      appearanceIds: ['berry', 'crystal', 'heart'],
+      suggestionText: 'Для лесного мира хорошо подходят магическая ягода, изумрудный самоцвет или лесное сердце.',
+    };
+  }
+  if (hay.includes('пустын') || hay.includes('desert') || hay.includes('древн') || hay.includes('руин')) {
+    return {
+      worldGroupLabel: 'Древний мир',
+      appearanceIds: ['artifact', 'key', 'coin'],
+      suggestionText: 'Для древнего мира отлично подойдут золотой артефакт, древний ключ или солнечная монета.',
+    };
+  }
+  if (hay.includes('кибер') || hay.includes('cyber') || hay.includes('неон') || hay.includes('техно')) {
+    return {
+      worldGroupLabel: 'Кибергород',
+      appearanceIds: ['crystal', 'artifact', 'star'],
+      suggestionText: 'Для кибер-мира круто смотрятся неоновый чип, энергокристалл или голографическая звезда.',
+    };
+  }
+  if (hay.includes('подвод') || hay.includes('океан') || hay.includes('underwater') || hay.includes('мор')) {
+    return {
+      worldGroupLabel: 'Подводный мир',
+      appearanceIds: ['artifact', 'crystal', 'heart'],
+      suggestionText: 'Для подводного мира подойдут морская жемчужина, коралловый кристалл или водный эликсир.',
+    };
+  }
+  if (hay.includes('лед') || hay.includes('лёд') || hay.includes('ice') || hay.includes('снег')) {
+    return {
+      worldGroupLabel: 'Ледяной мир',
+      appearanceIds: ['crystal', 'coin', 'star'],
+      suggestionText: 'Для ледяного мира подойдут сияющий самоцвет, серебряная монета или полярная звезда.',
+    };
+  }
+  if (hay.includes('облак') || hay.includes('cloud') || hay.includes('неб')) {
+    return {
+      worldGroupLabel: 'Остров облаков',
+      appearanceIds: ['star', 'heart', 'berry'],
+      suggestionText: 'Для облачного мира отлично подойдут крылатая звезда, мягкое сердце или небесный плод.',
+    };
+  }
+  return {
+    worldGroupLabel: world?.trim() || 'Твой игровой мир',
+    appearanceIds: ['coin', 'crystal', 'star'],
+    suggestionText: 'Выбери форму, которая лучше всего сочетается с миром игры и подсказывает игроку награду.',
+  };
+}
+
 export function buildLesson3BonusPrompt(params: {
   directionId: string;
+  effectId?: SupportedBonusEffectId;
+  bonusTitle?: string;
   customIdea: string;
   brief: Partial<GameBrief>;
+  themeId?: ThemeId;
 }): string {
-  const dirTitle =
-    BONUS_DIRECTION_OPTIONS.find((d) => d.id === params.directionId)?.title || params.directionId;
-  const idea = params.customIdea.trim() || dirTitle;
-  const visualStyle = params.brief.visualStyle || 'яркий стилизованный 2D-арт';
+  // Never allow unrelated decor/platform ids (e.g., 'grass') to leak into bonus prompts
+  const matchedAppearance = BONUS_APPEARANCE_OPTIONS.find((d) => d.id === params.directionId);
+  const effectMeta =
+    SUPPORTED_BONUS_EFFECTS.find((e) => e.id === params.effectId) ?? SUPPORTED_BONUS_EFFECTS[0];
+  const fallbackAppearance =
+    BONUS_APPEARANCE_OPTIONS.find((a) => a.id === effectMeta.defaultDirectionId) ??
+    BONUS_APPEARANCE_OPTIONS[0];
+  const appearance = matchedAppearance ?? fallbackAppearance;
+
+  const titleText = params.bonusTitle?.trim();
+  const customDetail = params.customIdea.trim();
+  const world = params.brief.world?.trim() || 'приключенческий игровой мир';
+  const visualStyle = params.brief.visualStyle?.trim() || 'яркий стилизованный 2D-арт для игры';
+  const paletteParts = [
+    params.brief.moodPalette?.trim(),
+    params.brief.heroAppearance?.palette?.trim(),
+    params.brief.heroAppearance?.primaryColor?.trim(),
+    params.brief.heroAppearance?.secondaryColor?.trim(),
+  ].filter(Boolean);
+  const paletteText = paletteParts.length > 0 ? paletteParts.join(', ') : 'яркие контрастные цвета';
+
+  const subjectPhrase =
+    appearance.id === 'custom'
+      ? titleText || customDetail || appearance.promptSubject
+      : titleText && titleText.toLowerCase() !== appearance.title.toLowerCase()
+        ? `${appearance.promptSubject} («${titleText}»)`
+        : appearance.promptSubject;
+
+  const detailSentence = customDetail
+    ? `Особая деталь внешнего вида: ${customDetail}.`
+    : `Характер предмета: ${effectMeta.promptActionVisualHint}.`;
+
   return [
-    `Игровой 2D собираемый предмет-бонус (формат в генераторе: 1:1 «Профиль»): «${idea}» (${dirTitle}).`,
-    `Один крупный читаемый силуэт в центре (занимает 75–85% кадра) с небольшим отступом ~10% от краёв и без лишних пустых полей, яркие контрастные цвета.`,
-    `Стиль: ${visualStyle}, мир: ${params.brief.world || 'приключение'}.`,
-    `Один изолированный объект на чистом ровном однотонном белом фоне (#FFFFFF) без теней, без рук, без пола, без текста и рамок.`,
+    `Создай отдельный 2D-спрайт собираемого игрового бонуса для 2D-платформера.`,
+    `Формат изображения: строго квадрат 1:1 («Профиль»).`,
+    `Что изображено: ${subjectPhrase}.`,
+    detailSentence,
+    `Мир игры: «${world}». Художественный стиль: ${visualStyle}. Палитра и цвета проекта: ${paletteText}.`,
+    `Композиция: ровно ОДИН изолированный предмет строго по центру кадра, занимает 75–85% площади с чистым свободным отступом ~10% от всех краёв, чёткий выразительный силуэт без обрезанных частей.`,
+    `Фон: чистый ровный контрастный однотонный белый фон (#FFFFFF) для мгновенного удаления фона.`,
+    `Запрещено: никаких других объектов и украшений вокруг, никакой земли или пола, никаких рук или персонажей, никакого текста, цифр, рамок и логотипов.`,
   ].join(' ');
 }
 

@@ -150,7 +150,10 @@ export const STANDALONE_RUNNER_JS = `
       if (onSfx) {
         try { onSfx(eventName); } catch (e) {}
       }
-      var preset = overridePresetId || (audioConfig.sfxPresets && audioConfig.sfxPresets[eventName]) || '';
+      var configuredPreset = (audioConfig.sfxPresets && audioConfig.sfxPresets[eventName]) || '';
+      var preset = (configuredPreset && configuredPreset !== 'default')
+        ? configuredPreset
+        : (overridePresetId || configuredPreset);
       if (preset === 'none') return;
       if (preset && customAudioData && customAudioData[preset]) {
         if (playCustomUrl(customAudioData[preset], sv)) return;
@@ -632,14 +635,19 @@ export const STANDALONE_RUNNER_JS = `
 
     var audio = createAudioController(projectConfig.audio, options.customAudioData || {}, options.onSfx);
 
+    var initMaxLives = (projectConfig.character && projectConfig.character.gameplay && projectConfig.character.gameplay.maxHp) || projectConfig.lives || 3;
+    var initStartLives = (typeof projectConfig.startLives === 'number' && projectConfig.startLives > 0)
+      ? Math.min(initMaxLives, Math.floor(projectConfig.startLives))
+      : initMaxLives;
+
     var state = {
       mode: startMode,
       gameplayMode: 'auto-runner',
       levelIndex: Math.min(initialLevelIndex, Math.max(0, projectConfig.levels.length - 1)),
       score: 0,
       levelStartScore: 0,
-      lives: projectConfig.lives || 3,
-      maxLives: projectConfig.lives || 3,
+      lives: initStartLives,
+      maxLives: initMaxLives,
       scrollX: 0,
       bgOffset: 0,
       playerX: PLAYER_X,
@@ -813,12 +821,111 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
+    function spawnCollectiblePickupFx(px, py, it, healedLife) {
+      var eff = (it && it.effect) || 'points';
+      var isCoin = isCoinCollectible(it);
+      if (eff === 'life') {
+        state.particles.push({
+          x: px, y: py, vx: 0, vy: 0,
+          r: 10, ringSpeed: 105, lineWidth: 3,
+          color: healedLife ? '#34D399' : '#FB7185',
+          kind: 'ring', life: 0.45, maxLife: 0.45, gravity: 0
+        });
+        for (var hi = 0; hi < 7; hi++) {
+          var hAng = -Math.PI * 0.5 + (hi - 3) * 0.34;
+          var hSpd = 65 + (hi % 3) * 25;
+          state.particles.push({
+            x: px + (hi - 3) * 5, y: py,
+            vx: Math.cos(hAng) * hSpd, vy: Math.sin(hAng) * hSpd - 20,
+            r: 5 + (hi % 2) * 2,
+            color: hi % 2 === 0 ? '#FB7185' : '#34D399',
+            kind: 'heart', life: 0.62, maxLife: 0.62, gravity: -30
+          });
+        }
+      } else if (eff === 'energy') {
+        state.particles.push({
+          x: px, y: py, vx: 0, vy: 0,
+          r: 12, ringSpeed: 165, lineWidth: 3.5,
+          color: '#38BDF8',
+          kind: 'ring', life: 0.4, maxLife: 0.4, gravity: 0
+        });
+        state.particles.push({
+          x: px, y: py, vx: 0, vy: 0,
+          r: 6, ringSpeed: 125, lineWidth: 2.5,
+          color: '#FACC15',
+          kind: 'ring', life: 0.32, maxLife: 0.32, gravity: 0
+        });
+        for (var ei = 0; ei < 12; ei++) {
+          var eAng = (Math.PI * 2 * ei) / 12;
+          var eSpd = 145 + (ei % 3) * 45;
+          state.particles.push({
+            x: px, y: py,
+            vx: Math.cos(eAng) * eSpd, vy: Math.sin(eAng) * eSpd,
+            r: 2.6, color: ei % 2 === 0 ? '#38BDF8' : '#FACC15',
+            kind: 'spark', life: 0.36, maxLife: 0.36, gravity: 80
+          });
+        }
+      } else if (eff === 'unlock_door') {
+        state.particles.push({
+          x: px, y: py, vx: 0, vy: 0,
+          r: 10, ringSpeed: 135, lineWidth: 3.5,
+          color: '#20B5A7',
+          kind: 'ring', life: 0.48, maxLife: 0.48, gravity: 0
+        });
+        for (var ki = 0; ki < 10; ki++) {
+          var kAng = (Math.PI * 2 * ki) / 10;
+          var kSpd = 105 + (ki % 3) * 32;
+          state.particles.push({
+            x: px, y: py,
+            vx: Math.cos(kAng) * kSpd, vy: Math.sin(kAng) * kSpd - 25,
+            r: 4.5 + (ki % 2) * 1.5,
+            color: ki % 2 === 0 ? '#FACC15' : '#2DD4BF',
+            kind: 'star', life: 0.52, maxLife: 0.52, gravity: 110
+          });
+        }
+      } else if (eff === 'bonus') {
+        state.particles.push({
+          x: px, y: py, vx: 0, vy: 0,
+          r: 12, ringSpeed: 150, lineWidth: 3.5,
+          color: '#FACC15',
+          kind: 'ring', life: 0.46, maxLife: 0.46, gravity: 0
+        });
+        state.particles.push({
+          x: px, y: py, vx: 0, vy: 0,
+          r: 6, ringSpeed: 110, lineWidth: 2.5,
+          color: '#A855F7',
+          kind: 'ring', life: 0.36, maxLife: 0.36, gravity: 0
+        });
+        for (var bi = 0; bi < 14; bi++) {
+          var bAng = (Math.PI * 2 * bi) / 14;
+          var bSpd = 120 + (bi % 4) * 36;
+          state.particles.push({
+            x: px, y: py,
+            vx: Math.cos(bAng) * bSpd, vy: Math.sin(bAng) * bSpd - 40,
+            r: bi % 2 === 0 ? 5.2 : 2.6,
+            color: bi % 3 === 0 ? '#A855F7' : (bi % 2 === 0 ? '#FACC15' : '#38BDF8'),
+            kind: bi % 2 === 0 ? 'star' : 'spark',
+            life: 0.5, maxLife: 0.5, gravity: 180
+          });
+        }
+      } else {
+        spawnParticles(px, py, isCoin ? '#FACC15' : '#38BDF8', 10, 145, 220);
+      }
+      if (state.particles.length > 180) {
+        state.particles.splice(0, state.particles.length - 180);
+      }
+    }
+
     function updateParticles(dt) {
       for (var pi = state.particles.length - 1; pi >= 0; pi--) {
         var pt = state.particles[pi];
-        pt.vy += (pt.gravity || 0) * dt;
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
+        if (pt.kind === 'ring') {
+          pt.r += (pt.ringSpeed || 120) * dt;
+        } else {
+          pt.vy += (pt.gravity || 0) * dt;
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+        }
         pt.life -= dt;
         if (pt.life <= 0) {
           state.particles.splice(pi, 1);
@@ -2730,8 +2837,10 @@ export const STANDALONE_RUNNER_JS = `
       state.levelStartScore = 0;
       state.totalCoinsCount = 0;
       state.levelStartCoins = 0;
-      state.lives = gp.maxHp || projectConfig.lives || 3;
       state.maxLives = gp.maxHp || projectConfig.lives || 3;
+      state.lives = (typeof projectConfig.startLives === 'number' && projectConfig.startLives > 0)
+        ? Math.min(state.maxLives, Math.floor(projectConfig.startLives))
+        : state.maxLives;
       buildLevelEntities(currentLevel());
       state.mode = 'playing';
       audio.playSfx('game_start');
@@ -2745,8 +2854,10 @@ export const STANDALONE_RUNNER_JS = `
       var gp = getHeroGameplay();
       state.score = state.levelStartScore || 0;
       state.totalCoinsCount = state.levelStartCoins || 0;
-      state.lives = gp.maxHp || projectConfig.lives || 3;
       state.maxLives = gp.maxHp || projectConfig.lives || 3;
+      state.lives = (typeof projectConfig.startLives === 'number' && projectConfig.startLives > 0)
+        ? Math.min(state.maxLives, Math.floor(projectConfig.startLives))
+        : state.maxLives;
       buildLevelEntities(currentLevel());
       state.mode = 'playing';
       audio.playSfx('game_start');
@@ -4059,34 +4170,65 @@ export const STANDALONE_RUNNER_JS = `
           state.collectedCount += 1;
           state.collectedByRef[it.ref] = (state.collectedByRef[it.ref] || 0) + 1;
           if (it.isRare) state.rareCollectedCount += 1;
+          var healedLifePlat = false;
+          var pCx = it.x + it.w * 0.5;
+          var pCy = it.y + it.h * 0.5;
           if (it.effect === 'life') {
-            state.lives = Math.min((state.maxLives || 3) + 1, state.lives + 1);
-            state.score += it.points;
-          } else if (it.effect === 'energy') {
-            state.energyBoostTimer = Math.max(state.energyBoostTimer || 0, it.energyDurationSec || 6);
+            var prevLivesPlat = state.lives;
+            state.lives = Math.min(state.maxLives || 3, state.lives + 1);
+            healedLifePlat = state.lives > prevLivesPlat;
             state.score += it.points;
             state.popups.push({
-              x: it.x + it.w * 0.5,
+              x: pCx,
               y: it.y - 6,
-              text: 'Энергия!',
-              color: '#FACC15',
-              life: 1.0
+              text: healedLifePlat ? '+1 жизнь!' : 'Макс. жизней!',
+              color: healedLifePlat ? '#34D399' : '#FB7185',
+              life: 1.05
+            });
+          } else if (it.effect === 'energy') {
+            var durSecPlat = it.energyDurationSec || 6;
+            state.energyBoostTimer = Math.max(state.energyBoostTimer || 0, durSecPlat);
+            state.score += it.points;
+            state.popups.push({
+              x: pCx,
+              y: it.y - 6,
+              text: 'Ускорение ' + durSecPlat + 'с!',
+              color: '#38BDF8',
+              life: 1.05
             });
           } else if (it.effect === 'unlock_door') {
             state.keysCollectedCount = (state.keysCollectedCount || 0) + 1;
             state.score += it.points;
+            var allKeysNowPlat = (state.keysCollectedCount || 0) >= Math.max(1, state.keysRequiredCount || 1);
             state.popups.push({
-              x: it.x + it.w * 0.5,
+              x: pCx,
               y: it.y - 6,
-              text: 'Ключ!',
-              color: '#20B5A7',
-              life: 1.0
+              text: allKeysNowPlat ? 'Ключ! Портал открыт' : 'Ключ собран!',
+              color: '#2DD4BF',
+              life: 1.15
             });
             audio.playSfx('portal_open');
           } else if (it.effect === 'bonus') {
-            state.score += it.points * 2;
+            var bonusGainPlat = it.points * 2;
+            state.score += bonusGainPlat;
+            state.popups.push({
+              x: pCx,
+              y: it.y - 6,
+              text: '+' + bonusGainPlat + '!',
+              color: '#FACC15',
+              life: 1.05
+            });
           } else {
             state.score += it.points;
+            if (it.points > 0) {
+              state.popups.push({
+                x: pCx,
+                y: it.y - 4,
+                text: '+' + it.points,
+                color: '#FACC15',
+                life: 0.85
+              });
+            }
           }
           state.collectFlash = 0.25;
           var isCoin = isCoinCollectible(it);
@@ -4094,8 +4236,12 @@ export const STANDALONE_RUNNER_JS = `
             state.coinsCount += 1;
             state.totalCoinsCount += 1;
           }
-          spawnParticles(it.x + it.w * 0.5, it.y + it.h * 0.5, isCoin ? '#FACC15' : '#38BDF8', 10, 145, 220);
-          audio.playSfx(isCoin ? 'coin_collect' : 'collect');
+          spawnCollectiblePickupFx(pCx, pCy, it, healedLifePlat);
+          if (it.effect === 'life') audio.playSfx('collect', 'collect-heart');
+          else if (it.effect === 'energy') audio.playSfx('collect', 'collect-energy');
+          else if (it.effect === 'unlock_door') audio.playSfx('collect', 'collect-key');
+          else if (it.effect === 'bonus') audio.playSfx('collect', 'collect-chest');
+          else audio.playSfx(isCoin ? 'coin_collect' : 'collect', isCoin ? undefined : 'collect-crystal');
           var mcPickup = resolveMissionConfig(lvl, rules);
           var collectGoalTarget = mcPickup.collectCount > 0 ? mcPickup.collectCount : Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
           syncMissionProgressToasts();
@@ -4956,20 +5102,65 @@ export const STANDALONE_RUNNER_JS = `
           state.collectedCount += 1;
           state.collectedByRef[it.ref] = (state.collectedByRef[it.ref] || 0) + 1;
           if (it.isRare) state.rareCollectedCount += 1;
+          var healedLifeAuto = false;
+          var aCx = it.x + it.w * 0.5;
+          var aCy = it.y + it.h * 0.5;
           if (it.effect === 'life') {
-            state.lives = Math.min((state.maxLives || 3) + 1, state.lives + 1);
+            var prevLivesAuto = state.lives;
+            state.lives = Math.min(state.maxLives || 3, state.lives + 1);
+            healedLifeAuto = state.lives > prevLivesAuto;
             state.score += it.points;
+            state.popups.push({
+              x: aCx,
+              y: it.y - 6,
+              text: healedLifeAuto ? '+1 жизнь!' : 'Макс. жизней!',
+              color: healedLifeAuto ? '#34D399' : '#FB7185',
+              life: 1.05
+            });
           } else if (it.effect === 'energy') {
-            state.energyBoostTimer = Math.max(state.energyBoostTimer || 0, it.energyDurationSec || 6);
+            var durSecAuto = it.energyDurationSec || 6;
+            state.energyBoostTimer = Math.max(state.energyBoostTimer || 0, durSecAuto);
             state.score += it.points;
+            state.popups.push({
+              x: aCx,
+              y: it.y - 6,
+              text: 'Ускорение ' + durSecAuto + 'с!',
+              color: '#38BDF8',
+              life: 1.05
+            });
           } else if (it.effect === 'unlock_door') {
             state.keysCollectedCount = (state.keysCollectedCount || 0) + 1;
             state.score += it.points;
+            var allKeysNowAuto = (state.keysCollectedCount || 0) >= Math.max(1, state.keysRequiredCount || 1);
+            state.popups.push({
+              x: aCx,
+              y: it.y - 6,
+              text: allKeysNowAuto ? 'Ключ! Портал открыт' : 'Ключ собран!',
+              color: '#2DD4BF',
+              life: 1.15
+            });
             audio.playSfx('portal_open');
           } else if (it.effect === 'bonus') {
-            state.score += it.points * 2;
+            var bonusGainAuto = it.points * 2;
+            state.score += bonusGainAuto;
+            state.popups.push({
+              x: aCx,
+              y: it.y - 6,
+              text: '+' + bonusGainAuto + '!',
+              color: '#FACC15',
+              life: 1.05
+            });
           } else {
             state.score += it.points;
+            if (it.points > 0) {
+              state.popups.push({
+                x: aCx,
+                y: it.y - 4,
+                text: '+' + it.points,
+                color: '#FACC15',
+                life: 0.85
+              });
+            }
           }
           state.collectFlash = 0.25;
           var isCoinAuto = isCoinCollectible(it);
@@ -4977,8 +5168,12 @@ export const STANDALONE_RUNNER_JS = `
             state.coinsCount += 1;
             state.totalCoinsCount += 1;
           }
-          spawnParticles(it.x + it.w * 0.5, it.y + it.h * 0.5, isCoinAuto ? '#FACC15' : '#38BDF8', 10, 145, 220);
-          audio.playSfx(isCoinAuto ? 'coin_collect' : 'collect');
+          spawnCollectiblePickupFx(aCx, aCy, it, healedLifeAuto);
+          if (it.effect === 'life') audio.playSfx('collect', 'collect-heart');
+          else if (it.effect === 'energy') audio.playSfx('collect', 'collect-energy');
+          else if (it.effect === 'unlock_door') audio.playSfx('collect', 'collect-key');
+          else if (it.effect === 'bonus') audio.playSfx('collect', 'collect-chest');
+          else audio.playSfx(isCoinAuto ? 'coin_collect' : 'collect', isCoinAuto ? undefined : 'collect-crystal');
           var mcAutoPick = resolveMissionConfig(lvl, rules);
           var collectGoalTarget = mcAutoPick.collectCount > 0 ? mcAutoPick.collectCount : Math.max(1, Number(pg.targetCount || rules.goalTargetCount) || 5);
           syncMissionProgressToasts();
@@ -7064,6 +7259,40 @@ export const STANDALONE_RUNNER_JS = `
             ctx.fill();
           }
 
+          var portalNeedKey = Boolean((state.keysRequiredCount || 0) > 0 && (state.keysCollectedCount || 0) < (state.keysRequiredCount || 1));
+          if (portalNeedKey) {
+            ctx.save();
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+            ctx.beginPath();
+            ctx.ellipse(centerX, centerY, portalW * 0.34, portalH * 0.42, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#F59E0B';
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            var lockY = centerY - portalH * 0.54 + Math.sin(state.runTimer * 3.5) * 3;
+            ctx.fillStyle = '#FFFBEB';
+            ctx.strokeStyle = '#D97706';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(centerX, lockY, 13, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#B45309';
+            ctx.font = '800 12px Onest, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('КЛЮЧ', centerX, lockY - 22);
+            // Simple crisp padlock glyph
+            ctx.strokeStyle = '#B45309';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(centerX, lockY - 2, 4, Math.PI, 0);
+            ctx.stroke();
+            ctx.fillStyle = '#D97706';
+            ctx.fillRect(centerX - 6, lockY - 1, 12, 9);
+            ctx.restore();
+          }
+
           if (isTrans) {
             ctx.globalAlpha = clampNum(0.85 - transProg * 0.5, 0.2, 0.9);
             ctx.strokeStyle = '#FFFFFF';
@@ -7135,7 +7364,7 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Collectibles (bob + coin spin + proportional contain)
+      // Collectibles (bob + coin spin + effect aura + proportional contain)
       for (var i = 0; i < state.items.length; i++) {
         var it = state.items[i];
         if (it.collected) continue;
@@ -7144,15 +7373,43 @@ export const STANDALONE_RUNNER_JS = `
         var bob = Math.sin(state.runTimer * 4.5 + i) * 5;
         var img = getImg(it.ref);
         var isCoinItem = isCoinCollectible(it);
+        var cxItem = sx + it.w * 0.5;
+        var cyItem = it.y + it.h * 0.5 + bob;
         ctx.save();
+        // Subtle effect-specific aura
+        if (it.effect === 'energy' || it.effect === 'life' || it.effect === 'unlock_door' || it.effect === 'bonus') {
+          var auraPulse = 0.85 + Math.sin(state.runTimer * 5.2 + i) * 0.15;
+          var colAuraR = Math.max(it.w, it.h) * 0.58 * auraPulse;
+          var colAuraG = ctx.createRadialGradient(cxItem, cyItem, 4, cxItem, cyItem, colAuraR);
+          if (it.effect === 'energy') {
+            colAuraG.addColorStop(0, 'rgba(56, 189, 248, 0.45)');
+            colAuraG.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          } else if (it.effect === 'life') {
+            colAuraG.addColorStop(0, 'rgba(251, 113, 133, 0.36)');
+            colAuraG.addColorStop(1, 'rgba(52, 211, 153, 0)');
+          } else if (it.effect === 'unlock_door') {
+            colAuraG.addColorStop(0, 'rgba(45, 212, 191, 0.42)');
+            colAuraG.addColorStop(1, 'rgba(250, 204, 21, 0)');
+          } else {
+            colAuraG.addColorStop(0, 'rgba(250, 204, 21, 0.42)');
+            colAuraG.addColorStop(1, 'rgba(168, 85, 247, 0)');
+          }
+          ctx.fillStyle = colAuraG;
+          ctx.beginPath();
+          ctx.arc(cxItem, cyItem, colAuraR, 0, Math.PI * 2);
+          ctx.fill();
+        }
         if (isCoinItem) {
           var spinCos = Math.cos(state.runTimer * 4.4 + i * 0.9);
           var spinScaleX = (spinCos >= 0 ? 1 : -1) * Math.max(0.2, Math.abs(spinCos));
-          var cxCoin = sx + it.w * 0.5;
-          var cyCoin = it.y + it.h * 0.5 + bob;
-          ctx.translate(cxCoin, cyCoin);
+          ctx.translate(cxItem, cyItem);
           ctx.scale(spinScaleX, 1);
-          ctx.translate(-cxCoin, -cyCoin);
+          ctx.translate(-cxItem, -cyItem);
+        } else if (it.effect === 'life') {
+          var heartBeat = 1 + Math.sin(state.runTimer * 5.5 + i) * 0.05;
+          ctx.translate(cxItem, cyItem);
+          ctx.scale(heartBeat, heartBeat);
+          ctx.translate(-cxItem, -cyItem);
         }
         var colVisScale = 0.82;
         var colDrawW = it.w * colVisScale;
@@ -7164,7 +7421,7 @@ export const STANDALONE_RUNNER_JS = `
         } else {
           ctx.fillStyle = '#F3C54A';
           ctx.beginPath();
-          ctx.arc(sx + it.w / 2, it.y + it.h / 2 + bob, Math.round(18 * colVisScale), 0, Math.PI * 2);
+          ctx.arc(cxItem, cyItem, Math.round(18 * colVisScale), 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -7301,15 +7558,43 @@ export const STANDALONE_RUNNER_JS = `
         }
       }
 
-      // Particles (coins, bomb explosion, enemy hits, melee sparks)
+      // Particles (coins, bomb explosion, enemy hits, melee sparks, bonus pickup rings/hearts/stars)
       for (var pti = 0; pti < state.particles.length; pti++) {
         var ptDraw = state.particles[pti];
         var ptx = worldToScreenX(ptDraw.x);
-        if (ptx < -40 || ptx > W + 40) continue;
+        if (ptx < -80 || ptx > W + 80) continue;
         ctx.save();
         var ptAlpha = clampNum(ptDraw.life / Math.max(0.05, ptDraw.maxLife || 0.4), 0, 1);
         ctx.globalAlpha = ptAlpha;
-        if (ptDraw.kind === 'spark') {
+        if (ptDraw.kind === 'ring') {
+          ctx.strokeStyle = ptDraw.color || '#38BDF8';
+          ctx.lineWidth = ptDraw.lineWidth || 3;
+          ctx.beginPath();
+          ctx.arc(ptx, ptDraw.y, Math.max(4, ptDraw.r || 12), 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (ptDraw.kind === 'heart') {
+          var hs = ptDraw.r || 6;
+          ctx.fillStyle = ptDraw.color || '#FB7185';
+          ctx.beginPath();
+          ctx.moveTo(ptx, ptDraw.y + hs * 0.6);
+          ctx.bezierCurveTo(ptx - hs, ptDraw.y - hs * 0.15, ptx - hs * 0.55, ptDraw.y - hs, ptx, ptDraw.y - hs * 0.32);
+          ctx.bezierCurveTo(ptx + hs * 0.55, ptDraw.y - hs, ptx + hs, ptDraw.y - hs * 0.15, ptx, ptDraw.y + hs * 0.6);
+          ctx.fill();
+        } else if (ptDraw.kind === 'star') {
+          var sr = ptDraw.r || 5;
+          ctx.fillStyle = ptDraw.color || '#FACC15';
+          ctx.beginPath();
+          ctx.moveTo(ptx, ptDraw.y - sr);
+          ctx.lineTo(ptx + sr * 0.35, ptDraw.y - sr * 0.35);
+          ctx.lineTo(ptx + sr, ptDraw.y);
+          ctx.lineTo(ptx + sr * 0.35, ptDraw.y + sr * 0.35);
+          ctx.lineTo(ptx, ptDraw.y + sr);
+          ctx.lineTo(ptx - sr * 0.35, ptDraw.y + sr * 0.35);
+          ctx.lineTo(ptx - sr, ptDraw.y);
+          ctx.lineTo(ptx - sr * 0.35, ptDraw.y - sr * 0.35);
+          ctx.closePath();
+          ctx.fill();
+        } else if (ptDraw.kind === 'spark') {
           var spCol = ptDraw.color || '#FACC15';
           var spMag = Math.max(1, Math.sqrt((ptDraw.vx || 0) * (ptDraw.vx || 0) + (ptDraw.vy || 0) * (ptDraw.vy || 0)));
           var spLen = Math.min(18, Math.max(6, spMag * 0.045));

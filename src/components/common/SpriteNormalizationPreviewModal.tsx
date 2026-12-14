@@ -13,6 +13,7 @@ import {
   DEFAULT_VIRTUAL_SPRITE_SIZE,
   SPRITE_SETTINGS_LIMITS,
   computeVirtualSpriteDrawRect,
+  measureHtmlImageOpaqueBounds,
   poseSlotToStateKey,
   type SpriteUploadAnalysisResult,
 } from '../../utils/characterSprites';
@@ -25,6 +26,7 @@ interface SpriteNormalizationPreviewModalProps {
   slotLabel: string;
   analysis: SpriteUploadAnalysisResult | null;
   idleReferenceUrl?: string;
+  idleNormMeta?: SpriteNormalizationMeta;
   virtualSize?: number;
   onCancel: () => void;
   onOpenBgRemover?: () => void;
@@ -38,6 +40,7 @@ export function SpriteNormalizationPreviewModal({
   slotLabel,
   analysis,
   idleReferenceUrl,
+  idleNormMeta,
   virtualSize = DEFAULT_VIRTUAL_SPRITE_SIZE,
   onCancel,
   onOpenBgRemover,
@@ -97,20 +100,35 @@ export function SpriteNormalizationPreviewModal({
       ctx.strokeRect(boxLeft, boxTop, boxSide, boxSide);
       ctx.restore();
 
-      // Optional Idle ghost silhouette for visual proportion check
+      // Optional Idle ghost silhouette for visual proportion check (exact parity with Idle card)
       if (showIdleGhost && idleImg && idleImg.complete && idleImg.naturalWidth > 0) {
+        const idleBounds = idleNormMeta
+          ? {
+              x: idleNormMeta.bounds.minX,
+              y: idleNormMeta.bounds.minY,
+              w: idleNormMeta.bounds.width,
+              h: idleNormMeta.bounds.height,
+              anchorXRatio: idleNormMeta.bounds.anchorXRatio,
+            }
+          : measureHtmlImageOpaqueBounds(idleImg);
         const ghostRect = computeVirtualSpriteDrawRect({
           srcW: idleImg.naturalWidth,
           srcH: idleImg.naturalHeight,
+          bounds: idleBounds,
           maxW: boxSide * 0.85,
           targetH: boxSide,
           anchorX,
           groundY,
           animState: 'idle',
           virtualSize,
+          offsetX: idleNormMeta?.offsetX ?? 0,
+          offsetY: idleNormMeta?.offsetY ?? 0,
+          stateScale: idleNormMeta?.scale ?? 1,
         });
         ctx.save();
-        ctx.globalAlpha = 0.24;
+        ctx.globalAlpha = 0.28;
+        ctx.imageSmoothingEnabled = idleImg.naturalWidth > 96 || idleImg.naturalHeight > 96;
+        if (ctx.imageSmoothingEnabled) ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(idleImg, ghostRect.x, ghostRect.y, ghostRect.w, ghostRect.h);
         ctx.restore();
       }
@@ -147,6 +165,7 @@ export function SpriteNormalizationPreviewModal({
           stateScale,
         });
         ctx.imageSmoothingEnabled = spriteImg.naturalWidth > 96 || spriteImg.naturalHeight > 96;
+        if (ctx.imageSmoothingEnabled) ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(spriteImg, rect.x, rect.y, rect.w, rect.h);
       }
 
@@ -175,6 +194,7 @@ export function SpriteNormalizationPreviewModal({
     isOpen,
     analysis,
     idleReferenceUrl,
+    idleNormMeta,
     targetSlot,
     virtualSize,
     offsetX,

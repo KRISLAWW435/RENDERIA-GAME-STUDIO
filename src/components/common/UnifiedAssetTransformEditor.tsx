@@ -11,14 +11,23 @@ import {
   Minimize2,
   Move,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Undo2,
+  Upload,
 } from 'lucide-react';
 import type {
   DecorPlacementMode,
   EnemyMovementType,
   PlatformSizeId,
+  SpriteNormalizationMeta,
 } from '../../types/project';
+import {
+  DEFAULT_VIRTUAL_SPRITE_SIZE,
+  SPRITE_SETTINGS_LIMITS,
+  computeVirtualSpriteDrawRect,
+  measureHtmlImageOpaqueBounds,
+} from '../../utils/characterSprites';
 import {
   computeProportionalPlatformFit,
   mapSampledBoundsToNaturalRect,
@@ -50,6 +59,22 @@ export interface HeroPreviewPoseOption {
   src?: string;
 }
 
+export interface HeroPoseAlignmentConfig {
+  activePoseId: HeroEditorPoseId;
+  virtualSize?: number;
+  activeNormMeta?: SpriteNormalizationMeta;
+  ghostPose?: {
+    id: HeroEditorPoseId;
+    label: string;
+    src: string;
+    normMeta?: SpriteNormalizationMeta;
+  };
+  onChangePoseMeta: (next: { offsetX: number; offsetY: number; scale: number }) => void;
+  onReplaceActivePose?: () => void;
+  replaceActivePoseLabel?: string;
+  onOpenModalForActivePose?: () => void;
+}
+
 export interface UnifiedAssetTransformEditorProps {
   mode: UnifiedTransformMode;
   imageSrc?: string;
@@ -64,6 +89,8 @@ export interface UnifiedAssetTransformEditorProps {
   activeHeroPoseId?: HeroEditorPoseId;
   /** Callback when switching hero pose inside hero mode */
   onSelectHeroPose?: (poseId: HeroEditorPoseId) => void;
+  /** Optional per-pose animation alignment mode (matches SpriteNormalizationPreviewModal + onion-skin ghost) */
+  heroPoseAlign?: HeroPoseAlignmentConfig;
   /** Optional active platform image for Hero / Decor mode */
   platformSurfaceSrc?: string;
   /** Optional platform size when mode === 'platform' */
@@ -161,6 +188,7 @@ export function UnifiedAssetTransformEditor({
   heroPoseOptions,
   activeHeroPoseId,
   onSelectHeroPose,
+  heroPoseAlign,
   platformSurfaceSrc,
   platformSize = '2x1',
   enemyMovementType,
@@ -186,6 +214,7 @@ export function UnifiedAssetTransformEditor({
   const [showSupportLine, setShowSupportLine] = useState(true);
   const [showBounds, setShowBounds] = useState(true);
   const [showContainerFrame, setShowContainerFrame] = useState(true);
+  const [showOnionGhost, setShowOnionGhost] = useState(true);
   const [showHeroRef, setShowHeroRef] = useState(
     mode !== 'hero' && (mode === 'platform' || mode === 'decor' || Boolean(heroReferenceSrc)),
   );
@@ -194,6 +223,7 @@ export function UnifiedAssetTransformEditor({
     main?: HTMLImageElement;
     hero?: HTMLImageElement;
     platform?: HTMLImageElement;
+    ghost?: HTMLImageElement;
   }>({});
 
   const effectivePoseId = activeHeroPoseId ?? selectedPoseId;
@@ -204,6 +234,8 @@ export function UnifiedAssetTransformEditor({
 
   const effectiveMainSrc =
     mode === 'hero' && activeHeroPose?.src ? activeHeroPose.src : imageSrc;
+  const isPoseAlignMode = mode === 'hero' && Boolean(heroPoseAlign);
+  const ghostPoseSrc = isPoseAlignMode ? heroPoseAlign?.ghostPose?.src : undefined;
 
   useEffect(() => {
     let alive = true;
@@ -223,15 +255,16 @@ export function UnifiedAssetTransformEditor({
       loadOne(effectiveMainSrc),
       loadOne(heroReferenceSrc),
       loadOne(platformSurfaceSrc),
-    ]).then(([main, hero, platform]) => {
+      loadOne(ghostPoseSrc),
+    ]).then(([main, hero, platform, ghost]) => {
       if (!alive) return;
-      setLoadedImgs({ main, hero, platform });
+      setLoadedImgs({ main, hero, platform, ghost });
     });
 
     return () => {
       alive = false;
     };
-  }, [effectiveMainSrc, heroReferenceSrc, platformSurfaceSrc]);
+  }, [effectiveMainSrc, heroReferenceSrc, platformSurfaceSrc, ghostPoseSrc]);
 
   const visualScale = Math.max(0.5, Math.min(1.8, value.visualScale ?? 1));
   const visualOffsetX = Math.max(-40, Math.min(40, value.visualOffsetX ?? 0));
@@ -239,6 +272,26 @@ export function UnifiedAssetTransformEditor({
   const surfaceOffsetPx = Math.max(-28, Math.min(28, value.surfaceOffsetPx ?? 0));
   const baselineOffset = Math.max(-24, Math.min(24, value.baselineOffset ?? 0));
   const decorPlacement: DecorPlacementMode = value.decorPlacement ?? 'ground';
+
+  const alignVirtualSize = heroPoseAlign?.virtualSize || DEFAULT_VIRTUAL_SPRITE_SIZE;
+  const poseOffsetX = Math.round(
+    Math.max(
+      SPRITE_SETTINGS_LIMITS.minOffset,
+      Math.min(SPRITE_SETTINGS_LIMITS.maxOffset, heroPoseAlign?.activeNormMeta?.offsetX ?? 0),
+    ),
+  );
+  const poseOffsetY = Math.round(
+    Math.max(
+      SPRITE_SETTINGS_LIMITS.minOffset,
+      Math.min(SPRITE_SETTINGS_LIMITS.maxOffset, heroPoseAlign?.activeNormMeta?.offsetY ?? 0),
+    ),
+  );
+  const poseScale = Number(
+    Math.max(
+      SPRITE_SETTINGS_LIMITS.minStateScale,
+      Math.min(SPRITE_SETTINGS_LIMITS.maxStateScale, heroPoseAlign?.activeNormMeta?.scale ?? 1),
+    ).toFixed(2),
+  );
 
   const spanCols =
     mode === 'platform'
@@ -417,70 +470,171 @@ export function UnifiedAssetTransformEditor({
       ctx.restore();
     }
 
-    // 3. Container Frame (cell box)
+    // 3. Container Frame (cell box or virtual pose frame)
+    const poseBoxSide = compact ? 156 : 188;
+    const poseAnchorX = Math.round(W / 2);
     if (showContainerFrame) {
       ctx.save();
       ctx.strokeStyle = 'rgba(32, 181, 167, 0.55)';
       ctx.lineWidth = 1.5;
       ctx.setLineDash([5, 4]);
-      ctx.strokeRect(boxX + 0.5, boxY + 0.5, totalBoxW - 1, cellPx - 1);
+      if (isPoseAlignMode) {
+        ctx.strokeRect(
+          poseAnchorX - poseBoxSide / 2 + 0.5,
+          groundTopY - poseBoxSide + 0.5,
+          poseBoxSide - 1,
+          poseBoxSide - 1,
+        );
+      } else {
+        ctx.strokeRect(boxX + 0.5, boxY + 0.5, totalBoxW - 1, cellPx - 1);
+      }
       ctx.restore();
     }
 
-    // 4. Target Sprite Rendering (matching runtime & editor formulas!)
+    // 3b. Semi-transparent Onion-Skin Ghost Pose (when in animation alignment mode)
+    if (isPoseAlignMode && showOnionGhost && heroPoseAlign?.ghostPose && loadedImgs.ghost) {
+      const gImg = loadedImgs.ghost;
+      if (gImg.complete && gImg.naturalWidth > 0) {
+        const gMeta = heroPoseAlign.ghostPose.normMeta;
+        const gBounds = gMeta
+          ? {
+              x: gMeta.bounds.minX,
+              y: gMeta.bounds.minY,
+              w: gMeta.bounds.width,
+              h: gMeta.bounds.height,
+              anchorXRatio: gMeta.bounds.anchorXRatio,
+            }
+          : measureHtmlImageOpaqueBounds(gImg);
+        const gRect = computeVirtualSpriteDrawRect({
+          srcW: gImg.naturalWidth,
+          srcH: gImg.naturalHeight,
+          bounds: gBounds,
+          maxW: poseBoxSide * 0.85,
+          targetH: poseBoxSide,
+          anchorX: poseAnchorX,
+          groundY: groundTopY,
+          animState: heroPoseAlign.ghostPose.id,
+          virtualSize: alignVirtualSize,
+          offsetX: gMeta?.offsetX ?? 0,
+          offsetY: gMeta?.offsetY ?? 0,
+          stateScale: gMeta?.scale ?? 1,
+        });
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        ctx.imageSmoothingEnabled = gImg.naturalWidth > 96 || gImg.naturalHeight > 96;
+        if (ctx.imageSmoothingEnabled) ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(gImg, gRect.x, gRect.y, gRect.w, gRect.h);
+        // Subtle head-height reference line from ghost top so kids can compare heights
+        const ghostTopY = gBounds
+          ? gRect.y + gBounds.y * gRect.scale
+          : gRect.y;
+        ctx.globalAlpha = 0.65;
+        ctx.strokeStyle = '#6E52B8';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(poseAnchorX - poseBoxSide * 0.55, ghostTopY);
+        ctx.lineTo(poseAnchorX + poseBoxSide * 0.55, ghostTopY);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 4. Target Sprite Rendering (matching runtime & normalization modal formulas!)
     const mainImg = loadedImgs.main;
     let drawnRect: { x: number; y: number; w: number; h: number } | null = null;
     let heroFootLineY: number | null = null;
     if (mainImg && mainImg.complete && mainImg.naturalWidth > 0) {
-      const mb = computeImageOpaqueRect(mainImg);
       ctx.save();
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
 
-      if (mode === 'platform') {
-        const baseFit = computeProportionalPlatformFit(mb.w, mb.h, totalBoxW, cellPx);
-        const drawW = baseFit.drawW * visualScale;
-        const drawH = baseFit.drawH * visualScale;
-        const drawX = boxX + (totalBoxW - drawW) / 2 + visualOffsetX * unitScale;
-        const drawY = boxY + (surfaceOffsetPx + visualOffsetY) * unitScale;
-        ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
-        drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
-      } else if (mode === 'hero') {
-        const heroTargetH = Math.round(cellPx * 1.58);
-        const heroMaxW = Math.round(cellPx * 1.38);
-        const baseScale = Math.min(heroMaxW / Math.max(1, mb.w), heroTargetH / Math.max(1, mb.h));
-        const finalScale = baseScale * visualScale;
-        const drawW = mb.w * finalScale;
-        const drawH = mb.h * finalScale;
-        const footY = groundTopY + (baselineOffset + visualOffsetY) * unitScale;
-        const drawX = Math.round(W / 2) - drawW / 2 + visualOffsetX * unitScale;
-        const drawY = footY - drawH;
-        ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
-        drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
-        heroFootLineY = footY;
-      } else {
-        const anchorBottom =
-          mode === 'decor'
-            ? !isFloatingDecor
-            : mode === 'enemy'
-              ? !isAirEnemy
-              : mode !== 'collectible';
-        const availW = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
-        const availH = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
-        const baseScale = Math.min(availW / Math.max(1, mb.w), availH / Math.max(1, mb.h));
-        const finalScale = baseScale * visualScale;
-        const drawW = mb.w * finalScale;
-        const drawH = mb.h * finalScale;
-        const baseCenterX = boxX + totalBoxW / 2 + visualOffsetX * unitScale;
-        const drawX = baseCenterX - drawW / 2;
-        const drawY = anchorBottom
-          ? groundTopY - drawH + visualOffsetY * unitScale
-          : boxY + (cellPx - drawH) / 2 + visualOffsetY * unitScale;
-        if (mode === 'decor' && decorPlacement === 'background') {
-          ctx.globalAlpha = 0.88;
+      if (mode === 'hero' && isPoseAlignMode && heroPoseAlign) {
+        const activeMeta = heroPoseAlign.activeNormMeta;
+        const pBounds = activeMeta
+          ? {
+              x: activeMeta.bounds.minX,
+              y: activeMeta.bounds.minY,
+              w: activeMeta.bounds.width,
+              h: activeMeta.bounds.height,
+              anchorXRatio: activeMeta.bounds.anchorXRatio,
+            }
+          : measureHtmlImageOpaqueBounds(mainImg);
+        const pRect = computeVirtualSpriteDrawRect({
+          srcW: mainImg.naturalWidth,
+          srcH: mainImg.naturalHeight,
+          bounds: pBounds,
+          maxW: poseBoxSide * 0.85,
+          targetH: poseBoxSide,
+          anchorX: poseAnchorX,
+          groundY: groundTopY,
+          animState: heroPoseAlign.activePoseId,
+          virtualSize: alignVirtualSize,
+          offsetX: poseOffsetX,
+          offsetY: poseOffsetY,
+          stateScale: poseScale,
+        });
+        ctx.imageSmoothingEnabled = mainImg.naturalWidth > 96 || mainImg.naturalHeight > 96;
+        if (ctx.imageSmoothingEnabled) ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(mainImg, pRect.x, pRect.y, pRect.w, pRect.h);
+        if (pBounds) {
+          drawnRect = {
+            x: pRect.x + pBounds.x * pRect.scale,
+            y: pRect.y + pBounds.y * pRect.scale,
+            w: pBounds.w * pRect.scale,
+            h: pBounds.h * pRect.scale,
+          };
+        } else {
+          drawnRect = { x: pRect.x, y: pRect.y, w: pRect.w, h: pRect.h };
         }
-        ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
-        drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
+        heroFootLineY = pRect.anchorY;
+      } else {
+        const mb = computeImageOpaqueRect(mainImg);
+        if (mode === 'platform') {
+          const baseFit = computeProportionalPlatformFit(mb.w, mb.h, totalBoxW, cellPx);
+          const drawW = baseFit.drawW * visualScale;
+          const drawH = baseFit.drawH * visualScale;
+          const drawX = boxX + (totalBoxW - drawW) / 2 + visualOffsetX * unitScale;
+          const drawY = boxY + (surfaceOffsetPx + visualOffsetY) * unitScale;
+          ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
+          drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
+        } else if (mode === 'hero') {
+          const heroTargetH = Math.round(cellPx * 1.58);
+          const heroMaxW = Math.round(cellPx * 1.38);
+          const baseScale = Math.min(heroMaxW / Math.max(1, mb.w), heroTargetH / Math.max(1, mb.h));
+          const finalScale = baseScale * visualScale;
+          const drawW = mb.w * finalScale;
+          const drawH = mb.h * finalScale;
+          const footY = groundTopY + (baselineOffset + visualOffsetY) * unitScale;
+          const drawX = Math.round(W / 2) - drawW / 2 + visualOffsetX * unitScale;
+          const drawY = footY - drawH;
+          ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
+          drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
+          heroFootLineY = footY;
+        } else {
+          const anchorBottom =
+            mode === 'decor'
+              ? !isFloatingDecor
+              : mode === 'enemy'
+                ? !isAirEnemy
+                : mode !== 'collectible';
+          const availW = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
+          const availH = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
+          const baseScale = Math.min(availW / Math.max(1, mb.w), availH / Math.max(1, mb.h));
+          const finalScale = baseScale * visualScale;
+          const drawW = mb.w * finalScale;
+          const drawH = mb.h * finalScale;
+          const baseCenterX = boxX + totalBoxW / 2 + visualOffsetX * unitScale;
+          const drawX = baseCenterX - drawW / 2;
+          const drawY = anchorBottom
+            ? groundTopY - drawH + visualOffsetY * unitScale
+            : boxY + (cellPx - drawH) / 2 + visualOffsetY * unitScale;
+          if (mode === 'decor' && decorPlacement === 'background') {
+            ctx.globalAlpha = 0.88;
+          }
+          ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
+          drawnRect = { x: drawX, y: drawY, w: drawW, h: drawH };
+        }
       }
       ctx.restore();
     }
@@ -557,6 +711,16 @@ export function UnifiedAssetTransformEditor({
       );
 
       if (mode === 'hero' && heroFootLineY !== null) {
+        if (isPoseAlignMode) {
+          ctx.fillStyle = '#0F766E';
+          ctx.beginPath();
+          ctx.moveTo(poseAnchorX, groundTopY - 5);
+          ctx.lineTo(poseAnchorX + 5, groundTopY);
+          ctx.lineTo(poseAnchorX, groundTopY + 5);
+          ctx.lineTo(poseAnchorX - 5, groundTopY);
+          ctx.closePath();
+          ctx.fill();
+        }
         ctx.strokeStyle = '#F59E0B';
         ctx.lineWidth = 1.5;
         ctx.setLineDash([4, 3]);
@@ -577,15 +741,28 @@ export function UnifiedAssetTransformEditor({
     // 8. Real game scale badge
     ctx.save();
     ctx.fillStyle = 'rgba(38, 61, 69, 0.78)';
-    ctx.fillRect(8, 8, 148, 18);
+    ctx.fillRect(8, 8, isPoseAlignMode ? 210 : 148, 18);
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '700 10px Onest, sans-serif';
-    ctx.fillText(`Масштаб: ${Math.round(visualScale * 100)}% · 1 кл`, 14, 20);
+    ctx.fillText(
+      isPoseAlignMode
+        ? `Размер позы: ${Math.round(poseScale * 100)}% · X ${poseOffsetX} · Y ${poseOffsetY}`
+        : `Масштаб: ${Math.round(visualScale * 100)}% · 1 кл`,
+      14,
+      20,
+    );
     ctx.restore();
   }, [
     compact,
     backdropTone,
     mode,
+    isPoseAlignMode,
+    heroPoseAlign,
+    alignVirtualSize,
+    poseOffsetX,
+    poseOffsetY,
+    poseScale,
+    showOnionGhost,
     spanCols,
     platformSize,
     enemyMovementType,
@@ -608,8 +785,8 @@ export function UnifiedAssetTransformEditor({
       active: true,
       startX: e.clientX,
       startY: e.clientY,
-      initOffsetX: visualOffsetX,
-      initOffsetY: visualOffsetY,
+      initOffsetX: isPoseAlignMode ? poseOffsetX : visualOffsetX,
+      initOffsetY: isPoseAlignMode ? poseOffsetY : visualOffsetY,
       initBaseline: baselineOffset,
       initSurfaceOffset: surfaceOffsetPx,
     };
@@ -622,7 +799,21 @@ export function UnifiedAssetTransformEditor({
     const dx = Math.round((e.clientX - drag.startX) * 0.5);
     const dy = Math.round((e.clientY - drag.startY) * 0.5);
 
-    if (mode === 'hero') {
+    if (isPoseAlignMode && heroPoseAlign) {
+      const nextX = Math.max(
+        SPRITE_SETTINGS_LIMITS.minOffset,
+        Math.min(SPRITE_SETTINGS_LIMITS.maxOffset, drag.initOffsetX + dx),
+      );
+      const nextY = Math.max(
+        SPRITE_SETTINGS_LIMITS.minOffset,
+        Math.min(SPRITE_SETTINGS_LIMITS.maxOffset, drag.initOffsetY + dy),
+      );
+      heroPoseAlign.onChangePoseMeta({
+        offsetX: nextX,
+        offsetY: nextY,
+        scale: poseScale,
+      });
+    } else if (mode === 'hero') {
       const nextBase = Math.max(-24, Math.min(24, drag.initBaseline + dy));
       const nextX = Math.max(-40, Math.min(40, drag.initOffsetX + dx));
       onChange({
@@ -657,6 +848,10 @@ export function UnifiedAssetTransformEditor({
   };
 
   const handleResetPlacement = () => {
+    if (isPoseAlignMode && heroPoseAlign) {
+      heroPoseAlign.onChangePoseMeta({ offsetX: 0, offsetY: 0, scale: 1 });
+      return;
+    }
     onChange({
       ...value,
       visualScale: 1,
@@ -668,6 +863,10 @@ export function UnifiedAssetTransformEditor({
   };
 
   const handleAutoFit = () => {
+    if (isPoseAlignMode && heroPoseAlign) {
+      heroPoseAlign.onChangePoseMeta({ offsetX: 0, offsetY: 0, scale: 1 });
+      return;
+    }
     onChange({
       ...value,
       visualScale: 1,
@@ -680,11 +879,29 @@ export function UnifiedAssetTransformEditor({
   };
 
   const stepSize = (delta: number) => {
+    if (isPoseAlignMode && heroPoseAlign) {
+      const nextScale = Number(
+        Math.max(
+          SPRITE_SETTINGS_LIMITS.minStateScale,
+          Math.min(SPRITE_SETTINGS_LIMITS.maxStateScale, poseScale + delta),
+        ).toFixed(2),
+      );
+      heroPoseAlign.onChangePoseMeta({ offsetX: poseOffsetX, offsetY: poseOffsetY, scale: nextScale });
+      return;
+    }
     const next = Math.round(Math.max(0.5, Math.min(1.8, visualScale + delta)) * 100) / 100;
     onChange({ ...value, visualScale: next });
   };
 
   const nudgeY = (delta: number) => {
+    if (isPoseAlignMode && heroPoseAlign) {
+      const nextY = Math.max(
+        SPRITE_SETTINGS_LIMITS.minOffset,
+        Math.min(SPRITE_SETTINGS_LIMITS.maxOffset, poseOffsetY + delta),
+      );
+      heroPoseAlign.onChangePoseMeta({ offsetX: poseOffsetX, offsetY: nextY, scale: poseScale });
+      return;
+    }
     if (mode === 'hero') {
       onChange({
         ...value,
@@ -706,6 +923,14 @@ export function UnifiedAssetTransformEditor({
   };
 
   const nudgeX = (delta: number) => {
+    if (isPoseAlignMode && heroPoseAlign) {
+      const nextX = Math.max(
+        SPRITE_SETTINGS_LIMITS.minOffset,
+        Math.min(SPRITE_SETTINGS_LIMITS.maxOffset, poseOffsetX + delta),
+      );
+      heroPoseAlign.onChangePoseMeta({ offsetX: nextX, offsetY: poseOffsetY, scale: poseScale });
+      return;
+    }
     onChange({
       ...value,
       visualOffsetX: Math.max(-40, Math.min(40, visualOffsetX + delta)),
@@ -713,11 +938,13 @@ export function UnifiedAssetTransformEditor({
   };
 
   const verticalDisplayValue =
-    mode === 'hero'
-      ? baselineOffset
-      : mode === 'platform'
-        ? surfaceOffsetPx
-        : visualOffsetY;
+    isPoseAlignMode
+      ? poseOffsetY
+      : mode === 'hero'
+        ? baselineOffset
+        : mode === 'platform'
+          ? surfaceOffsetPx
+          : visualOffsetY;
 
   return (
     <div
@@ -757,28 +984,87 @@ export function UnifiedAssetTransformEditor({
         </div>
       </div>
 
+      {/* Kid-friendly animation alignment guide (onion-skinning explanation) */}
+      {isPoseAlignMode && (
+        <div
+          data-testid="hero-animation-onion-skin-guide"
+          className="rounded-xl border border-[#20B5A7]/35 bg-[#F4FBF9] p-3 space-y-1.5 text-xs text-[#263D45]"
+        >
+          <div className="font-extrabold text-[#116E67]">
+            Как аниматоры проверяют, чтобы позы сочетались:
+          </div>
+          <p className="text-[11px] sm:text-xs text-[#4C656C] leading-snug">
+            Включи полупрозрачную прошлую позу позади героя (как кальку в анимации) и сравни две позы сразу:
+            посмотри, чтобы <strong>ноги стояли на одной зелёной линии</strong>, а <strong>голова и рост героя</strong> оставались примерно на одной высоте.
+            Если поза атаки чуть выше или крупнее — <strong>подними, опусти, сдвинь её или подгони размер (%)</strong>.
+            А если обычная поза опоры (Idle) из прошлых уроков стоит неровно — переключись на неё сверху и поправь или замени прямо здесь.
+          </p>
+        </div>
+      )}
+
       {/* Hero animation state selector when checking feet alignment */}
       {mode === 'hero' && heroPoseOptions && heroPoseOptions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-bold text-[#4C656C] mr-1">Проверить позу:</span>
-          {heroPoseOptions.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              disabled={!p.src}
-              onClick={() => {
-                setSelectedPoseId(p.id);
-                onSelectHeroPose?.(p.id);
-              }}
-              className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-40 ${
-                (activeHeroPose?.id || 'idle') === p.id
-                  ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-[#4C656C] mr-1">
+              {isPoseAlignMode ? 'Выбери позу для настройки:' : 'Проверить позу:'}
+            </span>
+            {heroPoseOptions.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                disabled={!p.src}
+                data-testid={`hero-align-pose-tab-${p.id}`}
+                onClick={() => {
+                  setSelectedPoseId(p.id);
+                  onSelectHeroPose?.(p.id);
+                }}
+                className={`min-h-[30px] px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-40 ${
+                  (activeHeroPose?.id || 'idle') === p.id
+                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45]'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          {isPoseAlignMode && heroPoseAlign && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {heroPoseAlign.ghostPose && (
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#9679DD]/40 bg-[#F8F5FD] text-[11px] font-bold text-[#5B40A6] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showOnionGhost}
+                    onChange={(e) => setShowOnionGhost(e.target.checked)}
+                    className="accent-[#6E52B8]"
+                  />
+                  <span>Полупрозрачная поза: {heroPoseAlign.ghostPose.label}</span>
+                </label>
+              )}
+              {heroPoseAlign.onOpenModalForActivePose && (
+                <button
+                  type="button"
+                  onClick={heroPoseAlign.onOpenModalForActivePose}
+                  className="px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-[11px] font-bold text-[#168E86] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>Окно и очистка фона</span>
+                </button>
+              )}
+              {heroPoseAlign.onReplaceActivePose && (
+                <button
+                  type="button"
+                  onClick={heroPoseAlign.onReplaceActivePose}
+                  className="px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3 text-[#168E86]" />
+                  <span>{heroPoseAlign.replaceActivePoseLabel || 'Заменить картинку'}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -903,9 +1189,11 @@ export function UnifiedAssetTransformEditor({
         {/* Size Controls */}
         <div className="p-2.5 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2">
           <div className="flex items-center justify-between">
-            <span className="font-bold text-[#263D45]">Размер в кадре</span>
+            <span className="font-bold text-[#263D45]">
+              {isPoseAlignMode ? 'Точный размер этой позы' : 'Размер в кадре'}
+            </span>
             <span className="font-extrabold text-[#168E86] tabular-nums">
-              {Math.round(visualScale * 100)}%
+              {Math.round((isPoseAlignMode ? poseScale : visualScale) * 100)}%
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -919,14 +1207,23 @@ export function UnifiedAssetTransformEditor({
             </button>
             <input
               type="range"
-              aria-label="Размер объекта"
-              min={0.5}
-              max={1.8}
-              step={0.02}
-              value={visualScale}
-              onChange={(e) =>
-                onChange({ ...value, visualScale: Number(e.target.value) })
-              }
+              aria-label={isPoseAlignMode ? 'Точный размер этой позы' : 'Размер объекта'}
+              min={isPoseAlignMode ? SPRITE_SETTINGS_LIMITS.minStateScale : 0.5}
+              max={isPoseAlignMode ? SPRITE_SETTINGS_LIMITS.maxStateScale : 1.8}
+              step={isPoseAlignMode ? 0.05 : 0.02}
+              value={isPoseAlignMode ? poseScale : visualScale}
+              onChange={(e) => {
+                const nextScale = Number(e.target.value);
+                if (isPoseAlignMode && heroPoseAlign) {
+                  heroPoseAlign.onChangePoseMeta({
+                    offsetX: poseOffsetX,
+                    offsetY: poseOffsetY,
+                    scale: nextScale,
+                  });
+                } else {
+                  onChange({ ...value, visualScale: nextScale });
+                }
+              }}
               className="flex-1 accent-[#20B5A7]"
             />
             <button
@@ -938,24 +1235,70 @@ export function UnifiedAssetTransformEditor({
               +
             </button>
           </div>
+          {isPoseAlignMode && heroPoseAlign && (
+            <div className="pt-2 border-t border-[#EDF3F2] space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-[#263D45] tabular-nums">
+                <span>Смещение по горизонтали (X)</span>
+                <span className="text-[#168E86]">{poseOffsetX > 0 ? `+${poseOffsetX}` : poseOffsetX} px</span>
+              </div>
+              <input
+                type="range"
+                aria-label="Смещение по горизонтали (X)"
+                min={SPRITE_SETTINGS_LIMITS.minOffset}
+                max={SPRITE_SETTINGS_LIMITS.maxOffset}
+                step={1}
+                value={poseOffsetX}
+                onChange={(e) =>
+                  heroPoseAlign.onChangePoseMeta({
+                    offsetX: Number(e.target.value),
+                    offsetY: poseOffsetY,
+                    scale: poseScale,
+                  })
+                }
+                className="w-full accent-[#20B5A7]"
+              />
+            </div>
+          )}
         </div>
 
         {/* Position / Vertical Surface Alignment Controls */}
         <div className="p-2.5 rounded-xl bg-[#F8FBFA] border border-[#DFE9E7] space-y-2">
           <div className="flex items-center justify-between">
             <span className="font-bold text-[#263D45]">
-              {mode === 'hero'
-                ? 'Положение ног над опорой'
-                : mode === 'platform'
-                  ? 'Выравнивание верха опоры'
-                  : 'Смещение X / Y'}
+              {isPoseAlignMode
+                ? 'Смещение по вертикали (Y)'
+                : mode === 'hero'
+                  ? 'Положение ног над опорой'
+                  : mode === 'platform'
+                    ? 'Выравнивание верха опоры'
+                    : 'Смещение X / Y'}
             </span>
             <span className="font-extrabold text-[#168E86] tabular-nums">
-              {mode === 'hero'
-                ? `${verticalDisplayValue > 0 ? '+' : ''}${verticalDisplayValue} px`
-                : `X ${visualOffsetX} · Y ${verticalDisplayValue} px`}
+              {isPoseAlignMode
+                ? `${poseOffsetY > 0 ? `+${poseOffsetY}` : poseOffsetY} px`
+                : mode === 'hero'
+                  ? `${verticalDisplayValue > 0 ? '+' : ''}${verticalDisplayValue} px`
+                  : `X ${visualOffsetX} · Y ${verticalDisplayValue} px`}
             </span>
           </div>
+          {isPoseAlignMode && heroPoseAlign && (
+            <input
+              type="range"
+              aria-label="Смещение по вертикали (Y)"
+              min={SPRITE_SETTINGS_LIMITS.minOffset}
+              max={SPRITE_SETTINGS_LIMITS.maxOffset}
+              step={1}
+              value={poseOffsetY}
+              onChange={(e) =>
+                heroPoseAlign.onChangePoseMeta({
+                  offsetX: poseOffsetX,
+                  offsetY: Number(e.target.value),
+                  scale: poseScale,
+                })
+              }
+              className="w-full accent-[#20B5A7]"
+            />
+          )}
           <div className="flex flex-wrap items-center gap-1.5">
             {mode === 'hero' ? (
               <>

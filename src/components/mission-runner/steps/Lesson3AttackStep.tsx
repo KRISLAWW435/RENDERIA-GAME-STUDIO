@@ -6,8 +6,8 @@ import {
   Copy,
   Download,
   Eraser,
-  Eye,
   FolderOpen,
+  Move,
   RefreshCw,
   Sparkles,
   Swords,
@@ -29,7 +29,6 @@ import {
 } from '../../../storage/assetOriginalBackup';
 import { saveCustomAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import { appendBuildEvent } from '../../../storage/projectFactory';
-import { triggerBlobDownload } from '../../../storage/zipExport';
 import {
   downloadCharacterSpriteRef,
   sanitizeDownloadBaseName,
@@ -45,7 +44,11 @@ import {
 import {
   DEFAULT_CHARACTER_SPRITE_SETTINGS,
   analyzeUploadedCharacterSpriteFile,
+  buildSpriteNormalizationMetaFromOpaqueBounds,
   clampCharacterSpriteSettings,
+  clampSpriteNormalizationMeta,
+  measureHtmlImageOpaqueBounds,
+  mergeExistingNormalizationMeta,
   type SpriteUploadAnalysisResult,
 } from '../../../utils/characterSprites';
 import {
@@ -81,7 +84,6 @@ import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 import {
-  AttackSideBySideModal,
   type IdleAttackCompareMetrics,
   LocomotionThumbnail,
   MeleeEffectPreviewCanvas,
@@ -122,6 +124,33 @@ async function resolveRefToDisplayUrl(
     return url ? { url, isObjectUrl: false } : null;
   }
   return { url: ref, isObjectUrl: false };
+}
+
+function measureImageUrlToNormMeta(
+  url: string,
+  virtualSize: number,
+): Promise<SpriteNormalizationMeta | undefined> {
+  if (!url) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const opaque = measureHtmlImageOpaqueBounds(img);
+      if (!opaque) {
+        resolve(undefined);
+        return;
+      }
+      resolve(
+        buildSpriteNormalizationMetaFromOpaqueBounds(
+          img.naturalWidth || 1,
+          img.naturalHeight || 1,
+          opaque,
+          virtualSize,
+        ),
+      );
+    };
+    img.onerror = () => resolve(undefined);
+    img.src = url;
+  });
 }
 
 export function Lesson3AttackStep({
@@ -355,6 +384,9 @@ export function Lesson3AttackStep({
 
   // Normalization + Bg Removal state (reuses SpriteNormalizationPreviewModal + WhiteBgRemoverModal)
   const [normModalTarget, setNormModalTarget] = useState<'attack' | 'idle' | null>(null);
+  const [normSourceMode, setNormSourceMode] = useState<'new-upload' | 'pending' | 'saved'>(
+    'new-upload',
+  );
   const [normFile, setNormFile] = useState<File | null>(null);
   const [normAnalysis, setNormAnalysis] = useState<SpriteUploadAnalysisResult | null>(null);
 
@@ -367,8 +399,13 @@ export function Lesson3AttackStep({
   // Pending Attack Candidate (safe preview before overwriting working Attack pose)
   const [pendingCandidate, setPendingCandidate] = useState<PendingAttackCandidate | null>(null);
   const [compareMetrics, setCompareMetrics] = useState<IdleAttackCompareMetrics | null>(null);
-  const [sideBySideOpen, setSideBySideOpen] = useState(false);
   const [meleePreviewNonce, setMeleePreviewNonce] = useState(0);
+  const [fallbackIdleMeta, setFallbackIdleMeta] = useState<SpriteNormalizationMeta | undefined>(
+    undefined,
+  );
+  const [fallbackAttackMeta, setFallbackAttackMeta] = useState<SpriteNormalizationMeta | undefined>(
+    undefined,
+  );
 
   const [libraryOpenFor, setLibraryOpenFor] = useState<'attacks' | 'characters' | null>(null);
 
@@ -395,6 +432,37 @@ export function Lesson3AttackStep({
 
   useEffect(() => {
     let cancelled = false;
+    if (idleNormMeta || !resolvedIdleUrl) {
+      setFallbackIdleMeta(undefined);
+      return;
+    }
+    void measureImageUrlToNormMeta(resolvedIdleUrl, virtualSize).then((meta) => {
+      if (!cancelled) setFallbackIdleMeta(meta);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [idleNormMeta, resolvedIdleUrl, virtualSize]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (displayedAttackMeta || !displayedAttackUrl) {
+      setFallbackAttackMeta(undefined);
+      return;
+    }
+    void measureImageUrlToNormMeta(displayedAttackUrl, virtualSize).then((meta) => {
+      if (!cancelled) setFallbackAttackMeta(meta);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [displayedAttackMeta, displayedAttackUrl, virtualSize]);
+
+  const effectiveIdleMeta = idleNormMeta || fallbackIdleMeta;
+  const effectiveAttackMeta = displayedAttackMeta || fallbackAttackMeta;
+
+  useEffect(() => {
+    let cancelled = false;
     if (!resolvedIdleUrl || !displayedAttackUrl) {
       setCompareMetrics(null);
       return;
@@ -402,8 +470,8 @@ export function Lesson3AttackStep({
     compareIdleAndAttackImages(
       resolvedIdleUrl,
       displayedAttackUrl,
-      idleNormMeta,
-      displayedAttackMeta,
+      effectiveIdleMeta,
+      effectiveAttackMeta,
     )
       .then((metrics) => {
         if (!cancelled) setCompareMetrics(metrics);
@@ -414,7 +482,7 @@ export function Lesson3AttackStep({
     return () => {
       cancelled = true;
     };
-  }, [resolvedIdleUrl, displayedAttackUrl, idleNormMeta, displayedAttackMeta]);
+  }, [resolvedIdleUrl, displayedAttackUrl, effectiveIdleMeta, effectiveAttackMeta]);
 
   const bgRecommendation = useMemo(
     () => getAttackPromptBackgroundRecommendation(project.gameBrief, sampledHeroColors),
@@ -511,8 +579,15 @@ export function Lesson3AttackStep({
     });
   };
 
-  // Start SpriteNormalizationPreviewModal for Idle recovery or Attack upload
-  const startSpriteNormalization = async (file: File, target: 'attack' | 'idle') => {
+  // Start SpriteNormalizationPreviewModal for Idle/Attack upload or repeatable re-edit
+  const startSpriteNormalization = async (
+    file: File,
+    target: 'attack' | 'idle',
+    options?: {
+      sourceMode?: 'new-upload' | 'pending' | 'saved';
+      preserveMeta?: SpriteNormalizationMeta;
+    },
+  ) => {
     setBusy(true);
     setUploadError('');
     try {
@@ -523,7 +598,8 @@ export function Lesson3AttackStep({
         soundFx.playError();
         return;
       }
-      const refBounds = idleNormMeta ? [idleNormMeta.bounds] : [];
+      const refBounds =
+        target === 'attack' && effectiveIdleMeta ? [effectiveIdleMeta.bounds] : [];
       const analysis = await analyzeUploadedCharacterSpriteFile(file, {
         virtualSize,
         referenceBoundsList: refBounds,
@@ -533,8 +609,20 @@ export function Lesson3AttackStep({
         soundFx.playError();
         return;
       }
+      const mergedAnalysis =
+        options?.preserveMeta && analysis.normalizationMeta
+          ? {
+              ...analysis,
+              normalizationMeta: mergeExistingNormalizationMeta(
+                analysis.normalizationMeta,
+                options.preserveMeta,
+                virtualSize,
+              ),
+            }
+          : analysis;
+      setNormSourceMode(options?.sourceMode ?? 'new-upload');
       setNormFile(file);
-      setNormAnalysis(analysis);
+      setNormAnalysis(mergedAnalysis);
       setNormModalTarget(target);
     } catch (err) {
       setUploadError(
@@ -544,6 +632,155 @@ export function Lesson3AttackStep({
     } finally {
       setBusy(false);
     }
+  };
+
+  const resolveCurrentPoseFile = async (slot: 'attack' | 'idle'): Promise<File | null> => {
+    if (slot === 'attack' && pendingCandidate?.file) {
+      return pendingCandidate.file;
+    }
+    const ref =
+      slot === 'attack'
+        ? pendingCandidate?.libraryRef || char.poses.attack || ''
+        : resolvedIdleRef || char.poses.idle || '';
+    if (ref.startsWith('blob:')) {
+      const rec = await getAssetBlob(project.projectId, ref.slice(5));
+      if (rec?.blob) {
+        return new File(
+          [rec.blob],
+          rec.fileName || (slot === 'idle' ? 'hero-idle.png' : 'hero-attack.png'),
+          {
+            type: rec.mimeType || rec.blob.type || 'image/png',
+          },
+        );
+      }
+    }
+    const url =
+      slot === 'attack' ? pendingCandidate?.previewUrl || savedAttackUrl : resolvedIdleUrl;
+    if (url) {
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const blob = await resp.blob();
+        return new File([blob], slot === 'idle' ? 'hero-idle.png' : 'hero-attack.png', {
+          type: blob.type || 'image/png',
+        });
+      }
+    }
+    return null;
+  };
+
+  const reopenPoseNormalizationModal = async (slot: 'attack' | 'idle') => {
+    const hasSource =
+      slot === 'attack'
+        ? Boolean(displayedAttackUrl || pendingCandidate || char.poses.attack)
+        : Boolean(resolvedIdleUrl || resolvedIdleRef || char.poses.idle);
+    if (!hasSource) return;
+    setBusy(true);
+    setUploadError('');
+    try {
+      const file = await resolveCurrentPoseFile(slot);
+      if (!file) {
+        setUploadError(
+          slot === 'idle'
+            ? 'Не удалось открыть обычную позу героя для настройки.'
+            : 'Не удалось открыть текущую картинку позы атаки для настройки.',
+        );
+        soundFx.playError();
+        return;
+      }
+      await startSpriteNormalization(file, slot, {
+        sourceMode: slot === 'attack' && pendingCandidate ? 'pending' : 'saved',
+        preserveMeta: slot === 'attack' ? effectiveAttackMeta : effectiveIdleMeta,
+      });
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Не удалось открыть окно настройки позы',
+      );
+      soundFx.playError();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyInlinePoseMeta = (
+    poseId: HeroEditorPoseId,
+    nextValues: { offsetX: number; offsetY: number; scale: number },
+  ) => {
+    const baseMeta =
+      (poseId === 'idle' ? effectiveIdleMeta : effectiveAttackMeta) ||
+      clampSpriteNormalizationMeta(
+        {
+          naturalWidth: 128,
+          naturalHeight: 128,
+          virtualSize,
+          bounds: {
+            minX: 0,
+            minY: 0,
+            maxX: 127,
+            maxY: 127,
+            width: 128,
+            height: 128,
+            widthRatio: 1,
+            heightRatio: 1,
+            anchorXRatio: 0.5,
+          },
+        },
+        virtualSize,
+      );
+    if (!baseMeta) return;
+    const nextMeta = clampSpriteNormalizationMeta(
+      {
+        ...baseMeta,
+        offsetX: nextValues.offsetX,
+        offsetY: nextValues.offsetY,
+        scale: nextValues.scale,
+        updatedAt: new Date().toISOString(),
+      },
+      virtualSize,
+    );
+    if (!nextMeta) return;
+
+    if (poseId === 'attack' && pendingCandidate) {
+      setPendingCandidate((prev) =>
+        prev
+          ? {
+              ...prev,
+              normMeta: nextMeta,
+            }
+          : prev,
+      );
+      return;
+    }
+
+    onUpdateProject((prev) => {
+      const prevSettings = clampCharacterSpriteSettings(
+        prev.runnerGame.character.spriteSettings,
+        prev.runnerGame.character.runVideoMeta?.fps,
+      );
+      const nextPerStateFrameMeta = { ...(prevSettings.perStateFrameMeta || {}) };
+      const existingList = nextPerStateFrameMeta[poseId];
+      if (Array.isArray(existingList) && existingList.length > 0) {
+        const updatedArr = [...existingList];
+        updatedArr[0] = nextMeta;
+        nextPerStateFrameMeta[poseId] = updatedArr;
+      }
+      return {
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          character: {
+            ...prev.runnerGame.character,
+            spriteSettings: clampCharacterSpriteSettings({
+              ...prevSettings,
+              perStateMeta: {
+                ...(prevSettings.perStateMeta || {}),
+                [poseId]: nextMeta,
+              },
+              perStateFrameMeta: nextPerStateFrameMeta,
+            }),
+          },
+        },
+      };
+    });
   };
 
   // Commit confirmed Idle recovery sprite
@@ -686,13 +923,22 @@ export function Lesson3AttackStep({
                   ...baseGameplay,
                   attacks: ['stomp', activeAttackType],
                 },
-                spriteSettings: {
-                  ...(prev.runnerGame.character.spriteSettings || DEFAULT_CHARACTER_SPRITE_SETTINGS),
-                  perStateMeta: {
-                    ...(prev.runnerGame.character.spriteSettings?.perStateMeta || {}),
-                    ...(pendingCandidate.normMeta ? { attack: pendingCandidate.normMeta } : {}),
-                  },
-                },
+                spriteSettings: (() => {
+                  const baseSettings = clampCharacterSpriteSettings(
+                    prev.runnerGame.character.spriteSettings || DEFAULT_CHARACTER_SPRITE_SETTINGS,
+                    prev.runnerGame.character.runVideoMeta?.fps,
+                  );
+                  const nextFrameMeta = { ...(baseSettings.perStateFrameMeta || {}) };
+                  delete nextFrameMeta.attack;
+                  return clampCharacterSpriteSettings({
+                    ...baseSettings,
+                    perStateMeta: {
+                      ...(baseSettings.perStateMeta || {}),
+                      ...(pendingCandidate.normMeta ? { attack: pendingCandidate.normMeta } : {}),
+                    },
+                    perStateFrameMeta: nextFrameMeta,
+                  });
+                })(),
                 poseWorkflow: {
                   ...(prev.runnerGame.character.poseWorkflow || {}),
                   attack: {
@@ -771,6 +1017,25 @@ export function Lesson3AttackStep({
                   ...baseGameplay,
                   attacks: ['stomp', activeAttackType],
                 },
+                spriteSettings: (() => {
+                  const baseSettings = clampCharacterSpriteSettings(
+                    prev.runnerGame.character.spriteSettings || DEFAULT_CHARACTER_SPRITE_SETTINGS,
+                    prev.runnerGame.character.runVideoMeta?.fps,
+                  );
+                  const nextFrameMeta = { ...(baseSettings.perStateFrameMeta || {}) };
+                  delete nextFrameMeta.attack;
+                  const nextStateMeta = { ...(baseSettings.perStateMeta || {}) };
+                  if (pendingCandidate.normMeta) {
+                    nextStateMeta.attack = pendingCandidate.normMeta;
+                  } else {
+                    delete nextStateMeta.attack;
+                  }
+                  return clampCharacterSpriteSettings({
+                    ...baseSettings,
+                    perStateMeta: nextStateMeta,
+                    perStateFrameMeta: nextFrameMeta,
+                  });
+                })(),
                 poseWorkflow: {
                   ...(prev.runnerGame.character.poseWorkflow || {}),
                   attack: {
@@ -1361,14 +1626,6 @@ export function Lesson3AttackStep({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setSideBySideOpen(true)}
-                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#20B5A7]/50 bg-white text-xs font-bold text-[#116E67] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Eye className="w-4 h-4" />
-                <span>Посмотреть рядом</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => setPendingCandidate(null)}
                 className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-xs font-bold text-[#667D82] whitespace-nowrap shrink-0 cursor-pointer"
               >
@@ -1399,24 +1656,20 @@ export function Lesson3AttackStep({
                 <div className="flex items-center gap-2.5">
                   <button
                     type="button"
-                    data-testid="lesson3-card-download-idle-btn"
+                    disabled={busy}
+                    data-testid="lesson3-card-edit-idle-btn"
                     onClick={() => {
                       soundFx.playClick();
-                      void downloadCharacterSpriteRef(
-                        project.projectId,
-                        resolvedIdleRef,
-                        `${sanitizeDownloadBaseName(heroDisplayName)}_idle.png`,
-                      );
+                      void reopenPoseNormalizationModal('idle');
                     }}
-                    className="text-[11px] font-bold text-[#168E86] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    className="text-[11px] font-bold text-[#168E86] hover:underline cursor-pointer disabled:opacity-50"
                   >
-                    <Download className="w-3 h-3" />
-                    <span>Скачать</span>
+                    Настроить
                   </button>
                   <button
                     type="button"
                     onClick={() => idleRecoveryInputRef.current?.click()}
-                    className="text-[11px] font-bold text-[#168E86] hover:underline cursor-pointer"
+                    className="text-[11px] font-bold text-[#4C656C] hover:text-[#168E86] hover:underline cursor-pointer"
                   >
                     Заменить
                   </button>
@@ -1427,7 +1680,7 @@ export function Lesson3AttackStep({
               <NormalizedPoseStageCanvas
                 imageUrl={resolvedIdleUrl}
                 animState="idle"
-                normMeta={idleNormMeta}
+                normMeta={effectiveIdleMeta}
                 virtualSize={virtualSize}
               />
             ) : (
@@ -1454,35 +1707,6 @@ export function Lesson3AttackStep({
                 {pendingCandidate ? 'Новый вариант позы атаки' : 'Поза атаки (Attack)'}
               </span>
               <div className="flex items-center gap-2">
-                {(pendingCandidate?.file || pendingCandidate?.libraryRef || char.poses.attack) && (
-                  <button
-                    type="button"
-                    data-testid="lesson3-card-download-attack-btn"
-                    onClick={() => {
-                      soundFx.playClick();
-                      if (pendingCandidate?.file) {
-                        triggerBlobDownload(
-                          pendingCandidate.file,
-                          pendingCandidate.file.name ||
-                            `${sanitizeDownloadBaseName(heroDisplayName)}_attack.png`,
-                        );
-                        return;
-                      }
-                      const attackRef = pendingCandidate?.libraryRef || char.poses.attack || '';
-                      if (attackRef) {
-                        void downloadCharacterSpriteRef(
-                          project.projectId,
-                          attackRef,
-                          `${sanitizeDownloadBaseName(heroDisplayName)}_attack.png`,
-                        );
-                      }
-                    }}
-                    className="text-[11px] font-bold text-[#168E86] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>Скачать</span>
-                  </button>
-                )}
                 {pendingCandidate ? (
                   <span className="text-[11px] font-extrabold text-[#8A6108]">
                     Ожидает подтверждения
@@ -1499,7 +1723,7 @@ export function Lesson3AttackStep({
               <NormalizedPoseStageCanvas
                 imageUrl={displayedAttackUrl}
                 animState="attack"
-                normMeta={displayedAttackMeta}
+                normMeta={effectiveAttackMeta}
                 virtualSize={virtualSize}
               />
             ) : (
@@ -1561,7 +1785,7 @@ export function Lesson3AttackStep({
           </div>
         )}
 
-        {/* Upload / Library / Side-by-Side Controls */}
+        {/* Essential Controls Only: Upload / Replace & Pose/Size Adjustment */}
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
@@ -1576,59 +1800,19 @@ export function Lesson3AttackStep({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              soundFx.playClick();
-              setLibraryOpenFor('attacks');
-            }}
-            className="min-h-[44px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs sm:text-sm font-bold text-[#263D45] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <FolderOpen className="w-4 h-4 text-[#168E86]" />
-            <span>Выбрать из библиотеки</span>
-          </button>
-
-          {resolvedIdleUrl && displayedAttackUrl && (
+          {displayedAttackUrl && (
             <button
               type="button"
+              disabled={busy}
+              data-testid="lesson3-edit-attack-pose-btn"
               onClick={() => {
                 soundFx.playClick();
-                setSideBySideOpen(true);
+                void reopenPoseNormalizationModal('attack');
               }}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#9679DD]/50 bg-[#F8F5FD] hover:bg-[#EFE8FC] text-xs sm:text-sm font-bold text-[#6E52B8] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D7F3EE] text-xs sm:text-sm font-bold text-[#116E67] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
-              <Eye className="w-4 h-4" />
-              <span>Посмотреть рядом</span>
-            </button>
-          )}
-
-          {(pendingCandidate?.file || pendingCandidate?.libraryRef || char.poses.attack) && (
-            <button
-              type="button"
-              data-testid="lesson3-download-attack-btn"
-              onClick={() => {
-                soundFx.playClick();
-                if (pendingCandidate?.file) {
-                  triggerBlobDownload(
-                    pendingCandidate.file,
-                    pendingCandidate.file.name ||
-                      `${sanitizeDownloadBaseName(heroDisplayName)}_attack.png`,
-                  );
-                  return;
-                }
-                const attackRef = pendingCandidate?.libraryRef || char.poses.attack || '';
-                if (attackRef) {
-                  void downloadCharacterSpriteRef(
-                    project.projectId,
-                    attackRef,
-                    `${sanitizeDownloadBaseName(heroDisplayName)}_attack.png`,
-                  );
-                }
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs sm:text-sm font-bold text-[#263D45] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="w-4 h-4 text-[#168E86]" />
-              <span>Скачать позу атаки</span>
+              <Move className="w-4 h-4" />
+              <span>Настроить позу и размер</span>
             </button>
           )}
         </div>
@@ -1644,10 +1828,10 @@ export function Lesson3AttackStep({
           (() => {
             const poseOptions = [
               ...(resolvedIdleUrl
-                ? [{ id: 'idle' as const, label: 'Idle (опора)', src: resolvedIdleUrl }]
+                ? [{ id: 'idle' as const, label: 'Обычная (Idle)', src: resolvedIdleUrl }]
                 : []),
               ...(displayedAttackUrl
-                ? [{ id: 'attack' as const, label: 'Attack (атака)', src: displayedAttackUrl }]
+                ? [{ id: 'attack' as const, label: 'Атака (Attack)', src: displayedAttackUrl }]
                 : []),
             ];
             const activePoseId: HeroEditorPoseId =
@@ -1660,16 +1844,16 @@ export function Lesson3AttackStep({
               char.spriteSettings,
               char.runVideoMeta?.fps,
             );
-            const attackAssetId =
+            const activeAssetId =
               activePoseId === 'attack' && !pendingCandidate && char.poses.attack?.startsWith('blob:')
                 ? char.poses.attack.slice(5)
                 : activePoseId === 'idle' && resolvedIdleRef.startsWith('blob:')
                   ? resolvedIdleRef.slice(5)
                   : '';
-            const activeAssetRec = attackAssetId
-              ? project.assets.find((a) => a.assetId === attackAssetId)
+            const activeAssetRec = activeAssetId
+              ? project.assets.find((a) => a.assetId === activeAssetId)
               : undefined;
-            const canRevertSaved = Boolean(attackAssetId && activeAssetRec?.originalAssetId);
+            const canRevertSaved = Boolean(activeAssetId && activeAssetRec?.originalAssetId);
             const canRevertPending = Boolean(
               activePoseId === 'attack' &&
                 pendingCandidate?.sourceKind === 'upload' &&
@@ -1682,11 +1866,27 @@ export function Lesson3AttackStep({
               visualOffsetY: 0,
               baselineOffset: char.baselineOffset ?? activeSpriteSettings.offsetY ?? 0,
             };
+            const ghostPose =
+              activePoseId === 'attack' && resolvedIdleUrl
+                ? {
+                    id: 'idle' as const,
+                    label: 'Обычная (Idle)',
+                    src: resolvedIdleUrl,
+                    normMeta: effectiveIdleMeta,
+                  }
+                : activePoseId === 'idle' && displayedAttackUrl
+                  ? {
+                      id: 'attack' as const,
+                      label: 'Атака (Attack)',
+                      src: displayedAttackUrl,
+                      normMeta: effectiveAttackMeta,
+                    }
+                  : undefined;
 
             return (
               <UnifiedAssetTransformEditor
                 mode="hero"
-                title="Точная подгонка позы атаки и стоп героя на платформе"
+                title="Точная подгонка поз и стоп героя (как в анимации)"
                 imageSrc={
                   activePoseId === 'idle'
                     ? resolvedIdleUrl
@@ -1697,6 +1897,25 @@ export function Lesson3AttackStep({
                 heroPoseOptions={poseOptions}
                 activeHeroPoseId={activePoseId}
                 onSelectHeroPose={(poseId) => setHeroEditorPoseId(poseId)}
+                heroPoseAlign={{
+                  activePoseId,
+                  virtualSize,
+                  activeNormMeta:
+                    activePoseId === 'idle' ? effectiveIdleMeta : effectiveAttackMeta,
+                  ghostPose,
+                  onChangePoseMeta: (next) => applyInlinePoseMeta(activePoseId, next),
+                  onOpenModalForActivePose: () =>
+                    void reopenPoseNormalizationModal(
+                      activePoseId === 'idle' ? 'idle' : 'attack',
+                    ),
+                  onReplaceActivePose: () =>
+                    (activePoseId === 'idle'
+                      ? idleRecoveryInputRef
+                      : attackFileInputRef
+                    ).current?.click(),
+                  replaceActivePoseLabel:
+                    activePoseId === 'idle' ? 'Заменить позу опоры' : 'Заменить позу атаки',
+                }}
                 platformSurfaceSrc={platformSurfaceUrl || undefined}
                 value={transformValue}
                 canRevertOriginal={canRevertSaved || canRevertPending}
@@ -1752,12 +1971,12 @@ export function Lesson3AttackStep({
                             const restored = await restoreOriginalAssetFile({
                               projectId: project.projectId,
                               originalAssetId: activeAssetRec.originalAssetId!,
-                              fallbackAssetId: attackAssetId,
+                              fallbackAssetId: activeAssetId,
                             });
                             if (!restored) return;
                             await saveAssetBlob(
                               project.projectId,
-                              attackAssetId,
+                              activeAssetId,
                               restored,
                               restored.name,
                             );
@@ -1777,7 +1996,7 @@ export function Lesson3AttackStep({
                               return {
                                 ...prev,
                                 assets: prev.assets.map((a) =>
-                                  a.assetId === attackAssetId
+                                  a.assetId === activeAssetId
                                     ? {
                                         ...a,
                                         fileName: restored.name,
@@ -2419,18 +2638,24 @@ export function Lesson3AttackStep({
         slotLabel={normModalTarget === 'idle' ? 'Базовый герой (Idle)' : 'Поза атаки (Attack)'}
         analysis={normAnalysis}
         idleReferenceUrl={normModalTarget === 'attack' ? resolvedIdleUrl : undefined}
+        idleNormMeta={normModalTarget === 'attack' ? effectiveIdleMeta : undefined}
         virtualSize={virtualSize}
         onCancel={() => {
           setNormModalTarget(null);
+          setNormSourceMode('new-upload');
           setNormFile(null);
           setNormAnalysis(null);
         }}
         onOpenBgRemover={
           normFile
             ? () => {
+                if (normModalTarget === 'attack' && !rawAttackUploadFileRef.current) {
+                  rawAttackUploadFileRef.current = normFile;
+                }
                 setBgModalTarget(normModalTarget || 'attack');
                 setBgModalFile(normFile);
                 setNormModalTarget(null);
+                setNormSourceMode('new-upload');
               }
             : undefined
         }
@@ -2438,12 +2663,93 @@ export function Lesson3AttackStep({
           const target = normModalTarget;
           const file = normFile;
           const analysis = normAnalysis;
+          const sourceMode = normSourceMode;
           setNormModalTarget(null);
+          setNormSourceMode('new-upload');
           setNormFile(null);
           setNormAnalysis(null);
           if (!file || !target) return;
           if (target === 'idle') {
+            if (sourceMode === 'saved') {
+              onUpdateProject((prev) => {
+                const prevSettings = clampCharacterSpriteSettings(
+                  prev.runnerGame.character.spriteSettings,
+                  prev.runnerGame.character.runVideoMeta?.fps,
+                );
+                const nextPerStateFrameMeta = { ...(prevSettings.perStateFrameMeta || {}) };
+                if (Array.isArray(nextPerStateFrameMeta.idle) && nextPerStateFrameMeta.idle.length > 0) {
+                  const updatedArr = [...nextPerStateFrameMeta.idle];
+                  updatedArr[0] = adjustedMeta;
+                  nextPerStateFrameMeta.idle = updatedArr;
+                }
+                return {
+                  ...prev,
+                  runnerGame: {
+                    ...prev.runnerGame,
+                    character: {
+                      ...prev.runnerGame.character,
+                      spriteSettings: clampCharacterSpriteSettings({
+                        ...prevSettings,
+                        perStateMeta: {
+                          ...(prevSettings.perStateMeta || {}),
+                          idle: adjustedMeta,
+                        },
+                        perStateFrameMeta: nextPerStateFrameMeta,
+                      }),
+                    },
+                  },
+                };
+              });
+              soundFx.playSuccess();
+              return;
+            }
             await commitIdleSprite(file, adjustedMeta);
+            return;
+          }
+          if (sourceMode === 'pending' && pendingCandidate) {
+            setPendingCandidate((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    normMeta: adjustedMeta,
+                    technicalCheck: analysis?.technicalCheck || prev.technicalCheck,
+                  }
+                : prev,
+            );
+            soundFx.playSuccess();
+            return;
+          }
+          if (sourceMode === 'saved') {
+            onUpdateProject((prev) => {
+              const prevSettings = clampCharacterSpriteSettings(
+                prev.runnerGame.character.spriteSettings,
+                prev.runnerGame.character.runVideoMeta?.fps,
+              );
+              const nextPerStateFrameMeta = { ...(prevSettings.perStateFrameMeta || {}) };
+              if (Array.isArray(nextPerStateFrameMeta.attack) && nextPerStateFrameMeta.attack.length > 0) {
+                const updatedArr = [...nextPerStateFrameMeta.attack];
+                updatedArr[0] = adjustedMeta;
+                nextPerStateFrameMeta.attack = updatedArr;
+              }
+              return {
+                ...prev,
+                runnerGame: {
+                  ...prev.runnerGame,
+                  character: {
+                    ...prev.runnerGame.character,
+                    spriteSettings: clampCharacterSpriteSettings({
+                      ...prevSettings,
+                      perStateMeta: {
+                        ...(prevSettings.perStateMeta || {}),
+                        attack: adjustedMeta,
+                      },
+                      perStateFrameMeta: nextPerStateFrameMeta,
+                    }),
+                  },
+                },
+              };
+            });
+            soundFx.playSuccess();
             return;
           }
           // Stage in pendingCandidate for side-by-side comparison before overwriting working Attack
@@ -2455,7 +2761,7 @@ export function Lesson3AttackStep({
             normMeta: adjustedMeta,
             technicalCheck: analysis?.technicalCheck,
           });
-          setSideBySideOpen(true);
+          soundFx.playSuccess();
         }}
       />
 
@@ -2480,25 +2786,7 @@ export function Lesson3AttackStep({
         }}
       />
 
-      {/* Side-by-Side Idle vs Attack Modal */}
-      <AttackSideBySideModal
-        isOpen={sideBySideOpen && Boolean(resolvedIdleUrl && displayedAttackUrl)}
-        idleUrl={resolvedIdleUrl}
-        attackUrl={displayedAttackUrl}
-        idleMeta={idleNormMeta}
-        attackMeta={displayedAttackMeta}
-        virtualSize={virtualSize}
-        metrics={compareMetrics}
-        isPendingCandidate={Boolean(pendingCandidate)}
-        onClose={() => setSideBySideOpen(false)}
-        onConfirmUsePose={() => void confirmPendingAttackCandidate()}
-        onChooseAnother={() => {
-          setPendingCandidate(null);
-          attackFileInputRef.current?.click();
-        }}
-      />
-
-      {/* Library Picker for Attacks or Idle Characters */}
+      {/* Library Picker for Idle Characters when Idle recovery banner is triggered */}
       <UnifiedAssetLibraryModal
         isOpen={libraryOpenFor !== null}
         project={project}
@@ -2540,7 +2828,6 @@ export function Lesson3AttackStep({
             previewUrl: resolved?.url || '',
             title: entry.title,
           });
-          setSideBySideOpen(true);
         }}
       />
     </div>

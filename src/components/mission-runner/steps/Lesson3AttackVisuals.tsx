@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Move,
   Play,
   RefreshCw,
   Square,
@@ -23,6 +24,7 @@ import {
   DEFAULT_VIRTUAL_SPRITE_SIZE,
   computeOpaqueBoundsFromRgba,
   computeVirtualSpriteDrawRect,
+  measureHtmlImageOpaqueBounds,
 } from '../../../utils/characterSprites';
 import { soundFx } from '../../../utils/soundFx';
 
@@ -152,7 +154,7 @@ function extractNormalizedGrid(
   ctx.clearRect(0, 0, sw, sh);
   ctx.drawImage(img, 0, 0, sw, sh);
   const rgba = ctx.getImageData(0, 0, sw, sh).data;
-  const bounds = computeOpaqueBoundsFromRgba(rgba, sw, sh, 30);
+  const bounds = computeOpaqueBoundsFromRgba(rgba, sw, sh, 24);
 
   let transparentPx = 0;
   for (let i = 3; i < rgba.length; i += 4) {
@@ -341,19 +343,20 @@ export function NormalizedPoseStageCanvas({
       const boxSide = Math.min(height - 52, 176);
       const groundY = height - 22;
       const anchorX = width * 0.5;
+      const resolvedBounds = normMeta
+        ? {
+            x: normMeta.bounds.minX,
+            y: normMeta.bounds.minY,
+            w: normMeta.bounds.width,
+            h: normMeta.bounds.height,
+            anchorXRatio: normMeta.bounds.anchorXRatio,
+          }
+        : measureHtmlImageOpaqueBounds(img);
       const rect = computeVirtualSpriteDrawRect({
         srcW: img.naturalWidth,
         srcH: img.naturalHeight,
-        bounds: normMeta
-          ? {
-              x: normMeta.bounds.minX,
-              y: normMeta.bounds.minY,
-              w: normMeta.bounds.width,
-              h: normMeta.bounds.height,
-              anchorXRatio: normMeta.bounds.anchorXRatio,
-            }
-          : undefined,
-        maxW: boxSide * 0.9,
+        bounds: resolvedBounds,
+        maxW: boxSide * 0.85,
         targetH: boxSide,
         anchorX,
         groundY,
@@ -364,7 +367,18 @@ export function NormalizedPoseStageCanvas({
         stateScale: normMeta?.scale ?? 1,
       });
       ctx.imageSmoothingEnabled = img.naturalWidth > 96 || img.naturalHeight > 96;
+      if (ctx.imageSmoothingEnabled) ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, rect.x, rect.y, rect.w, rect.h);
+
+      // Bottom-center ground anchor marker (matches normalization modal)
+      ctx.fillStyle = '#0F766E';
+      ctx.beginPath();
+      ctx.moveTo(anchorX, groundY - 5);
+      ctx.lineTo(anchorX + 5, groundY);
+      ctx.lineTo(anchorX, groundY + 5);
+      ctx.lineTo(anchorX - 5, groundY);
+      ctx.closePath();
+      ctx.fill();
     };
     img.onerror = drawEmpty;
     img.src = imageUrl;
@@ -396,6 +410,7 @@ export function AttackSideBySideModal({
   onClose,
   onConfirmUsePose,
   onChooseAnother,
+  onEditPoseAndSize,
 }: {
   isOpen: boolean;
   idleUrl: string;
@@ -408,6 +423,7 @@ export function AttackSideBySideModal({
   onClose: () => void;
   onConfirmUsePose?: () => void;
   onChooseAnother: () => void;
+  onEditPoseAndSize?: () => void;
 }) {
   const [animLoop, setAnimLoop] = useState(false);
   const [showAttackFrame, setShowAttackFrame] = useState(true);
@@ -557,17 +573,33 @@ export function AttackSideBySideModal({
         </div>
 
         <div className="px-5 py-3.5 bg-[#F8FBFA] border-t border-[#DFE9E7] flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onChooseAnother();
-            }}
-            className="min-h-[42px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Загрузить другой вариант</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onChooseAnother();
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Загрузить другой вариант</span>
+            </button>
+            {onEditPoseAndSize && (
+              <button
+                type="button"
+                data-testid="side-by-side-edit-pose-btn"
+                onClick={() => {
+                  soundFx.playClick();
+                  onEditPoseAndSize();
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D7F3EE] text-xs font-bold text-[#116E67] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Move className="w-3.5 h-3.5" />
+                <span>Настроить позу и размер</span>
+              </button>
+            )}
+          </div>
 
           <div className="flex items-center gap-2">
             <button

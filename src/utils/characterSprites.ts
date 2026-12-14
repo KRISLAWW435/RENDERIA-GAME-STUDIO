@@ -116,6 +116,24 @@ export function clampSpriteNormalizationMeta(
   };
 }
 
+export function mergeExistingNormalizationMeta(
+  freshMeta: SpriteNormalizationMeta | undefined,
+  existingMeta: SpriteNormalizationMeta | undefined,
+  fallbackVirtualSize = DEFAULT_VIRTUAL_SPRITE_SIZE,
+): SpriteNormalizationMeta | undefined {
+  if (!freshMeta) return undefined;
+  if (!existingMeta) return freshMeta;
+  return clampSpriteNormalizationMeta(
+    {
+      ...freshMeta,
+      offsetX: existingMeta.offsetX ?? freshMeta.offsetX ?? 0,
+      offsetY: existingMeta.offsetY ?? freshMeta.offsetY ?? 0,
+      scale: existingMeta.scale ?? freshMeta.scale ?? 1,
+    },
+    freshMeta.virtualSize || fallbackVirtualSize,
+  );
+}
+
 export function clampCharacterSpriteSettings(
   raw?: Partial<CharacterSpriteSettings> | null,
   fallbackAnimFps?: number,
@@ -565,7 +583,7 @@ export async function analyzeUploadedCharacterSpriteFile(
     referenceBoundsList: options?.referenceBoundsList,
   });
 
-  const opaque = computeOpaqueBoundsFromRgba(rgba, sw, sh, 40);
+  const opaque = computeOpaqueBoundsFromRgba(rgba, sw, sh, 24);
   const invScale = 1 / scale;
   const minX = Math.max(0, Math.min(nw - 1, Math.floor(opaque.x * invScale)));
   const minY = Math.max(0, Math.min(nh - 1, Math.floor(opaque.y * invScale)));
@@ -903,7 +921,7 @@ export function measureHtmlImageOpaqueBounds(img: HTMLImageElement): SpriteOpaqu
   ctx.clearRect(0, 0, sw, sh);
   ctx.drawImage(img, 0, 0, sw, sh);
   const rgba = ctx.getImageData(0, 0, sw, sh).data;
-  const sampled = computeOpaqueBoundsFromRgba(rgba, sw, sh, 20);
+  const sampled = computeOpaqueBoundsFromRgba(rgba, sw, sh, 24);
   if (sampled.isEmpty) {
     return {
       x: 0,

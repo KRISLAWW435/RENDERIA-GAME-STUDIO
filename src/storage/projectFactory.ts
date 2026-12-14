@@ -2189,6 +2189,16 @@ export function normalizeLoadedProject(project: Project): Project {
               : legacyL3?.storyPanelContrast
                 ? { panelContrast: legacyL3.storyPanelContrast }
                 : {}),
+            ...(existingIntro.storyThemeId
+              ? { storyThemeId: existingIntro.storyThemeId }
+              : legacyL3?.storyThemeId
+                ? { storyThemeId: legacyL3.storyThemeId }
+                : {}),
+            ...(existingIntro.panelPosition
+              ? { panelPosition: existingIntro.panelPosition }
+              : legacyL3?.storyPanelPosition
+                ? { panelPosition: legacyL3.storyPanelPosition }
+                : {}),
             ...(existingIntro.storyDirection
               ? { storyDirection: existingIntro.storyDirection }
               : {}),
@@ -2252,6 +2262,12 @@ export function normalizeLoadedProject(project: Project): Project {
             ...(fallbackBg ? { backgroundAssetId: fallbackBg } : {}),
             ...(legacyL3?.storyPanelContrast
               ? { panelContrast: legacyL3.storyPanelContrast }
+              : {}),
+            ...(legacyL3?.storyThemeId
+              ? { storyThemeId: legacyL3.storyThemeId }
+              : {}),
+            ...(legacyL3?.storyPanelPosition
+              ? { panelPosition: legacyL3.storyPanelPosition }
               : {}),
             ...(legacyLvlStory?.presetId || legacyL3?.storyPresetId
               ? { storyDirection: legacyLvlStory?.presetId || legacyL3?.storyPresetId }

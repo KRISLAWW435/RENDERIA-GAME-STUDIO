@@ -747,12 +747,24 @@ export interface LevelIntroStoryConfig {
 
 export type GameIntroPanelContrast = 'soft' | 'medium' | 'strong';
 
+export type GameIntroStoryThemeId =
+  | 'storybook'
+  | 'magic'
+  | 'cartoon'
+  | 'scifi'
+  | 'mystery'
+  | 'retro';
+
+export type GameIntroPanelPosition = 'center' | 'left';
+
 export interface GameIntroStoryConfig {
   enabled: boolean;
   title: string;
   text: string;
   backgroundAssetId?: string;
   panelContrast?: GameIntroPanelContrast;
+  storyThemeId?: GameIntroStoryThemeId;
+  panelPosition?: GameIntroPanelPosition;
   storyDirection?: string;
   voiceEnabled?: boolean;
   voiceSource?: 'tts' | 'audio';
@@ -1041,6 +1053,8 @@ export interface ProfileLibraryAsset {
   audioSubcategory?: AudioSubcategory;
   audioDurationSec?: number;
   audioTargetRole?: string;
+  sourceProjectId?: string;
+  sourceAssetId?: string;
 }
 
 export type Lesson3QuestId =
@@ -1084,6 +1098,8 @@ export interface Lesson3ProgressState {
   storyPresetId?: string;
   storyBackgroundAssetId?: string;
   storyPanelContrast?: GameIntroPanelContrast;
+  storyThemeId?: GameIntroStoryThemeId;
+  storyPanelPosition?: GameIntroPanelPosition;
   storyVoiceEnabled?: boolean;
   storyVoiceSource?: 'tts' | 'audio';
   storyVoiceName?: string;

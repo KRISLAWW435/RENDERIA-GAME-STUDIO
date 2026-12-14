@@ -1,19 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { BACKGROUND_PRESETS } from '../src/assets/starterLibrary.ts';
 import { STANDALONE_RUNNER_JS } from '../src/engine/runnerRuntimeScript.ts';
 import {
   createMemoryStoreSnapshotForTests,
   getAssetBlob,
+  saveAssetBlob,
   setMemoryStoreForTests,
 } from '../src/storage/indexeddb.ts';
 import {
   attachLibraryEntryToProject,
   deleteCustomLibraryAsset,
   LIBRARY_CATEGORIES,
+  listProjectFallbackLibraryEntries,
   listUnifiedLibraryEntries,
   profileAssetToLibraryEntry,
   saveCustomAssetToLibrary,
+  syncProjectAssetsToProfileLibrary,
 } from '../src/storage/profileAssetLibrary.ts';
 import {
   buildDefaultPlatformerTilemap,
@@ -243,8 +247,13 @@ test('Unified 8-Category Library: CRUD, strict per-profile isolation, reload per
     assert.equal(customB.length, 1);
     assert.equal(customB[0].title, 'Ледяная балка B');
 
-    // Standard library entries are present for both profiles
-    assert.ok(entriesA.some((e) => e.sourceKind === 'standard' && e.category === 'enemies'));
+    // Standard library entries exist ONLY for game backgrounds, with all 21 slots unique (no duplicates or style cards)
+    const stdEntriesA = entriesA.filter((e) => e.sourceKind === 'standard');
+    assert.equal(stdEntriesA.length, BACKGROUND_PRESETS.length);
+    assert.ok(stdEntriesA.every((e) => e.category === 'backgrounds'));
+    const spriteKeys = BACKGROUND_PRESETS.map((bg) => bg.spriteKey);
+    assert.equal(new Set(spriteKeys).size, BACKGROUND_PRESETS.length);
+    assert.ok(spriteKeys.every((k) => Boolean(k) && !k!.startsWith('style-')));
 
     // Attach Student A's asset to a project, then delete from Library: project blob must survive!
     const projA = createNewProject('Алиса', 'Краснова', { ownerProfileId: profileA });
@@ -262,6 +271,142 @@ test('Unified 8-Category Library: CRUD, strict per-profile isolation, reload per
     const preservedBlob = await getAssetBlob(projA.projectId, snapAssetId);
     assert.ok(preservedBlob, 'Project-local snapshot blob must remain intact after Library deletion');
     assert.equal(await preservedBlob.blob.text(), 'fake-png-a');
+  } finally {
+    setMemoryStoreForTests(null);
+  }
+});
+
+test('Auto-Sync Project Assets: Lesson 1 background and Lesson 1-2 hero/animations appear under custom ("Мои") tab without masks or duplicates', async () => {
+  const snapshot = createMemoryStoreSnapshotForTests();
+  setMemoryStoreForTests(snapshot);
+
+  try {
+    const profileId = 'PRF-SYNC-TEST';
+    const proj = createNewProject('Тимур', 'Волков', { ownerProfileId: profileId });
+    proj.gameBrief = {
+      ...proj.gameBrief,
+      world: 'Серебряный лес',
+      hero: 'Лисичка',
+    };
+
+    const bgBlob = new Blob(['bg-bytes'], { type: 'image/png' });
+    const heroBlob = new Blob(['hero-bytes'], { type: 'image/png' });
+    const run1Blob = new Blob(['run1-bytes'], { type: 'image/png' });
+    const jumpBlob = new Blob(['jump-bytes'], { type: 'image/png' });
+    const maskBlob = new Blob(['mask-bytes'], { type: 'image/png' });
+    const libSnapBlob = new Blob(['snap-bytes'], { type: 'image/png' });
+
+    await saveAssetBlob(proj.projectId, 'asset-bg-101', bgBlob, 'lesson1_bg.png');
+    await saveAssetBlob(proj.projectId, 'asset-hero-101', heroBlob, 'lesson1_hero.png');
+    await saveAssetBlob(proj.projectId, 'run-frame-101-1', run1Blob, 'run_1.png');
+    await saveAssetBlob(proj.projectId, 'jump-pose-1-101', jumpBlob, 'jump_1.png');
+    await saveAssetBlob(proj.projectId, 'run-auto-mask-101', maskBlob, 'auto_mask.png');
+    await saveAssetBlob(proj.projectId, 'proj_lib_platforms_999', libSnapBlob, 'snap.png');
+
+    proj.runnerGame.startScreen.backgroundRef = 'blob:asset-bg-101';
+    proj.runnerGame.levels[0].backgroundRef = 'blob:asset-bg-101';
+    proj.runnerGame.character.lesson1HeroRef = 'blob:asset-hero-101';
+    proj.runnerGame.character.poses.idle = 'blob:asset-hero-101';
+    proj.runnerGame.character.poses.runA = 'blob:run-frame-101-1';
+    proj.runnerGame.character.poses.jump = 'blob:jump-pose-1-101';
+    proj.runnerGame.character.runFrames = ['blob:run-frame-101-1'];
+
+    proj.assets = [
+      {
+        assetId: 'asset-bg-101',
+        fileName: 'lesson1_bg.png',
+        mimeType: 'image/png',
+        size: bgBlob.size,
+        width: 1280,
+        height: 720,
+        hasAlpha: false,
+        purpose: 'background',
+        label: 'Фон игрового мира',
+        createdAt: '2026-02-01T10:00:00.000Z',
+      },
+      {
+        assetId: 'asset-hero-101',
+        fileName: 'lesson1_hero.png',
+        mimeType: 'image/png',
+        size: heroBlob.size,
+        width: 256,
+        height: 256,
+        hasAlpha: true,
+        poseSlot: 'idle',
+        purpose: 'character',
+        label: 'Свой герой игры',
+        createdAt: '2026-02-01T10:01:00.000Z',
+      },
+      {
+        assetId: 'run-frame-101-1',
+        fileName: 'run_1.png',
+        mimeType: 'image/png',
+        size: run1Blob.size,
+        width: 256,
+        height: 256,
+        hasAlpha: true,
+        purpose: 'character',
+        label: 'Анимация бега · Кадр 1',
+        createdAt: '2026-02-01T10:02:00.000Z',
+      },
+      {
+        assetId: 'run-auto-mask-101',
+        fileName: 'auto_mask.png',
+        mimeType: 'image/png',
+        size: maskBlob.size,
+        purpose: 'other',
+        label: 'Автоочистка (run)',
+        createdAt: '2026-02-01T10:02:01.000Z',
+      },
+      {
+        assetId: 'proj_lib_platforms_999',
+        fileName: 'snap.png',
+        mimeType: 'image/png',
+        size: libSnapBlob.size,
+        purpose: 'other',
+        materialRole: 'block',
+        userLevelMaterial: true,
+        label: 'Снапшот из библиотеки',
+        createdAt: '2026-02-01T10:03:00.000Z',
+      },
+    ];
+
+    const firstSync = await syncProjectAssetsToProfileLibrary(proj);
+    assert.equal(firstSync.syncedCount, 4);
+
+    // Re-running sync must be idempotent (zero duplicates)
+    const secondSync = await syncProjectAssetsToProfileLibrary(proj);
+    assert.equal(secondSync.syncedCount, 0);
+
+    const entries = await listUnifiedLibraryEntries(profileId);
+    const customBgs = entries.filter(
+      (e) => e.sourceKind === 'custom' && e.category === 'backgrounds',
+    );
+    const customChars = entries.filter(
+      (e) => e.sourceKind === 'custom' && e.category === 'characters',
+    );
+
+    assert.equal(customBgs.length, 1);
+    assert.match(customBgs[0].title, /Серебряный лес/);
+    assert.equal(customChars.length, 3);
+    assert.ok(customChars.some((e) => e.title === 'Свой герой игры'));
+    assert.ok(customChars.some((e) => e.title === 'Анимация бега · Кадр 1'));
+    assert.ok(customChars.some((e) => e.title.includes('Прыжок') || e.title.includes('Jump')));
+
+    // Deleting a synced entry keeps it deleted even if sync runs again
+    await deleteCustomLibraryAsset(profileId, customBgs[0].id);
+    await syncProjectAssetsToProfileLibrary(proj);
+    const afterDelete = await listUnifiedLibraryEntries(profileId);
+    assert.equal(
+      afterDelete.filter((e) => e.sourceKind === 'custom' && e.category === 'backgrounds').length,
+      0,
+    );
+
+    // Fallback entries work cleanly even when a project has no ownerProfileId
+    const guestProj = { ...proj, ownerProfileId: undefined };
+    const fallbackEntries = await listProjectFallbackLibraryEntries(guestProj);
+    assert.equal(fallbackEntries.filter((e) => e.category === 'backgrounds').length, 1);
+    assert.equal(fallbackEntries.filter((e) => e.category === 'characters').length, 3);
   } finally {
     setMemoryStoreForTests(null);
   }
@@ -1026,7 +1171,10 @@ test('Lesson 3 Stage 1 Two-Page Rework: enforces 3 review challenges, persists r
     path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3IntroStep.tsx'),
     'utf8',
   );
-  assert.ok(introSrc.includes('Зачем нужно вступление?'));
+  assert.equal(introSrc.includes('Зачем нужно вступление?'), false);
+  assert.equal(introSrc.includes('compose-from-game-btn'), false);
+  assert.equal(introSrc.includes('intro-preview-tab-menu'), false);
+  assert.equal(introSrc.includes('Лёгкая'), false);
   assert.ok(introSrc.includes('Контрастность текстовой панели'));
   assert.ok(introSrc.includes('Сохранить и перейти к атаке героя'));
 
@@ -1066,6 +1214,10 @@ test('Lesson 3 Mark Challenges Enhancements: Challenge 1-3 evaluators, hidden Ch
 
   // Challenge 1 evaluator
   assert.equal(CHALLENGE1_TARGETS.length, 4);
+  assert.equal(
+    CHALLENGE1_TARGETS.find((t) => t.slotId === 'hero')?.description,
+    'показывает, за кого будет играть пользователь',
+  );
   assert.equal(
     evaluateChallenge1Matches({ bg: 'bg', title: 'title', play: 'play', hero: 'hero' }),
     true,
@@ -1180,5 +1332,249 @@ test('Lesson 3 Mark Challenges Enhancements: Challenge 1-3 evaluators, hidden Ch
   assert.ok(visualsSrc.includes('Проблемный участок уровня'));
   assert.ok(visualsSrc.includes('Исправленный маршрут'));
 });
+
+test('Lesson 3 Intro Workshop Redesign: 3-stage UI, 5 directions without hero appearance/stats, 6 themes, left/center position, Google Vids modal, persistence, and HTML export', async () => {
+  const {
+    STORY_TONE_PRESETS,
+    buildGameIntroStoryDraft,
+    validateStoryIntroInputs,
+  } = await import('../src/utils/lesson3Prompts.ts');
+  const {
+    GAME_INTRO_THEME_PRESETS,
+    normalizeIntroContrast,
+    resolveGameIntroVisualStyle,
+  } = await import('../src/utils/gameIntroTheme.ts');
+  const { buildStandaloneGameHtml } = await import('../src/storage/htmlExport.ts');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  // 1. Five story directions each generate distinct literary variants without hero appearance/age/clothes/stats
+  assert.deepEqual(
+    STORY_TONE_PRESETS.map((p) => p.id),
+    ['explore', 'treasure', 'rescue', 'defend', 'escape'],
+  );
+  const project = createNewProject('Мила', 'Орлова');
+  project.gameBrief = {
+    ...project.gameBrief,
+    title: 'Тайна Облачного леса',
+    world: 'Облачный лес',
+    genre: 'Волшебное приключение',
+    visualStyle: 'Сказка',
+    goal: 'Найти древние кристаллы',
+    hero: 'Мила',
+    heroAppearance: {
+      ...(project.gameBrief.heroAppearance || {
+        creatureType: 'Человек',
+        roleTrait: 'Исследователь',
+        faceFeatures: [],
+        hairOrHead: 'Короткие волосы',
+        clothing: 'бирюзовая куртка и кеды',
+        accessories: ['рюкзак'],
+        primaryColor: '#20B5A7',
+        secondaryColor: '#F3C54A',
+        palette: 'яркая',
+        standoutDetail: 'шарф',
+        moodExpression: 'смелое',
+      }),
+      genderOption: 'Девочка / девушка',
+      ageFeel: 'Подросток',
+      clothing: 'бирюзовая куртка и кеды',
+      accessories: ['рюкзак'],
+    },
+  };
+  project.runnerGame.character.name = 'Лиса-исследователь, жёлтый шарф, рюкзак, 3 HP';
+  project.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+
+  const forbiddenAppearanceWords = /(куртк|рюкзак|кед|шарф|жёлт|бирюзов|подросток|hp|хп|возраст|хвост)/i;
+  for (const dir of STORY_TONE_PRESETS) {
+    assert.ok(dir.imageSrc, `Direction ${dir.id} must define an illustrated imageSrc`);
+    const v0 = buildGameIntroStoryDraft({
+      brief: project.gameBrief,
+      runnerGame: project.runnerGame,
+      presetId: dir.id,
+      variantIndex: 0,
+    });
+    const v1 = buildGameIntroStoryDraft({
+      brief: project.gameBrief,
+      runnerGame: project.runnerGame,
+      presetId: dir.id,
+      variantIndex: 1,
+    });
+    assert.notEqual(v0.text, v1.text, `Direction ${dir.id} variants 0 and 1 must differ`);
+    assert.ok(v0.text.length >= 120 && v0.text.length <= 350, `${dir.id} text length=${v0.text.length}`);
+    assert.equal(forbiddenAppearanceWords.test(v0.text), false);
+    assert.equal(forbiddenAppearanceWords.test(v1.text), false);
+    const val = validateStoryIntroInputs(v0.title, v0.text);
+    assert.ok(val.sentenceCount >= 2 && val.sentenceCount <= 4);
+  }
+
+  // 2. Six intro visual themes, contrast normalization (only medium/strong), and left/center positioning
+  assert.deepEqual(
+    GAME_INTRO_THEME_PRESETS.map((t) => t.id),
+    ['storybook', 'magic', 'cartoon', 'scifi', 'mystery', 'retro'],
+  );
+  assert.equal(normalizeIntroContrast('soft'), 'medium');
+  assert.equal(normalizeIntroContrast('medium'), 'medium');
+  assert.equal(normalizeIntroContrast('strong'), 'strong');
+
+  const styles = GAME_INTRO_THEME_PRESETS.map((t) =>
+    resolveGameIntroVisualStyle(project.runnerGame.uiConfig, 'forest', 'medium', t.id, 'left'),
+  );
+  assert.equal(new Set(styles.map((s) => s.panelBgCss)).size, 6);
+  assert.equal(new Set(styles.map((s) => s.panelPatternCss)).size, 6);
+  assert.equal(new Set(styles.map((s) => `${s.panelRadiusCss}|${s.panelClipPathCss}`)).size, 6);
+  assert.ok(new Set(styles.map((s) => s.displayFontCss)).size >= 5);
+  assert.ok(styles.every((s) => s.panelPosition === 'left'));
+  assert.ok(styles[0].scrimGradientCss.includes('90deg'));
+
+  // 2b. Styles dynamically follow the child's chosen UI palette (e.g. Cyber dark neon vs Cute light pastel)
+  const cyberStorybook = resolveGameIntroVisualStyle(
+    { themeId: 'cyber', primaryColor: '#0B1829', accentColor: '#22D3EE' },
+    'cyber',
+    'medium',
+    'storybook',
+    'center',
+  );
+  const cuteStorybook = resolveGameIntroVisualStyle(
+    { themeId: 'cute', primaryColor: '#FFF5F8', accentColor: '#FF5C93' },
+    'clouds',
+    'medium',
+    'storybook',
+    'center',
+  );
+  assert.equal(cyberStorybook.isLightUi, false);
+  assert.equal(cuteStorybook.isLightUi, true);
+  assert.notEqual(cyberStorybook.panelBgCss, cuteStorybook.panelBgCss);
+  assert.notEqual(cyberStorybook.titleColor, cuteStorybook.titleColor);
+  assert.equal(cuteStorybook.accentColor, '#FF5C93');
+  assert.equal(cyberStorybook.accentColor, '#22D3EE');
+
+  // 3. Persistence of storyThemeId, panelPosition, and panelContrast across normalizeLoadedProject without mutating level 1 bg or UI theme
+  const level1BgBefore = project.runnerGame.levels[0]?.backgroundRef;
+  const uiThemeBefore = project.runnerGame.uiConfig?.themeId;
+  project.runnerGame.introStory = {
+    enabled: true,
+    title: 'Тайна Облачного леса',
+    text: 'Среди просторов «Облачный лес» открылась новая тропа. Наш герой отправляется в путь.',
+    backgroundAssetId: 'preset:bg:space',
+    panelContrast: 'strong',
+    storyThemeId: 'magic',
+    panelPosition: 'left',
+    storyDirection: 'explore',
+    voiceEnabled: false,
+  };
+  const reloaded = normalizeLoadedProject(project);
+  assert.equal(reloaded.runnerGame.introStory?.storyThemeId, 'magic');
+  assert.equal(reloaded.runnerGame.introStory?.panelPosition, 'left');
+  assert.equal(reloaded.runnerGame.introStory?.panelContrast, 'strong');
+  assert.equal(reloaded.runnerGame.levels[0]?.backgroundRef, level1BgBefore);
+  assert.equal(reloaded.runnerGame.uiConfig?.themeId, uiThemeBefore);
+
+  // 4. Standalone HTML export renders theme, left positioning, and clean intro modal without audio and with audio
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  (globalThis as Record<string, unknown>).document = {
+    createElement: () => ({
+      width: 640,
+      height: 360,
+      toDataURL: () => 'data:image/png;base64,AA==',
+      getContext: () => ({
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        globalAlpha: 1,
+        font: '',
+        textAlign: 'left',
+        textBaseline: 'top',
+        fillRect: () => {},
+        strokeRect: () => {},
+        clearRect: () => {},
+        fillText: () => {},
+        strokeText: () => {},
+        save: () => {},
+        restore: () => {},
+        beginPath: () => {},
+        closePath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        quadraticCurveTo: () => {},
+        arc: () => {},
+        ellipse: () => {},
+        fill: () => {},
+        stroke: () => {},
+        translate: () => {},
+        scale: () => {},
+        rotate: () => {},
+        clip: () => {},
+        rect: () => {},
+        drawImage: () => {},
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        measureText: (txt: string) => ({ width: (txt || '').length * 8 }),
+      }),
+    }),
+  };
+
+  try {
+    const exportedSilent = await buildStandaloneGameHtml(reloaded);
+    assert.ok(exportedSilent.html.includes('data-story-theme="magic"'));
+    assert.ok(exportedSilent.html.includes('data-panel-position="left"'));
+    assert.ok(exportedSilent.html.includes('left:36px;bottom:22px;'));
+    assert.ok(exportedSilent.html.includes('Начать приключение'));
+
+    const voicedProject = normalizeLoadedProject({
+      ...reloaded,
+      runnerGame: {
+        ...reloaded.runnerGame,
+        introStory: {
+          ...reloaded.runnerGame.introStory!,
+          voiceEnabled: true,
+          voiceSource: 'audio',
+          audioAssetId: 'blob:voice-123',
+          audioFileName: 'intro.mp3',
+        },
+      },
+    });
+    const exportedVoiced = await buildStandaloneGameHtml(voicedProject);
+    assert.ok(exportedVoiced.html.includes('storyVoiceControls'));
+    assert.ok(exportedVoiced.html.includes('data-story-theme="magic"'));
+  } finally {
+    (globalThis as Record<string, unknown>).document = prevDoc;
+  }
+
+  // 5. Source verification of cleaned UI, 3-stage workshop, proposal confirmation, and Google Vids modal
+  const missionRunnerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/MissionRunner.tsx'),
+    'utf8',
+  );
+  assert.ok(missionRunnerSrc.includes('Придумай историю для своей игры'));
+  assert.ok(missionRunnerSrc.includes("!(isLesson3Intro && lesson3IntroPage === 'story')"));
+
+  const introSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3IntroStep.tsx'),
+    'utf8',
+  );
+  assert.equal(introSrc.includes('1. Повторение и план урока'), false);
+  assert.equal(introSrc.includes('2. Вступление и озвучка'), false);
+  assert.equal(introSrc.includes('PlayPreviewStage'), false);
+  assert.ok(introSrc.includes('lesson3-story-stage-indicator'));
+  assert.ok(introSrc.includes('О чём будет твоя история?'));
+  assert.ok(introSrc.includes('Оформление и результат'));
+  assert.ok(introSrc.includes('Выбери стиль своей истории'));
+  assert.ok(introSrc.includes('Посмотри результат'));
+  assert.ok(introSrc.includes('workshop-result-panel'));
+  assert.ok(introSrc.includes('Применить этот вариант'));
+  assert.ok(introSrc.includes('Расположение текстовой панели'));
+  assert.ok(introSrc.includes('По центру'));
+  assert.ok(introSrc.includes('Слева'));
+
+  const googleVidsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/GoogleVidsVoiceSection.tsx'),
+    'utf8',
+  );
+  assert.ok(googleVidsSrc.includes('Открыть инструкцию'));
+  assert.ok(googleVidsSrc.includes('data-testid="google-vids-guide-modal"'));
+  assert.equal(googleVidsSrc.includes('data-testid="google-vids-5-step-guide"'), false);
+});
+
 
 

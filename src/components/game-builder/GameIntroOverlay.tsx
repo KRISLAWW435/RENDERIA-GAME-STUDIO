@@ -122,11 +122,20 @@ export function GameIntroOverlay({
     intro?.panelContrast ||
     project.missions?.['mission-03']?.lesson3?.storyPanelContrast ||
     'medium';
+  const resolvedStoryThemeId =
+    intro?.storyThemeId ||
+    project.missions?.['mission-03']?.lesson3?.storyThemeId;
+  const resolvedPanelPosition =
+    intro?.panelPosition ||
+    project.missions?.['mission-03']?.lesson3?.storyPanelPosition ||
+    'center';
 
   const visual = resolveGameIntroVisualStyle(
     cfg.uiConfig,
     level1?.themeId || cfg.themeId || 'forest',
     resolvedContrast,
+    resolvedStoryThemeId,
+    resolvedPanelPosition,
   );
 
   const gameLabel =
@@ -255,11 +264,30 @@ export function GameIntroOverlay({
       : measuredScale;
 
   // Adaptive logical typography inside 960x540 space so stories fit cleanly with zero internal scrollbars
+  const isLeftPanel = visual.panelPosition === 'left';
   const charLen = bodyText.length;
-  const bodyFontSizePx = charLen > 420 ? 12 : charLen > 320 ? 13 : charLen > 230 ? 14 : 15;
+  const bodyFontSizePx = isLeftPanel
+    ? charLen > 320
+      ? 12.5
+      : charLen > 230
+        ? 13.5
+        : 14.5
+    : charLen > 420
+      ? 12
+      : charLen > 320
+        ? 13
+        : charLen > 230
+          ? 14
+          : 15;
   const titleFontSizePx = displayTitle.length > 34 ? 19 : 22;
-  const panelWidthPx = charLen > 340 ? 748 : 700;
-  const panelMaxWidthPct = charLen > 340 ? '82%' : '74%';
+  const panelWidthPx = isLeftPanel
+    ? charLen > 340
+      ? 540
+      : 500
+    : charLen > 340
+      ? 748
+      : 700;
+  const panelMaxWidthPct = isLeftPanel ? '58%' : charLen > 340 ? '82%' : '74%';
   const panelPaddingCss = charLen > 340 ? '14px 20px' : '16px 22px';
 
   return (
@@ -278,7 +306,7 @@ export function GameIntroOverlay({
         bgRef={resolvedBgRef}
       />
 
-      {/* World-tinted Atmospheric Scrim (keeps upper world vivid, darkens lower third for crisp text) */}
+      {/* World-tinted Atmospheric Scrim (keeps upper/right world vivid, darkens story zone for crisp text) */}
       <div
         aria-hidden="true"
         className="absolute inset-0"
@@ -307,32 +335,180 @@ export function GameIntroOverlay({
           transformOrigin: 'top left',
         }}
       >
-        {/* Option A: Sleek Lower Story Panel (<= 74% stage width, open world artwork above) */}
         <div
           data-testid="game-intro-story-panel"
-          className="pointer-events-auto absolute left-1/2 -translate-x-1/2 backdrop-blur-md text-left"
+          data-story-theme={visual.storyThemeId}
+          data-panel-position={visual.panelPosition}
+          className={`pointer-events-auto absolute backdrop-blur-md text-left overflow-hidden ${
+            isLeftPanel ? '' : 'left-1/2 -translate-x-1/2'
+          }`}
           style={{
-            bottom: '20px',
+            ...(isLeftPanel ? { left: '36px', bottom: '22px' } : { bottom: '20px' }),
             width: `${panelWidthPx}px`,
             maxWidth: panelMaxWidthPct,
-            padding: panelPaddingCss,
+            padding: visual.hasLeftSpineAccent
+              ? charLen > 340
+                ? '14px 20px 14px 26px'
+                : '16px 22px 16px 28px'
+              : panelPaddingCss,
             background: visual.panelBgCss,
             border: visual.panelBorderCss,
+            ...(visual.panelLeftBorderCss ? { borderLeft: visual.panelLeftBorderCss } : {}),
             borderRadius: visual.panelRadiusCss,
+            ...(visual.panelClipPathCss !== 'none' ? { clipPath: visual.panelClipPathCss } : {}),
             boxShadow: visual.panelShadowCss,
           }}
         >
+          {/* Surface Pattern Overlay */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage: visual.panelPatternCss,
+              backgroundSize: visual.panelPatternSizeCss,
+              borderRadius: 'inherit',
+            }}
+          />
+
+          {/* Theme decorative inner frame */}
+          {visual.panelClipPathCss === 'none' && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-[5px]"
+              style={{
+                border: visual.panelInnerBorderCss,
+                borderRadius: `calc(${visual.panelRadiusCss} - 4px)`,
+                opacity: visual.decorationKind === 'cartoon' ? 0.65 : 0.85,
+              }}
+            />
+          )}
+
+          {/* Storybook left spine ribbon */}
+          {visual.hasLeftSpineAccent && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-[11px] top-[14px] bottom-[14px] w-[4px] rounded-full opacity-85"
+              style={{ background: visual.accentColor }}
+            />
+          )}
+
+          {/* Theme corner ornaments */}
+          {visual.decorationKind === 'scifi' && (
+            <>
+              <svg aria-hidden="true" className="pointer-events-none absolute top-0 left-0" width="18" height="18" viewBox="0 0 18 18">
+                <line x1="0" y1="16.5" x2="16.5" y2="0" stroke={visual.accentColor} strokeWidth="3" />
+              </svg>
+              <svg aria-hidden="true" className="pointer-events-none absolute top-0 right-0" width="18" height="18" viewBox="0 0 18 18">
+                <line x1="1.5" y1="0" x2="18" y2="16.5" stroke={visual.accentColor} strokeWidth="3" />
+              </svg>
+              <svg aria-hidden="true" className="pointer-events-none absolute bottom-0 right-0" width="18" height="18" viewBox="0 0 18 18">
+                <line x1="18" y1="1.5" x2="1.5" y2="18" stroke={visual.accentColor} strokeWidth="3" />
+              </svg>
+              <svg aria-hidden="true" className="pointer-events-none absolute bottom-0 left-0" width="18" height="18" viewBox="0 0 18 18">
+                <line x1="0" y1="1.5" x2="16.5" y2="18" stroke={visual.accentColor} strokeWidth="3" />
+              </svg>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-2.5 left-4 w-3 h-3 border-t-2 border-l-2 opacity-80"
+                style={{ borderColor: visual.accentColor }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-2.5 right-4 w-3 h-3 border-b-2 border-r-2 opacity-80"
+                style={{ borderColor: visual.accentColor }}
+              />
+            </>
+          )}
+          {visual.decorationKind === 'retro' && (
+            <>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1.5 left-1.5 w-1.5 h-1.5"
+                style={{ backgroundColor: visual.accentColor }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1.5 right-1.5 w-1.5 h-1.5"
+                style={{ backgroundColor: visual.accentColor }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-1.5 left-1.5 w-1.5 h-1.5"
+                style={{ backgroundColor: visual.accentColor }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-1.5 right-1.5 w-1.5 h-1.5"
+                style={{ backgroundColor: visual.accentColor }}
+              />
+            </>
+          )}
+          {visual.decorationKind === 'storybook' && (
+            <>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-2.5 right-3.5 text-[11px] leading-none opacity-85"
+                style={{ color: visual.accentColor }}
+              >
+                ✦
+              </span>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-2.5 left-5 text-[10px] leading-none opacity-65"
+                style={{ color: visual.accentColor }}
+              >
+                ✦
+              </span>
+            </>
+          )}
+          {visual.decorationKind === 'magic' && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-2.5 right-4 text-[12px] leading-none tracking-widest opacity-85"
+              style={{ color: visual.accentColor }}
+            >
+              ✦✧
+            </span>
+          )}
+          {visual.decorationKind === 'cartoon' && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-2 left-8 right-8 h-[3px] rounded-full opacity-35"
+              style={{ backgroundColor: visual.isLightUi ? '#FFFFFF' : visual.accentColor }}
+            />
+          )}
+          {visual.decorationKind === 'mystery' && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-2.5 right-3.5 text-[10px] leading-none opacity-75"
+              style={{ color: visual.accentColor }}
+            >
+              ◆
+            </span>
+          )}
+
           {/* Compact Top Row: Quiet Game Title + Optional Voice Controls */}
-          <div className="flex items-center justify-between gap-3 mb-1.5">
+          <div className="relative flex items-center justify-between gap-3 mb-1.5">
             <div className="flex items-center gap-2 min-w-0">
               <span
-                className="inline-block w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: visual.eyebrowColor }}
+                className="inline-block w-2 h-2 shrink-0"
+                style={{
+                  backgroundColor: visual.eyebrowColor,
+                  borderRadius:
+                    visual.decorationKind === 'retro' || visual.decorationKind === 'scifi'
+                      ? '1px'
+                      : '9999px',
+                  transform: visual.decorationKind === 'mystery' ? 'rotate(45deg)' : undefined,
+                }}
                 aria-hidden="true"
               />
               <span
-                className="text-[11px] font-bold tracking-wide truncate"
-                style={{ color: visual.eyebrowColor }}
+                className="text-[11px] font-bold truncate"
+                style={{
+                  color: visual.eyebrowColor,
+                  letterSpacing: visual.eyebrowLetterSpacingCss,
+                  textTransform: visual.eyebrowTextTransformCss,
+                }}
               >
                 {gameLabel}
               </span>
@@ -345,11 +521,12 @@ export function GameIntroOverlay({
                   data-testid="game-intro-voice-toggle-btn"
                   onClick={handleToggleVoice}
                   title={voiceMuted ? 'Включить озвучку' : 'Выключить озвучку'}
-                  className="h-[26px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap"
+                  className="h-[26px] px-2.5 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap"
                   style={{
                     background: visual.skipBgCss,
                     color: visual.skipFgColor,
                     border: visual.skipBorderCss,
+                    borderRadius: visual.ctaRadiusCss,
                   }}
                 >
                   {voiceMuted ? (
@@ -364,11 +541,12 @@ export function GameIntroOverlay({
                   data-testid="game-intro-voice-replay-btn"
                   onClick={handleReplayVoice}
                   title="Повторить озвучку"
-                  className="h-[26px] px-2 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap"
+                  className="h-[26px] px-2 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap"
                   style={{
                     background: visual.skipBgCss,
                     color: visual.skipFgColor,
                     border: visual.skipBorderCss,
+                    borderRadius: visual.ctaRadiusCss,
                   }}
                 >
                   <RotateCcw className="w-3 h-3 shrink-0" />
@@ -379,13 +557,15 @@ export function GameIntroOverlay({
           </div>
 
           {/* Story Title (up to 2 lines, balanced) */}
-          <div className="mb-2">
+          <div className="relative mb-2">
             <h3
-              className="font-extrabold leading-tight tracking-tight line-clamp-2"
+              className="font-extrabold leading-tight line-clamp-2"
               style={{
                 color: visual.titleColor,
                 fontFamily: visual.displayFontCss,
                 fontSize: `${titleFontSizePx}px`,
+                letterSpacing: visual.titleLetterSpacingCss,
+                fontStyle: visual.titleFontStyleCss,
                 textWrap: 'balance',
               }}
             >
@@ -401,7 +581,7 @@ export function GameIntroOverlay({
           {/* Story Narrative (adaptive sizing, no internal vertical scrollbar) */}
           <p
             data-testid="game-intro-story-text"
-            className="whitespace-pre-line font-medium"
+            className="relative whitespace-pre-line font-medium"
             style={{
               color: visual.textColor,
               fontSize: `${bodyFontSizePx}px`,
@@ -413,16 +593,17 @@ export function GameIntroOverlay({
           </p>
 
           {/* Action Buttons */}
-          <div className="flex items-center justify-end gap-2.5 mt-3">
+          <div className="relative flex items-center justify-end gap-2.5 mt-3">
             <button
               type="button"
               data-testid="game-intro-skip-btn"
               onClick={handleSkipClick}
-              className="h-[34px] px-3.5 rounded-xl text-[12px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap"
+              className="h-[34px] px-3.5 text-[12px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap"
               style={{
                 background: visual.skipBgCss,
                 color: visual.skipFgColor,
                 border: visual.skipBorderCss,
+                borderRadius: visual.ctaRadiusCss,
               }}
             >
               <SkipForward className="w-3.5 h-3.5 shrink-0" />
@@ -433,12 +614,13 @@ export function GameIntroOverlay({
               type="button"
               data-testid="game-intro-start-btn"
               onClick={handleStartClick}
-              className="h-[36px] px-4.5 rounded-xl text-[13px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-transform hover:brightness-105 active:translate-y-[1px] whitespace-nowrap"
+              className="h-[36px] px-4.5 text-[13px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-transform hover:brightness-105 active:translate-y-[1px] whitespace-nowrap"
               style={{
                 background: visual.ctaBgCss,
                 color: visual.ctaFgColor,
                 border: visual.ctaBorderCss,
                 boxShadow: visual.ctaShadowCss,
+                borderRadius: visual.ctaRadiusCss,
               }}
             >
               <Play className="w-3.5 h-3.5 fill-current shrink-0" />

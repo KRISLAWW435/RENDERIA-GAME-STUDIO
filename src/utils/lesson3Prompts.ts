@@ -1,3 +1,8 @@
+import storyDirDefendImg from '../assets/images/story_dir_defend_1797253383035.jpg';
+import storyDirEscapeImg from '../assets/images/story_dir_escape_1797253383539.jpg';
+import storyDirExploreImg from '../assets/images/story_dir_explore_1797253381696.jpg';
+import storyDirRescueImg from '../assets/images/story_dir_rescue_1797253382822.jpg';
+import storyDirTreasureImg from '../assets/images/story_dir_treasure_1797253381286.jpg';
 import { CHARACTER_PRESETS } from '../assets/starterLibrary';
 import type {
   GameBrief,
@@ -516,6 +521,7 @@ export interface StoryTonePreset {
   label: string;
   hint: string;
   spriteKey: string;
+  imageSrc: string;
 }
 
 export const STORY_TONE_PRESETS: StoryTonePreset[] = [
@@ -524,30 +530,35 @@ export const STORY_TONE_PRESETS: StoryTonePreset[] = [
     label: 'Исследование нового мира',
     hint: 'Герой отправляется в неизвестный мир, чтобы узнать, какие тайны он скрывает.',
     spriteKey: 'world-forest',
+    imageSrc: storyDirExploreImg,
   },
   {
     id: 'treasure',
     label: 'Поиск сокровищ',
     hint: 'Герой узнаёт о древнем сокровище и отправляется на его поиски.',
     spriteKey: 'scene-env-artifact',
+    imageSrc: storyDirTreasureImg,
   },
   {
     id: 'rescue',
     label: 'Спасение',
     hint: 'Миру или его жителям грозит опасность. Герой должен им помочь.',
     spriteKey: 'scene-env-portal',
+    imageSrc: storyDirRescueImg,
   },
   {
     id: 'defend',
     label: 'Защита мира',
     hint: 'Неизвестная сила угрожает родному миру героя.',
     spriteKey: 'scene-emotion-brave',
+    imageSrc: storyDirDefendImg,
   },
   {
     id: 'escape',
     label: 'Побег',
     hint: 'Герой оказывается в опасном месте и должен найти путь к свободе.',
     spriteKey: 'backup-cave',
+    imageSrc: storyDirEscapeImg,
   },
 ];
 
@@ -600,18 +611,18 @@ const GENERIC_OR_VISUAL_HERO_TERMS = [
   'свой вариант',
 ];
 
-const VISUAL_DESCRIPTION_PATTERN =
-  /[,();]|молодой взрослый|реб[ёе]нок|подросток|взрослый|хвост|крылышк|рюкзак|куртк|кед|кроссов|очки|визор|волос|ушки|шлем|плащ|жилет|шерст|шарф|цвет|оттен|бирюзов|золотист|фиолетов|кораллов|небесн|изумруд|графит|белоснеж|веснушк|улыбк|глаза/i;
+const VISUAL_OR_STATS_PATTERN =
+  /[,();]|молодой взрослый|реб[ёе]нок|подросток|взрослый|\d+\s*(?:лет|год|хп|hp|ур|уров)|возраст|рост|вес|сила|ловкост|скорост|здоровь|брон|хвост|крылышк|крыль|рюкзак|куртк|кед|кроссов|очки|визор|волос|ушки|шлем|плащ|жилет|шерст|шарф|цвет|оттен|бирюзов|золотист|фиолетов|кораллов|небесн|изумруд|графит|белоснеж|веснушк|улыбк|глаза|лап|ног|рук|клюв|рог/i;
 
 function isLikelyProperHeroName(val: string): boolean {
   const trimmed = cleanDuplicatedHeroText(val || '');
   if (!trimmed) return false;
   const lower = trimmed.toLowerCase();
   if (GENERIC_OR_VISUAL_HERO_TERMS.includes(lower)) return false;
-  if (VISUAL_DESCRIPTION_PATTERN.test(trimmed)) return false;
+  if (VISUAL_OR_STATS_PATTERN.test(trimmed)) return false;
   const words = trimmed.split(/\s+/).filter(Boolean);
   if (words.length === 0 || words.length > 2) return false;
-  if (trimmed.length > 24) return false;
+  if (trimmed.length > 22) return false;
   return true;
 }
 
@@ -655,7 +666,28 @@ function detectWorldGrammar(worldName: string): {
   return { label: clean, grammar: 'wrapped', hasWorldWord };
 }
 
-function formatWorldPhraseVariants(worldName: string, gameTitle: string): {
+function inferThemeFallbackWorld(themeId?: ThemeId): string {
+  switch (themeId) {
+    case 'space':
+      return 'Звёздный космос';
+    case 'underwater':
+      return 'Подводный риф';
+    case 'desert':
+      return 'Золотая пустыня';
+    case 'ice':
+      return 'Ледяная долина';
+    case 'cyber':
+      return 'Неоновый город';
+    case 'clouds':
+      return 'Облачный край';
+    case 'forest':
+      return 'Волшебный лес';
+    default:
+      return '';
+  }
+}
+
+function formatWorldPhraseVariants(worldName: string, gameTitle: string, themeId?: ThemeId): {
   subject: string;
   subjectShort: string;
   stretchesVerb: string;
@@ -663,7 +695,8 @@ function formatWorldPhraseVariants(worldName: string, gameTitle: string): {
   locative: string;
   genitive: string;
 } {
-  if (!worldName) {
+  const effectiveWorld = worldName || inferThemeFallbackWorld(themeId);
+  if (!effectiveWorld) {
     if (gameTitle) {
       return {
         subject: `Удивительный мир «${gameTitle}»`,
@@ -684,7 +717,7 @@ function formatWorldPhraseVariants(worldName: string, gameTitle: string): {
     };
   }
 
-  const info = detectWorldGrammar(worldName);
+  const info = detectWorldGrammar(effectiveWorld);
   if (info.grammar === 'pl') {
     return {
       subject: info.label,
@@ -722,7 +755,7 @@ function formatWorldPhraseVariants(worldName: string, gameTitle: string): {
       stretchesVerb: 'раскинулся',
       inDangerVerb: 'оказался',
       locative: `Среди просторов «${info.label}»`,
-      genitive: info.hasWorldWord ? `этих земель` : `края «${info.label}»`,
+      genitive: info.hasWorldWord ? 'этих земель' : `края «${info.label}»`,
     };
   }
   return {
@@ -740,20 +773,37 @@ const INFINITIVE_START_RE =
 
 function extractCleanInfinitiveGoal(rawGoal: string): string {
   const cleaned = stripTrailingPunctuation(cleanDuplicatedHeroText(rawGoal || ''));
-  if (!cleaned || cleaned.length > 56) return '';
+  if (!cleaned || cleaned.length > 50) return '';
   if (/уровень\s*\d+/i.test(cleaned)) return '';
   if (!INFINITIVE_START_RE.test(cleaned)) return '';
   return lcFirst(cleaned);
 }
 
-function extractThematicTreasureNoun(brief: Partial<GameBrief>): string {
-  const combined = `${brief.item || ''} ${brief.goal || ''}`.toLowerCase();
+function extractThematicTreasureNoun(
+  brief: Partial<GameBrief>,
+  runner?: Partial<RunnerGameConfig>,
+): string {
+  const objectLabels = Object.values(runner?.objectSettings || {})
+    .map((o) => o?.title || '')
+    .join(' ');
+  const combined = `${brief.item || ''} ${brief.goal || ''} ${objectLabels}`.toLowerCase();
   if (/кристалл/.test(combined)) return 'древние кристаллы';
   if (/артефакт/.test(combined)) return 'таинственные артефакты';
   if (/ключ/.test(combined)) return 'потерянные ключи';
   if (/зв[ёе]зд/.test(combined)) return 'сияющие звёзды';
+  if (/монет/.test(combined)) return 'золотые монеты';
   if (/реликв/.test(combined)) return 'древние реликвии';
   return 'удивительные сокровища';
+}
+
+function extractAtmosphereMoodCue(brief: Partial<GameBrief>): string {
+  const combined = `${brief.genre || ''} ${brief.visualStyle || ''}`.toLowerCase();
+  if (/сказ|волшеб|фэнтез|маги/.test(combined)) return 'волшебными чудесами';
+  if (/тайн|детектив|мистик|загад/.test(combined)) return 'неразгаданными загадками';
+  if (/космос|фантаст|кибер|будущ/.test(combined)) return 'звёздными открытиями';
+  if (/мульт|ярк|весел|комед/.test(combined)) return 'весёлыми сюрпризами';
+  if (/ретро|пиксел|аркад/.test(combined)) return 'динамичными испытаниями';
+  return 'удивительными открытиями';
 }
 
 function cleanStoryTitle(rawTitle: string): string {
@@ -764,7 +814,9 @@ function cleanStoryTitle(rawTitle: string): string {
   if (cleaned.length <= 45) return cleaned;
   const shortened = cleaned.slice(0, 44);
   const lastSpace = shortened.lastIndexOf(' ');
-  return (lastSpace > 20 ? shortened.slice(0, lastSpace) : shortened).replace(/[:—–,-]+$/, '').trim();
+  return (lastSpace > 20 ? shortened.slice(0, lastSpace) : shortened)
+    .replace(/[:—–,-]+$/, '')
+    .trim();
 }
 
 function polishStoryText(rawText: string): string {
@@ -781,6 +833,7 @@ export interface StoryValidationResult {
   sentenceCount: number;
   charCount: number;
   titleCharCount: number;
+  isRecommendedLength: boolean;
   titleWarning?: string;
   textWarning?: string;
 }
@@ -795,22 +848,26 @@ export function validateStoryIntroInputs(title: string, text: string): StoryVali
   const sentenceCount = sentences.length;
   const charCount = cleanText.length;
   const titleCharCount = cleanTitle.length;
+  const isRecommendedLength =
+    charCount >= 130 && charCount <= 260 && sentenceCount >= 2 && sentenceCount <= 4;
 
   let titleWarning: string | undefined;
   if (titleCharCount > 45) {
-    titleWarning = 'Заголовок длинноват — лучше уложиться в 45 символов, чтобы он красиво смотрелся в 1–2 строки.';
+    titleWarning =
+      'Заголовок длинноват — лучше уложиться в 45 символов, чтобы он красиво смотрелся в 1–2 строки.';
   }
 
   let textWarning: string | undefined;
   if (charCount > 350 || sentenceCount > 4) {
     textWarning =
-      'История получилась длинной. Попробуй сократить её до 2–4 коротких предложений (до 350 символов), чтобы текст целиком помещался на экране.';
+      'История получилась длинной. Сократи её до 2–4 коротких предложений (до 350 символов), чтобы заставка легко читалась.';
   }
 
   return {
     sentenceCount,
     charCount,
     titleCharCount,
+    isRecommendedLength,
     titleWarning,
     textWarning,
   };
@@ -828,11 +885,11 @@ export function buildGameIntroStoryDraft(params: {
   variantIndex?: number;
 }): GeneratedStoryIntro {
   const dir = normalizeStoryDirectionId(params.presetId);
-  const variant = Math.abs(params.variantIndex || 0) % 4;
+  const variant = Math.abs(params.variantIndex || 0) % 5;
   const runner = params.runnerGame;
   const brief = params.brief;
 
-  // Story character data: ONLY real proper name if specified; default is "наш герой".
+  // Story character data: ONLY real proper name if specified; never appearance/age/clothes/body/stats.
   const charNameCandidate = cleanDuplicatedHeroText(runner?.character?.name || '');
   const briefHeroCandidate = cleanDuplicatedHeroText(brief.hero || '');
   const properName = isLikelyProperHeroName(charNameCandidate)
@@ -844,36 +901,39 @@ export function buildGameIntroStoryDraft(params: {
   const isFemale = brief.heroAppearance?.genderOption === 'Девочка / девушка';
   const heroNom = properName || 'наш герой';
   const heroCap = ucFirst(heroNom);
-  const heroAlt = properName || 'наш отважный герой';
+  const heroAlt = properName || 'путешественник';
   const heroAltCap = ucFirst(heroAlt);
   const pronounNom = isFemale ? 'она' : 'он';
   const pronounAcc = isFemale ? 'её' : 'его';
   const pronounDat = isFemale ? 'ей' : 'ему';
 
-  // World & game title (strictly separated from Level 1 / Level 2 technical names)
   const rawWorld = cleanDuplicatedHeroText(brief.world || '');
   const worldName = !isGenericWorldFallback(rawWorld) ? rawWorld : '';
   const rawGameTitle = cleanDuplicatedHeroText(brief.title || runner?.startScreen?.title || '');
   const gameTitle =
     rawGameTitle && rawGameTitle.toLowerCase() !== 'моя игра' ? rawGameTitle : '';
 
-  const world = formatWorldPhraseVariants(worldName, gameTitle);
+  const world = formatWorldPhraseVariants(worldName, gameTitle, runner?.themeId);
   const goalInf = extractCleanInfinitiveGoal(brief.goal || '');
+  const moodCue = extractAtmosphereMoodCue(brief);
+  const titleHint = gameTitle && gameTitle !== worldName ? `«${gameTitle}»` : '';
 
   if (dir === 'treasure') {
-    const relicNoun = extractThematicTreasureNoun(brief);
+    const relicNoun = extractThematicTreasureNoun(brief, runner);
     const titles = [
-      worldName ? `Тайна сокровищ: ${worldName}` : 'Тайна древних сокровищ',
+      worldName ? `Тайна сокровищ: ${worldName}` : titleHint ? `Клад игры ${titleHint}` : 'Тайна древних сокровищ',
       'Легенда о потерянном кладе',
       'След редкой находки',
       'Секрет забытых сокровищ',
+      'Карта далёких наград',
     ];
     const goalPart = goalInf || 'раскрыть главную тайну';
     const texts = [
-      `${world.locative} спрятаны ${relicNoun}, о которых сложено немало легенд. ${heroCap} отправляется на поиски, но путь к сокровищам охраняют загадочные испытания. Сможет ли ${properName || pronounNom} добраться до цели?`,
-      `${world.subject} хранит древнюю тайну, скрытую вдали от обычных троп. ${heroAltCap} выходит в дорогу, чтобы ${goalPart} и отыскать заветный клад. Впереди ждут неожиданные открытия и смелые прыжки.`,
-      `Старая карта указывает дорогу туда, где покоятся ${relicNoun}. ${heroCap} не боится преград и делает первый шаг навстречу приключению. Удастся ли ${pronounDat} собрать все награды и дойти до финала?`,
-      `Давным-давно ${world.subjectShort} потерял свои главные сокровища. Теперь ${heroNom} отправляется в путешествие, чтобы вернуть утраченное и доказать, что смелость сильнее любых преград.`,
+      `${world.locative} спрятаны ${relicNoun}, о которых сложено немало легенд. ${heroCap} отправляется в путь, но дорогу охраняют хитрые преграды. Удастся ли ${pronounDat} дойти до цели?`,
+      `${world.locative} хранится древний секрет, скрытый вдали от обычных троп. ${heroAltCap} выходит в дорогу, чтобы ${goalPart} и найти заветный клад. Приключение начинается!`,
+      `Старинная карта указывает туда, где покоятся ${relicNoun}. ${heroCap} делает первый шаг навстречу испытаниям. Впереди ждут смелые прыжки и долгожданные находки.`,
+      `Давным-давно в пределах ${world.genitive} пропали главные реликвии. Теперь ${heroNom} отправляется в дорогу за сокровищами, чтобы вернуть их и проверить свою смелость.`,
+      `Среди тишины ${world.genitive} вспыхнул таинственный знак, ведущий к кладу. ${heroCap} спешит по следу ${relicNoun}, не зная, какие испытания ждут за следующим поворотом.`,
     ];
     return {
       title: cleanStoryTitle(titles[variant]),
@@ -883,17 +943,19 @@ export function buildGameIntroStoryDraft(params: {
 
   if (dir === 'rescue') {
     const titles = [
-      worldName ? `Спасение: ${worldName}` : 'Последняя надежда',
+      worldName ? `Спасение: ${worldName}` : titleHint ? `Спасение в ${titleHint}` : 'Последняя надежда',
       'Сигнал о помощи',
       'Дорога к спасению',
       'Время выручать друзей',
+      'Луч надежды',
     ];
     const goalPart = goalInf || 'вернуть миру спокойствие';
     const texts = [
-      `${world.subject} ${world.inDangerVerb} в опасности, и его жители нуждаются в помощи. ${heroCap} отправляется в путешествие, чтобы найти источник силы и ${goalPart}.`,
-      `Неожиданная тревога нарушила покой ${world.genitive}. Дороги стали опасными, но ${heroAlt} не оставляет друзей в беде. Пора шагнуть вперёд и преодолеть все преграды на пути!`,
-      `Далеко за горизонтом прозвучал зов о помощи. Лишь ${heroNom} решается отправиться в трудную дорогу, чтобы выручить тех, кто ждёт спасения. Впереди — настоящее испытание смелости.`,
-      `${world.locative} сгустились тени, и привычный мир перестал быть безопасным. ${heroCap} выходит в путь, чтобы пройти все испытания и подарить надежду всем обитателям этих земель.`,
+      `${world.subject} ${world.inDangerVerb} в опасности, и местные жители ждут помощи. ${heroCap} отправляется в дорогу, чтобы преодолеть преграды и ${goalPart}.`,
+      `Тревожный сигнал нарушил покой ${world.genitive}. Дороги стали непростыми, но ${heroNom} не оставляет друзей в беде. Пора сделать первый шаг к спасению!`,
+      `Далеко за горизонтом прозвучал зов о помощи. Лишь ${heroNom} решается отправиться в путь, чтобы выручить всех, кто ждёт поддержки. Приключение начинается прямо сейчас!`,
+      `${world.locative} сгустились тени, и знакомые тропы оказались перекрыты. ${heroCap} выходит навстречу испытаниям, чтобы пройти путь до конца и принести надежду.`,
+      `Когда в родных краях случается беда, медлить нельзя. ${heroAltCap} спешит сквозь незнакомые земли на выручку, полагаясь только на отвагу и решимость.`,
     ];
     return {
       title: cleanStoryTitle(titles[variant]),
@@ -903,17 +965,19 @@ export function buildGameIntroStoryDraft(params: {
 
   if (dir === 'defend') {
     const titles = [
-      worldName ? `На страже: ${worldName}` : 'На защите родного мира',
+      worldName ? `На страже: ${worldName}` : titleHint ? `Защита ${titleHint}` : 'На защите родного мира',
       'Хранитель спокойствия',
       'Тень над горизонтом',
       'Рубеж отваги',
+      'Щит родного края',
     ];
     const goalPart = goalInf || 'дать отпор незваной угрозе';
     const texts = [
       `Неизвестная сила угрожает покою ${world.genitive}. ${heroCap} встаёт на защиту родных земель, чтобы ${goalPart} и сохранить свет этого мира.`,
-      `${world.subject} всегда славился тишиной и согласием, но на границах появилась новая угроза. ${heroAltCap} выходит навстречу испытаниям, ведь от ${pronounAcc} решимости зависит судьба всего мира.`,
-      `Когда спокойствие оказалось под ударом, медлить больше нельзя. ${heroCap} берёт курс на самый трудный маршрут, чтобы остановить опасность и защитить то, что дорого.`,
-      `${world.locative} начались тревожные перемены, и преграды преградили путь. ${heroCap} готов принять вызов, пройти все испытания и вернуть мирную жизнь на эти просторы.`,
+      `${world.locative} всегда царила тишина, но у границ появилась новая угроза. ${heroAltCap} выходит навстречу испытаниям, ведь от ${pronounAcc} смелости зависит будущее всех жителей.`,
+      `Когда привычный покой оказался под ударом, медлить больше нельзя. ${heroCap} выбирает самый трудный маршрут, чтобы остановить опасность и защитить дом.`,
+      `${world.locative} начались тревожные перемены, и впереди выросли преграды. ${heroCap} готов принять вызов, пройти весь путь и вернуть спокойствие на эти просторы.`,
+      `Над горизонтом ${world.genitive} сгустились тучи нежданной беды. Только ${heroNom} может встать на пути угрозы и отстоять родной край в честном испытании.`,
     ];
     return {
       title: cleanStoryTitle(titles[variant]),
@@ -923,17 +987,19 @@ export function buildGameIntroStoryDraft(params: {
 
   if (dir === 'escape') {
     const titles = [
-      worldName ? `Побег: ${worldName}` : 'Дорога к свободе',
+      worldName ? `Побег: ${worldName}` : titleHint ? `Выход из ${titleHint}` : 'Дорога к свободе',
       'Путь к открытому небу',
       'Рывок через преграды',
       'Выход из лабиринта',
+      'Последний шаг к выходу',
     ];
     const goalPart = goalInf || 'найти дорогу домой';
     const texts = [
-      `${heroCap} оказывается в запутанном и опасном месте, откуда не так просто выбраться. На каждом шагу ждут крутые уступы и преграды, но нужно ${goalPart}. Сможет ли ${properName || pronounNom} добраться до выхода?`,
-      `${world.locative} сомкнулись стены, и привычный путь назад исчез. ${heroAltCap} делает глубокий вдох и начинает свой рывок к свободе. Впереди — ловкие прыжки и испытание на скорость.`,
-      `Время не ждёт: за спиной захлопнулись ворота, а дорога ведёт через неизвестные преграды. ${heroCap} устремляется вперёд, чтобы прорваться к открытому горизонту.`,
-      `Выбраться из ловушки под силу только тому, кто не теряет самообладания. ${heroCap} ищет верную тропу среди препятствий, шаг за шагом приближаясь к заветному выходу.`,
+      `${heroCap} оказывается в запутанном месте, откуда не так просто выбраться. Впереди ждут крутые уступы и преграды, но нужно ${goalPart}. Сможет ли ${properName || pronounNom} дойти до выхода?`,
+      `${world.locative} сомкнулись стены, и привычный путь назад исчез. ${heroAltCap} делает глубокий вдох и начинает рывок к свободе. Каждая минута на счету!`,
+      `Время не ждёт: за спиной захлопнулись ворота, а тропа ведёт через опасные преграды. ${heroCap} устремляется вперёд, чтобы прорваться к открытому горизонту.`,
+      `Выбраться из ловушки под силу только тому, кто не сдаётся. ${heroCap} ищет верный путь среди препятствий, шаг за шагом приближаясь к свободе.`,
+      `Ночная тишина ${world.genitive} скрывает хитрый лабиринт без подсказок. Лишь смелый рывок вперёд поможет отыскать заветный выход и вернуться к свету.`,
     ];
     return {
       title: cleanStoryTitle(titles[variant]),
@@ -943,17 +1009,19 @@ export function buildGameIntroStoryDraft(params: {
 
   // explore (default)
   const titles = [
-    worldName ? `Тайны: ${worldName}` : 'За горизонтом приключений',
+    worldName ? `Тайны: ${worldName}` : titleHint ? `Дорога ${titleHint}` : 'За горизонтом приключений',
     'Дальняя дорога',
     'Зов неизведанных земель',
     'Вперёд, к новым открытиям',
+    'Неизведанная тропа',
   ];
   const goalPart = goalInf || 'узнать, какие тайны скрываются впереди';
   const texts = [
-    `Далеко за горизонтом ${world.stretchesVerb} ${worldName ? world.subjectShort : 'удивительный неизведанный край'}. ${heroCap} отправляется исследовать новые земли и ${goalPart}. Впереди ${pronounAcc} ждут открытия и непростые испытания.`,
-    `${world.locative} открылась таинственная тропа, по которой ещё никто не ходил. ${heroAltCap} решает проверить, куда она ведёт. Так начинается большое и захватывающее путешествие!`,
-    `Утренний ветер приносит загадочные знаки из дальних земель. ${heroCap} выходит в неизведанный мир, чтобы шаг за шагом раскрыть его секреты и увидеть всё своими глазами.`,
-    `За краем знакомой карты начинается совершенно новый мир. ${heroCap} набирается смелости и делает первый шаг навстречу приключениям и удивительным находкам.`,
+    `Далеко за горизонтом ${world.stretchesVerb} ${worldName ? world.subjectShort : 'удивительный неизведанный край'} с ${moodCue}. ${heroCap} отправляется в путь, чтобы ${goalPart}.`,
+    `${world.locative} открылась таинственная тропа, по которой ещё никто не ходил. ${heroAltCap} решает проверить, куда она ведёт. Так начинается большое путешествие!`,
+    `Утренний ветер приносит загадочные знаки из дальних земель. ${heroCap} выходит в неизвестный мир, чтобы шаг за шагом раскрыть его секреты.`,
+    `За краем знакомой карты начинается совершенно новый мир, где всё ещё впереди. ${heroCap} набирается смелости и делает первый шаг навстречу приключениям.`,
+    `Никто ещё не добирался до самых дальних уголков ${world.genitive}. Настало время пройти по незнакомым тропам и увидеть их тайны своими глазами!`,
   ];
   return {
     title: cleanStoryTitle(titles[variant]),

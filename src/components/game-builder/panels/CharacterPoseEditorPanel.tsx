@@ -20,6 +20,7 @@ import {
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
 import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
+import { syncSingleProjectAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import {
   restoreOriginalAssetFile,
   saveOriginalAssetBackup,
@@ -301,6 +302,22 @@ export function CharacterPoseEditorPanel({
     const rawOriginalFile = rawPoseFileRef.current[targetPose] || file;
     rawPoseFileRef.current[targetPose] = null;
     await saveAssetBlob(project.projectId, assetId, file, file.name);
+    const isAttackPose = targetPose === 'attack';
+    void syncSingleProjectAssetToLibrary({
+      project,
+      assetId,
+      category: isAttackPose ? 'attacks' : 'characters',
+      title: `Поза ${targetPose}: ${file.name.replace(/\.[^.]+$/, '')}`,
+      tags: isAttackPose ? ['атака', targetPose] : ['герой', 'поза', 'анимация', targetPose],
+      purpose: 'character',
+      materialRole: isAttackPose ? 'attack' : 'character',
+      blob: file,
+      fileName: file.name,
+      width: normalizationMeta?.naturalWidth ?? technicalCheck?.width,
+      height: normalizationMeta?.naturalHeight ?? technicalCheck?.height,
+      hasAlpha: technicalCheck?.hasAlpha,
+      source: 'user-upload',
+    }).catch(() => {});
     const { originalAssetId, backupRecord } = await saveOriginalAssetBackup({
       projectId: project.projectId,
       targetAssetId: assetId,

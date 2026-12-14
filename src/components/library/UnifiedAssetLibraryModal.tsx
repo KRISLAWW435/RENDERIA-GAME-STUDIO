@@ -22,10 +22,12 @@ import {
   attachLibraryEntryToProject,
   deleteCustomLibraryAsset,
   isAudioEntryUsedInProject,
+  listProjectFallbackLibraryEntries,
   listUnifiedLibraryEntries,
   replaceCustomLibraryAudioBlob,
   resolveLibraryEntryPreviewUrl,
   saveCustomAssetToLibrary,
+  syncProjectAssetsToProfileLibrary,
   type UnifiedLibraryEntry,
 } from '../../storage/profileAssetLibrary';
 import {
@@ -50,6 +52,7 @@ import { WhiteBgRemoverModal } from '../common/WhiteBgRemoverModal';
 export interface UnifiedAssetLibraryModalProps {
   isOpen: boolean;
   project: Project;
+  additionalProjects?: Project[];
   initialCategory?: LibraryCategoryId;
   initialAudioSubcategory?: AudioSubcategory | 'all';
   selectionMode?: boolean;
@@ -140,6 +143,7 @@ async function inspectImageFile(file: File): Promise<{
 export function UnifiedAssetLibraryModal({
   isOpen,
   project,
+  additionalProjects,
   initialCategory = 'platforms',
   initialAudioSubcategory = 'all',
   selectionMode = false,
@@ -214,6 +218,9 @@ export function UnifiedAssetLibraryModal({
     if (isOpen) {
       setActiveCategory(initialCategory);
       setAudioSubFilter(initialAudioSubcategory);
+      if (initialCategory !== 'backgrounds') {
+        setSourceFilter((prev) => (prev === 'standard' ? 'all' : prev));
+      }
       setErrorMsg('');
       setAddFile(null);
       setAddAudioInfo(null);
@@ -232,14 +239,29 @@ export function UnifiedAssetLibraryModal({
     if (!isOpen) return;
     setLoading(true);
     try {
-      const list = await listUnifiedLibraryEntries(ownerProfileId);
-      setEntries(list);
+      if (hasProfile) {
+        const projectsToSync = [
+          project,
+          ...(additionalProjects || []).filter((p) => p.projectId !== project.projectId),
+        ];
+        for (const projItem of projectsToSync) {
+          await syncProjectAssetsToProfileLibrary(projItem).catch(() => {});
+        }
+        const list = await listUnifiedLibraryEntries(ownerProfileId);
+        setEntries(list);
+      } else {
+        const [stdList, fallbackEntries] = await Promise.all([
+          listUnifiedLibraryEntries(ownerProfileId),
+          listProjectFallbackLibraryEntries(project),
+        ]);
+        setEntries([...fallbackEntries, ...stdList]);
+      }
     } catch {
       setErrorMsg('Не удалось загрузить библиотеку ассетов');
     } finally {
       setLoading(false);
     }
-  }, [isOpen, ownerProfileId]);
+  }, [isOpen, ownerProfileId, hasProfile, project, additionalProjects]);
 
   useEffect(() => {
     void loadEntries();
@@ -259,7 +281,7 @@ export function UnifiedAssetLibraryModal({
       const next: Record<string, string> = {};
       await Promise.all(
         categoryFilteredBase.map(async (entry) => {
-          const url = await resolveLibraryEntryPreviewUrl(entry, ownerProfileId);
+          const url = await resolveLibraryEntryPreviewUrl(entry, ownerProfileId, project.projectId);
           if (url) {
             if (url.startsWith('blob:')) createdBlobUrls.push(url);
             next[entry.id] = url;
@@ -689,6 +711,9 @@ export function UnifiedAssetLibraryModal({
                   soundFx.playClick();
                   stopLibraryAudioPlayback();
                   setActiveCategory(cat.id);
+                  if (cat.id !== 'backgrounds' && sourceFilter === 'standard') {
+                    setSourceFilter('all');
+                  }
                   setAddFile(null);
                   setAddAudioInfo(null);
                 }}
@@ -752,12 +777,18 @@ export function UnifiedAssetLibraryModal({
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center p-1 rounded-xl bg-white border border-[#D4E6E3] gap-0.5">
               {(
-                [
-                  { id: 'all', label: 'Все' },
-                  { id: 'custom', label: 'Мои' },
-                  { id: 'standard', label: 'Стандартные' },
-                  { id: 'recent', label: 'Недавно использованные' },
-                ] as const
+                activeCategory === 'backgrounds'
+                  ? ([
+                      { id: 'all', label: 'Все' },
+                      { id: 'custom', label: 'Мои' },
+                      { id: 'standard', label: 'Стандартные' },
+                      { id: 'recent', label: 'Недавно использованные' },
+                    ] as const)
+                  : ([
+                      { id: 'all', label: 'Все' },
+                      { id: 'custom', label: 'Мои' },
+                      { id: 'recent', label: 'Недавно использованные' },
+                    ] as const)
               ).map((flt) => (
                 <button
                   key={flt.id}
@@ -1054,11 +1085,18 @@ export function UnifiedAssetLibraryModal({
           ) : filteredEntries.length === 0 ? (
             <div className="py-12 px-6 rounded-2xl bg-white border border-dashed border-[#C6D8D5] text-center space-y-3">
               <div className="font-display font-extrabold text-base text-[#1F373F]">
-                В этом разделе пока пусто
+                {activeCategory !== 'backgrounds' && !searchQuery.trim() && sourceFilter === 'all'
+                  ? 'В этом разделе пока нет твоих работ'
+                  : 'В этом разделе пока пусто'}
               </div>
               <p className="text-xs text-[#597278] max-w-md mx-auto">
-                Попробуй сбросить фильтр или добавь свой файл кнопкой «
-                {activeCategory === 'audio' ? '+ Загрузить звук' : '+ Добавить свой'}».
+                {activeCategory !== 'backgrounds' && !searchQuery.trim() && sourceFilter === 'all'
+                  ? `Здесь хранятся только созданные или загруженные тобой ассеты. Нажми «${
+                      activeCategory === 'audio' ? '+ Загрузить звук' : '+ Добавить свой'
+                    }», чтобы добавить свою работу.`
+                  : `Попробуй сбросить фильтр или добавь свой файл кнопкой «${
+                      activeCategory === 'audio' ? '+ Загрузить звук' : '+ Добавить свой'
+                    }».`}
               </p>
               <button
                 type="button"

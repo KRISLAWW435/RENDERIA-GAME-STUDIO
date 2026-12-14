@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { saveAssetBlob } from '../../../storage/indexeddb';
+import { syncSingleProjectAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import { appendBuildEvent, unlockAchievementOnce } from '../../../storage/projectFactory';
 import type { PoseSlotMeta, Project, PromptRecord } from '../../../types/project';
 import {
@@ -718,6 +719,21 @@ export function VideoRunAnimationPanel({
           label: `Бег из видео · Кадр ${i + 1}`,
           createdAt: now,
         });
+        void syncSingleProjectAssetToLibrary({
+          project,
+          assetId,
+          category: 'characters',
+          title: `Бег из видео · Кадр ${i + 1}`,
+          tags: ['герой', 'анимация', 'бег'],
+          purpose: 'character',
+          materialRole: 'character',
+          blob: preview.file,
+          fileName: preview.file.name,
+          width: nf.width,
+          height: nf.height,
+          hasAlpha: techCheck.hasAlpha,
+          source: 'user-upload',
+        }).catch(() => {});
       }
 
       const runARef = frameRefs[0];

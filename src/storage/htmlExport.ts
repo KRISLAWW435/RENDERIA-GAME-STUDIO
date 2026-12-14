@@ -255,11 +255,24 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     cfg.introStory?.panelContrast ||
     project.missions?.['mission-03']?.lesson3?.storyPanelContrast ||
     'medium';
+  const resolvedStoryThemeId =
+    cfg.introStory?.storyThemeId ||
+    project.missions?.['mission-03']?.lesson3?.storyThemeId;
+  const resolvedPanelPosition =
+    cfg.introStory?.panelPosition ||
+    project.missions?.['mission-03']?.lesson3?.storyPanelPosition ||
+    'center';
   const introVisual = resolveGameIntroVisualStyle(
     cfg.uiConfig,
     cfg.levels[0]?.themeId || cfg.themeId || 'forest',
     resolvedPanelContrast,
+    resolvedStoryThemeId,
+    resolvedPanelPosition,
   );
+  const isLeftIntroPanel = introVisual.panelPosition === 'left';
+  const initialPanelPosCss = isLeftIntroPanel
+    ? 'left:36px;bottom:22px;width:500px;max-width:58%;'
+    : 'left:50%;bottom:20px;transform:translateX(-50%);width:700px;max-width:74%;';
   const resolvedIntroBgRef =
     cfg.introStory?.backgroundAssetId ||
     cfg.levels[0]?.backgroundRef ||
@@ -462,29 +475,45 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         </div>
         ${exportedUi.markupHtml}
       </div>
-      <div id="storyIntroModal" role="dialog" aria-modal="true" style="display:none;position:absolute;inset:0;z-index:35;overflow:hidden;font-family:${escapeHtml(introVisual.fontFamilyCss)};">
+          <div id="storyIntroModal" role="dialog" aria-modal="true" style="display:none;position:absolute;inset:0;z-index:35;overflow:hidden;font-family:${escapeHtml(introVisual.fontFamilyCss)};">
         <img id="storyIntroBg" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;display:none;" />
         <div style="position:absolute;inset:0;background:${escapeHtml(introVisual.scrimGradientCss)};"></div>
         <span class="rgs-intro-mote" style="top:14%;left:14%;width:8px;height:8px;background:${escapeHtml(introVisual.moteColor)};filter:blur(0.5px);"></span>
         <span class="rgs-intro-mote" style="top:20%;right:18%;width:10px;height:10px;background:${escapeHtml(introVisual.moteColor)};filter:blur(1px);animation-delay:0.65s;"></span>
         <div class="logical-layer" style="z-index:10;">
-          <div id="storyIntroPanel" style="pointer-events:auto;position:absolute;left:50%;bottom:22px;transform:translateX(-50%);width:700px;max-width:74%;backdrop-filter:blur(10px);background:${escapeHtml(introVisual.panelBgCss)};border:${escapeHtml(introVisual.panelBorderCss)};border-radius:${escapeHtml(introVisual.panelRadiusCss)};box-shadow:${escapeHtml(introVisual.panelShadowCss)};padding:16px 22px;text-align:left;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px;">
+          <div id="storyIntroPanel" data-story-theme="${escapeHtml(introVisual.storyThemeId)}" data-panel-position="${escapeHtml(introVisual.panelPosition)}" style="pointer-events:auto;position:absolute;${initialPanelPosCss}overflow:hidden;backdrop-filter:blur(10px);background:${escapeHtml(introVisual.panelBgCss)};border:${escapeHtml(introVisual.panelBorderCss)};${introVisual.panelLeftBorderCss ? `border-left:${escapeHtml(introVisual.panelLeftBorderCss)};` : ''}border-radius:${escapeHtml(introVisual.panelRadiusCss)};${introVisual.panelClipPathCss !== 'none' ? `clip-path:${escapeHtml(introVisual.panelClipPathCss)};` : ''}box-shadow:${escapeHtml(introVisual.panelShadowCss)};padding:${introVisual.hasLeftSpineAccent ? '16px 22px 16px 28px' : '16px 22px'};text-align:left;">
+            <div aria-hidden="true" style="pointer-events:none;position:absolute;inset:0;background-image:${escapeHtml(introVisual.panelPatternCss)};background-size:${escapeHtml(introVisual.panelPatternSizeCss)};border-radius:inherit;"></div>
+            ${introVisual.panelClipPathCss === 'none' ? `<div aria-hidden="true" style="pointer-events:none;position:absolute;inset:5px;border:${escapeHtml(introVisual.panelInnerBorderCss)};border-radius:calc(${escapeHtml(introVisual.panelRadiusCss)} - 4px);opacity:${introVisual.decorationKind === 'cartoon' ? '0.65' : '0.85'};"></div>` : ''}
+            ${introVisual.hasLeftSpineAccent ? `<div aria-hidden="true" style="pointer-events:none;position:absolute;left:11px;top:14px;bottom:14px;width:4px;border-radius:9999px;opacity:0.85;background:${escapeHtml(introVisual.accentColor)};"></div>` : ''}
+            ${
+              introVisual.decorationKind === 'scifi'
+                ? `<svg aria-hidden="true" style="pointer-events:none;position:absolute;top:0;left:0;" width="18" height="18" viewBox="0 0 18 18"><line x1="0" y1="16.5" x2="16.5" y2="0" stroke="${escapeHtml(introVisual.accentColor)}" stroke-width="3" /></svg><svg aria-hidden="true" style="pointer-events:none;position:absolute;top:0;right:0;" width="18" height="18" viewBox="0 0 18 18"><line x1="1.5" y1="0" x2="18" y2="16.5" stroke="${escapeHtml(introVisual.accentColor)}" stroke-width="3" /></svg><svg aria-hidden="true" style="pointer-events:none;position:absolute;bottom:0;right:0;" width="18" height="18" viewBox="0 0 18 18"><line x1="18" y1="1.5" x2="1.5" y2="18" stroke="${escapeHtml(introVisual.accentColor)}" stroke-width="3" /></svg><svg aria-hidden="true" style="pointer-events:none;position:absolute;bottom:0;left:0;" width="18" height="18" viewBox="0 0 18 18"><line x1="0" y1="1.5" x2="16.5" y2="18" stroke="${escapeHtml(introVisual.accentColor)}" stroke-width="3" /></svg><span aria-hidden="true" style="pointer-events:none;position:absolute;top:10px;left:16px;width:12px;height:12px;border-top:2px solid ${escapeHtml(introVisual.accentColor)};border-left:2px solid ${escapeHtml(introVisual.accentColor)};opacity:0.8;"></span><span aria-hidden="true" style="pointer-events:none;position:absolute;bottom:10px;right:16px;width:12px;height:12px;border-bottom:2px solid ${escapeHtml(introVisual.accentColor)};border-right:2px solid ${escapeHtml(introVisual.accentColor)};opacity:0.8;"></span>`
+                : introVisual.decorationKind === 'retro'
+                  ? `<span aria-hidden="true" style="pointer-events:none;position:absolute;top:6px;left:6px;width:6px;height:6px;background:${escapeHtml(introVisual.accentColor)};"></span><span aria-hidden="true" style="pointer-events:none;position:absolute;top:6px;right:6px;width:6px;height:6px;background:${escapeHtml(introVisual.accentColor)};"></span><span aria-hidden="true" style="pointer-events:none;position:absolute;bottom:6px;left:6px;width:6px;height:6px;background:${escapeHtml(introVisual.accentColor)};"></span><span aria-hidden="true" style="pointer-events:none;position:absolute;bottom:6px;right:6px;width:6px;height:6px;background:${escapeHtml(introVisual.accentColor)};"></span>`
+                  : introVisual.decorationKind === 'storybook'
+                    ? `<span aria-hidden="true" style="pointer-events:none;position:absolute;top:10px;right:14px;font-size:11px;line-height:1;opacity:0.85;color:${escapeHtml(introVisual.accentColor)};">✦</span><span aria-hidden="true" style="pointer-events:none;position:absolute;bottom:10px;left:20px;font-size:10px;line-height:1;opacity:0.65;color:${escapeHtml(introVisual.accentColor)};">✦</span>`
+                    : introVisual.decorationKind === 'magic'
+                      ? `<span aria-hidden="true" style="pointer-events:none;position:absolute;top:10px;right:16px;font-size:12px;line-height:1;letter-spacing:0.1em;opacity:0.85;color:${escapeHtml(introVisual.accentColor)};">✦✧</span>`
+                      : introVisual.decorationKind === 'cartoon'
+                        ? `<span aria-hidden="true" style="pointer-events:none;position:absolute;top:8px;left:32px;right:32px;height:3px;border-radius:9999px;opacity:0.35;background:${introVisual.isLightUi ? '#FFFFFF' : escapeHtml(introVisual.accentColor)};"></span>`
+                        : `<span aria-hidden="true" style="pointer-events:none;position:absolute;top:10px;right:14px;font-size:10px;line-height:1;opacity:0.75;color:${escapeHtml(introVisual.accentColor)};">◆</span>`
+            }
+            <div style="position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px;">
               <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-                <span style="display:inline-block;width:8px;height:8px;border-radius:9999px;background:${escapeHtml(introVisual.eyebrowColor)};flex-shrink:0;"></span>
-                <div id="storyIntroMeta" style="font-size:11px;font-weight:700;letter-spacing:0.02em;color:${escapeHtml(introVisual.eyebrowColor)};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+                <span style="display:inline-block;width:8px;height:8px;border-radius:${introVisual.decorationKind === 'retro' || introVisual.decorationKind === 'scifi' ? '1px' : '9999px'};${introVisual.decorationKind === 'mystery' ? 'transform:rotate(45deg);' : ''}background:${escapeHtml(introVisual.eyebrowColor)};flex-shrink:0;"></span>
+                <div id="storyIntroMeta" style="font-size:11px;font-weight:700;letter-spacing:${escapeHtml(introVisual.eyebrowLetterSpacingCss)};text-transform:${escapeHtml(introVisual.eyebrowTextTransformCss)};color:${escapeHtml(introVisual.eyebrowColor)};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
               </div>
               <div id="storyVoiceControls" style="display:none;align-items:center;gap:6px;flex-shrink:0;">
-                <button id="storyVoiceToggleBtn" type="button" style="min-height:26px;height:26px;padding:0 10px;border-radius:8px;background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:11px;font-weight:700;">Озвучка вкл.</button>
-                <button id="storyVoiceReplayBtn" type="button" style="min-height:26px;height:26px;padding:0 8px;border-radius:8px;background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:11px;font-weight:700;">Повтор</button>
+                <button id="storyVoiceToggleBtn" type="button" style="min-height:26px;height:26px;padding:0 10px;border-radius:${escapeHtml(introVisual.ctaRadiusCss)};background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:11px;font-weight:700;">Озвучка вкл.</button>
+                <button id="storyVoiceReplayBtn" type="button" style="min-height:26px;height:26px;padding:0 8px;border-radius:${escapeHtml(introVisual.ctaRadiusCss)};background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:11px;font-weight:700;">Повтор</button>
               </div>
             </div>
-            <h3 id="storyIntroTitle" style="margin:0 0 6px 0;font-family:${escapeHtml(introVisual.displayFontCss)};font-size:21px;line-height:1.2;font-weight:800;color:${escapeHtml(introVisual.titleColor)};display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;"></h3>
-            <div style="height:2px;width:64px;border-radius:9999px;background:${escapeHtml(introVisual.dividerCss)};margin-bottom:8px;"></div>
-            <p id="storyIntroText" style="margin:0 0 12px 0;font-size:15px;line-height:1.46;font-weight:500;color:${escapeHtml(introVisual.textColor)};white-space:pre-line;"></p>
-            <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
-              <button id="storySkipBtn" type="button" style="min-height:34px;height:34px;padding:0 14px;border-radius:12px;background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:12px;font-weight:800;">Пропустить</button>
-              <button id="storyStartBtn" type="button" style="min-height:36px;height:36px;padding:0 18px;border-radius:12px;background:${escapeHtml(introVisual.ctaBgCss)};color:${escapeHtml(introVisual.ctaFgColor)};border:${escapeHtml(introVisual.ctaBorderCss)};box-shadow:${escapeHtml(introVisual.ctaShadowCss)};font-size:13px;font-weight:800;">Начать приключение</button>
+            <h3 id="storyIntroTitle" style="position:relative;margin:0 0 6px 0;font-family:${escapeHtml(introVisual.displayFontCss)};letter-spacing:${escapeHtml(introVisual.titleLetterSpacingCss)};font-style:${escapeHtml(introVisual.titleFontStyleCss)};font-size:21px;line-height:1.2;font-weight:800;color:${escapeHtml(introVisual.titleColor)};display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;"></h3>
+            <div style="position:relative;height:2px;width:64px;border-radius:9999px;background:${escapeHtml(introVisual.dividerCss)};margin-bottom:8px;"></div>
+            <p id="storyIntroText" style="position:relative;margin:0 0 12px 0;font-size:15px;line-height:1.46;font-weight:500;color:${escapeHtml(introVisual.textColor)};white-space:pre-line;"></p>
+            <div style="position:relative;display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+              <button id="storySkipBtn" type="button" style="min-height:34px;height:34px;padding:0 14px;border-radius:${escapeHtml(introVisual.ctaRadiusCss)};background:${escapeHtml(introVisual.skipBgCss)};color:${escapeHtml(introVisual.skipFgColor)};border:${escapeHtml(introVisual.skipBorderCss)};font-size:12px;font-weight:800;">Пропустить</button>
+              <button id="storyStartBtn" type="button" style="min-height:36px;height:36px;padding:0 18px;border-radius:${escapeHtml(introVisual.ctaRadiusCss)};background:${escapeHtml(introVisual.ctaBgCss)};color:${escapeHtml(introVisual.ctaFgColor)};border:${escapeHtml(introVisual.ctaBorderCss)};box-shadow:${escapeHtml(introVisual.ctaShadowCss)};font-size:13px;font-weight:800;">Начать приключение</button>
             </div>
           </div>
         </div>
@@ -1142,17 +1171,31 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             storyIntroTitle.style.fontSize = displayTitle.length > 34 ? '19px' : '22px';
           }
           var storyIntroPanel = document.getElementById('storyIntroPanel');
+          var isLeftPanelPos = ${JSON.stringify(isLeftIntroPanel)};
           if (storyIntroText) {
             storyIntroText.textContent = displayText;
             var len = displayText.length;
-            storyIntroText.style.fontSize = (len > 420 ? 12 : (len > 320 ? 13 : (len > 230 ? 14 : 15))) + 'px';
+            storyIntroText.style.fontSize = (isLeftPanelPos
+              ? (len > 320 ? 12.5 : (len > 230 ? 13.5 : 14.5))
+              : (len > 420 ? 12 : (len > 320 ? 13 : (len > 230 ? 14 : 15)))) + 'px';
             storyIntroText.style.lineHeight = len > 340 ? '1.38' : '1.46';
             storyIntroText.style.maxHeight = '';
             storyIntroText.style.overflowY = 'visible';
             if (storyIntroPanel) {
-              storyIntroPanel.style.width = len > 340 ? '748px' : '700px';
-              storyIntroPanel.style.maxWidth = len > 340 ? '82%' : '74%';
-              storyIntroPanel.style.padding = len > 340 ? '14px 20px' : '16px 22px';
+              if (isLeftPanelPos) {
+                storyIntroPanel.style.left = '36px';
+                storyIntroPanel.style.transform = 'none';
+                storyIntroPanel.style.width = len > 340 ? '540px' : '500px';
+                storyIntroPanel.style.maxWidth = '58%';
+              } else {
+                storyIntroPanel.style.left = '50%';
+                storyIntroPanel.style.transform = 'translateX(-50%)';
+                storyIntroPanel.style.width = len > 340 ? '748px' : '700px';
+                storyIntroPanel.style.maxWidth = len > 340 ? '82%' : '74%';
+              }
+              storyIntroPanel.style.padding = ${JSON.stringify(introVisual.hasLeftSpineAccent)}
+                ? (len > 340 ? '14px 20px 14px 26px' : '16px 22px 16px 28px')
+                : (len > 340 ? '14px 20px' : '16px 22px');
             }
           }
           if (storyVoiceControls) {

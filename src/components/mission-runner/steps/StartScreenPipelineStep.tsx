@@ -49,6 +49,7 @@ import {
   resolveBrightnessAlpha,
 } from '../../../engine/startScreenLayout';
 import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
+import { syncSingleProjectAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import {
   appendBuildEvent,
   awardCoinsIdempotent,
@@ -865,6 +866,22 @@ export function StartScreenPipelineStep({
     const assetId = `asset-bg-${Date.now()}`;
     await saveAssetBlob(project.projectId, assetId, file, file.name);
     const blobRef = `blob:${assetId}`;
+    const worldName = project.gameBrief?.world?.trim();
+    void syncSingleProjectAssetToLibrary({
+      project,
+      assetId,
+      category: 'backgrounds',
+      title: worldName ? `Фон игры: ${worldName}` : 'Фон игрового мира (Урок 1)',
+      tags: ['фон', 'урок 1', 'фон игры', ...(worldName ? [worldName] : [])],
+      purpose: 'background',
+      materialRole: 'background',
+      blob: file,
+      fileName: file.name,
+      width: check.width,
+      height: check.height,
+      hasAlpha: check.hasAlpha,
+      source: 'user-upload',
+    }).catch(() => {});
 
     onUpdateProject((prev) => {
       const currentP = prev.startScreenPipeline || createDefaultStartScreenPipeline();
@@ -1060,6 +1077,23 @@ export function StartScreenPipelineStep({
   ) => {
     const assetId = `asset-hero-${Date.now()}`;
     await saveAssetBlob(project.projectId, assetId, file, file.name);
+    const heroTitle =
+      project.runnerGame?.character?.name?.trim() || project.gameBrief?.hero?.trim();
+    void syncSingleProjectAssetToLibrary({
+      project,
+      assetId,
+      category: 'characters',
+      title: heroTitle ? `Герой: ${heroTitle}` : 'Свой герой игры (Урок 1)',
+      tags: ['герой', 'персонаж', 'урок 1', ...(heroTitle ? [heroTitle] : [])],
+      purpose: 'character',
+      materialRole: 'character',
+      blob: file,
+      fileName: file.name,
+      width: check.width,
+      height: check.height,
+      hasAlpha: check.hasAlpha,
+      source: 'user-upload',
+    }).catch(() => {});
 
     let backupAssetRecord: Project['assets'][number] | null = null;
     if (backupOriginalFile) {

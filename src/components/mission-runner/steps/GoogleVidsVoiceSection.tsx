@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
   CheckCircle2,
   Copy,
   ExternalLink,
@@ -143,6 +146,8 @@ export function GoogleVidsVoiceSection({
   const abortRef = useRef<AbortController | null>(null);
 
   const [showReplaceUploader, setShowReplaceUploader] = useState(false);
+  const [guideModalOpen, setGuideModalOpen] = useState(false);
+  const [guideStepIdx, setGuideStepIdx] = useState(0);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -158,6 +163,15 @@ export function GoogleVidsVoiceSection({
   useEffect(() => {
     return introVoice.subscribeProgress(setPlaybackSnap);
   }, []);
+
+  useEffect(() => {
+    if (!guideModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGuideModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [guideModalOpen]);
 
   useEffect(() => {
     return () => {
@@ -532,29 +546,43 @@ export function GoogleVidsVoiceSection({
       {/* Main Google Vids Creation Workflow + Visual 5-Step Guide + MP4 Upload */}
       {!textOnlyChosen && (!hasSavedAudio || showReplaceUploader) && (
         <div className="space-y-5">
-          {/* Section 3: Prominent Google Vids Launch Card */}
+          {/* Section 3: Compact Google Vids Launch Card + Guide Modal Trigger */}
           <div
             data-testid="google-vids-cta-card"
-            className="rounded-2xl border-2 border-[#6E52B8]/35 bg-[#F5F2FC] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4"
+            className="rounded-2xl border-2 border-[#6E52B8]/35 bg-[#F5F2FC] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
           >
             <div className="space-y-1 max-w-xl">
               <h5 className="font-display font-extrabold text-base text-[#263D45]">
                 Создать озвучку в Google Vids
               </h5>
               <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-                Открой Google Vids, вставь свою историю, выбери голос рассказчика и создай аудио. Работа в RENDERIA останется открытой в этой вкладке.
+                Скопируй текст, открой Google Vids, озвучь историю и загрузи скачанный MP4-файл ниже.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <button
                 type="button"
+                data-testid="open-google-vids-guide-btn"
+                onClick={() => {
+                  soundFx.playClick();
+                  setGuideStepIdx(0);
+                  setGuideModalOpen(true);
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#6E52B8]/45 bg-white hover:bg-[#FAF8FE] text-xs font-extrabold text-[#4B3687] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 shrink-0 text-[#6E52B8]" aria-hidden="true" />
+                <span>Открыть инструкцию</span>
+              </button>
+
+              <button
+                type="button"
                 data-testid="copy-story-for-vids-top-btn"
                 onClick={() => void handleCopyStory()}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-[#9679DD]/50 bg-white hover:bg-[#FAF8FE] text-xs font-extrabold text-[#4B3687] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#9679DD]/50 bg-white hover:bg-[#FAF8FE] text-xs font-extrabold text-[#4B3687] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
               >
                 <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{copiedNotice ? 'Текст скопирован!' : 'Скопировать текст для озвучки'}</span>
+                <span>{copiedNotice ? 'Текст скопирован!' : 'Скопировать текст'}</span>
               </button>
 
               <a
@@ -563,97 +591,11 @@ export function GoogleVidsVoiceSection({
                 rel="noopener noreferrer"
                 data-testid="open-google-vids-btn"
                 onClick={() => soundFx.playClick()}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap shadow-xs"
+                className="min-h-[42px] px-4.5 py-2 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap shadow-xs"
               >
                 <span>Открыть Google Vids</span>
                 <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
               </a>
-            </div>
-          </div>
-
-          {/* Section 4 & 9: Large, Always-Visible 5-Step Child-Friendly Guide */}
-          <div data-testid="google-vids-5-step-guide" className="space-y-3.5">
-            <h5 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
-              Как создать голос рассказчика? Всего 5 шагов!
-            </h5>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {GOOGLE_VIDS_GUIDE_STEPS.map((step) => (
-                <article
-                  key={step.stepNumber}
-                  data-testid={`google-vids-step-${step.stepNumber}`}
-                  className={`rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 flex flex-col gap-3 ${
-                    step.stepNumber === 5 ? 'md:col-span-2' : ''
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-8 h-8 rounded-xl bg-[#6E52B8] text-white font-display font-extrabold text-sm flex items-center justify-center shrink-0 tabular-nums">
-                      {step.stepNumber}
-                    </span>
-                    <h6 className="font-display font-extrabold text-sm sm:text-base text-[#263D45]">
-                      ШАГ {step.stepNumber}. {step.title}
-                    </h6>
-                  </div>
-
-                  <div
-                    className={
-                      step.stepNumber === 5
-                        ? 'grid grid-cols-1 md:grid-cols-12 gap-4 items-center'
-                        : 'space-y-3'
-                    }
-                  >
-                    <div className={step.stepNumber === 5 ? 'md:col-span-6' : ''}>
-                      <GuideIllustration
-                        imagePath={step.imagePath}
-                        alt={step.imageAlt}
-                        caption={step.imageCaption}
-                      />
-                    </div>
-
-                    <div
-                      className={`space-y-2 ${step.stepNumber === 5 ? 'md:col-span-6' : ''}`}
-                    >
-                      {step.paragraphs.map((p, idx) => (
-                        <p key={idx} className="text-xs sm:text-sm text-[#263D45] leading-relaxed">
-                          {p}
-                        </p>
-                      ))}
-
-                      {step.bullets && (
-                        <ul className="list-disc pl-5 space-y-1 text-xs text-[#4C656C]">
-                          {step.bullets.map((item, idx) => (
-                            <li key={idx}>{item}</li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {step.hasCopyStoryAction && (
-                        <div className="pt-1">
-                          <button
-                            type="button"
-                            data-testid="copy-story-for-vids-btn"
-                            onClick={() => void handleCopyStory()}
-                            className="min-h-[40px] px-4 py-2 rounded-xl bg-[#EAF8F6] border border-[#20B5A7] hover:bg-[#DDF4F0] text-xs font-extrabold text-[#116E67] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
-                          >
-                            <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>
-                              {copiedNotice
-                                ? 'История скопирована! Вставь её в Google Vids'
-                                : 'Скопировать текст для озвучки'}
-                            </span>
-                          </button>
-                        </div>
-                      )}
-
-                      {step.stepNumber === 5 && (
-                        <p className="text-xs font-extrabold text-[#116E67] pt-1">
-                          Готово! Возвращайся в RENDERIA и загрузи скачанный MP4 ниже.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              ))}
             </div>
           </div>
 
@@ -823,6 +765,188 @@ export function GoogleVidsVoiceSection({
           </div>
         </div>
       )}
+
+      {/* 5-Step Google Vids Instruction Modal */}
+      {guideModalOpen && (() => {
+        const activeStep =
+          GOOGLE_VIDS_GUIDE_STEPS[guideStepIdx] ?? GOOGLE_VIDS_GUIDE_STEPS[0];
+        const totalSteps = GOOGLE_VIDS_GUIDE_STEPS.length;
+        return (
+          <div
+            data-testid="google-vids-guide-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="google-vids-guide-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#142329]/65 backdrop-blur-xs"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setGuideModalOpen(false);
+            }}
+          >
+            <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-[#DFE9E7] bg-white shadow-2xl p-5 sm:p-6 space-y-4">
+              {/* Modal Header */}
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#EDF3F2]">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-extrabold text-[#6E52B8]">
+                    Инструкция · Шаг {activeStep.stepNumber} из {totalSteps}
+                  </div>
+                  <h4
+                    id="google-vids-guide-modal-title"
+                    className="font-display font-extrabold text-lg text-[#263D45]"
+                  >
+                    Как создать голос рассказчика в Google Vids
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  data-testid="close-google-vids-guide-btn"
+                  aria-label="Закрыть инструкцию"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setGuideModalOpen(false);
+                  }}
+                  className="w-9 h-9 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EDF3F2] text-[#263D45] flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Compact Step Pills Navigator (interactive step buttons) */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {GOOGLE_VIDS_GUIDE_STEPS.map((st, idx) => {
+                  const isCurrent = idx === guideStepIdx;
+                  return (
+                    <button
+                      key={st.stepNumber}
+                      type="button"
+                      data-testid={`google-vids-modal-step-btn-${st.stepNumber}`}
+                      onClick={() => {
+                        soundFx.playClick();
+                        setGuideStepIdx(idx);
+                      }}
+                      className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer ${
+                        isCurrent
+                          ? 'bg-[#6E52B8] border-[#6E52B8] text-white'
+                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#9679DD]'
+                      }`}
+                    >
+                      {st.stepNumber}. {st.title}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Active Step Card */}
+              <article
+                data-testid={`google-vids-step-${activeStep.stepNumber}`}
+                className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-3.5"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-xl bg-[#6E52B8] text-white font-display font-extrabold text-sm flex items-center justify-center shrink-0 tabular-nums">
+                    {activeStep.stepNumber}
+                  </span>
+                  <h5 className="font-display font-extrabold text-sm sm:text-base text-[#263D45]">
+                    ШАГ {activeStep.stepNumber}. {activeStep.title}
+                  </h5>
+                </div>
+
+                <GuideIllustration
+                  imagePath={activeStep.imagePath}
+                  alt={activeStep.imageAlt}
+                  caption={activeStep.imageCaption}
+                />
+
+                <div className="space-y-2">
+                  {activeStep.paragraphs.map((p, idx) => (
+                    <p key={idx} className="text-xs sm:text-sm text-[#263D45] leading-relaxed">
+                      {p}
+                    </p>
+                  ))}
+
+                  {activeStep.bullets && (
+                    <ul className="list-disc pl-5 space-y-1 text-xs text-[#4C656C]">
+                      {activeStep.bullets.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {activeStep.hasCopyStoryAction && (
+                    <button
+                      type="button"
+                      data-testid="copy-story-for-vids-btn"
+                      onClick={() => void handleCopyStory()}
+                      className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7] hover:bg-[#DDF4F0] text-xs font-extrabold text-[#116E67] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {copiedNotice
+                          ? 'История скопирована! Вставь её в Google Vids'
+                          : 'Скопировать текст для озвучки'}
+                      </span>
+                    </button>
+                  )}
+
+                  {activeStep.stepNumber === 1 && (
+                    <a
+                      href={GOOGLE_VIDS_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => soundFx.playClick()}
+                      className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <span>Открыть Google Vids</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+              </article>
+
+              {/* Modal Footer Navigation */}
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#EDF3F2]">
+                <button
+                  type="button"
+                  disabled={guideStepIdx === 0}
+                  onClick={() => {
+                    soundFx.playClick();
+                    setGuideStepIdx((i) => Math.max(0, i - 1));
+                  }}
+                  className="min-h-[40px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#6E52B8] disabled:opacity-45 text-xs font-extrabold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Назад</span>
+                </button>
+
+                {guideStepIdx < totalSteps - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      setGuideStepIdx((i) => Math.min(totalSteps - 1, i + 1));
+                    }}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>Далее</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      setGuideModalOpen(false);
+                    }}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#199D91] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>Понятно, загрузить файл</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 }

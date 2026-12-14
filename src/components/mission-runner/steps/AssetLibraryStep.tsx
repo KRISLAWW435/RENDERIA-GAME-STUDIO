@@ -5,6 +5,7 @@ import {
   getAssetBlob,
   saveAssetBlob,
 } from '../../../storage/indexeddb';
+import { syncSingleProjectAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import { unlockAchievementOnce } from '../../../storage/projectFactory';
 import { triggerBlobDownload } from '../../../storage/zipExport';
 import type { AssetPurpose, AssetRecord, Project } from '../../../types/project';
@@ -119,6 +120,45 @@ export function AssetLibraryStep({
         const assetId = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const meta = await inspectImageFile(file);
         await saveAssetBlob(project.projectId, assetId, file, file.name);
+        const label = file.name.replace(/\.[^.]+$/, '');
+        const libCategory =
+          uploadPurpose === 'background'
+            ? 'backgrounds'
+            : uploadPurpose === 'character'
+              ? 'characters'
+              : uploadPurpose === 'enemy'
+                ? 'enemies'
+                : uploadPurpose === 'collectible'
+                  ? 'bonuses'
+                  : uploadPurpose === 'audio'
+                    ? 'audio'
+                    : 'decorations';
+        void syncSingleProjectAssetToLibrary({
+          project,
+          assetId,
+          category: libCategory,
+          title: label,
+          tags: [libCategory],
+          purpose: uploadPurpose,
+          materialRole:
+            uploadPurpose === 'background'
+              ? 'background'
+              : uploadPurpose === 'character'
+                ? 'character'
+                : uploadPurpose === 'enemy'
+                  ? 'enemy'
+                  : uploadPurpose === 'collectible'
+                    ? 'collectible'
+                    : uploadPurpose === 'audio'
+                      ? 'audio'
+                      : 'decor',
+          blob: file,
+          fileName: file.name,
+          width: meta.width,
+          height: meta.height,
+          hasAlpha: meta.hasAlpha,
+          source: 'user-upload',
+        }).catch(() => {});
         addedRecords.push({
           assetId,
           fileName: file.name,
@@ -128,7 +168,7 @@ export function AssetLibraryStep({
           height: meta.height,
           hasAlpha: meta.hasAlpha,
           purpose: uploadPurpose,
-          label: file.name.replace(/\.[^.]+$/, ''),
+          label,
           createdAt: new Date().toISOString(),
         });
       }

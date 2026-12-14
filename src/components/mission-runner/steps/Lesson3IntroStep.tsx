@@ -3,15 +3,13 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  BookOpen,
+  Check,
   CheckCircle2,
-  Eye,
   FolderOpen,
-  Palette,
-  RefreshCw,
+  Play,
   RotateCcw,
-  ShieldCheck,
   Shuffle,
+  Undo2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -22,21 +20,32 @@ import {
 import { introVoice } from '../../../audio/introVoiceEngine';
 import type { ExtractedAudioResult } from '../../../audio/mp4AudioExtractor';
 import { deleteAssetBlob, getAllProjectBlobs, saveAssetBlob } from '../../../storage/indexeddb';
+import { syncSingleProjectAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import { ensureLesson3Level2FromLevel1 } from '../../../storage/projectFactory';
 import type {
   GameIntroPanelContrast,
+  GameIntroPanelPosition,
   GameIntroStoryConfig,
+  GameIntroStoryThemeId,
   Lesson3ReviewReflectionRecord,
   Project,
 } from '../../../types/project';
 import {
+  GAME_INTRO_THEME_PRESETS,
+  normalizeIntroContrast,
+  resolveDefaultIntroStoryTheme,
+  resolveGameIntroVisualStyle,
+} from '../../../utils/gameIntroTheme';
+import { getGameUiThemePreset } from '../../../utils/gameUiThemes';
+import {
   STORY_TONE_PRESETS,
   buildGameIntroStoryDraft,
   validateStoryIntroInputs,
+  type GeneratedStoryIntro,
 } from '../../../utils/lesson3Prompts';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
-import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
+import { GameIntroOverlay } from '../../game-builder/GameIntroOverlay';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 import { GoogleVidsVoiceSection } from './GoogleVidsVoiceSection';
 import {
@@ -51,14 +60,29 @@ interface Lesson3IntroStepProps {
   onStartLesson: () => void;
 }
 
+type WorkshopStage = 1 | 2;
+
+const WORKSHOP_STAGES: Array<{ id: WorkshopStage; label: string }> = [
+  { id: 1, label: 'История' },
+  { id: 2, label: 'Оформление и результат' },
+];
+
 const CONTRAST_OPTIONS: Array<{
-  id: GameIntroPanelContrast;
+  id: 'medium' | 'strong';
   label: string;
   desc: string;
 }> = [
-  { id: 'soft', label: 'Лёгкая', desc: 'Больше видно фон' },
-  { id: 'medium', label: 'Средняя', desc: 'Баланс фона и текста' },
+  { id: 'medium', label: 'Средняя', desc: 'Виден фон заставки' },
   { id: 'strong', label: 'Плотная', desc: 'Максимум читаемости' },
+];
+
+const POSITION_OPTIONS: Array<{
+  id: GameIntroPanelPosition;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'center', label: 'По центру', desc: 'Широкая панель внизу' },
+  { id: 'left', label: 'Слева', desc: 'Открывает правую часть фона' },
 ];
 
 function resolveInitialDirection(raw?: string): string {
@@ -67,6 +91,36 @@ function resolveInitialDirection(raw?: string): string {
   if (raw === 'challenge') return 'defend';
   if (raw && STORY_TONE_PRESETS.some((p) => p.id === raw)) return raw;
   return 'explore';
+}
+
+function StoryDirectionCardImage({
+  imageSrc,
+  spriteKey,
+  alt,
+}: {
+  imageSrc: string;
+  spriteKey: string;
+  alt: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (!imageSrc || failed) {
+    return (
+      <SpriteImage
+        spriteKey={spriteKey}
+        alt={alt}
+        className="w-full h-full object-cover"
+      />
+    );
+  }
+  return (
+    <img
+      src={imageSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="w-full h-full object-cover"
+    />
+  );
 }
 
 function IntroBackgroundThumb({
@@ -101,7 +155,7 @@ function IntroBackgroundThumb({
       <AssetBlobImage
         projectId={projectId}
         assetId={bgRef.slice(5)}
-        alt="Фон вступления"
+        alt="Фон заставки"
         className="w-full h-full object-cover"
       />
     );
@@ -110,13 +164,13 @@ function IntroBackgroundThumb({
     return (
       <img
         src={presetUrl}
-        alt="Фон вступления"
+        alt="Фон заставки"
         referrerPolicy="no-referrer"
         className="w-full h-full object-cover"
       />
     );
   }
-  return <SpriteImage spriteKey="world-forest" alt="Фон вступления" className="w-full h-full object-cover" />;
+  return <SpriteImage spriteKey="world-forest" alt="Фон заставки" className="w-full h-full object-cover" />;
 }
 
 export function Lesson3IntroStep({
@@ -134,6 +188,9 @@ export function Lesson3IntroStep({
     m3Lesson?.introActivePage ?? (hasLegacyStory ? 'story' : 'review');
 
   const [activePage, setActivePage] = useState<'review' | 'story'>(initialPage);
+  const [workshopStage, setWorkshopStage] = useState<WorkshopStage>(1);
+  const [maxReachedStage, setMaxReachedStage] = useState<WorkshopStage>(1);
+
   const legacyReviewSolved = Boolean(
     m3Lesson?.reviewQuizSolved || m3Lesson?.reviewCompleted || hasLegacyStory,
   );
@@ -182,7 +239,7 @@ export function Lesson3IntroStep({
   const savedTitle = (savedIntro?.title || m3Lesson?.storyTitle || '').trim();
   const matchesKnownDraft = useMemo(() => {
     if (!savedText) return false;
-    return [0, 1, 2, 3].some((idx) => {
+    return [0, 1, 2, 3, 4].some((idx) => {
       const candidate = buildGameIntroStoryDraft({
         brief: project.gameBrief,
         runnerGame: project.runnerGame,
@@ -199,7 +256,15 @@ export function Lesson3IntroStep({
   const [hasManualEdit, setHasManualEdit] = useState<boolean>(
     Boolean(savedText) && !matchesKnownDraft,
   );
-  const [directionKeptNotice, setDirectionKeptNotice] = useState<boolean>(false);
+  const [undoBackup, setUndoBackup] = useState<{
+    title: string;
+    text: string;
+    presetId: string;
+  } | null>(null);
+  const [pendingProposal, setPendingProposal] = useState<
+    (GeneratedStoryIntro & { variantIndex: number }) | null
+  >(null);
+
   const [storyEnabled, setStoryEnabled] = useState<boolean>(
     savedIntro?.enabled ?? m3Lesson?.storyEnabled ?? true,
   );
@@ -209,11 +274,21 @@ export function Lesson3IntroStep({
   const [storyText, setStoryText] = useState<string>(
     savedText || initialDraft.text,
   );
+
+  // Stage 2: Design controls (theme, background, contrast, panel position)
+  const [storyThemeId, setStoryThemeId] = useState<GameIntroStoryThemeId>(
+    savedIntro?.storyThemeId ||
+      m3Lesson?.storyThemeId ||
+      resolveDefaultIntroStoryTheme(project.runnerGame.uiConfig?.themeId),
+  );
   const [storyBgRef, setStoryBgRef] = useState<string>(
     savedIntro?.backgroundAssetId || m3Lesson?.storyBackgroundAssetId || '',
   );
-  const [panelContrast, setPanelContrast] = useState<GameIntroPanelContrast>(
-    savedIntro?.panelContrast || m3Lesson?.storyPanelContrast || 'medium',
+  const [panelContrast, setPanelContrast] = useState<'medium' | 'strong'>(
+    normalizeIntroContrast(savedIntro?.panelContrast || m3Lesson?.storyPanelContrast),
+  );
+  const [panelPosition, setPanelPosition] = useState<GameIntroPanelPosition>(
+    savedIntro?.panelPosition || m3Lesson?.storyPanelPosition || 'center',
   );
 
   // Voice narration state (Google Vids extracted audio or text-only fallback)
@@ -243,14 +318,9 @@ export function Lesson3IntroStep({
   );
   const [audioObjectUrl, setAudioObjectUrl] = useState<string>('');
   const [previewWithVoice, setPreviewWithVoice] = useState<boolean>(true);
+  const [previewCompletedNotice, setPreviewCompletedNotice] = useState<boolean>(false);
 
   const [bgLibraryOpen, setBgLibraryOpen] = useState<boolean>(false);
-
-  const [launchPhase, setLaunchPhase] = useState<'menu' | 'intro' | 'level'>('menu');
-  const [phaseCmd, setPhaseCmd] = useState<{
-    phase: 'menu' | 'intro' | 'level';
-    nonce: number;
-  } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -288,14 +358,6 @@ export function Lesson3IntroStep({
     };
   }, [project.projectId, audioAssetId]);
 
-  const sendPreviewPhase = (phase: 'menu' | 'intro' | 'level') => {
-    if (phase !== 'intro') {
-      introVoice.stop();
-    }
-    setLaunchPhase(phase);
-    setPhaseCmd((prev) => ({ phase, nonce: (prev?.nonce ?? 0) + 1 }));
-  };
-
   interface PersistOverrides {
     enabled?: boolean;
     title?: string;
@@ -303,6 +365,8 @@ export function Lesson3IntroStep({
     preset?: string;
     bgRef?: string;
     panelContrast?: GameIntroPanelContrast;
+    storyThemeId?: GameIntroStoryThemeId;
+    panelPosition?: GameIntroPanelPosition;
     voiceEnabled?: boolean;
     audioAssetId?: string;
     audioFileName?: string;
@@ -322,6 +386,8 @@ export function Lesson3IntroStep({
     const nextPreset = overrides.preset ?? presetId;
     const nextBgRef = overrides.bgRef ?? storyBgRef;
     const nextContrast = overrides.panelContrast ?? panelContrast;
+    const nextThemeId = overrides.storyThemeId ?? storyThemeId;
+    const nextPanelPos = overrides.panelPosition ?? panelPosition;
     const nextVoiceEnabled = overrides.voiceEnabled ?? voiceEnabled;
     const nextAudioAssetId = overrides.audioAssetId ?? audioAssetId;
     const nextAudioFileName = overrides.audioFileName ?? audioFileName;
@@ -350,6 +416,8 @@ export function Lesson3IntroStep({
         text: nextText.trim(),
         ...(nextBgRef ? { backgroundAssetId: nextBgRef } : {}),
         panelContrast: nextContrast,
+        storyThemeId: nextThemeId,
+        panelPosition: nextPanelPos,
         storyDirection: nextPreset,
         voiceEnabled: nextVoiceEnabled,
         ...(nextAudioAssetId ? { voiceSource: 'audio' as const } : {}),
@@ -388,6 +456,8 @@ export function Lesson3IntroStep({
               storyPresetId: nextPreset,
               storyBackgroundAssetId: nextBgRef || undefined,
               storyPanelContrast: nextContrast,
+              storyThemeId: nextThemeId,
+              storyPanelPosition: nextPanelPos,
               storyVoiceEnabled: nextVoiceEnabled,
               storyVoiceSource: nextAudioAssetId ? 'audio' : undefined,
               storyAudioAssetId: nextAudioAssetId || undefined,
@@ -431,6 +501,18 @@ export function Lesson3IntroStep({
         },
       };
     });
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const goToWorkshopStage = (nextStage: WorkshopStage) => {
+    if (nextStage !== 2) {
+      introVoice.stop();
+    }
+    setPreviewCompletedNotice(false);
+    setWorkshopStage(nextStage);
+    setMaxReachedStage((prev) => (nextStage > prev ? nextStage : prev));
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -496,59 +578,100 @@ export function Lesson3IntroStep({
     }));
   };
 
-  const applyDraft = (nextPresetId: string, nextVariant: number, nextEnabled = true) => {
+  const handleSelectDirection = (nextPresetId: string) => {
+    soundFx.playClick();
+    if (hasManualEdit && storyText.trim()) {
+      setUndoBackup({
+        title: storyTitle,
+        text: storyText,
+        presetId,
+      });
+    } else {
+      setUndoBackup(null);
+    }
     const draft = buildGameIntroStoryDraft({
       brief: project.gameBrief,
       runnerGame: project.runnerGame,
       presetId: nextPresetId,
-      variantIndex: nextVariant,
+      variantIndex: 0,
     });
     setPresetId(nextPresetId);
-    setVariantIndex(nextVariant);
+    setVariantIndex(0);
     setHasManualEdit(false);
-    setDirectionKeptNotice(false);
-    setStoryEnabled(nextEnabled);
+    setPendingProposal(null);
+    setStoryEnabled(true);
     setStoryTitle(draft.title);
     setStoryText(draft.text);
     persistStory({
-      enabled: nextEnabled,
+      enabled: true,
       title: draft.title,
       text: draft.text,
       preset: nextPresetId,
     });
   };
 
-  const handleSelectDirection = (nextPresetId: string) => {
+  const handleUndoDirectionDraft = () => {
+    if (!undoBackup) return;
     soundFx.playClick();
-    if (hasManualEdit) {
-      setPresetId(nextPresetId);
-      setStoryEnabled(true);
-      setDirectionKeptNotice(true);
-      persistStory({ enabled: true, preset: nextPresetId });
-      return;
-    }
-    applyDraft(nextPresetId, 0, true);
+    setStoryTitle(undoBackup.title);
+    setStoryText(undoBackup.text);
+    setPresetId(undoBackup.presetId);
+    setHasManualEdit(true);
+    setUndoBackup(null);
+    persistStory({
+      title: undoBackup.title,
+      text: undoBackup.text,
+      preset: undoBackup.presetId,
+    });
   };
 
-  const handleAnotherStory = () => {
+  const handleProposeAnotherStory = () => {
     soundFx.playClick();
-    let nextVariant = variantIndex + 1;
-    for (let step = 0; step < 4; step++) {
-      const candidate = buildGameIntroStoryDraft({
+    const baseVariant = pendingProposal ? pendingProposal.variantIndex + 1 : variantIndex + 1;
+    let nextVariant = baseVariant;
+    let candidate = buildGameIntroStoryDraft({
+      brief: project.gameBrief,
+      runnerGame: project.runnerGame,
+      presetId,
+      variantIndex: nextVariant,
+    });
+    for (let step = 0; step < 5; step++) {
+      const check = buildGameIntroStoryDraft({
         brief: project.gameBrief,
         runnerGame: project.runnerGame,
         presetId,
         variantIndex: nextVariant,
       });
-      if (candidate.text !== storyText.trim()) break;
+      const currentText = storyText.trim();
+      const prevProposedText = pendingProposal?.text.trim() ?? '';
+      if (check.text !== currentText && check.text !== prevProposedText) {
+        candidate = check;
+        break;
+      }
       nextVariant += 1;
     }
-    applyDraft(presetId, nextVariant, storyEnabled);
+    setPendingProposal({
+      ...candidate,
+      variantIndex: nextVariant,
+    });
   };
 
-  const handleComposeFromGame = () => {
+  const handleApplyProposal = () => {
+    if (!pendingProposal) return;
     soundFx.playClick();
-    applyDraft(presetId, 0, storyEnabled);
+    setVariantIndex(pendingProposal.variantIndex);
+    setHasManualEdit(false);
+    setUndoBackup(null);
+    setStoryEnabled(true);
+    setStoryTitle(pendingProposal.title);
+    setStoryText(pendingProposal.text);
+    persistStory({
+      enabled: true,
+      title: pendingProposal.title,
+      text: pendingProposal.text,
+      preset: presetId,
+    });
+    setPendingProposal(null);
   };
 
   const handleExtractedVoiceAudio = async (result: ExtractedAudioResult) => {
@@ -558,6 +681,21 @@ export function Lesson3IntroStep({
     const textSnapshot = storyText.trim();
 
     await saveAssetBlob(project.projectId, newAssetId, result.blob, result.fileName);
+    void syncSingleProjectAssetToLibrary({
+      project,
+      assetId: newAssetId,
+      category: 'audio',
+      title: `Озвучка вступления: ${result.fileName.replace(/\.[^.]+$/, '')}`,
+      tags: ['озвучка', 'голос', 'урок 3'],
+      purpose: 'audio',
+      materialRole: 'audio',
+      blob: result.blob,
+      fileName: result.fileName,
+      source: 'lesson3-wizard',
+      audioSubcategory: 'voice',
+      audioDurationSec: result.durationSec,
+      audioTargetRole: 'Озвучка вступления',
+    }).catch(() => {});
     if (prevAssetId) {
       await deleteAssetBlob(project.projectId, prevAssetId).catch(() => {});
     }
@@ -679,6 +817,8 @@ export function Lesson3IntroStep({
             text: cleanText,
             ...(storyBgRef ? { backgroundAssetId: storyBgRef } : {}),
             panelContrast,
+            storyThemeId,
+            panelPosition,
             storyDirection: presetId,
             voiceEnabled,
             ...(audioAssetId ? { voiceSource: 'audio' as const } : {}),
@@ -706,6 +846,8 @@ export function Lesson3IntroStep({
               storyPresetId: presetId,
               storyBackgroundAssetId: storyBgRef || undefined,
               storyPanelContrast: panelContrast,
+              storyThemeId,
+              storyPanelPosition: panelPosition,
               storyVoiceEnabled: voiceEnabled,
               storyVoiceSource: audioAssetId ? 'audio' : undefined,
               storyAudioAssetId: audioAssetId || undefined,
@@ -729,38 +871,11 @@ export function Lesson3IntroStep({
     [storyTitle, storyText],
   );
 
-  const selectedDirectionObj = useMemo(
-    () => STORY_TONE_PRESETS.find((t) => t.id === presetId) ?? STORY_TONE_PRESETS[0],
-    [presetId],
-  );
-
   const effectiveBgRef =
     storyBgRef ||
     project.runnerGame.levels[0]?.backgroundRef ||
     project.runnerGame.startScreen.backgroundRef ||
     'preset:bg:forest';
-
-  const readabilitySummary = useMemo(() => {
-    const titleOk = Boolean(storyTitle.trim()) && !validation.titleWarning;
-    const textOk = Boolean(storyText.trim()) && !validation.textWarning;
-    const contrastOk = panelContrast !== 'soft';
-    if (titleOk && textOk && contrastOk) {
-      return {
-        tone: 'good' as const,
-        message: 'Отличная читаемость: заголовок и текст помещаются аккуратно, панель хорошо отделяется от фона.',
-      };
-    }
-    if (!titleOk || !textOk) {
-      return {
-        tone: 'warn' as const,
-        message: 'Проверь длину текста: лучше до 45 символов в заголовке и 2–4 коротких предложения в истории.',
-      };
-    }
-    return {
-      tone: 'warn' as const,
-      message: 'Выбрана лёгкая прозрачность панели. Проверь в предпросмотре, хорошо ли читаются буквы на фоне.',
-    };
-  }, [storyTitle, storyText, validation.titleWarning, validation.textWarning, panelContrast]);
 
   const previewProject = useMemo<Project>(
     () => ({
@@ -773,6 +888,8 @@ export function Lesson3IntroStep({
           text: storyText.trim(),
           ...(storyBgRef ? { backgroundAssetId: storyBgRef } : {}),
           panelContrast,
+          storyThemeId,
+          panelPosition,
           storyDirection: presetId,
           voiceEnabled: voiceEnabled && Boolean(audioAssetId),
           ...(audioAssetId ? { voiceSource: 'audio' as const } : {}),
@@ -792,6 +909,8 @@ export function Lesson3IntroStep({
       storyText,
       storyBgRef,
       panelContrast,
+      storyThemeId,
+      panelPosition,
       presetId,
       voiceEnabled,
       audioAssetId,
@@ -803,57 +922,13 @@ export function Lesson3IntroStep({
     ],
   );
 
+  const previewAudioMap = useMemo<Record<string, string> | undefined>(() => {
+    if (!audioAssetId || !audioObjectUrl) return undefined;
+    return { [audioAssetId]: audioObjectUrl };
+  }, [audioAssetId, audioObjectUrl]);
+
   return (
-    <div className="space-y-6" data-testid="lesson3-intro-step">
-      {/* Subtle 2-Page Progress Bar inside Stage 1 */}
-      <div className="rounded-2xl border border-[#CBD8D7] bg-[#F8FBFA] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <button
-            type="button"
-            data-testid="lesson3-intro-nav-review"
-            onClick={() => {
-              soundFx.playClick();
-              switchInternalPage('review');
-            }}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              activePage === 'review'
-                ? 'bg-[#20B5A7] text-white'
-                : 'bg-white border border-[#CBD8D7] text-[#263746] hover:border-[#20B5A7]'
-            }`}
-          >
-            {allChallengesDone && activePage !== 'review' && (
-              <CheckCircle2 className="w-4 h-4 text-[#147D76]" aria-hidden="true" />
-            )}
-            <span>1. Повторение и план урока</span>
-          </button>
-
-          <ArrowRight className="w-4 h-4 text-[#52616B] shrink-0" aria-hidden="true" />
-
-          <button
-            type="button"
-            data-testid="lesson3-intro-nav-story"
-            disabled={!allChallengesDone}
-            onClick={() => {
-              soundFx.playClick();
-              switchInternalPage('story', true);
-            }}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl font-extrabold inline-flex items-center gap-1.5 transition-colors ${
-              activePage === 'story'
-                ? 'bg-[#6E52B8] text-white cursor-pointer'
-                : allChallengesDone
-                  ? 'bg-white border border-[#CBD8D7] text-[#263746] hover:border-[#6E52B8] cursor-pointer'
-                  : 'bg-[#F1F5F4] border border-[#CBD8D7] text-[#7A8B93] cursor-not-allowed'
-            }`}
-          >
-            <span>2. Вступление и озвучка</span>
-          </button>
-        </div>
-
-        <span className="text-sm font-bold text-[#52616B]">
-          {activePage === 'review' ? 'Страница 1 из 2' : 'Страница 2 из 2'}
-        </span>
-      </div>
-
+    <div className="space-y-5" data-testid="lesson3-intro-step">
       {/* PAGE 1: Review & Lesson 3 Overview */}
       {activePage === 'review' ? (
         <Lesson3ReviewPage
@@ -872,90 +947,118 @@ export function Lesson3IntroStep({
           onProceedToStory={() => switchInternalPage('story', true)}
         />
       ) : (
-        /* PAGE 2: Story Builder, Contrast, Preview & Optional Voiceover */
-        <div className="space-y-6" data-testid="lesson3-story-page">
-          {/* Зачем нужно вступление? + Flow Diagram */}
-          <section className="rounded-3xl border border-[#DFE9E7] bg-[#F8FBFA] p-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1 max-w-2xl">
-                <div className="flex items-center gap-2 font-display font-extrabold text-base text-[#263D45]">
-                  <BookOpen className="w-4 h-4 text-[#6E52B8] shrink-0" aria-hidden="true" />
-                  <span>Зачем нужно вступление?</span>
-                </div>
-                <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-                  Вступление знакомит игрока с миром и целью героя прямо после нажатия кнопки запуска. Так игра сразу превращается в увлекательное приключение!
-                </p>
-              </div>
+        /* PAGE 2: Sequential 3-Stage Creative Workshop */
+        <div className="space-y-5" data-testid="lesson3-story-page">
+          {/* Compact 3-Stage Indicator + Intro On/Off Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] px-3.5 py-2.5">
+            <nav
+              aria-label="Этапы создания вступления"
+              data-testid="lesson3-story-stage-indicator"
+              className="flex flex-wrap items-center gap-1.5 sm:gap-2"
+            >
+              {WORKSHOP_STAGES.map((st, idx) => {
+                const isCurrent = workshopStage === st.id;
+                const isVisited = maxReachedStage > st.id || (st.id < workshopStage);
+                return (
+                  <div key={st.id} className="flex items-center gap-1.5 sm:gap-2">
+                    {idx > 0 && (
+                      <span className="text-[#9AB0B5] text-xs select-none" aria-hidden="true">
+                        →
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      data-testid={`workshop-stage-btn-${st.id}`}
+                      onClick={() => {
+                        soundFx.playClick();
+                        goToWorkshopStage(st.id);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        isCurrent
+                          ? 'bg-[#6E52B8] text-white shadow-xs'
+                          : isVisited
+                            ? 'bg-[#EAF8F6] text-[#116E67] border border-[#20B5A7]/40 hover:bg-[#DDF4F0]'
+                            : 'bg-white text-[#4C656C] border border-[#DFE9E7] hover:border-[#9679DD]'
+                      }`}
+                    >
+                      <span
+                        className={`w-4 h-4 rounded-full text-[10px] flex items-center justify-center shrink-0 tabular-nums ${
+                          isCurrent
+                            ? 'bg-white/20 text-white'
+                            : isVisited
+                              ? 'bg-[#20B5A7] text-white'
+                              : 'bg-[#EDF3F2] text-[#4C656C]'
+                        }`}
+                      >
+                        {isVisited && !isCurrent ? <Check className="w-2.5 h-2.5" /> : st.id}
+                      </span>
+                      <span>
+                        {st.id}. {st.label}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
+            </nav>
 
-              <button
-                type="button"
-                data-testid="toggle-game-intro-story-btn"
-                onClick={() => {
-                  soundFx.playClick();
-                  const next = !storyEnabled;
-                  setStoryEnabled(next);
-                  if (!next) {
-                    introVoice.stop();
-                    if (launchPhase === 'intro') sendPreviewPhase('menu');
-                  }
-                  persistStory({ enabled: next });
-                }}
-                className={`min-h-[40px] px-3.5 py-1.5 rounded-xl border text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  storyEnabled
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                    : 'bg-white border-[#DFE9E7] text-[#667D82]'
-                }`}
-              >
-                {storyEnabled
-                  ? 'Показывать вступление перед игрой: Вкл.'
-                  : 'Показывать вступление перед игрой: Выкл.'}
-              </button>
+            <button
+              type="button"
+              data-testid="toggle-game-intro-story-btn"
+              onClick={() => {
+                soundFx.playClick();
+                const next = !storyEnabled;
+                setStoryEnabled(next);
+                if (!next) {
+                  introVoice.stop();
+                }
+                persistStory({ enabled: next });
+              }}
+              className={`min-h-[32px] px-3 py-1 rounded-xl border text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                storyEnabled
+                  ? 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#116E67]'
+                  : 'bg-white border-[#DFE9E7] text-[#667D82]'
+              }`}
+            >
+              {storyEnabled ? 'Экран вступления: Вкл.' : 'Экран вступления: Выкл.'}
+            </button>
+          </div>
+
+          {!storyEnabled ? (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-[#DFE9E7] bg-white p-5 text-sm text-[#4C656C]">
+                Экран вступления сейчас отключён: после нажатия кнопки запуска сразу откроется первый игровой уровень. Ты можешь включить вступление обратно в любой момент.
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  data-testid="lesson3-back-to-review-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    switchInternalPage('review');
+                  }}
+                  className="btn-game btn-game-ghost min-h-[44px] px-4 py-2 text-xs sm:text-sm whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                  <span>Назад к повторению</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="lesson3-intro-start-btn"
+                  onClick={handleBegin}
+                  className="btn-game btn-game-primary min-h-[46px] px-6 py-2.5 text-sm whitespace-nowrap shrink-0"
+                >
+                  <span>Сохранить и перейти к атаке героя</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
-
-            {/* Simple 3-step Flow Diagram */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div className="rounded-2xl border border-[#DFE9E7] bg-white px-3.5 py-2.5 flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-xl bg-[#263D45] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-                  1
-                </span>
-                <div>
-                  <div className="font-display font-extrabold text-xs text-[#263D45]">Главное меню</div>
-                  <div className="text-[11px] text-[#667D82]">Игрок нажимает PLAY</div>
-                </div>
-              </div>
-              <div className="rounded-2xl border border-[#9679DD]/45 bg-[#F5F2FC] px-3.5 py-2.5 flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-xl bg-[#6E52B8] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-                  2
-                </span>
-                <div>
-                  <div className="font-display font-extrabold text-xs text-[#43346D]">История</div>
-                  <div className="text-[11px] text-[#5B4894]">Заголовок, текст и голос</div>
-                </div>
-              </div>
-              <div className="rounded-2xl border border-[#20B5A7]/45 bg-[#EAF8F6] px-3.5 py-2.5 flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-xl bg-[#20B5A7] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-                  3
-                </span>
-                <div>
-                  <div className="font-display font-extrabold text-xs text-[#116E67]">Первый уровень</div>
-                  <div className="text-[11px] text-[#168E86]">Начинается приключение</div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {storyEnabled ? (
-            <div className="space-y-6">
-              {/* Этап А. О чём будет твоя история? */}
+          ) : workshopStage === 1 ? (
+            /* ЭТАП 1. Придумай историю */
+            <div className="space-y-5" data-testid="workshop-stage-1">
               <section className="rounded-2xl border border-[#DFE9E7] bg-white p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="font-display font-extrabold text-sm sm:text-base text-[#263D45]">
-                    Этап А. О чём будет твоя история?
-                  </h3>
-                  <span className="text-[11px] font-semibold text-[#667D82]">
-                    Выбери одно из 5 направлений сюжета
-                  </span>
-                </div>
+                <h2 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                  О чём будет твоя история?
+                </h2>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   {STORY_TONE_PRESETS.map((tone) => {
@@ -966,17 +1069,17 @@ export function Lesson3IntroStep({
                         type="button"
                         data-testid={`story-direction-${tone.id}`}
                         onClick={() => handleSelectDirection(tone.id)}
-                        className={`rounded-2xl border-2 p-3 text-left flex flex-col gap-2.5 cursor-pointer transition-colors ${
+                        className={`rounded-2xl border-2 p-2.5 text-left flex flex-col gap-2.5 cursor-pointer transition-all ${
                           selected
-                            ? 'bg-[#F5F2FC] border-[#6E52B8] shadow-xs'
+                            ? 'bg-[#F5F2FC] border-[#6E52B8] shadow-sm'
                             : 'bg-white border-[#DFE9E7] hover:border-[#9679DD]'
                         }`}
                       >
                         <div className="relative w-full aspect-[4/3] rounded-xl overflow-hidden bg-[#1D3238]">
-                          <SpriteImage
+                          <StoryDirectionCardImage
+                            imageSrc={tone.imageSrc}
                             spriteKey={tone.spriteKey}
                             alt={tone.label}
-                            className="w-full h-full object-cover"
                           />
                           {selected && (
                             <span className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#6E52B8] text-white flex items-center justify-center shadow-sm">
@@ -984,7 +1087,7 @@ export function Lesson3IntroStep({
                             </span>
                           )}
                         </div>
-                        <div className="space-y-0.5 px-0.5">
+                        <div className="space-y-1 px-0.5">
                           <div className="font-display font-extrabold text-xs sm:text-sm text-[#263D45] leading-snug">
                             {tone.label}
                           </div>
@@ -997,229 +1100,541 @@ export function Lesson3IntroStep({
                   })}
                 </div>
 
-                <div className="rounded-xl bg-[#F5F2FC]/65 border border-[#9679DD]/25 px-3.5 py-2 text-xs text-[#43346D]">
-                  <strong>Выбрано направление «{selectedDirectionObj.label}»:</strong>{' '}
-                  {selectedDirectionObj.hint}
-                </div>
-
-                {directionKeptNotice && (
-                  <div className="rounded-xl bg-[#F5F2FC] border border-[#9679DD]/35 px-3 py-2 text-xs text-[#4B3687]">
-                    Направление обновлено, а твой текст сохранён. Если хочешь новый черновик под это направление, нажми «Составить историю по моей игре».
+                {undoBackup && (
+                  <div className="rounded-xl bg-[#F5F2FC] border border-[#9679DD]/35 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4B3687]">
+                    <span>История обновлена под новое направление.</span>
+                    <button
+                      type="button"
+                      onClick={handleUndoDirectionDraft}
+                      className="inline-flex items-center gap-1 font-extrabold text-[#4B3687] hover:underline cursor-pointer"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                      <span>Вернуть мой прошлый текст</span>
+                    </button>
                   </div>
                 )}
-              </section>
 
-              {/* Этап Б. Расскажи, с чего начнётся приключение */}
-              <section className="rounded-2xl border border-[#DFE9E7] bg-white p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="font-display font-extrabold text-sm sm:text-base text-[#263D45]">
-                    Этап Б. Расскажи, с чего начнётся приключение
-                  </h3>
-                  <span className="text-[11px] font-semibold text-[#667D82]">
-                    Коротко и понятно: 2–4 предложения, до 350 символов
-                  </span>
-                </div>
-
-                {/* Title Input */}
-                <label className="block space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#263D45]">Название истории</span>
-                    <span className="text-[11px] text-[#667D82] tabular-nums">
-                      {validation.titleCharCount} / 45
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    data-testid="lesson3-story-title-input"
-                    value={storyTitle}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setHasManualEdit(true);
-                      setStoryTitle(val);
-                      persistStory({ title: val });
-                    }}
-                    placeholder="Например: Тайны Острова облаков"
-                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm font-bold text-[#263D45] focus:outline-hidden focus:border-[#20B5A7]"
-                  />
-                  {validation.titleWarning && (
-                    <p className="text-[11px] text-[#9A6A08] leading-snug pt-0.5">
-                      {validation.titleWarning}
-                    </p>
-                  )}
-                </label>
-
-                {/* Story Body */}
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label htmlFor="lesson3-story-textarea" className="text-xs font-bold text-[#263D45]">
-                      Текст вступления
-                    </label>
-                    <span className="text-[11px] text-[#667D82] tabular-nums">
-                      {validation.sentenceCount} предл. · {validation.charCount} / 350 симв.
-                    </span>
-                  </div>
-                  <textarea
-                    id="lesson3-story-textarea"
-                    data-testid="lesson3-story-textarea"
-                    rows={3}
-                    value={storyText}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setHasManualEdit(true);
-                      setDirectionKeptNotice(false);
-                      setStoryText(val);
-                      persistStory({ text: val });
-                    }}
-                    placeholder="Напиши 2–4 коротких предложения о мире, герое и начале приключения..."
-                    className="w-full px-3.5 py-2.5 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm text-[#263D45] leading-relaxed focus:outline-hidden focus:border-[#20B5A7]"
-                  />
-
-                  {validation.textWarning && (
-                    <div
-                      data-testid="story-length-warning"
-                      className="rounded-xl bg-[#FFF8EB] border border-[#F3C54A]/60 px-3 py-2 text-xs text-[#7D570A] flex items-start gap-2"
-                    >
-                      <AlertCircle className="w-4 h-4 text-[#D99B16] shrink-0 mt-0.5" />
-                      <span>{validation.textWarning}</span>
+                {/* Editable Story Fields */}
+                <div className="space-y-3.5 pt-2 border-t border-[#EDF3F2]">
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#263D45]">Название истории</span>
+                      <span className="text-[11px] text-[#667D82] tabular-nums">
+                        {validation.titleCharCount} / 45
+                      </span>
                     </div>
-                  )}
+                    <input
+                      type="text"
+                      data-testid="lesson3-story-title-input"
+                      value={storyTitle}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setHasManualEdit(true);
+                        setUndoBackup(null);
+                        setStoryTitle(val);
+                        persistStory({ title: val });
+                      }}
+                      placeholder="Например: Тайны Острова облаков"
+                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm font-bold text-[#263D45] focus:outline-hidden focus:border-[#20B5A7]"
+                    />
+                    {validation.titleWarning && (
+                      <p className="text-[11px] text-[#9A6A08] leading-snug pt-0.5">
+                        {validation.titleWarning}
+                      </p>
+                    )}
+                  </label>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      data-testid="another-story-btn"
-                      onClick={handleAnotherStory}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#9679DD]/50 bg-white hover:bg-[#F5F2FC] text-xs font-bold text-[#6E52B8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Shuffle className="w-3.5 h-3.5" />
-                      <span>Предложить другую историю</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid="compose-from-game-btn"
-                      onClick={handleComposeFromGame}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Составить историю по моей игре</span>
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              {/* Этап В + Этап Г: Оформление + Живой предпросмотр */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* Этап В: Выбери, как будет выглядеть история */}
-                <section className="lg:col-span-5 rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-4">
-                  <div className="flex items-center gap-2">
-                    <Palette className="w-4 h-4 text-[#168E86] shrink-0" aria-hidden="true" />
-                    <h3 className="font-display font-extrabold text-sm sm:text-base text-[#263D45]">
-                      Этап В. Выбери, как будет выглядеть история
-                    </h3>
-                  </div>
-
-                  {/* Background Picker */}
                   <div className="space-y-2">
-                    <div className="text-xs font-bold text-[#263D45]">Фон для экрана истории</div>
-                    <div className="flex items-center gap-3 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-2.5">
-                      <div className="w-24 aspect-video rounded-xl overflow-hidden border border-[#DFE9E7] bg-[#1D3238] shrink-0">
-                        <IntroBackgroundThumb projectId={project.projectId} bgRef={effectiveBgRef} />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="lesson3-story-textarea" className="text-xs font-bold text-[#263D45]">
+                        Текст вступления
+                      </label>
+                      <span className="text-[11px] text-[#667D82] tabular-nums">
+                        {validation.sentenceCount} предл. · {validation.charCount} / 350 симв. (рек. 150–250)
+                      </span>
+                    </div>
+                    <textarea
+                      id="lesson3-story-textarea"
+                      data-testid="lesson3-story-textarea"
+                      rows={3}
+                      value={storyText}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setHasManualEdit(true);
+                        setUndoBackup(null);
+                        setStoryText(val);
+                        persistStory({ text: val });
+                      }}
+                      placeholder="2–4 предложения о том, с чего начинается приключение..."
+                      className="w-full px-3.5 py-2.5 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-sm text-[#263D45] leading-relaxed focus:outline-hidden focus:border-[#20B5A7]"
+                    />
+
+                    {validation.textWarning && (
+                      <div
+                        data-testid="story-length-warning"
+                        className="rounded-xl bg-[#FFF8EB] border border-[#F3C54A]/60 px-3 py-2 text-xs text-[#7D570A] flex items-start gap-2"
+                      >
+                        <AlertCircle className="w-4 h-4 text-[#D99B16] shrink-0 mt-0.5" />
+                        <span>{validation.textWarning}</span>
                       </div>
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="text-xs font-bold text-[#263D45]">
-                          {storyBgRef ? 'Выбран свой фон' : 'Фон первого уровня'}
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="another-story-btn"
+                        onClick={handleProposeAnotherStory}
+                        className="min-h-[38px] px-4 py-1.5 rounded-xl border border-[#9679DD]/55 bg-white hover:bg-[#F5F2FC] text-xs font-extrabold text-[#6E52B8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" />
+                        <span>Предложить другую историю</span>
+                      </button>
+                    </div>
+
+                    {/* New variant proposal card (keeps previous text untouched until user confirms) */}
+                    {pendingProposal && (
+                      <div
+                        data-testid="story-proposal-card"
+                        className="rounded-2xl border-2 border-[#9679DD]/45 bg-[#F8F5FE] p-4 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[#4B3687]">
+                            Новый вариант (твой текущий текст пока сохранён):
+                          </span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="rounded-xl bg-white border border-[#E5DCFA] p-3 space-y-1">
+                          <div className="font-display font-extrabold text-sm text-[#263D45]">
+                            {pendingProposal.title}
+                          </div>
+                          <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
+                            {pendingProposal.text}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
+                            data-testid="apply-story-proposal-btn"
+                            onClick={handleApplyProposal}
+                            className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Применить этот вариант</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="next-story-proposal-btn"
+                            onClick={handleProposeAnotherStory}
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#9679DD]/45 bg-white hover:bg-[#FAF8FE] text-xs font-bold text-[#4B3687] cursor-pointer"
+                          >
+                            Ещё вариант
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="dismiss-story-proposal-btn"
                             onClick={() => {
                               soundFx.playClick();
-                              setBgLibraryOpen(true);
+                              setPendingProposal(null);
                             }}
-                            className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-[11px] font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:bg-[#F4F8F7] text-xs font-bold text-[#667D82] cursor-pointer"
                           >
-                            <FolderOpen className="w-3.5 h-3.5 text-[#168E86]" />
-                            <span>Выбрать фон</span>
+                            Оставить текущий
                           </button>
-                          {storyBgRef && (
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              {/* Optional Voiceover (Google Vids with Modal Guide) */}
+              <GoogleVidsVoiceSection
+                storyTitle={storyTitle}
+                storyText={storyText}
+                voiceEnabled={voiceEnabled}
+                audioAssetId={audioAssetId}
+                audioFileName={audioFileName}
+                audioDurationSec={audioDurationSec}
+                audioSizeBytes={audioSizeBytes}
+                audioStoryTextSnapshot={audioStoryTextSnapshot}
+                audioObjectUrl={audioObjectUrl}
+                onAudioExtracted={handleExtractedVoiceAudio}
+                onRemoveAudio={handleRemoveVoiceAudio}
+                onChooseTextOnly={handleChooseTextOnly}
+                onChooseGoogleVids={handleChooseGoogleVids}
+                onConfirmKeepOldAudio={handleConfirmKeepOldAudio}
+              />
+
+              {/* Stage 1 Footer */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  data-testid="lesson3-back-to-review-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    switchInternalPage('review');
+                  }}
+                  className="btn-game btn-game-ghost min-h-[44px] px-4 py-2 text-xs sm:text-sm whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                  <span>Назад к повторению</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="lesson3-stage-next-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    goToWorkshopStage(2);
+                  }}
+                  className="btn-game btn-game-primary min-h-[46px] px-6 py-2.5 text-sm whitespace-nowrap shrink-0"
+                >
+                  <span>Далее: Оформление и результат</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* ЭТАП 2. Оформление и результат (единая страница с живым предпросмотром) */
+            <div className="space-y-5" data-testid="workshop-stage-2">
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                {/* Левая часть: Оформление */}
+                <section className="xl:col-span-6 rounded-2xl border border-[#DFE9E7] bg-white p-4 sm:p-5 space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                      Выбери стиль своей истории
+                    </h2>
+                    <p className="text-xs text-[#4C656C] leading-relaxed">
+                      Все варианты подстроены под цвета твоего интерфейса (
+                      {getGameUiThemePreset(project.runnerGame.uiConfig?.themeId).name}), но отличаются формой плашки, шрифтом, узором и декором.
+                    </p>
+                  </div>
+
+                  {/* 6 Visual Theme Cards */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {GAME_INTRO_THEME_PRESETS.map((themePreset) => {
+                      const selected = storyThemeId === themePreset.id;
+                      const swatchVisual = resolveGameIntroVisualStyle(
+                        project.runnerGame.uiConfig,
+                        project.runnerGame.levels[0]?.themeId || project.runnerGame.themeId || 'forest',
+                        panelContrast,
+                        themePreset.id,
+                        panelPosition,
+                      );
+                      const swatchClipPath =
+                        swatchVisual.storyThemeId === 'scifi'
+                          ? 'polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px)'
+                          : undefined;
+                      return (
+                        <button
+                          key={themePreset.id}
+                          type="button"
+                          data-testid={`intro-theme-${themePreset.id}`}
+                          onClick={() => {
+                            soundFx.playClick();
+                            setStoryThemeId(themePreset.id);
+                            persistStory({ storyThemeId: themePreset.id });
+                          }}
+                          className={`rounded-2xl border-2 p-2.5 text-left flex flex-col gap-2 cursor-pointer transition-all ${
+                            selected
+                              ? 'bg-[#F5F2FC] border-[#6E52B8] shadow-sm'
+                              : 'bg-white border-[#DFE9E7] hover:border-[#9679DD]'
+                          }`}
+                        >
+                          {/* Theme Visual Swatch (live-matched to child's UI palette) */}
+                          <div
+                            className={`relative w-full h-[74px] flex flex-col justify-between overflow-hidden ${
+                              swatchVisual.hasLeftSpineAccent ? 'py-2 pr-2 pl-4' : 'p-2'
+                            }`}
+                            style={{
+                              background: swatchVisual.panelBgCss,
+                              border: swatchVisual.panelBorderCss,
+                              ...(swatchVisual.panelLeftBorderCss
+                                ? { borderLeft: swatchVisual.panelLeftBorderCss }
+                                : {}),
+                              borderRadius:
+                                swatchVisual.storyThemeId === 'magic'
+                                  ? '16px'
+                                  : swatchVisual.storyThemeId === 'cartoon'
+                                    ? '18px'
+                                    : swatchVisual.panelRadiusCss,
+                              ...(swatchClipPath ? { clipPath: swatchClipPath } : {}),
+                              fontFamily: swatchVisual.fontFamilyCss,
+                            }}
+                          >
+                            {/* Surface pattern */}
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0"
+                              style={{
+                                backgroundImage: swatchVisual.panelPatternCss,
+                                backgroundSize: swatchVisual.panelPatternSizeCss,
+                                borderRadius: 'inherit',
+                              }}
+                            />
+
+                            {/* Inner border or spine */}
+                            {!swatchClipPath && (
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-[3px]"
+                                style={{
+                                  border: swatchVisual.panelInnerBorderCss,
+                                  borderRadius: 'inherit',
+                                  opacity: 0.75,
+                                }}
+                              />
+                            )}
+                            {swatchVisual.hasLeftSpineAccent && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute left-1.5 top-2 bottom-2 w-[3px] rounded-full"
+                                style={{ backgroundColor: swatchVisual.accentColor }}
+                              />
+                            )}
+
+                            {/* Corner ornaments */}
+                            {swatchVisual.decorationKind === 'scifi' && (
+                              <>
+                                <svg aria-hidden="true" className="pointer-events-none absolute top-0 left-0" width="12" height="12" viewBox="0 0 12 12">
+                                  <line x1="0" y1="10.5" x2="10.5" y2="0" stroke={swatchVisual.accentColor} strokeWidth="2.5" />
+                                </svg>
+                                <svg aria-hidden="true" className="pointer-events-none absolute top-0 right-0" width="12" height="12" viewBox="0 0 12 12">
+                                  <line x1="1.5" y1="0" x2="12" y2="10.5" stroke={swatchVisual.accentColor} strokeWidth="2.5" />
+                                </svg>
+                                <svg aria-hidden="true" className="pointer-events-none absolute bottom-0 right-0" width="12" height="12" viewBox="0 0 12 12">
+                                  <line x1="12" y1="1.5" x2="1.5" y2="12" stroke={swatchVisual.accentColor} strokeWidth="2.5" />
+                                </svg>
+                                <svg aria-hidden="true" className="pointer-events-none absolute bottom-0 left-0" width="12" height="12" viewBox="0 0 12 12">
+                                  <line x1="0" y1="1.5" x2="10.5" y2="12" stroke={swatchVisual.accentColor} strokeWidth="2.5" />
+                                </svg>
+                              </>
+                            )}
+                            {swatchVisual.decorationKind === 'retro' && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute top-1 left-1 w-1 h-1"
+                                  style={{ backgroundColor: swatchVisual.accentColor }}
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute bottom-1 left-1 w-1 h-1"
+                                  style={{ backgroundColor: swatchVisual.accentColor }}
+                                />
+                              </>
+                            )}
+                            {swatchVisual.decorationKind === 'cartoon' && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute top-1 left-4 right-4 h-[2px] rounded-full opacity-40"
+                                style={{
+                                  backgroundColor: swatchVisual.isLightUi
+                                    ? '#FFFFFF'
+                                    : swatchVisual.accentColor,
+                                }}
+                              />
+                            )}
+
+                            <div className="relative flex items-center justify-between gap-1.5">
+                              <span
+                                className="text-[11px] font-extrabold truncate"
+                                style={{
+                                  color: swatchVisual.titleColor,
+                                  fontFamily: swatchVisual.displayFontCss,
+                                  letterSpacing: swatchVisual.titleLetterSpacingCss,
+                                }}
+                              >
+                                {storyTitle.trim() || 'История'}
+                              </span>
+                              {selected ? (
+                                <span className="w-4 h-4 rounded-full bg-[#6E52B8] text-white flex items-center justify-center shrink-0">
+                                  <Check className="w-2.5 h-2.5" />
+                                </span>
+                              ) : swatchVisual.decorationKind === 'storybook' ||
+                                swatchVisual.decorationKind === 'magic' ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[9px] leading-none shrink-0"
+                                  style={{ color: swatchVisual.accentColor }}
+                                >
+                                  {swatchVisual.decorationKind === 'magic' ? '✦✧' : '✦'}
+                                </span>
+                              ) : swatchVisual.decorationKind === 'mystery' ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[8px] leading-none shrink-0"
+                                  style={{ color: swatchVisual.accentColor }}
+                                >
+                                  ◆
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <div className="relative flex items-center justify-between gap-1.5">
+                              <span
+                                className="h-[2px] w-9 rounded-full"
+                                style={{ background: swatchVisual.dividerCss }}
+                              />
+                              <span
+                                className="px-1.5 py-0.5 text-[9px] font-extrabold leading-none"
+                                style={{
+                                  background: swatchVisual.ctaBgCss,
+                                  color: swatchVisual.ctaFgColor,
+                                  border: swatchVisual.ctaBorderCss,
+                                  borderRadius: swatchVisual.ctaRadiusCss,
+                                }}
+                              >
+                                Старт
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="space-y-0.5 px-0.5">
+                            <div className="font-display font-extrabold text-xs text-[#263D45] leading-tight">
+                              {themePreset.label}
+                            </div>
+                            <p className="text-[10px] text-[#4C656C] leading-snug line-clamp-2">
+                              {themePreset.moodLabel}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* 3 Design Controls: Background, Contrast (2 options), Panel Position */}
+                  <div className="space-y-3 pt-3 border-t border-[#EDF3F2]">
+                    {/* 1. Фон */}
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-bold text-[#263D45]">Фон</div>
+                      <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-2.5 flex items-center gap-3">
+                        <div className="w-20 aspect-video rounded-xl overflow-hidden border border-[#DFE9E7] bg-[#1D3238] shrink-0">
+                          <IntroBackgroundThumb projectId={project.projectId} bgRef={effectiveBgRef} />
+                        </div>
+                        <div className="min-w-0 flex-1 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#4C656C] truncate">
+                            {storyBgRef ? 'Выбран свой фон' : 'Фон 1-го уровня'}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
+                              data-testid="intro-choose-bg-btn"
                               onClick={() => {
                                 soundFx.playClick();
-                                setStoryBgRef('');
-                                persistStory({ bgRef: '' });
+                                setBgLibraryOpen(true);
                               }}
-                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-white hover:bg-[#F4F8F7] text-[11px] font-bold text-[#667D82] cursor-pointer"
+                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-[11px] font-extrabold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
                             >
-                              Фон 1-го уровня
+                              <FolderOpen className="w-3 h-3 text-[#168E86]" />
+                              <span>Выбрать фон</span>
                             </button>
-                          )}
+                            {storyBgRef && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundFx.playClick();
+                                  setStoryBgRef('');
+                                  persistStory({ bgRef: '' });
+                                }}
+                                className="min-h-[32px] px-2 py-1 rounded-lg border border-[#DFE9E7] bg-white hover:bg-[#F4F8F7] text-[11px] font-bold text-[#667D82] cursor-pointer"
+                              >
+                                Сбросить
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Panel Contrast Control */}
-                  <div className="space-y-2 pt-2 border-t border-[#EDF3F2]">
-                    <div className="text-xs font-bold text-[#263D45]">
-                      Контрастность текстовой панели
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      {CONTRAST_OPTIONS.map((opt) => {
-                        const active = panelContrast === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            data-testid={`intro-contrast-${opt.id}`}
-                            onClick={() => {
-                              soundFx.playClick();
-                              setPanelContrast(opt.id);
-                              persistStory({ panelContrast: opt.id });
-                            }}
-                            className={`rounded-xl border-2 p-2 text-left cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/60'
-                            }`}
-                          >
-                            <div className="text-xs font-extrabold leading-tight">{opt.label}</div>
-                            <div className="text-[10px] text-[#667D82] leading-snug mt-0.5">
-                              {opt.desc}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {/* 2. Контрастность (только Средняя и Плотная) */}
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-bold text-[#263D45]">Контрастность текстовой панели</div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {CONTRAST_OPTIONS.map((opt) => {
+                            const active = panelContrast === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                data-testid={`intro-contrast-${opt.id}`}
+                                onClick={() => {
+                                  soundFx.playClick();
+                                  setPanelContrast(opt.id);
+                                  persistStory({ panelContrast: opt.id });
+                                }}
+                                className={`rounded-xl border-2 p-2 text-left cursor-pointer transition-colors ${
+                                  active
+                                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/60'
+                                }`}
+                              >
+                                <div className="text-xs font-extrabold leading-tight">{opt.label}</div>
+                                <div className="text-[10px] text-[#667D82] leading-snug mt-0.5">
+                                  {opt.desc}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
 
-                  {/* Readability Check */}
-                  <div
-                    data-testid="intro-readability-check"
-                    className={`rounded-2xl border p-3 flex items-start gap-2 text-xs leading-snug ${
-                      readabilitySummary.tone === 'good'
-                        ? 'bg-[#EAF8F6] border-[#20B5A7]/40 text-[#116E67]'
-                        : 'bg-[#FFF8EB] border-[#F3C54A]/65 text-[#7D570A]'
-                    }`}
-                  >
-                    <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                    <div>
-                      <div className="font-extrabold">Проверка читаемости</div>
-                      <p className="mt-0.5">{readabilitySummary.message}</p>
+                      {/* 3. Расположение текстовой панели */}
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-bold text-[#263D45]">Расположение текстовой панели</div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {POSITION_OPTIONS.map((opt) => {
+                            const active = panelPosition === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                data-testid={`intro-position-${opt.id}`}
+                                onClick={() => {
+                                  soundFx.playClick();
+                                  setPanelPosition(opt.id);
+                                  persistStory({ panelPosition: opt.id });
+                                }}
+                                className={`rounded-xl border-2 p-2 text-left cursor-pointer transition-colors ${
+                                  active
+                                    ? 'bg-[#F5F2FC] border-[#6E52B8] text-[#4B3687]'
+                                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-xs font-extrabold leading-tight">{opt.label}</span>
+                                  <span
+                                    aria-hidden="true"
+                                    className="relative w-6 h-3.5 rounded-sm border border-current/35 bg-white/70 shrink-0"
+                                  >
+                                    <span
+                                      className={`absolute bottom-0.5 h-1 rounded-[1px] bg-current ${
+                                        opt.id === 'left' ? 'left-0.5 w-3' : 'left-1 right-1'
+                                      }`}
+                                    />
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-[#667D82] leading-snug mt-0.5">
+                                  {opt.desc}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </section>
 
-                {/* Этап Г: Посмотри результат */}
-                <section className="lg:col-span-7 rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Eye className="w-4 h-4 text-[#168E86] shrink-0" aria-hidden="true" />
-                      <h3 className="font-display font-extrabold text-sm sm:text-base text-[#263D45]">
-                        Этап Г. Посмотри результат
-                      </h3>
-                    </div>
+                {/* Правая часть: Живой результат */}
+                <section
+                  data-testid="workshop-result-panel"
+                  className="xl:col-span-6 xl:sticky xl:top-4 rounded-2xl border border-[#DFE9E7] bg-white p-4 sm:p-5 space-y-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                      Посмотри результат
+                    </h2>
 
                     {audioAssetId && voiceEnabled && (
                       <div className="inline-flex items-center rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] p-0.5">
@@ -1260,149 +1675,80 @@ export function Lesson3IntroStep({
                     )}
                   </div>
 
-                  {/* Phase Switcher */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      data-testid="intro-preview-tab-menu"
-                      onClick={() => {
-                        soundFx.playClick();
-                        sendPreviewPhase('menu');
-                      }}
-                      className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer transition-colors ${
-                        launchPhase === 'menu'
-                          ? 'bg-[#263D45] border-[#263D45] text-white'
-                          : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      1. Главное меню
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="intro-preview-tab-intro"
-                      onClick={() => {
-                        soundFx.playClick();
-                        sendPreviewPhase('intro');
-                      }}
-                      className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer transition-colors ${
-                        launchPhase === 'intro'
-                          ? 'bg-[#6E52B8] border-[#6E52B8] text-white'
-                          : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#6E52B8]'
-                      }`}
-                    >
-                      2. Предисловие
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="intro-preview-tab-level"
-                      onClick={() => {
-                        soundFx.playClick();
-                        sendPreviewPhase('level');
-                      }}
-                      className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer transition-colors ${
-                        launchPhase === 'level'
-                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                          : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      3. Первый уровень
-                    </button>
-                  </div>
-
-                  <div data-testid="game-intro-launch-preview" className="space-y-2">
-                    <PlayPreviewStage
-                      project={previewProject}
-                      activeLevelIndex={0}
-                      previewTarget="menu"
-                      allowDebugToggles={false}
-                      defaultShowSafeZones={false}
-                      hideToolbarControls
-                      previewPhaseCommand={phaseCmd}
-                      introVoicePreviewEnabled={previewWithVoice && voiceEnabled && Boolean(audioAssetId)}
-                      onLaunchPhaseChange={setLaunchPhase}
-                    />
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#4C656C] px-0.5">
-                      <span>
-                        Нажми PLAY в окне выше — сначала откроется история, а затем первый уровень.
-                      </span>
-                      {launchPhase !== 'menu' && (
+                  {/* Live Intro Screen Only (no Main Menu / Level 1 tabs) */}
+                  <div
+                    data-testid="game-intro-launch-preview"
+                    className="relative w-full aspect-video rounded-2xl overflow-hidden border border-[#DFE9E7] bg-[#142329] shadow-md"
+                  >
+                    {!previewCompletedNotice ? (
+                      <GameIntroOverlay
+                        project={previewProject}
+                        title={storyTitle.trim() || 'Начало приключения'}
+                        text={storyText.trim()}
+                        backgroundRef={effectiveBgRef}
+                        audioUrlMap={previewAudioMap}
+                        voicePreviewEnabled={previewWithVoice && voiceEnabled && Boolean(audioAssetId)}
+                        onStartAdventure={() => {
+                          soundFx.playClick();
+                          setPreviewCompletedNotice(true);
+                        }}
+                        onSkip={() => {
+                          soundFx.playClick();
+                          setPreviewCompletedNotice(true);
+                        }}
+                      />
+                    ) : (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center bg-[#142329] text-white">
+                        <div className="w-11 h-11 rounded-2xl bg-[#20B5A7]/20 border border-[#20B5A7]/50 flex items-center justify-center text-[#7AE4D9]">
+                          <Play className="w-5 h-5 fill-current" />
+                        </div>
+                        <div className="font-display font-extrabold text-base sm:text-lg">
+                          Дальше в игре откроется первый уровень!
+                        </div>
                         <button
                           type="button"
                           onClick={() => {
                             soundFx.playClick();
-                            sendPreviewPhase('menu');
+                            setPreviewCompletedNotice(false);
                           }}
-                          className="inline-flex items-center gap-1 font-bold text-[#168E86] hover:underline cursor-pointer"
+                          className="min-h-[38px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                          <RotateCcw className="w-3 h-3" />
-                          <span>Повторить с главного меню</span>
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Показать заставку ещё раз</span>
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 </section>
               </div>
 
-              {/* Часть 3. Озвучка истории (Google Vids, необязательно) */}
-              <GoogleVidsVoiceSection
-                storyTitle={storyTitle}
-                storyText={storyText}
-                voiceEnabled={voiceEnabled}
-                audioAssetId={audioAssetId}
-                audioFileName={audioFileName}
-                audioDurationSec={audioDurationSec}
-                audioSizeBytes={audioSizeBytes}
-                audioStoryTextSnapshot={audioStoryTextSnapshot}
-                audioObjectUrl={audioObjectUrl}
-                onAudioExtracted={handleExtractedVoiceAudio}
-                onRemoveAudio={handleRemoveVoiceAudio}
-                onChooseTextOnly={handleChooseTextOnly}
-                onChooseGoogleVids={handleChooseGoogleVids}
-                onConfirmKeepOldAudio={handleConfirmKeepOldAudio}
-              />
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-[#DFE9E7] bg-white p-4 text-xs sm:text-sm text-[#4C656C]">
-              Вступление отключено: после нажатия кнопки запуска на главном экране сразу откроется первый игровой уровень. Ты можешь снова включить вступление в любой момент.
+              {/* Stage 2 Footer */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  data-testid="lesson3-stage-prev-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    goToWorkshopStage(1);
+                  }}
+                  className="btn-game btn-game-ghost min-h-[44px] px-4 py-2 text-xs sm:text-sm whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                  <span>Назад к истории</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="lesson3-intro-start-btn"
+                  onClick={handleBegin}
+                  className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-sm sm:text-base whitespace-nowrap shrink-0"
+                >
+                  <span>Сохранить и перейти к атаке героя</span>
+                  <ArrowRight className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           )}
-
-          {/* Завершение Шага 1 */}
-          <section className="rounded-3xl border-2 border-[#20B5A7]/40 bg-[#F4FBF9] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1 max-w-2xl">
-              <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
-                Твоё вступление готово!
-              </h3>
-              <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-                Игрок сможет прочитать его перед началом приключения и при желании услышать твою озвучку. Теперь перейдём к новой способности героя!
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                data-testid="lesson3-back-to-review-btn"
-                onClick={() => {
-                  soundFx.playClick();
-                  switchInternalPage('review');
-                }}
-                className="btn-game btn-game-ghost min-h-[46px] px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap shrink-0"
-              >
-                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                <span>Назад к повторению</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="lesson3-intro-start-btn"
-                onClick={handleBegin}
-                className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-sm sm:text-base whitespace-nowrap shrink-0"
-              >
-                <span>Сохранить и перейти к атаке героя</span>
-                <ArrowRight className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
-          </section>
 
           <UnifiedAssetLibraryModal
             isOpen={bgLibraryOpen}

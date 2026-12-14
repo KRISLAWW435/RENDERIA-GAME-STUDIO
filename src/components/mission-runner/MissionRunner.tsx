@@ -28,6 +28,7 @@ import {
 import { CHARACTER_PRESETS, THEME_PACKS, resolvePresetAssetDataUrlAsync } from '../../assets/starterLibrary';
 import { getMissionById } from '../../data/missionsCatalog';
 import { getAssetBlob, saveAssetBlob } from '../../storage/indexeddb';
+import { syncSingleProjectAssetToLibrary } from '../../storage/profileAssetLibrary';
 import {
   appendBuildEvent,
   buildDefaultLevelsForTheme,
@@ -532,6 +533,21 @@ export function MissionRunner({
       URL.revokeObjectURL(cleaned.previewUrl);
       const assetId = `l1-hero-${Date.now()}`;
       await saveAssetBlob(project.projectId, assetId, cleaned.file, cleaned.file.name);
+      const heroTitle =
+        project.runnerGame?.character?.name?.trim() || project.gameBrief?.hero?.trim();
+      void syncSingleProjectAssetToLibrary({
+        project,
+        assetId,
+        category: 'characters',
+        title: heroTitle ? `Герой: ${heroTitle}` : 'Референс героя (Урок 1)',
+        tags: ['герой', 'персонаж', 'урок 1', ...(heroTitle ? [heroTitle] : [])],
+        purpose: 'character',
+        materialRole: 'character',
+        blob: cleaned.file,
+        fileName: cleaned.file.name,
+        hasAlpha: true,
+        source: 'user-upload',
+      }).catch(() => {});
       const blobRef = `blob:${assetId}`;
       const now = new Date().toISOString();
       const slotMeta: PoseSlotMeta = {
@@ -879,9 +895,9 @@ export function MissionRunner({
   const stepHelpItems = isLesson3Intro
     ? lesson3IntroPage === 'story'
       ? [
-          'Выбери одно из 5 направлений истории и посмотри, как меняется завязка.',
-          'Отредактируй заголовок и 2–4 коротких предложения и проверь контрастность панели на фоне.',
-          'По желанию добавь озвучку через Google Vids или нажми «Сохранить и перейти к атаке героя».',
+          'Этап 1: выбери направление сюжета, отредактируй текст и при желании добавь озвучку.',
+          'Этап 2: подбери стиль, фон, контрастность и расположение панели — результат сразу виден рядом.',
+          'Нажми «Сохранить и перейти к атаке героя», когда заставка будет готова.',
         ]
       : [
           'Посмотри на карточках, как твой герой и уровень уже работают в игре.',
@@ -1095,14 +1111,14 @@ export function MissionRunner({
                   ? 'Собери стартовый экран'
                   : isLesson3Intro
                     ? lesson3IntroPage === 'story'
-                      ? '1. Придумай историю для своей игры!'
+                      ? 'Придумай историю для своей игры'
                       : '1. Ты уже создал свою игру. Что дальше?'
                     : `${currentStep.order}. ${currentStep.title}`}
               </h1>
               <p
                 className={
                   isLesson3Intro
-                    ? 'text-[15px] sm:text-base leading-relaxed text-[#52616B]'
+                    ? 'text-[14px] sm:text-[15px] leading-relaxed text-[#52616B]'
                     : 'text-sm text-[#667D82]'
                 }
               >
@@ -1110,7 +1126,7 @@ export function MissionRunner({
                   ? 'Пройди 8 этапов: композиция, фон, герой PNG, цельная сцена, заголовок и подзаголовок, кнопка, расстановка и запуск.'
                   : isLesson3Intro
                     ? lesson3IntroPage === 'story'
-                      ? 'Представь, что человек впервые запускает твою игру. Прежде чем начать играть, он должен понять, в каком мире оказался и какое приключение его ждёт.'
+                      ? 'Вступление перед первым уровнем сразу знакомит игрока с миром и завязкой приключения.'
                       : 'В прошлых уроках ты придумал игру, создал героя, научил его двигаться и построил первый уровень. Теперь сделаем твою игру ещё интереснее!'
                     : currentStep.goalSummary}
               </p>
@@ -1136,19 +1152,21 @@ export function MissionRunner({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundFx.playClick();
-                    setWhyOpen((v) => !v);
-                  }}
-                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <span>Почему это важно?</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform ${whyOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
+                {!(isLesson3Intro && lesson3IntroPage === 'story') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      setWhyOpen((v) => !v);
+                    }}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] text-xs font-bold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span>Почему это важно?</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${whyOpen ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -1168,13 +1186,13 @@ export function MissionRunner({
             </div>
           )}
 
-          {!isStartScreenPipeline && whyOpen && (
-            <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-xs sm:text-sm text-[#263D45] leading-relaxed">
-              {isLesson3Intro && lesson3IntroPage === 'story'
-                ? 'Короткое вступление перед стартом сразу объясняет игроку, кто герой и зачем он отправляется в путь — игра ощущается как настоящая история.'
-                : currentStep.whyNeeded}
-            </div>
-          )}
+          {!isStartScreenPipeline &&
+            whyOpen &&
+            !(isLesson3Intro && lesson3IntroPage === 'story') && (
+              <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-xs sm:text-sm text-[#263D45] leading-relaxed">
+                {currentStep.whyNeeded}
+              </div>
+            )}
         </div>
 
         {/* 1. INTRO (Lesson 2 Stage 1 Hero Showcase & Method Selector OR Multi-Slide Tour OR Deliverables List) */}

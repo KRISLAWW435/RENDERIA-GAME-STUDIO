@@ -35,6 +35,7 @@ import {
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
 import { saveAssetBlob } from '../../../storage/indexeddb';
+import { syncSingleProjectAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import {
   appendBuildEvent,
   buildBossArenaPlatformerTilemap,
@@ -624,6 +625,37 @@ export function LevelWorkspacePanel({
     );
     await saveAssetBlob(project.projectId, assetId, file, file.name);
     const ref = `blob:${assetId}`;
+    const uploadedLabel = customObjName.trim() || file.name.replace(/\.[^.]+$/, '') || 'Мой ассет';
+    const libCategory =
+      purpose === 'background'
+        ? 'backgrounds'
+        : purpose === 'enemy'
+          ? 'enemies'
+          : purpose === 'collectible'
+            ? 'bonuses'
+            : 'decorations';
+    void syncSingleProjectAssetToLibrary({
+      project,
+      assetId,
+      category: libCategory,
+      title: uploadedLabel,
+      tags: [libCategory],
+      purpose,
+      materialRole:
+        purpose === 'background'
+          ? 'background'
+          : purpose === 'enemy'
+            ? 'enemy'
+            : purpose === 'collectible'
+              ? 'collectible'
+              : 'decor',
+      blob: file,
+      fileName: file.name,
+      width: check.width,
+      height: check.height,
+      hasAlpha: check.hasAlpha,
+      source: 'user-upload',
+    }).catch(() => {});
 
     if (!isBackground && !check.hasAlpha) {
       setPendingRawAsset({ file, purpose });
@@ -743,6 +775,28 @@ export function LevelWorkspacePanel({
     }
 
     const label = file.name.replace(/\.[^.]+$/, '') || 'Свой тайл';
+    const tileCategory =
+      purpose === 'collectible'
+        ? 'bonuses'
+        : category === 'decor'
+          ? 'decorations'
+          : 'platforms';
+    void syncSingleProjectAssetToLibrary({
+      project,
+      assetId,
+      category: tileCategory,
+      title: label,
+      tags: [category],
+      purpose,
+      materialRole:
+        purpose === 'collectible' ? 'collectible' : category === 'decor' ? 'decor' : 'block',
+      blob: file,
+      fileName: file.name,
+      width: check.width,
+      height: check.height,
+      hasAlpha: check.hasAlpha,
+      source: 'user-upload',
+    }).catch(() => {});
     onUpdateProject((prev) => ({
       ...prev,
       assets: [

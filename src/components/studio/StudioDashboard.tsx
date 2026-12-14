@@ -1450,6 +1450,7 @@ export function StudioDashboard({
       <UnifiedAssetLibraryModal
         isOpen={libraryOpen}
         project={project}
+        additionalProjects={allStudioProjects}
         initialCategory="platforms"
         selectionMode={false}
         onClose={() => setLibraryOpen(false)}

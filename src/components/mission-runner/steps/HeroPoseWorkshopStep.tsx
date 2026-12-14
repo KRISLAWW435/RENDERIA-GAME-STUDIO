@@ -24,6 +24,7 @@ import {
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
 import { saveAssetBlob } from '../../../storage/indexeddb';
+import { syncSingleProjectAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import {
   downloadCharacterSpriteRef,
   sanitizeDownloadBaseName,
@@ -376,6 +377,21 @@ export function HeroPoseWorkshopStep({
   ) => {
     const assetId = `pose-${targetPose}-${Date.now()}`;
     await saveAssetBlob(project.projectId, assetId, file, file.name);
+    void syncSingleProjectAssetToLibrary({
+      project,
+      assetId,
+      category: 'characters',
+      title: `Поза ${POSE_GUIDE_META[targetPose].shortTitle}: ${file.name.replace(/\.[^.]+$/, '')}`,
+      tags: ['герой', 'поза', 'анимация', targetPose],
+      purpose: 'character',
+      materialRole: 'character',
+      blob: file,
+      fileName: file.name,
+      width: technicalCheck.width,
+      height: technicalCheck.height,
+      hasAlpha: technicalCheck.hasAlpha,
+      source: 'user-upload',
+    }).catch(() => {});
     const ref = `blob:${assetId}`;
     const now = new Date().toISOString();
 

@@ -41,6 +41,7 @@ import {
 } from 'lucide-react';
 import { resolvePresetAssetDataUrlAsync } from '../../../assets/starterLibrary';
 import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
+import { syncSingleProjectAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import {
   appendBuildEvent,
   buildNeutralCharacterTestLevel,
@@ -1590,6 +1591,21 @@ export function Lesson2VideoWorkshop({
           : 'Поза падения (Fall PNG)',
       createdAt: now,
     };
+    void syncSingleProjectAssetToLibrary({
+      project,
+      assetId,
+      category: 'characters',
+      title: assetRecord.label,
+      tags: ['герой', 'анимация', poseTarget],
+      purpose: 'character',
+      materialRole: 'character',
+      blob: composedOut.file,
+      fileName: composedOut.file.name,
+      width,
+      height,
+      hasAlpha: techCheck.hasAlpha,
+      source: 'user-upload',
+    }).catch(() => {});
 
     const hiddenMaskAssets: Project['assets'] = [
       makeHiddenRecord(originalAssetId, origOut.file, `Исходник (${poseTarget})`),
@@ -1905,6 +1921,21 @@ export function Lesson2VideoWorkshop({
         label: `Поза прыжка Jump · Кадр ${slotNum} (PNG)`,
         createdAt: now,
       };
+      void syncSingleProjectAssetToLibrary({
+        project,
+        assetId,
+        category: 'characters',
+        title: assetRecord.label,
+        tags: ['герой', 'анимация', 'jump'],
+        purpose: 'character',
+        materialRole: 'character',
+        blob: pngOut.file,
+        fileName: pngOut.file.name,
+        width: frame.width,
+        height: frame.height,
+        hasAlpha: techCheck.hasAlpha,
+        source: 'user-upload',
+      }).catch(() => {});
 
       const slotMeta: PoseSlotMeta = {
         status: 'verified',
@@ -2948,6 +2979,7 @@ export function Lesson2VideoWorkshop({
       frameChecks.push(techCheck);
       frameRefs.push(`blob:${assetId}`);
       frameAssetIds.push(assetId);
+      const frameTitle = `${MOTION_DEFINITIONS[targetMotion].fullTitle} · Кадр ${i + 1}`;
       newAssetRecords.push({
         assetId,
         fileName: preview.file.name,
@@ -2958,9 +2990,24 @@ export function Lesson2VideoWorkshop({
         hasAlpha: techCheck.hasAlpha,
         alphaRatio: techCheck.alphaRatio,
         purpose: 'character',
-        label: `${MOTION_DEFINITIONS[targetMotion].fullTitle} · Кадр ${i + 1}`,
+        label: frameTitle,
         createdAt: now,
       });
+      void syncSingleProjectAssetToLibrary({
+        project,
+        assetId,
+        category: 'characters',
+        title: frameTitle,
+        tags: ['герой', 'анимация', targetMotion],
+        purpose: 'character',
+        materialRole: 'character',
+        blob: preview.file,
+        fileName: preview.file.name,
+        width: nf.width,
+        height: nf.height,
+        hasAlpha: techCheck.hasAlpha,
+        source: 'user-upload',
+      }).catch(() => {});
 
       if (slot?.frame) {
         const origW = slot.frame.width;

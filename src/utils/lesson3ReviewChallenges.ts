@@ -17,7 +17,7 @@ export const CHALLENGE1_TARGETS: Array<{
   { slotId: 'title', description: 'помогает узнать игру' },
   { slotId: 'play', description: 'запускает игровой процесс' },
   { slotId: 'bg', description: 'создаёт атмосферу игрового мира' },
-  { slotId: 'hero', description: 'показывает, за кем будет играть пользователь' },
+  { slotId: 'hero', description: 'показывает, за кого будет играть пользователь' },
 ];
 
 export const CHALLENGE1_LABELS: Record<Challenge1ItemId, string> = {

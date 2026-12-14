@@ -20,6 +20,9 @@ import worldGroundsStripBUrl from '../assets/images/world_grounds_strip_b_179612
 import worldPortalsSheetUrl from '../assets/images/world_portals_sheet_1796121296808.jpg';
 import worldsGalleryAUrl from '../assets/images/worlds_gallery_a_1796057913315.jpg';
 import worldsGalleryBUrl from '../assets/images/worlds_gallery_b_1796057914967.jpg';
+import worldsGalleryCUrl from '../assets/images/worlds_gallery_c_1797264543378.jpg';
+import worldsGalleryDUrl from '../assets/images/worlds_gallery_d_1797264543928.jpg';
+import worldsGalleryEUrl from '../assets/images/worlds_gallery_e_1797264544681.jpg';
 import poseExampleIdleUrl from '../assets/images/pose_example_idle_1796125598490.jpg';
 import poseExampleRunAUrl from '../assets/images/pose_example_run_a_1796125577825.jpg';
 import poseExampleRunBUrl from '../assets/images/pose_example_run_b_1796125615996.jpg';
@@ -47,6 +50,9 @@ export const GENERATED_IMAGES = {
   heroAndItemsSheet: backupHeroAndItemsUrl,
   worldsGalleryA: worldsGalleryAUrl,
   worldsGalleryB: worldsGalleryBUrl,
+  worldsGalleryC: worldsGalleryCUrl,
+  worldsGalleryD: worldsGalleryDUrl,
+  worldsGalleryE: worldsGalleryEUrl,
   visualStylesShowcase: visualStylesShowcaseUrl,
   gameSplashScene: gameSplashSceneUrl,
   compExampleBad: compExampleBadUrl,
@@ -289,6 +295,115 @@ const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
     col: 1,
     row: 1,
     removeWhiteBg: false,
+  },
+  // Additional unique 16:9 game worlds (2x2 grids, zero characters/text)
+  'world-forest-valley': {
+    src: GENERATED_IMAGES.worldsGalleryC,
+    col: 0,
+    row: 0,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-space-sunset': {
+    src: GENERATED_IMAGES.worldsGalleryC,
+    col: 1,
+    row: 0,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-space-portal': {
+    src: GENERATED_IMAGES.worldsGalleryC,
+    col: 0,
+    row: 1,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-desert-ruins': {
+    src: GENERATED_IMAGES.worldsGalleryC,
+    col: 1,
+    row: 1,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-desert-temple': {
+    src: GENERATED_IMAGES.worldsGalleryD,
+    col: 0,
+    row: 0,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-underwater-temple': {
+    src: GENERATED_IMAGES.worldsGalleryD,
+    col: 1,
+    row: 0,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-underwater-grotto': {
+    src: GENERATED_IMAGES.worldsGalleryD,
+    col: 0,
+    row: 1,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-cyber-datacenter': {
+    src: GENERATED_IMAGES.worldsGalleryD,
+    col: 1,
+    row: 1,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-ice-arch': {
+    src: GENERATED_IMAGES.worldsGalleryE,
+    col: 0,
+    row: 0,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-ice-peak': {
+    src: GENERATED_IMAGES.worldsGalleryE,
+    col: 1,
+    row: 0,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-clouds-city': {
+    src: GENERATED_IMAGES.worldsGalleryE,
+    col: 0,
+    row: 1,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
+  },
+  'world-clouds-sunset': {
+    src: GENERATED_IMAGES.worldsGalleryE,
+    col: 1,
+    row: 1,
+    gridCols: 2,
+    gridRows: 2,
+    removeWhiteBg: false,
+    edgePadPx: 4,
   },
   // Visual art styles showcase (16:9 quadrants)
   'style-3d': {

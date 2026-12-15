@@ -773,12 +773,22 @@ export function Lesson3BonusStep({
       setItemTitle(nextTitle);
       setTitleTouched(true);
 
-      // Keep the user's chosen bonus action, or use the item's own effect if user hasn't picked one yet
-      const appliedEffect = bonusEffect || (entry.collectibleEffect as SupportedBonusEffectId) || 'points';
-      const appliedPoints =
+      // Apply the library card's advertised effect when present, syncing the UI selector
+      const appliedEffect =
+        (entry.collectibleEffect as SupportedBonusEffectId) || bonusEffect || 'points';
+      const appliedEffectMeta =
+        SUPPORTED_BONUS_EFFECTS.find((e) => e.id === appliedEffect) || activeBonusMeta;
+      const appliedPoints: 1 | 5 | 10 =
         appliedEffect === 'points'
-          ? bonusPoints
-          : activeBonusMeta.defaultPoints;
+          ? normalizeBonusPointsValue(entry.collectiblePoints ?? bonusPoints)
+          : appliedEffectMeta.defaultPoints;
+      setBonusEffect(appliedEffect);
+      if (appliedEffect === 'points') {
+        setBonusPoints(appliedPoints);
+      }
+      if (appliedEffectMeta.defaultDirectionId) {
+        setShapeId(appliedEffectMeta.defaultDirectionId);
+      }
 
       onUpdateProject((prev) => {
         const prevM3 = prev.missions['mission-03'] ?? {

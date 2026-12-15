@@ -453,9 +453,13 @@ export function buildLevelEditorCatalog(params: {
         roleLabel:
           obj.effect === 'life'
             ? '+1 жизнь'
-            : obj.effect === 'bonus'
-              ? 'Редкий бонус'
-              : 'Монета / очки',
+            : obj.effect === 'energy'
+              ? 'Ускорение 6с'
+              : obj.effect === 'unlock_door'
+                ? 'Ключ портала'
+                : obj.effect === 'bonus'
+                  ? 'Редкий бонус'
+                  : 'Монета / очки',
         themeIds: [obj.themeId],
       });
     } else if (obj.kind === 'obstacle') {

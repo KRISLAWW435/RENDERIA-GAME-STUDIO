@@ -1423,7 +1423,7 @@ export const BONUS_APPEARANCE_OPTIONS: BonusAppearanceSpec[] = [
   {
     id: 'crystal',
     title: 'Кристалл',
-    hint: 'Самоцвет, энергоядро или энергоорб',
+    hint: 'Самоцвет, кристалл силы или энергоядро',
     promptSubject: 'гранёный светящийся энергетический кристалл с яркими гранями',
     samplePresetRef: 'preset:col:forest-crystal',
     recommendedThemes: ['space', 'cyber', 'ice', 'forest', 'underwater'],
@@ -1519,7 +1519,7 @@ export const SUPPORTED_BONUS_EFFECTS: SupportedBonusEffectMeta[] = [
     title: 'Ускорение (6 сек.)',
     shortBadge: 'Ускорение 6с',
     description: 'Временно повышает скорость и лёгкость прыжка на 6 секунд с ярким эффектом энергии.',
-    variantsHint: 'Молния, энергетический шар, энергоорб',
+    variantsHint: 'Молния ускорения, энергоядро, реактивный кристалл',
     defaultPoints: 5,
     defaultDirectionId: 'crystal',
     durationSec: 6,
@@ -1591,7 +1591,7 @@ export function getRecommendedBonusAppearances(
     return {
       worldGroupLabel: 'Космос',
       appearanceIds: ['crystal', 'star', 'artifact'],
-      suggestionText: 'Для космоса отлично подойдут энергетический кристалл, сияющая звезда или энергоорб.',
+      suggestionText: 'Для космоса отлично подойдут энергетический кристалл, сияющая звезда или молния ускорения.',
     };
   }
   if (hay.includes('лес') || hay.includes('forest') || hay.includes('джунгл') || hay.includes('сказ')) {

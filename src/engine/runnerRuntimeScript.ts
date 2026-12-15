@@ -1393,6 +1393,8 @@ export const STANDALONE_RUNNER_JS = `
 
     function inferCollectibleEffect(ref, lvlEffect) {
       if (ref && ref.indexOf('heart') !== -1) return 'life';
+      if (ref && (ref.indexOf('space-orb') !== -1 || ref.indexOf('speed-bolt') !== -1)) return 'energy';
+      if (ref && (ref.indexOf('gold-key') !== -1 || ref.indexOf('portal-key') !== -1)) return 'unlock_door';
       if (ref && (ref.indexOf('chest') !== -1 || ref.indexOf('crystal') !== -1 || ref.indexOf('star') !== -1 || ref.indexOf('relic') !== -1 || ref.indexOf('key') !== -1)) {
         return lvlEffect === 'life' ? 'life' : 'bonus';
       }

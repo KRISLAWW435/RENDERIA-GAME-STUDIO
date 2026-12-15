@@ -30,6 +30,12 @@ import poseExampleJumpUrl from '../assets/images/pose_example_jump_1796125577362
 import poseExampleFallUrl from '../assets/images/pose_example_fall_1796125578995.jpg';
 import tilemapTerrainPlatformsUrl from '../assets/images/tilemap_terrain_platforms_1796390157759.jpg';
 import tilemapDecorPropsUrl from '../assets/images/tilemap_decor_props_1796390157152.jpg';
+import bonusSpeedBoltUrl from '../assets/images/bonus_speed_bolt_1797319403694.jpg';
+import bonusDesertRelicUrl from '../assets/images/bonus_desert_relic_1797319404567.jpg';
+import bonusOceanPearlUrl from '../assets/images/bonus_ocean_pearl_1797319405574.jpg';
+import bonusCyberChipUrl from '../assets/images/bonus_cyber_chip_1797319405380.jpg';
+import bonusIceGemUrl from '../assets/images/bonus_ice_gem_1797319405358.jpg';
+import bonusWingedStarUrl from '../assets/images/bonus_winged_star_1797319405719.jpg';
 import type { AssetPurpose, MarkEmotion, PoseKey } from '../types/project';
 
 export const POSE_EXAMPLE_IMAGES: Record<PoseKey, string> = {
@@ -73,6 +79,12 @@ export const GENERATED_IMAGES = {
   poseExampleFall: poseExampleFallUrl,
   tilemapTerrainPlatforms: tilemapTerrainPlatformsUrl,
   tilemapDecorProps: tilemapDecorPropsUrl,
+  bonusSpeedBolt: bonusSpeedBoltUrl,
+  bonusDesertRelic: bonusDesertRelicUrl,
+  bonusOceanPearl: bonusOceanPearlUrl,
+  bonusCyberChip: bonusCyberChipUrl,
+  bonusIceGem: bonusIceGemUrl,
+  bonusWingedStar: bonusWingedStarUrl,
 } as const;
 
 interface SpriteSliceSpec {
@@ -91,7 +103,7 @@ interface SpriteSliceSpec {
   padTopPx?: number;
 }
 
-const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
+export const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
   // Unified 3D Mark 1:1 transparent RGBA PNG sheets (2x2 grid, native alpha preserved)
   'mark-fullbody': {
     src: GENERATED_IMAGES.markExpressionsPrimary,
@@ -440,6 +452,13 @@ const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
   'obj-key-gold': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
   'obj-chest-treasure': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
   'obj-heart-gem': { src: GENERATED_IMAGES.objectsCollectiblesGrid, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: false, squareCrop: true, edgePadPx: 6 },
+  // Dedicated 1:1 transparent collectibles replacing former duplicates/placeholders
+  'obj-speed-bolt': { src: GENERATED_IMAGES.bonusSpeedBolt, col: 0, row: 0, fullImage: true, removeWhiteBg: true },
+  'obj-desert-relic': { src: GENERATED_IMAGES.bonusDesertRelic, col: 0, row: 0, fullImage: true, removeWhiteBg: true },
+  'obj-ocean-pearl': { src: GENERATED_IMAGES.bonusOceanPearl, col: 0, row: 0, fullImage: true, removeWhiteBg: true },
+  'obj-cyber-chip': { src: GENERATED_IMAGES.bonusCyberChip, col: 0, row: 0, fullImage: true, removeWhiteBg: true },
+  'obj-ice-gem': { src: GENERATED_IMAGES.bonusIceGem, col: 0, row: 0, fullImage: true, removeWhiteBg: true },
+  'obj-winged-star': { src: GENERATED_IMAGES.bonusWingedStar, col: 0, row: 0, fullImage: true, removeWhiteBg: true },
 
   'obj-spikes-wood': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 0, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },
   'obj-spikes-ice': { src: GENERATED_IMAGES.objectsHazardsGrid, col: 1, row: 0, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, edgePadPx: 6 },

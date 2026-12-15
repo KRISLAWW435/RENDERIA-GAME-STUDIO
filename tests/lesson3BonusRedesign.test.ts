@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { BACKGROUND_PRESETS } from '../src/assets/starterLibrary.ts';
+import {
+  BACKGROUND_PRESETS,
+  OBJECT_PRESETS,
+  OBJECT_SPRITE_LOOKUP,
+} from '../src/assets/starterLibrary.ts';
+import { SPRITE_SPECS } from '../src/utils/spriteAssets.ts';
 import { MISSION_03_V3 } from '../src/data/missionsV3.ts';
 import { STANDALONE_RUNNER_JS } from '../src/engine/runnerRuntimeScript.ts';
 import { buildStandaloneGameHtml } from '../src/storage/htmlExport.ts';
@@ -547,4 +552,42 @@ test('Lesson 3 Step 4 Library: custom bonus safe delete preserves project snapsh
   } finally {
     setMemoryStoreForTests(prevStore);
   }
+});
+
+test('Lesson 3 Step 4 Library Presets: all 15 collectible bonuses have distinct sprite icons and Энергоорб is replaced by Молния ускорения', () => {
+  const collectibles = OBJECT_PRESETS.filter((o) => o.kind === 'collectible');
+  assert.equal(collectibles.length, 15);
+
+  // Every collectible has a unique sprite key in OBJECT_SPRITE_LOOKUP and a valid SPRITE_SPECS entry
+  const mappedSpriteKeys = collectibles.map((c) => OBJECT_SPRITE_LOOKUP[c.ref]);
+  assert.ok(
+    mappedSpriteKeys.every((k) => Boolean(k) && Boolean(SPRITE_SPECS[k])),
+    'Every collectible preset must resolve to a registered sprite spec',
+  );
+  assert.equal(
+    new Set(mappedSpriteKeys).size,
+    collectibles.length,
+    'Every collectible preset must use its own distinct icon without duplicate sprites',
+  );
+
+  // Энергоорб is gone; space-orb is Молния ускорения (energy) and gold-key is unlock_door
+  assert.equal(
+    collectibles.some((c) => c.title.toLowerCase().includes('энергоорб')),
+    false,
+  );
+  const bolt = collectibles.find((c) => c.ref === 'preset:col:space-orb');
+  assert.equal(bolt?.title, 'Молния ускорения');
+  assert.equal(bolt?.effect, 'energy');
+  assert.equal(OBJECT_SPRITE_LOOKUP['preset:col:space-orb'], 'obj-speed-bolt');
+
+  const goldKey = collectibles.find((c) => c.ref === 'preset:col:gold-key');
+  assert.equal(goldKey?.title, 'Золотой ключ');
+  assert.equal(goldKey?.effect, 'unlock_door');
+
+  // Specific replacements requested for mismatched presets
+  assert.equal(OBJECT_SPRITE_LOOKUP['preset:col:desert-relic'], 'obj-desert-relic');
+  assert.equal(OBJECT_SPRITE_LOOKUP['preset:col:underwater-pearl'], 'obj-ocean-pearl');
+  assert.equal(OBJECT_SPRITE_LOOKUP['preset:col:cyber-chip'], 'obj-cyber-chip');
+  assert.equal(OBJECT_SPRITE_LOOKUP['preset:col:ice-gem'], 'obj-ice-gem');
+  assert.equal(OBJECT_SPRITE_LOOKUP['preset:col:clouds-feather'], 'obj-winged-star');
 });

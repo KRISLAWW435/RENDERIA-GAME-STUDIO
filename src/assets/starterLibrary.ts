@@ -42,9 +42,22 @@ export interface ObjectPresetMeta {
   ref: string;
   themeId: ThemeId;
   kind: 'obstacle' | 'collectible' | 'enemy';
-  subtype?: 'hazard' | 'bomb' | 'trap' | 'points' | 'bonus' | 'life' | 'patrol' | 'fly' | 'guard' | 'chase' | 'ranged';
+  subtype?:
+    | 'hazard'
+    | 'bomb'
+    | 'trap'
+    | 'points'
+    | 'bonus'
+    | 'life'
+    | 'energy'
+    | 'unlock_door'
+    | 'patrol'
+    | 'fly'
+    | 'guard'
+    | 'chase'
+    | 'ranged';
   behavior?: EnemyBehavior;
-  effect?: 'points' | 'bonus' | 'life' | 'lose_life' | 'lose_points';
+  effect?: 'points' | 'bonus' | 'life' | 'energy' | 'unlock_door' | 'lose_life' | 'lose_points';
   title: string;
 }
 
@@ -362,10 +375,10 @@ export const OBJECT_PRESETS: ObjectPresetMeta[] = [
   { ref: 'preset:col:ruby-crystal', themeId: 'cyber', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Рубиновый кристалл' },
   { ref: 'preset:col:forest-berry', themeId: 'forest', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Волшебная ягода' },
   { ref: 'preset:col:space-star', themeId: 'space', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Золотая звезда' },
-  { ref: 'preset:col:gold-key', themeId: 'desert', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Золотой ключ' },
+  { ref: 'preset:col:gold-key', themeId: 'desert', kind: 'collectible', subtype: 'unlock_door', effect: 'unlock_door', title: 'Золотой ключ' },
   { ref: 'preset:col:bonus-chest', themeId: 'desert', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Сундук сокровищ' },
   { ref: 'preset:col:bonus-heart', themeId: 'forest', kind: 'collectible', subtype: 'life', effect: 'life', title: 'Сердечко (+1 жизнь)' },
-  { ref: 'preset:col:space-orb', themeId: 'space', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Энергоорб' },
+  { ref: 'preset:col:space-orb', themeId: 'space', kind: 'collectible', subtype: 'energy', effect: 'energy', title: 'Молния ускорения' },
   { ref: 'preset:col:desert-relic', themeId: 'desert', kind: 'collectible', subtype: 'bonus', effect: 'bonus', title: 'Древняя реликвия' },
   { ref: 'preset:col:underwater-pearl', themeId: 'underwater', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Морская жемчужина' },
   { ref: 'preset:col:cyber-chip', themeId: 'cyber', kind: 'collectible', subtype: 'points', effect: 'points', title: 'Неоновый чип' },
@@ -1113,42 +1126,86 @@ function renderObjectPreset(key: string): string {
     ctx.beginPath();
     ctx.arc(52, 56, 8, 0, Math.PI * 2);
     ctx.fill();
-  } else if (id === 'forest-crystal' || id === 'space-orb' || id === 'ice-gem' || id === 'cyber-chip') {
-    ctx.fillStyle =
-      id === 'forest-crystal'
-        ? '#20B5A7'
-        : id === 'cyber-chip'
-          ? '#9679DD'
-          : id === 'ice-gem'
-            ? '#67E8F9'
-            : '#56CFE1';
+  } else if (id === 'space-orb') {
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath();
+    ctx.moveTo(74, 14);
+    ctx.lineTo(34, 68);
+    ctx.lineTo(62, 68);
+    ctx.lineTo(48, 114);
+    ctx.lineTo(94, 56);
+    ctx.lineTo(66, 56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  } else if (id === 'forest-crystal' || id === 'ice-gem') {
+    ctx.fillStyle = id === 'forest-crystal' ? '#20B5A7' : '#38BDF8';
     ctx.beginPath();
     ctx.moveTo(64, 16);
-    ctx.lineTo(100, 64);
+    ctx.lineTo(100, 44);
+    ctx.lineTo(100, 84);
     ctx.lineTo(64, 112);
-    ctx.lineTo(28, 64);
+    ctx.lineTo(28, 84);
+    ctx.lineTo(28, 44);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
     ctx.beginPath();
     ctx.moveTo(64, 24);
-    ctx.lineTo(78, 64);
-    ctx.lineTo(64, 92);
+    ctx.lineTo(84, 64);
+    ctx.lineTo(64, 96);
     ctx.closePath();
     ctx.fill();
-  } else if (id === 'underwater-pearl') {
-    ctx.fillStyle = '#F8FAFC';
-    ctx.beginPath();
-    ctx.arc(64, 64, 36, 0, Math.PI * 2);
+  } else if (id === 'cyber-chip') {
+    ctx.fillStyle = '#312E81';
+    roundRectPath(ctx, 28, 28, 72, 72, 12);
     ctx.fill();
-    ctx.strokeStyle = '#90E0EF';
-    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 4;
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.beginPath();
-    ctx.arc(50, 50, 10, 0, Math.PI * 2);
+    ctx.fillStyle = '#EC4899';
+    roundRectPath(ctx, 48, 48, 32, 32, 6);
     ctx.fill();
-  } else if (id === 'space-star' || id === 'desert-relic' || id === 'clouds-feather') {
+  } else if (id === 'underwater-pearl') {
+    ctx.fillStyle = '#FB7185';
+    ctx.beginPath();
+    ctx.arc(64, 72, 40, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#FFF1F2';
+    ctx.beginPath();
+    ctx.arc(64, 72, 18, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'desert-relic') {
+    ctx.fillStyle = '#D97706';
+    ctx.beginPath();
+    ctx.arc(64, 64, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2DD4BF';
+    ctx.beginPath();
+    ctx.arc(64, 64, 18, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'clouds-feather') {
+    ctx.fillStyle = '#BAE6FD';
+    ctx.beginPath();
+    ctx.ellipse(32, 64, 24, 14, -0.35, 0, Math.PI * 2);
+    ctx.ellipse(96, 64, 24, 14, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F3C54A';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 34 : 15;
+      const a = (Math.PI / 5) * i - Math.PI / 2;
+      const x = 64 + Math.cos(a) * r;
+      const y = 64 + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === 'space-star') {
     ctx.fillStyle = '#F3C54A';
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {
@@ -1392,12 +1449,12 @@ export const OBJECT_SPRITE_LOOKUP: Record<string, string> = {
   'preset:col:gold-key': 'obj-key-gold',
   'preset:col:bonus-chest': 'obj-chest-treasure',
   'preset:col:bonus-heart': 'obj-heart-gem',
-  'preset:col:space-orb': 'obj-coin-silver',
-  'preset:col:desert-relic': 'obj-key-gold',
-  'preset:col:underwater-pearl': 'obj-coin-silver',
-  'preset:col:cyber-chip': 'obj-crystal-red',
-  'preset:col:ice-gem': 'obj-crystal-green',
-  'preset:col:clouds-feather': 'obj-star-gold',
+  'preset:col:space-orb': 'obj-speed-bolt',
+  'preset:col:desert-relic': 'obj-desert-relic',
+  'preset:col:underwater-pearl': 'obj-ocean-pearl',
+  'preset:col:cyber-chip': 'obj-cyber-chip',
+  'preset:col:ice-gem': 'obj-ice-gem',
+  'preset:col:clouds-feather': 'obj-winged-star',
   // Obstacles & Hazards -> crisp 3x3 raster PNGs (forest-roots, forest-bomb, space-meteor, desert-rock use distinct SVG art)
   'preset:obs:forest-thorns': 'obj-spikes-wood',
   'preset:obs:space-laser': 'obj-laser-gate',

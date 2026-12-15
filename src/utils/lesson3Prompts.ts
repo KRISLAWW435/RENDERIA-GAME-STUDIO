@@ -5,6 +5,7 @@ import storyDirRescueImg from '../assets/images/story_dir_rescue_1797253382822.j
 import storyDirTreasureImg from '../assets/images/story_dir_treasure_1797253381286.jpg';
 import { CHARACTER_PRESETS } from '../assets/starterLibrary';
 import type {
+  DecorPlacementMode,
   GameBrief,
   Lesson3QuestId,
   LocomotionProfile,
@@ -1780,12 +1781,59 @@ export type DecorCategoryId =
   | 'lanterns'
   | 'runes';
 
+export interface DecorPlacementSpec {
+  id: DecorPlacementMode;
+  title: string;
+  description: string;
+  promptRule: string;
+}
+
+export const DECOR_PLACEMENT_OPTIONS: DecorPlacementSpec[] = [
+  {
+    id: 'ground',
+    title: 'На земле',
+    description: 'Основание объекта совмещается с поверхностью земли.',
+    promptRule:
+      'Способ размещения в игре: на земле — сделай аккуратное ровное нижнее основание самого объекта (ножка, корни, подставка или камень), чтобы оно ровно стояло на земле.',
+  },
+  {
+    id: 'platform',
+    title: 'На платформе',
+    description: 'Основание объекта совмещается с верхней поверхностью платформы.',
+    promptRule:
+      'Способ размещения в игре: на поверхности платформы — сделай компактное ровное нижнее основание, чтобы предмет аккуратно стоял на верхнем крае игровой платформы.',
+  },
+  {
+    id: 'floating',
+    title: 'В воздухе',
+    description:
+      'Объект размещается на заданной высоте, например парящий кристалл или светящийся огонёк.',
+    promptRule:
+      'Способ размещения в игре: парит в воздухе — нарисуй цельный замкнутый объект без подставки, земли и тяжёлого фундамента снизу, чтобы он естественно парил над уровнем.',
+  },
+  {
+    id: 'background',
+    title: 'На заднем плане',
+    description: 'Объект отображается за персонажем и основными игровыми элементами.',
+    promptRule:
+      'Способ размещения в игре: на заднем плане за героем — цельный атмосферный объект окружения, который красиво читается позади персонажа и платформ.',
+  },
+];
+
+export function getDecorPlacementSpec(placement?: DecorPlacementMode): DecorPlacementSpec {
+  return (
+    DECOR_PLACEMENT_OPTIONS.find((p) => p.id === placement) ?? DECOR_PLACEMENT_OPTIONS[0]
+  );
+}
+
 export interface DecorCategorySpec {
   id: DecorCategoryId;
   title: string;
   hint: string;
   promptSubject: string;
   defaultFormat: DecorFormatId;
+  recommendedPlacement: DecorPlacementMode;
+  recommendedPlacementLabel: string;
   inspireSpriteKey: string;
   recommendedThemes: ThemeId[];
 }
@@ -1797,24 +1845,30 @@ export const DECOR_CATEGORY_OPTIONS: DecorCategorySpec[] = [
     hint: 'Пышные кустики, травинки, папоротник или водоросли',
     promptSubject: 'уютный игровой кустик или пучок стилизованной травы',
     defaultFormat: 'square',
+    recommendedPlacement: 'ground',
+    recommendedPlacementLabel: 'На земле',
     inspireSpriteKey: 'decor-inspire-grass',
     recommendedThemes: ['forest', 'clouds', 'underwater'],
   },
   {
     id: 'flowers',
-    title: 'Цветы',
-    hint: 'Яркие бутоны, цветочные полянки или светящиеся растения',
-    promptSubject: 'яркие выразительные игровые цветы или светящиеся бутоны',
+    title: 'Цветы и растения',
+    hint: 'Яркие бутоны, цветочные кустики или светящиеся растения',
+    promptSubject: 'яркие выразительные игровые цветы и декоративные растения',
     defaultFormat: 'square',
+    recommendedPlacement: 'platform',
+    recommendedPlacementLabel: 'На платформе',
     inspireSpriteKey: 'decor-inspire-flowers',
     recommendedThemes: ['forest', 'clouds', 'underwater'],
   },
   {
     id: 'trees',
     title: 'Деревья и колонны',
-    hint: 'Высокие деревья, колонны, тотемы или арки фона',
+    hint: 'Высокие деревья, резные колонны, тотемы или арки',
     promptSubject: 'высокое декоративное дерево или резная игровая колонна',
     defaultFormat: 'vertical',
+    recommendedPlacement: 'background',
+    recommendedPlacementLabel: 'На заднем плане',
     inspireSpriteKey: 'decor-inspire-trees',
     recommendedThemes: ['forest', 'desert', 'ice', 'clouds'],
   },
@@ -1824,6 +1878,8 @@ export const DECOR_CATEGORY_OPTIONS: DecorCategorySpec[] = [
     hint: 'Сказочные грибочки, самоцветы и светящиеся наросты',
     promptSubject: 'декоративные сказочные грибы или скопление мягко светящихся кристаллов',
     defaultFormat: 'square',
+    recommendedPlacement: 'ground',
+    recommendedPlacementLabel: 'На земле',
     inspireSpriteKey: 'decor-inspire-mushrooms',
     recommendedThemes: ['forest', 'ice', 'space', 'underwater', 'cyber'],
   },
@@ -1831,8 +1887,10 @@ export const DECOR_CATEGORY_OPTIONS: DecorCategorySpec[] = [
     id: 'stones',
     title: 'Камни и руины',
     hint: 'Широкие обломки стен, древние камни со мхом или глыбы',
-    promptSubject: 'декоративные древние камни или невысокие живописные руины для фона',
+    promptSubject: 'декоративные древние камни или невысокие живописные руины',
     defaultFormat: 'horizontal',
+    recommendedPlacement: 'ground',
+    recommendedPlacementLabel: 'На земле',
     inspireSpriteKey: 'decor-inspire-stones',
     recommendedThemes: ['desert', 'forest', 'ice'],
   },
@@ -1842,6 +1900,8 @@ export const DECOR_CATEGORY_OPTIONS: DecorCategorySpec[] = [
     hint: 'Тёплые фонарики, маяки, парящие огоньки или неон-лампы',
     promptSubject: 'атмосферный декоративный фонарь или мягкий светящийся объект окружения',
     defaultFormat: 'square',
+    recommendedPlacement: 'floating',
+    recommendedPlacementLabel: 'В воздухе',
     inspireSpriteKey: 'decor-inspire-lanterns',
     recommendedThemes: ['forest', 'cyber', 'space', 'desert'],
   },
@@ -1851,6 +1911,8 @@ export const DECOR_CATEGORY_OPTIONS: DecorCategorySpec[] = [
     hint: 'Деревянные таблички, стрелки пути, рунные камни',
     promptSubject: 'декоративный игровой указатель пути или знак с символом без читаемых слов',
     defaultFormat: 'square',
+    recommendedPlacement: 'ground',
+    recommendedPlacementLabel: 'На земле',
     inspireSpriteKey: 'decor-inspire-signs',
     recommendedThemes: ['forest', 'desert', 'cyber', 'clouds'],
   },
@@ -1865,6 +1927,7 @@ export const DECOR_DIRECTION_OPTIONS: CraftDirectionOption[] = DECOR_CATEGORY_OP
 export function buildLesson3DecorPrompt(params: {
   directionId: string;
   formatId?: DecorFormatId;
+  placement?: DecorPlacementMode;
   decorTitle?: string;
   customIdea: string;
   brief: Partial<GameBrief>;
@@ -1873,6 +1936,7 @@ export function buildLesson3DecorPrompt(params: {
   const matchedCategory = DECOR_CATEGORY_OPTIONS.find((d) => d.id === params.directionId);
   const category = matchedCategory ?? DECOR_CATEGORY_OPTIONS[0];
   const formatSpec = getDecorFormatSpec(params.formatId ?? category.defaultFormat);
+  const placementSpec = getDecorPlacementSpec(params.placement ?? category.recommendedPlacement);
 
   const titleText = params.decorTitle?.trim();
   const customDetail = params.customIdea.trim();
@@ -1893,18 +1957,19 @@ export function buildLesson3DecorPrompt(params: {
 
   const detailSentence = customDetail
     ? `Особая идея от автора: ${customDetail}.`
-    : `Сделай деталь уютной и выразительной в атмосфере мира «${world}».`;
+    : `Сделай деталь выразительной и гармоничной для мира «${world}».`;
 
   return [
     `Создай отдельный 2D-спрайт декора окружения для 2D-платформера.`,
     `Категория декора: «${category.title}». Что изображено: ${subjectPhrase}.`,
     detailSentence,
     formatSpec.promptRule,
+    placementSpec.promptRule,
     `Мир игры: «${world}». Художественный стиль: ${visualStyle}. Палитра проекта: ${paletteText}.`,
-    `Ракурс: строго прямой 2D вид сбоку (2D side-view) с ровной линией основания снизу.`,
-    `Назначение объекта: это ТОЛЬКО украшение фона и окружения — объект НЕ выглядит как твёрдая стена, блок-платформа или опасная ловушка и не мешает движению героя.`,
+    `Ракурс: строго прямой 2D вид сбоку (2D side-view) с аккуратным нижним основанием объекта без обрезанных деталей.`,
+    `Назначение объекта: это ТОЛЬКО украшение окружения — объект НЕ выглядит как твёрдая стена, блок-платформа или опасная ловушка и не мешает движению героя.`,
     `Фон: чистый ровный контрастный однотонный белый фон (#FFFFFF) для лёгкого удаления фона в прозрачный PNG.`,
-    `Запрещено: без куска земли и травяного пола под объектом, без падающих теней, без персонажей, без текста, цифр и рамок.`,
+    `Запрещено: без куска земли, травяного пола и платформ под объектом, без случайных посторонних предметов вокруг, без падающих теней на полу, без персонажей, без текста, цифр и рамок.`,
   ].join(' ');
 }
 

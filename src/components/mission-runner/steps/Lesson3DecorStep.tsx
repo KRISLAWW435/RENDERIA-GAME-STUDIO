@@ -32,14 +32,16 @@ import { isJpegImageFile, runTechnicalImageCheck } from '../../../utils/imageTec
 import {
   DECOR_CATEGORY_OPTIONS,
   DECOR_FORMAT_OPTIONS,
+  DECOR_PLACEMENT_OPTIONS,
   buildLesson3DecorPrompt,
   getDecorFormatSpec,
   type DecorCategoryId,
   type DecorFormatId,
 } from '../../../utils/lesson3Prompts';
+import { resolveEffectiveHeroConfig } from '../../../utils/heroConfig';
 import { inferThemeIdFromWorld } from '../../../utils/levelEditorLibrary';
 import {
-  inferDefaultDecorPlacement,
+  computeSmartDefaultDecorScale,
   normalizeObjectSpriteFile,
 } from '../../../utils/platformNormalization';
 import { soundFx } from '../../../utils/soundFx';
@@ -55,7 +57,12 @@ import {
 } from '../../common/UnifiedAssetTransformEditor';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { BonusBgRemovalComparison } from './Lesson3BonusVisuals';
-import { DecorPurposeCompareCards, DecorTestMiniStage } from './Lesson3DecorVisuals';
+import {
+  DecorFormatVisualFrame,
+  DecorPlacementSelector,
+  DecorPurposeCompareCards,
+  DecorTestMiniStage,
+} from './Lesson3DecorVisuals';
 
 interface Lesson3DecorStepProps {
   project: Project;
@@ -103,17 +110,40 @@ export function Lesson3DecorStep({
     return initialCategoryMeta.defaultFormat;
   })();
 
+  const initialPlacement: DecorPlacementMode = (() => {
+    const fromSettings = existingObjSettings?.decorPlacement;
+    if (fromSettings && DECOR_PLACEMENT_OPTIONS.some((p) => p.id === fromSettings)) {
+      return fromSettings;
+    }
+    const fromAsset = existingAssetMeta?.decorPlacement;
+    if (fromAsset && DECOR_PLACEMENT_OPTIONS.some((p) => p.id === fromAsset)) {
+      return fromAsset;
+    }
+    const fromL3 = l3?.customDecorPlacement;
+    if (fromL3 && DECOR_PLACEMENT_OPTIONS.some((p) => p.id === fromL3)) {
+      return fromL3;
+    }
+    return initialCategoryMeta.recommendedPlacement;
+  })();
+
+  const initialTitle =
+    l3?.customDecorTitle ||
+    existingObjSettings?.title ||
+    existingAssetMeta?.label ||
+    initialCategoryMeta.title;
+
   const [categoryId, setCategoryId] = useState<DecorCategoryId>(initialCategoryId);
   const [formatId, setFormatId] = useState<DecorFormatId>(initialFormatId);
-  const [itemTitle, setItemTitle] = useState<string>(
-    l3?.customDecorTitle ||
-      existingObjSettings?.title ||
-      existingAssetMeta?.label ||
-      initialCategoryMeta.title,
-  );
+  const [decorPlacement, setDecorPlacement] = useState<DecorPlacementMode>(initialPlacement);
+  const [itemTitle, setItemTitle] = useState<string>(initialTitle);
   const [customIdea, setCustomIdea] = useState<string>('');
   const [titleTouched, setTitleTouched] = useState<boolean>(
-    Boolean(l3?.customDecorTitle || existingObjSettings?.title),
+    Boolean(
+      (l3?.customDecorTitle || existingObjSettings?.title) &&
+        !DECOR_CATEGORY_OPTIONS.some(
+          (c) => c.title === (l3?.customDecorTitle || existingObjSettings?.title),
+        ),
+    ),
   );
 
   const [copied, setCopied] = useState(false);
@@ -124,7 +154,7 @@ export function Lesson3DecorStep({
   const [lastFile, setLastFile] = useState<File | null>(null);
   const [stagedPreviewUrl, setStagedPreviewUrl] = useState('');
   const [bgModalFile, setBgModalFile] = useState<File | null>(null);
-  const [transformOpen, setTransformOpen] = useState(false);
+  const [transformOpen, setTransformOpen] = useState(() => Boolean(existingRef));
   const [revertingOriginal, setRevertingOriginal] = useState(false);
 
   const [resolvedExistingUrl, setResolvedExistingUrl] = useState('');
@@ -202,17 +232,19 @@ export function Lesson3DecorStep({
       buildLesson3DecorPrompt({
         directionId: categoryId,
         formatId,
+        placement: decorPlacement,
         decorTitle: itemTitle,
         customIdea,
         brief: project.gameBrief,
       }),
-    [categoryId, formatId, itemTitle, customIdea, project.gameBrief],
+    [categoryId, formatId, decorPlacement, itemTitle, customIdea, project.gameBrief],
   );
 
   const syncDecorMetaToProject = useCallback(
     (patch: {
       categoryId?: DecorCategoryId;
       formatId?: DecorFormatId;
+      placement?: DecorPlacementMode;
       title?: string;
     }) => {
       onUpdateProject((prev) => {
@@ -224,22 +256,48 @@ export function Lesson3DecorStep({
         const prevL3 = prevM3.lesson3 || {};
         const nextCat = patch.categoryId ?? categoryId;
         const nextFmt = patch.formatId ?? formatId;
+        const nextPlacement = patch.placement ?? decorPlacement;
         const nextTitle = (patch.title !== undefined ? patch.title : itemTitle).trim();
         const curRef = prevL3.customDecorRef;
 
         return {
           ...prev,
-          ...(curRef && nextTitle
+          ...(curRef
             ? {
+                assets: prev.assets.map((a) =>
+                  `blob:${a.assetId}` === curRef
+                    ? {
+                        ...a,
+                        ...(nextTitle ? { label: nextTitle } : {}),
+                        decorPlacement: nextPlacement,
+                      }
+                    : a,
+                ),
                 runnerGame: {
                   ...prev.runnerGame,
                   objectSettings: {
                     ...(prev.runnerGame.objectSettings || {}),
                     [curRef]: {
                       ...(prev.runnerGame.objectSettings?.[curRef] || {}),
-                      title: nextTitle,
+                      ...(nextTitle ? { title: nextTitle } : {}),
+                      decorPlacement: nextPlacement,
                     },
                   },
+                  levels: prev.runnerGame.levels.map((lvl) =>
+                    lvl.tilemap
+                      ? {
+                          ...lvl,
+                          tilemap: {
+                            ...lvl.tilemap,
+                            decorCells: (lvl.tilemap.decorCells ?? []).map((dc) =>
+                              dc.ref === curRef
+                                ? { ...dc, decorPlacement: nextPlacement }
+                                : dc,
+                            ),
+                          },
+                        }
+                      : lvl,
+                  ),
                 },
               }
             : {}),
@@ -251,6 +309,7 @@ export function Lesson3DecorStep({
                 ...prevL3,
                 customDecorCategoryId: nextCat,
                 customDecorFormat: nextFmt,
+                customDecorPlacement: nextPlacement,
                 ...(nextTitle ? { customDecorTitle: nextTitle } : {}),
               },
             },
@@ -258,7 +317,7 @@ export function Lesson3DecorStep({
         };
       });
     },
-    [onUpdateProject, categoryId, formatId, itemTitle],
+    [onUpdateProject, categoryId, formatId, decorPlacement, itemTitle],
   );
 
   const handleSelectCategory = (nextCatId: DecorCategoryId) => {
@@ -266,14 +325,17 @@ export function Lesson3DecorStep({
     const cat = DECOR_CATEGORY_OPTIONS.find((c) => c.id === nextCatId) ?? DECOR_CATEGORY_OPTIONS[0];
     setCategoryId(nextCatId);
     setFormatId(cat.defaultFormat);
+    setDecorPlacement(cat.recommendedPlacement);
     let nextTitle = itemTitle;
-    if (!titleTouched) {
+    if (!titleTouched || DECOR_CATEGORY_OPTIONS.some((c) => c.title === itemTitle.trim())) {
       nextTitle = cat.title;
       setItemTitle(cat.title);
+      setTitleTouched(false);
     }
     syncDecorMetaToProject({
       categoryId: nextCatId,
       formatId: cat.defaultFormat,
+      placement: cat.recommendedPlacement,
       title: nextTitle,
     });
   };
@@ -282,6 +344,11 @@ export function Lesson3DecorStep({
     soundFx.playClick();
     setFormatId(nextFmt);
     syncDecorMetaToProject({ formatId: nextFmt });
+  };
+
+  const handleSelectPlacement = (nextPlacement: DecorPlacementMode) => {
+    setDecorPlacement(nextPlacement);
+    syncDecorMetaToProject({ placement: nextPlacement });
   };
 
   const handleCopyPrompt = async () => {
@@ -328,19 +395,22 @@ export function Lesson3DecorStep({
         setUploadWarning(check.warnings[0]);
       }
 
-      const normObj = await normalizeObjectSpriteFile(file);
+      const normObj = await normalizeObjectSpriteFile(file, 768);
       const storedFile = normObj.file;
       const storedWidth = normObj.normalizedWidth;
       const storedHeight = normObj.normalizedHeight;
       const storedHasAlpha = normObj.hasAlpha || check.hasAlpha;
+      const initialVisualScale = computeSmartDefaultDecorScale(
+        storedWidth,
+        storedHeight,
+        formatId,
+      );
 
       const id = `l3-decor-${Date.now()}`;
       const ref = `blob:${id}`;
       const cleanTitle =
         itemTitle.trim() || customIdea.trim() || activeCategoryMeta.title || 'Декор';
-      const defaultDecorPlacement: DecorPlacementMode = inferDefaultDecorPlacement(
-        `${cleanTitle} ${activeCategoryMeta.id}`,
-      );
+      const chosenPlacement: DecorPlacementMode = decorPlacement;
 
       const rawOriginalFile = rawUploadFileRef.current || file;
       rawUploadFileRef.current = null;
@@ -367,15 +437,16 @@ export function Lesson3DecorStep({
           hasAlpha: storedHasAlpha,
           source: 'lesson3-wizard',
           originalAssetId,
-          visualScale: 1,
+          visualScale: initialVisualScale,
           visualOffsetX: 0,
           visualOffsetY: 0,
           surfaceOffsetPx: 0,
-          decorPlacement: defaultDecorPlacement,
+          decorPlacement: chosenPlacement,
         });
       }
 
       setLastFile(file);
+      setTransformOpen(true);
       const objUrl = URL.createObjectURL(storedFile);
       setStagedPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
@@ -407,11 +478,11 @@ export function Lesson3DecorStep({
               internalWorkshopOnly: false,
               materialRole: 'decor',
               originalAssetId,
-              visualScale: 1,
+              visualScale: initialVisualScale,
               visualOffsetX: 0,
               visualOffsetY: 0,
               surfaceOffsetPx: 0,
-              decorPlacement: defaultDecorPlacement,
+              decorPlacement: chosenPlacement,
               createdAt: now,
             },
           ],
@@ -427,11 +498,11 @@ export function Lesson3DecorStep({
               [ref]: {
                 ...(prev.runnerGame.objectSettings?.[ref] || {}),
                 title: cleanTitle,
-                visualScale: 1,
+                visualScale: initialVisualScale,
                 visualOffsetX: 0,
                 visualOffsetY: 0,
                 surfaceOffsetPx: 0,
-                decorPlacement: defaultDecorPlacement,
+                decorPlacement: chosenPlacement,
               },
             },
           },
@@ -451,6 +522,7 @@ export function Lesson3DecorStep({
                 customDecorRef: ref,
                 customDecorCategoryId: categoryId,
                 customDecorFormat: formatId,
+                customDecorPlacement: chosenPlacement,
                 customDecorTitle: cleanTitle,
               },
             },
@@ -459,7 +531,7 @@ export function Lesson3DecorStep({
       });
 
       setSavedNotice(
-        `Декор «${cleanTitle}» загружен! Теперь проверь его на сетке уровня в части 4.`,
+        `Декор «${cleanTitle}» загружен! Настрой размер на сетке или проверь его в части 4.`,
       );
       soundFx.playSuccess();
     } catch (err) {
@@ -471,11 +543,6 @@ export function Lesson3DecorStep({
       setBusy(false);
     }
   };
-
-  const activeDecorPlacement: DecorPlacementMode =
-    (existingRef ? project.runnerGame.objectSettings?.[existingRef]?.decorPlacement : undefined) ??
-    existingAssetMeta?.decorPlacement ??
-    inferDefaultDecorPlacement(`${itemTitle} ${categoryId}`);
 
   const currentTransformValue: UnifiedAssetTransformValue = {
     visualScale:
@@ -494,64 +561,121 @@ export function Lesson3DecorStep({
       (existingRef ? project.runnerGame.objectSettings?.[existingRef]?.surfaceOffsetPx : undefined) ??
       existingAssetMeta?.surfaceOffsetPx ??
       0,
-    decorPlacement: activeDecorPlacement,
+    decorPlacement,
   };
 
   const handleTransformChange = (next: UnifiedAssetTransformValue) => {
+    if (next.decorPlacement && next.decorPlacement !== decorPlacement) {
+      setDecorPlacement(next.decorPlacement);
+    }
     if (!existingRef) return;
-    onUpdateProject((prev) => ({
-      ...prev,
-      assets: prev.assets.map((a) =>
-        `blob:${a.assetId}` === existingRef
-          ? {
-              ...a,
+    onUpdateProject((prev) => {
+      const prevM3 = prev.missions['mission-03'] ?? {
+        missionId: 'mission-03',
+        status: 'in_progress' as const,
+        steps: {},
+      };
+      return {
+        ...prev,
+        assets: prev.assets.map((a) =>
+          `blob:${a.assetId}` === existingRef
+            ? {
+                ...a,
+                visualScale: next.visualScale,
+                visualOffsetX: next.visualOffsetX,
+                visualOffsetY: next.visualOffsetY,
+                surfaceOffsetPx: next.surfaceOffsetPx,
+                ...(next.decorPlacement ? { decorPlacement: next.decorPlacement } : {}),
+              }
+            : a,
+        ),
+        runnerGame: {
+          ...prev.runnerGame,
+          objectSettings: {
+            ...(prev.runnerGame.objectSettings || {}),
+            [existingRef]: {
+              ...(prev.runnerGame.objectSettings?.[existingRef] || {}),
+              title:
+                prev.runnerGame.objectSettings?.[existingRef]?.title ||
+                itemTitle.trim() ||
+                existingAssetMeta?.label ||
+                'Декор',
               visualScale: next.visualScale,
               visualOffsetX: next.visualOffsetX,
               visualOffsetY: next.visualOffsetY,
               surfaceOffsetPx: next.surfaceOffsetPx,
               ...(next.decorPlacement ? { decorPlacement: next.decorPlacement } : {}),
-            }
-          : a,
-      ),
-      runnerGame: {
-        ...prev.runnerGame,
-        objectSettings: {
-          ...(prev.runnerGame.objectSettings || {}),
-          [existingRef]: {
-            ...(prev.runnerGame.objectSettings?.[existingRef] || {}),
-            title:
-              prev.runnerGame.objectSettings?.[existingRef]?.title ||
-              itemTitle.trim() ||
-              existingAssetMeta?.label ||
-              'Декор',
-            visualScale: next.visualScale,
-            visualOffsetX: next.visualOffsetX,
-            visualOffsetY: next.visualOffsetY,
-            surfaceOffsetPx: next.surfaceOffsetPx,
-            ...(next.decorPlacement ? { decorPlacement: next.decorPlacement } : {}),
+            },
           },
+          ...(next.decorPlacement
+            ? {
+                levels: prev.runnerGame.levels.map((lvl) =>
+                  lvl.tilemap
+                    ? {
+                        ...lvl,
+                        tilemap: {
+                          ...lvl.tilemap,
+                          decorCells: (lvl.tilemap.decorCells ?? []).map((dc) =>
+                            dc.ref === existingRef
+                              ? { ...dc, decorPlacement: next.decorPlacement }
+                              : dc,
+                          ),
+                        },
+                      }
+                    : lvl,
+                ),
+              }
+            : {}),
         },
         ...(next.decorPlacement
           ? {
-              levels: prev.runnerGame.levels.map((lvl) =>
-                lvl.tilemap
-                  ? {
-                      ...lvl,
-                      tilemap: {
-                        ...lvl.tilemap,
-                        decorCells: (lvl.tilemap.decorCells ?? []).map((dc) =>
-                          dc.ref === existingRef
-                            ? { ...dc, decorPlacement: next.decorPlacement }
-                            : dc,
-                        ),
-                      },
-                    }
-                  : lvl,
-              ),
+              missions: {
+                ...prev.missions,
+                'mission-03': {
+                  ...prevM3,
+                  lesson3: {
+                    ...(prevM3.lesson3 || {}),
+                    customDecorPlacement: next.decorPlacement,
+                  },
+                },
+              },
             }
           : {}),
-      },
-    }));
+      };
+    });
+  };
+
+  const resolvedHeroMetrics = useMemo(() => {
+    const heroGp = resolveEffectiveHeroConfig(project, 0);
+    const charCfg = project.runnerGame.character;
+    return {
+      scale: charCfg.scale ?? 1,
+      widthCells: heroGp.widthCells,
+      heightCells: heroGp.heightCells,
+      baselineOffset: charCfg.baselineOffset ?? charCfg.spriteSettings?.offsetY ?? 0,
+      stateScale: charCfg.spriteSettings?.perStateMeta?.idle?.scale ?? 1,
+    };
+  }, [project]);
+
+  const recommendedDecorScale = useMemo(() => {
+    if (existingAssetMeta?.width && existingAssetMeta?.height) {
+      return computeSmartDefaultDecorScale(
+        existingAssetMeta.width,
+        existingAssetMeta.height,
+        formatId,
+      );
+    }
+    return formatId === 'horizontal' ? 3.2 : formatId === 'vertical' ? 2.4 : 1;
+  }, [existingAssetMeta?.width, existingAssetMeta?.height, formatId]);
+
+  const handleResetTransform = () => {
+    handleTransformChange({
+      visualScale: recommendedDecorScale,
+      visualOffsetX: 0,
+      visualOffsetY: 0,
+      surfaceOffsetPx: 0,
+      decorPlacement,
+    });
   };
 
   const canRevertOriginal = Boolean(existingRef && existingAssetMeta?.originalAssetId);
@@ -609,21 +733,21 @@ export function Lesson3DecorStep({
     <div className="space-y-6" data-testid="lesson3-craft-decor">
       {showStepHeader && (
         <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-2">
-          <div className="text-sm font-extrabold uppercase tracking-wider text-[#168E86]">
+          <div className="text-sm font-extrabold uppercase tracking-wider text-[#137972]">
             Урок 3 · Шаг 5
           </div>
-          <h2 className="font-display font-extrabold text-[26px] sm:text-[30px] text-[#263D45] leading-tight">
+          <h2 className="font-display font-extrabold text-[26px] sm:text-[30px] text-[#1E2E35] leading-tight">
             5. Укрась мир своим декором
           </h2>
-          <p className="text-base text-[#4C656C] leading-relaxed">
-            Придумай красивую деталь окружения для своего мира, сгенерируй прозрачный PNG в нужном
-            формате и проверь его прямо на сетке уровня.
+          <p className="text-base text-[#384E57] leading-relaxed">
+            Выбери идею, формат и способ размещения, создай прозрачный PNG и проверь его на сетке
+            уровня.
           </p>
         </div>
       )}
 
-      {/* PART 1: Purpose of Decor + Visual Comparison */}
-      <DecorPurposeCompareCards />
+      {/* PART 1: Single high-contrast explanation + Interactive Decor vs Obstacle Compare */}
+      <DecorPurposeCompareCards heroReferenceUrl={heroReferenceUrl || undefined} />
 
       {/* PART 2: Visual Inspiration Gallery (7 categories, inspiration only) */}
       <section
@@ -631,28 +755,27 @@ export function Lesson3DecorStep({
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
       >
         <div className="space-y-1">
-          <div className="text-sm font-extrabold text-[#168E86]">
+          <div className="text-sm font-extrabold text-[#137972]">
             Часть 2 · Галерея примеров для вдохновения
           </div>
-          <h3 className="font-display font-extrabold text-xl text-[#263D45]">
+          <h3 className="font-display font-extrabold text-xl text-[#1E2E35]">
             Какой элемент декора ты хочешь создать для своего мира?
           </h3>
-          <p className="text-[15px] text-[#4C656C] leading-snug">
-            Посмотри идеи разных украшений — нажми на любую категорию, чтобы настроить промпт и
-            подходящий формат изображения.
+          <p className="text-[15px] text-[#384E57] leading-snug">
+            Выбери категорию — сразу обновятся рекомендуемый формат, способ размещения и готовый
+            промпт.
           </p>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] text-sm text-[#263D45] flex items-start gap-2.5">
-          <Lightbulb className="w-4 h-4 text-[#168E86] shrink-0 mt-0.5" />
+        <div className="p-3.5 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] text-sm text-[#1E2E35] flex items-start gap-2.5">
+          <Lightbulb className="w-4 h-4 text-[#137972] shrink-0 mt-0.5" />
           <div className="leading-snug">
-            <strong>Только примеры для вдохновения:</strong> эти картинки не подставляются в уровень
-            как готовые объекты — они помогают придумать собственный дизайн, который ты создашь в
-            следующем блоке.
+            <strong>Только для вдохновения:</strong> эти иллюстрации помогают придумать идею, но не
+            подставляются в уровень как готовые объекты — свой декор ты создашь сам.
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {DECOR_CATEGORY_OPTIONS.map((cat) => {
             const active = categoryId === cat.id;
             const catFmt = getDecorFormatSpec(cat.defaultFormat);
@@ -663,39 +786,38 @@ export function Lesson3DecorStep({
                 type="button"
                 data-testid={`decor-inspiration-${cat.id}`}
                 onClick={() => handleSelectCategory(cat.id)}
-                className={`p-3.5 rounded-2xl border-2 text-left flex flex-col justify-between gap-2.5 cursor-pointer transition-all ${
+                className={`p-3.5 rounded-2xl border-2 text-left flex flex-col justify-between gap-2.5 cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#20B5A7] ${
                   active
                     ? 'bg-[#EAF8F6] border-[#20B5A7] shadow-xs'
                     : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
                 }`}
               >
                 <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="w-full h-28 rounded-xl bg-white border border-[#DFE9E7] overflow-hidden flex items-center justify-center p-1.5">
-                      <SpriteImage
-                        spriteKey={cat.inspireSpriteKey}
-                        alt={`Пример: ${cat.title}`}
-                        className="w-full h-full object-contain"
-                      />
-                    </div>
+                  <div className="w-full h-28 rounded-xl bg-white border border-[#DFE9E7] overflow-hidden flex items-center justify-center p-2">
+                    <SpriteImage
+                      spriteKey={cat.inspireSpriteKey}
+                      alt={`Пример: ${cat.title}`}
+                      className="w-full h-full object-contain"
+                    />
                   </div>
                   <div className="space-y-0.5">
-                    <div className="font-display font-extrabold text-[16px] text-[#263D45] leading-snug">
+                    <div className="font-display font-extrabold text-[16px] text-[#1E2E35] leading-snug">
                       {cat.title}
                     </div>
-                    <p className="text-xs sm:text-sm text-[#667D82] leading-snug">{cat.hint}</p>
+                    <p className="text-xs sm:text-sm text-[#384E57] leading-snug">{cat.hint}</p>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-[#DFE9E7]/80">
-                  <span className="text-xs font-bold text-[#168E86]">
-                    Формат {catFmt.ratio}
-                  </span>
-                  {recommendedForWorld && (
-                    <span className="px-2 py-0.5 rounded-md bg-[#FFFDF4] border border-[#F3C54A]/80 text-[11px] font-bold text-[#8A6108]">
-                      К миру
-                    </span>
-                  )}
+                <div className="pt-2 border-t border-[#DFE9E7]/80 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-extrabold">
+                    <span className="text-[#137972]">Формат {catFmt.ratio}</span>
+                    {recommendedForWorld && (
+                      <span className="text-[#8A6108]">Подходит к миру</span>
+                    )}
+                  </div>
+                  <div className="text-xs font-semibold text-[#384E57]">
+                    Размещение: <strong className="text-[#1E2E35]">{cat.recommendedPlacementLabel}</strong>
+                  </div>
                 </div>
               </button>
             );
@@ -703,18 +825,18 @@ export function Lesson3DecorStep({
         </div>
       </section>
 
-      {/* PART 3: Adaptive Format, Prompt & PNG Upload */}
+      {/* PART 3: Adaptive Format, Placement Diagrams, Prompt & PNG Upload */}
       <section
         data-testid="lesson3-decor-part3-create"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-5"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <div className="text-sm font-extrabold text-[#168E86]">
-              Часть 3 · Создание изображения
+            <div className="text-sm font-extrabold text-[#137972]">
+              Часть 3 · Формат, размещение и создание изображения
             </div>
-            <h3 className="font-display font-extrabold text-xl text-[#263D45]">
-              Выбери формат, сгенерируй декор и загрузи прозрачный PNG
+            <h3 className="font-display font-extrabold text-xl text-[#1E2E35]">
+              Выбери формат и размещение, сгенерируй декор и загрузи PNG
             </h3>
           </div>
           <div className="px-3.5 py-1.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/45 text-sm font-extrabold text-[#135954]">
@@ -722,9 +844,9 @@ export function Lesson3DecorStep({
           </div>
         </div>
 
-        {/* Adaptive Format Selector (1:1 small, 3:4 tall, 16:9 wide) */}
-        <div className="space-y-2">
-          <div className="text-sm font-bold text-[#263D45]">
+        {/* Adaptive Format Selector with visual silhouettes (1:1, 3:4, 16:9) */}
+        <div className="space-y-2.5">
+          <div className="text-sm font-bold text-[#1E2E35]">
             Формат зависит от формы твоего предмета:
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -737,39 +859,25 @@ export function Lesson3DecorStep({
                   type="button"
                   data-testid={`decor-format-${fmt.id}`}
                   onClick={() => handleSelectFormat(fmt.id)}
-                  className={`p-3.5 rounded-2xl border-2 text-left flex items-center gap-3 cursor-pointer transition-all ${
+                  className={`p-3.5 rounded-2xl border-2 text-left flex items-center gap-3 cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#20B5A7] ${
                     selected
                       ? 'bg-[#EAF8F6] border-[#20B5A7] shadow-xs'
                       : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
                   }`}
                 >
-                  <div className="w-12 h-12 rounded-xl bg-white border border-[#DFE9E7] flex items-center justify-center shrink-0 p-1.5">
-                    <div
-                      className={`border-2 rounded-md ${
-                        selected
-                          ? 'border-[#20B5A7] bg-[#EAF8F6]'
-                          : 'border-[#94A3B8] bg-[#F1F5F9]'
-                      } ${
-                        fmt.id === 'square'
-                          ? 'w-7 h-7'
-                          : fmt.id === 'vertical'
-                            ? 'w-5 h-8'
-                            : 'w-9 h-5'
-                      }`}
-                    />
-                  </div>
+                  <DecorFormatVisualFrame formatId={fmt.id} selected={selected} />
                   <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-display font-extrabold text-[15px] text-[#263D45]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display font-extrabold text-[15px] text-[#1E2E35]">
                         {fmt.title}
                       </span>
                       {isCategoryDefault && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#EAF8F6] text-[11px] font-bold text-[#168E86]">
+                        <span className="text-[11px] font-extrabold text-[#137972]">
                           Подходит лучше
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-[#667D82] leading-snug">{fmt.hint}</p>
+                    <p className="text-xs text-[#384E57] leading-snug">{fmt.hint}</p>
                   </div>
                 </button>
               );
@@ -777,10 +885,17 @@ export function Lesson3DecorStep({
           </div>
         </div>
 
+        {/* Visual Placement Selector with miniature diagrams */}
+        <DecorPlacementSelector
+          value={decorPlacement}
+          recommendedPlacement={activeCategoryMeta.recommendedPlacement}
+          onChange={handleSelectPlacement}
+        />
+
         {/* Inputs */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
-            <label className="block text-sm font-bold text-[#263D45] mb-1.5">
+            <label className="block text-sm font-bold text-[#1E2E35] mb-1.5">
               Название декора
             </label>
             <input
@@ -792,11 +907,11 @@ export function Lesson3DecorStep({
               }}
               onBlur={() => syncDecorMetaToProject({ title: itemTitle })}
               placeholder="Например: Светящийся фонарь"
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[15px] text-[#263D45]"
+              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[15px] text-[#1E2E35] focus:outline-none focus:border-[#20B5A7]"
             />
           </div>
           <div>
-            <label className="block text-sm font-bold text-[#263D45] mb-1.5">
+            <label className="block text-sm font-bold text-[#1E2E35] mb-1.5">
               Своё описание деталей (по желанию)
             </label>
             <input
@@ -804,7 +919,7 @@ export function Lesson3DecorStep({
               value={customIdea}
               onChange={(e) => setCustomIdea(e.target.value)}
               placeholder="Например: со светящимся мхом, резным узором и мягким светом"
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[15px] text-[#263D45]"
+              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[15px] text-[#1E2E35] focus:outline-none focus:border-[#20B5A7]"
             />
           </div>
         </div>
@@ -812,13 +927,13 @@ export function Lesson3DecorStep({
         {/* Prompt box */}
         <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-display font-extrabold text-base text-[#263D45]">
+            <span className="font-display font-extrabold text-base text-[#1E2E35]">
               Готовый промпт для генератора изображений
             </span>
             <button
               type="button"
               onClick={() => void handleCopyPrompt()}
-              className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/50 text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/50 text-sm font-extrabold text-[#137972] inline-flex items-center gap-1.5 cursor-pointer"
             >
               {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
               <span>{copied ? 'Промпт скопирован!' : 'Скопировать промпт'}</span>
@@ -826,7 +941,7 @@ export function Lesson3DecorStep({
           </div>
           <div
             data-testid="lesson3-decor-prompt-text"
-            className="rounded-xl border border-[#DFE9E7] bg-white p-3.5 text-[15px] text-[#263D45] leading-relaxed select-all"
+            className="rounded-xl border border-[#DFE9E7] bg-white p-3.5 text-[15px] text-[#1E2E35] leading-relaxed select-all"
           >
             {promptText}
           </div>
@@ -855,10 +970,10 @@ export function Lesson3DecorStep({
         {/* 4-step workflow + Before/After white-bg removal comparison */}
         <div className="rounded-2xl border border-[#9679DD]/35 bg-[#F7F4FD] p-4 sm:p-5 space-y-4">
           <div className="space-y-2">
-            <div className="font-display font-extrabold text-base text-[#263D45]">
+            <div className="font-display font-extrabold text-base text-[#1E2E35]">
               Как сделать чистый прозрачный PNG за 4 шага:
             </div>
-            <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-sm text-[#263D45]">
+            <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-sm text-[#1E2E35]">
               {[
                 `1. Скопируй промпт и выбери формат ${activeFormatSpec.ratio} в Google Flow.`,
                 '2. Проверь, что весь объект поместился целиком без обрезанных краёв.',
@@ -877,7 +992,7 @@ export function Lesson3DecorStep({
 
           <BonusBgRemovalComparison previewSrc={activePreviewImg} objectLabel="декор" />
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-sm text-[#4C656C]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-sm text-[#384E57]">
             <span>
               <strong>Возрастные ограничения:</strong> сервисы Google Flow могут иметь ограничения
               по возрасту — попроси учителя или родителей помочь с входом, если нужно.
@@ -898,10 +1013,10 @@ export function Lesson3DecorStep({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           <div className="lg:col-span-7 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 sm:p-5 flex flex-col justify-between gap-4">
             <div className="space-y-1.5">
-              <div className="font-display font-extrabold text-[17px] text-[#263D45]">
+              <div className="font-display font-extrabold text-[17px] text-[#1E2E35]">
                 Загрузи свой прозрачный PNG декора
               </div>
-              <p className="text-[15px] text-[#4C656C] leading-snug">
+              <p className="text-[15px] text-[#384E57] leading-snug">
                 Мы автоматически проверим прозрачность, обрежем лишние пустые поля и поставим объект
                 на слой декора без столкновений.
               </p>
@@ -950,7 +1065,7 @@ export function Lesson3DecorStep({
                   type="button"
                   disabled={revertingOriginal}
                   onClick={() => void handleRevertOriginal()}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-sm font-bold text-[#263D45] cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-sm font-bold text-[#1E2E35] cursor-pointer"
                 >
                   {revertingOriginal ? 'Возвращаем...' : 'Вернуть исходник'}
                 </button>
@@ -981,11 +1096,11 @@ export function Lesson3DecorStep({
 
           <div className="lg:col-span-5 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 sm:p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-display font-extrabold text-[17px] text-[#263D45]">
+              <span className="font-display font-extrabold text-[17px] text-[#1E2E35]">
                 Твой созданный декор
               </span>
               {existingRef && (
-                <span className="text-sm font-bold text-[#168E86] inline-flex items-center gap-1">
+                <span className="text-sm font-bold text-[#137972] inline-flex items-center gap-1">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Готово</span>
                 </span>
@@ -995,21 +1110,21 @@ export function Lesson3DecorStep({
             {!activePreviewImg ? (
               <div className="h-44 rounded-xl border border-dashed border-[#B7D1CD] bg-white flex flex-col items-center justify-center p-4 text-center gap-2">
                 <Sparkles className="w-7 h-7 text-[#20B5A7]" />
-                <p className="text-sm text-[#667D82]">
+                <p className="text-sm text-[#384E57]">
                   Загрузи свой прозрачный PNG — украшение сразу появится здесь.
                 </p>
               </div>
             ) : (
               <div className="h-44 rounded-xl border border-[#DFE9E7] bg-gradient-to-b from-[#EEF8F6] to-white flex flex-col items-center justify-end gap-2 p-3">
-                <div className="w-28 h-24 flex items-end justify-center mb-[-4px]">
+                <div className="w-full max-w-[260px] h-28 flex items-end justify-center mb-[-4px]">
                   <img
                     src={activePreviewImg}
                     alt={itemTitle || 'Декор'}
                     className="max-h-full max-w-full object-contain"
                   />
                 </div>
-                <div className="w-48 h-3 rounded bg-[#4E7E4C] border-t-2 border-[#7CC46B]" />
-                <div className="text-xs font-extrabold text-[#263D45] text-center truncate max-w-full">
+                <div className="w-56 h-3 rounded bg-[#4E7E4C] border-t-2 border-[#7CC46B]" />
+                <div className="text-xs font-extrabold text-[#1E2E35] text-center truncate max-w-full">
                   {itemTitle || activeCategoryMeta.title} · Слой декора
                 </div>
               </div>
@@ -1023,11 +1138,11 @@ export function Lesson3DecorStep({
             <button
               type="button"
               onClick={() => setTransformOpen((v) => !v)}
-              className="w-full px-4 py-3 flex items-center justify-between text-left text-sm font-bold text-[#263D45] hover:bg-[#F0F7F6] cursor-pointer"
+              className="w-full px-4 py-3 flex items-center justify-between text-left text-sm font-bold text-[#1E2E35] hover:bg-[#F0F7F6] cursor-pointer"
             >
-              <span>Тонкая настройка размера и точки привязки декора (по желанию)</span>
+              <span>Размер и положение декора на сетке (сравнение с героем)</span>
               <ChevronDown
-                className={`w-4 h-4 text-[#168E86] transition-transform ${transformOpen ? 'rotate-180' : ''}`}
+                className={`w-4 h-4 text-[#137972] transition-transform ${transformOpen ? 'rotate-180' : ''}`}
               />
             </button>
             {transformOpen && (
@@ -1038,6 +1153,7 @@ export function Lesson3DecorStep({
                   imageSrc={activePreviewImg}
                   imageAlt={itemTitle || 'Декор'}
                   heroReferenceSrc={heroReferenceUrl || undefined}
+                  heroReferenceMetrics={resolvedHeroMetrics}
                   platformSurfaceSrc={platformSurfaceUrl || undefined}
                   value={currentTransformValue}
                   onChange={handleTransformChange}
@@ -1056,13 +1172,12 @@ export function Lesson3DecorStep({
         project={project}
         decorRef={existingRef}
         decorTitle={itemTitle || activeCategoryMeta.title}
-        decorPlacement={activeDecorPlacement}
-        onChangeDecorPlacement={(placement) => {
-          handleTransformChange({
-            ...currentTransformValue,
-            decorPlacement: placement,
-          });
-        }}
+        decorPlacement={decorPlacement}
+        transformValue={currentTransformValue}
+        recommendedScale={recommendedDecorScale}
+        onChangeDecorPlacement={handleSelectPlacement}
+        onChangeTransform={handleTransformChange}
+        onResetTransform={handleResetTransform}
         onTestedOnGrid={() => {
           onUpdateProject((prev) => {
             const prevM3 = prev.missions['mission-03'] ?? {

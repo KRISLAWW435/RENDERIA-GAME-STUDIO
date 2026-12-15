@@ -497,3 +497,436 @@ test('Runtime keyboard isolation: requireFocusForKeyboard ignores unfocused keys
   }
 });
 
+test('Step 5 Methodological Overhaul: Scene A/B comparison, single explanation, 7 unique categories, placement diagrams, and format silhouettes', () => {
+  assert.deepEqual(
+    DECOR_CATEGORY_OPTIONS.map((c) => c.title),
+    [
+      'Кусты и трава',
+      'Цветы и растения',
+      'Деревья и колонны',
+      'Грибы и кристаллы',
+      'Камни и руины',
+      'Фонари и светящиеся объекты',
+      'Знаки и указатели',
+    ],
+  );
+  // All 7 categories use unique sprite keys
+  const spriteKeys = DECOR_CATEGORY_OPTIONS.map((c) => c.inspireSpriteKey);
+  assert.equal(new Set(spriteKeys).size, 7);
+
+  // Prompt integrates placement without leaking unrelated categories
+  const lanternFloatingPrompt = buildLesson3DecorPrompt({
+    directionId: 'lanterns',
+    formatId: 'square',
+    placement: 'floating',
+    decorTitle: 'Лунный огонёк',
+    customIdea: 'тёплое свечение',
+    brief: { world: 'Туманная долина', visualStyle: '2D-арт', moodPalette: 'бирюза и янтарь' },
+  });
+  assert.ok(lanternFloatingPrompt.includes('Фонари и светящиеся объекты'));
+  assert.ok(lanternFloatingPrompt.includes('парит в воздухе'));
+  assert.equal(lanternFloatingPrompt.includes('Деревья и колонны'), false);
+
+  const treeBgPrompt = buildLesson3DecorPrompt({
+    directionId: 'trees',
+    formatId: 'vertical',
+    placement: 'background',
+    decorTitle: 'Древняя колонна',
+    customIdea: '',
+    brief: { world: 'Затерянный храм', moodPalette: 'золото' },
+  });
+  assert.ok(treeBgPrompt.includes('3:4'));
+  assert.ok(treeBgPrompt.includes('на заднем плане'));
+  assert.equal(treeBgPrompt.includes('Фонари'), false);
+
+  const decorVisualsSrc = readWorkspaceFile('src/components/mission-runner/steps/Lesson3DecorVisuals.tsx');
+  const decorVisualsNormalized = decorVisualsSrc.replace(/\s+/g, ' ');
+  assert.ok(decorVisualsNormalized.includes('Что такое декор?'));
+  assert.ok(decorVisualsNormalized.includes('Сцена А. Декор'));
+  assert.ok(decorVisualsNormalized.includes('Сцена Б. Препятствие'));
+  assert.ok(decorVisualsNormalized.includes('Посмотреть как декор'));
+  assert.ok(decorVisualsNormalized.includes('Посмотреть как препятствие'));
+  assert.ok(
+    decorVisualsNormalized.includes(
+      'Внешне предмет может выглядеть одинаково. Но его назначение и настройки определяют, как он работает в игре.',
+    ),
+  );
+  assert.ok(decorVisualsNormalized.includes('DecorFormatVisualFrame'));
+  assert.ok(decorVisualsNormalized.includes('DecorPlacementSelector'));
+  assert.ok(decorVisualsNormalized.includes('Слой: Декор'));
+  assert.ok(decorVisualsNormalized.includes('Коллизия: Нет'));
+  assert.ok(decorVisualsNormalized.includes('Сетка: вкл'));
+  assert.ok(decorVisualsNormalized.includes('Пройти ещё раз'));
+
+  const missionRunnerSrc = readWorkspaceFile('src/components/mission-runner/MissionRunner.tsx');
+  assert.ok(missionRunnerSrc.includes("currentStep.id !== 'm3-s4-decor'"));
+});
+
+test('Step 5 Engine Verification: all 4 decor placement modes keep zero collision and preserve HTML export parity', async () => {
+  const { buildStandaloneGameHtml } = await import('../src/storage/htmlExport.ts');
+  const h = createRuntimeHarness();
+  let engine: ReturnType<typeof h.engineNs.createRunnerEngine> | null = null;
+  try {
+    const proj = createNewProject('Алиса', 'Декор4');
+    const cols = 18;
+    const rows = 12;
+    const decorRef = 'blob:l3-decor-4modes';
+    const cells: TilemapCell[] = [];
+    for (let c = 0; c < cols; c++) {
+      cells.push({ col: c, row: 10, ref: 'preset:tile:grass', category: 'surface', kind: 'solid' });
+      cells.push({ col: c, row: 11, ref: 'preset:tile:dirt', category: 'surface', kind: 'solid' });
+    }
+    for (let c = 7; c <= 9; c++) {
+      cells.push({ col: c, row: 7, ref: 'preset:tile:grass', category: 'platform', kind: 'solid' });
+    }
+
+    proj.runnerGame.gameplayMode = 'platformer';
+    proj.runnerGame.lives = 3;
+    proj.runnerGame.objectSettings = {
+      ...(proj.runnerGame.objectSettings || {}),
+      [decorRef]: {
+        title: 'Хрустальный столб',
+        decorPlacement: 'ground',
+        visualScale: 1.25,
+        visualOffsetX: 8,
+        visualOffsetY: -6,
+        surfaceOffsetPx: 0,
+      },
+    };
+    proj.runnerGame.levels = [
+      {
+        ...proj.runnerGame.levels[0],
+        gameplayMode: 'platformer',
+        obstacleRefs: [],
+        collectibleRefs: [],
+        enemyRefs: [],
+        primaryGoal: {
+          type: 'portal',
+          label: 'Пройти все 4 режима декора',
+          reachPortal: true,
+          collectKey: false,
+        },
+        tilemap: {
+          cols,
+          rows,
+          tileSize: 45,
+          cells,
+          decorCells: [
+            { col: 4, row: 9, ref: decorRef, category: 'decor', kind: 'decor', decorPlacement: 'ground' },
+            { col: 8, row: 6, ref: decorRef, category: 'decor', kind: 'decor', decorPlacement: 'platform' },
+            { col: 10, row: 7, ref: decorRef, category: 'decor', kind: 'decor', decorPlacement: 'floating' },
+            { col: 12, row: 9, ref: decorRef, category: 'decor', kind: 'decor', decorPlacement: 'background' },
+          ],
+          spawn: { col: 1, row: 9 },
+          portal: { col: 15, row: 9 },
+        },
+      },
+    ];
+
+    engine = h.engineNs.createRunnerEngine({
+      canvas: h.mockCanvas,
+      config: proj.runnerGame,
+      assetUrls: { [decorRef]: 'data:image/png;base64,iVBORw0KGgo=' },
+      customAudioData: {},
+      initialState: 'playing',
+      onStateChange() {},
+    });
+
+    engine.startGame(0);
+    engine.setControl?.('right', true);
+    h.stepFrames(320);
+    const st = engine.getState();
+    assert.equal(st.lives, 3, 'None of the 4 decor placement modes may hurt the hero');
+    assert.equal(st.mode, 'victory', 'Hero must traverse all 4 decor placement modes cleanly');
+
+    const exported = await buildStandaloneGameHtml(proj);
+    assert.ok(exported.html.includes('l3-decor-4modes'));
+    assert.ok(exported.html.includes('"visualScale":1.25'));
+    assert.ok(exported.html.includes('"visualOffsetX":8'));
+    assert.ok(exported.html.includes('"visualOffsetY":-6'));
+    assert.ok(exported.html.includes('"decorPlacement":"floating"'));
+    assert.ok(exported.html.includes('"decorPlacement":"background"'));
+  } finally {
+    engine?.destroy();
+    h.restore();
+  }
+});
+
+test('Step 5 Wide 16:9 & Tall 3:4 Decor Scaling + Preview-to-Game 1:1 Parity', async () => {
+  const {
+    DECOR_TRANSFORM_LIMITS,
+    computeDecorRenderedCellSpan,
+    computeSmartDefaultDecorScale,
+  } = await import('../src/utils/platformNormalization.ts');
+
+  assert.equal(DECOR_TRANSFORM_LIMITS.minScale, 0.4);
+  assert.equal(DECOR_TRANSFORM_LIMITS.maxScale, 6.0);
+
+  // 16:9 / 2.32:1 horizontal ruins must default to a multi-cell monumental scale (~4.0x)
+  const ruinsScale = computeSmartDefaultDecorScale(512, 221, 'horizontal');
+  assert.ok(
+    ruinsScale >= 3.5 && ruinsScale <= 4.5,
+    `Expected smart default scale for 512x221 horizontal ruins >= 3.5, got ${ruinsScale}`,
+  );
+  const ruinsSpan = computeDecorRenderedCellSpan(512, 221, ruinsScale);
+  assert.ok(ruinsSpan.widthCells >= 3.5, 'Horizontal ruins must span multiple grid cells in width');
+  assert.ok(
+    ruinsSpan.heightCells >= 1.5,
+    'Horizontal ruins must stand tall enough next to the hero (~1.65 cells)',
+  );
+
+  // Vertical 3:4 trees/columns default to ~2.4 cells tall, square 1:1 keeps 1.0
+  assert.equal(computeSmartDefaultDecorScale(300, 400, 'vertical'), 2.4);
+  assert.equal(computeSmartDefaultDecorScale(256, 256, 'square'), 1);
+
+  // Verify runtime engine renders decor at full 4.5x scale (not clamped to 1.8x) with zero collision
+  const drawCalls: Array<{ dw: number; dh: number; dx: number; dy: number }> = [];
+  const listeners: Record<string, Array<(e: unknown) => void>> = {};
+  const makeSpyCtx = () => ({
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    globalAlpha: 1,
+    shadowColor: '',
+    shadowBlur: 0,
+    lineCap: 'butt',
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: 'high',
+    save() {},
+    restore() {},
+    clearRect() {},
+    fillRect() {},
+    strokeRect() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    bezierCurveTo() {},
+    arc() {},
+    ellipse() {},
+    roundRect() {},
+    clip() {},
+    stroke() {},
+    fill() {},
+    translate() {},
+    scale() {},
+    rotate() {},
+    drawImage(...args: unknown[]) {
+      if (args.length === 9) {
+        drawCalls.push({
+          dx: Number(args[5]),
+          dy: Number(args[6]),
+          dw: Number(args[7]),
+          dh: Number(args[8]),
+        });
+      } else if (args.length === 5) {
+        drawCalls.push({
+          dx: Number(args[1]),
+          dy: Number(args[2]),
+          dw: Number(args[3]),
+          dh: Number(args[4]),
+        });
+      }
+    },
+    fillText() {},
+    setLineDash() {},
+    measureText: (t: string) => ({ width: String(t || '').length * 8 }),
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    getImageData: (_x: number, _y: number, w: number, h: number) => {
+      const data = new Uint8ClampedArray(Math.max(1, w * h * 4));
+      for (let i = 3; i < data.length; i += 4) data[i] = 255;
+      return { data };
+    },
+  });
+
+  const mockCanvas = {
+    width: 960,
+    height: 540,
+    getContext: () => makeSpyCtx(),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  class WideRuinsMockImage {
+    complete = true;
+    naturalWidth = 512;
+    naturalHeight = 221;
+    width = 512;
+    height = 221;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    private _src = '';
+    get src() {
+      return this._src;
+    }
+    set src(v: string) {
+      this._src = v;
+      queueMicrotask(() => {
+        if (this.onload) this.onload();
+      });
+    }
+  }
+
+  let rafCb: ((t: number) => void) | null = null;
+  let nowMs = 0;
+  const g = globalThis as Record<string, unknown>;
+  const prevDoc = g.document;
+  const prevImg = g.Image;
+  const prevPerf = g.performance;
+  const prevRaf = g.requestAnimationFrame;
+  const prevCaf = g.cancelAnimationFrame;
+
+  const mockWindow: Record<string, unknown> = {
+    Image: WideRuinsMockImage,
+    devicePixelRatio: 1,
+    addEventListener: (evt: string, fn: (e: unknown) => void) => {
+      listeners[evt] = listeners[evt] || [];
+      listeners[evt].push(fn);
+    },
+    removeEventListener: (evt: string, fn: (e: unknown) => void) => {
+      listeners[evt] = (listeners[evt] || []).filter((f) => f !== fn);
+    },
+    requestAnimationFrame: (cb: (t: number) => void) => {
+      rafCb = cb;
+      return 1;
+    },
+    cancelAnimationFrame: () => {},
+    performance: { now: () => nowMs },
+  };
+  g.document = {
+    activeElement: mockCanvas,
+    createElement: () => ({
+      width: 512,
+      height: 221,
+      getContext: () => makeSpyCtx(),
+      toDataURL: () => 'data:image/png;base64,',
+    }),
+  };
+  g.Image = WideRuinsMockImage;
+  g.performance = mockWindow.performance;
+  g.requestAnimationFrame = mockWindow.requestAnimationFrame;
+  g.cancelAnimationFrame = mockWindow.cancelAnimationFrame;
+
+  let engine: {
+    startGame: (lvl?: number) => void;
+    setControl?: (dir: 'left' | 'right', active: boolean) => void;
+    getState: () => { lives: number; mode: string };
+    destroy: () => void;
+  } | null = null;
+
+  try {
+    const runnerFn = new Function(
+      'window',
+      `${STANDALONE_RUNNER_JS}; return window.RenderiaRunnerEngine;`,
+    );
+    const engineNs = runnerFn(mockWindow) as {
+      createRunnerEngine: (opts: Record<string, unknown>) => typeof engine;
+    };
+
+    const proj = createNewProject('Соня', 'Древние руины');
+    const cols = 16;
+    const rows = 12;
+    const tileSize = 45;
+    const decorRef = 'blob:l3-wide-ruins';
+    const cells: TilemapCell[] = [];
+    for (let c = 0; c < cols; c++) {
+      cells.push({ col: c, row: 10, ref: 'preset:tile:grass', category: 'surface', kind: 'solid' });
+      cells.push({ col: c, row: 11, ref: 'preset:tile:dirt', category: 'surface', kind: 'solid' });
+    }
+    proj.runnerGame.gameplayMode = 'platformer';
+    proj.runnerGame.objectSettings = {
+      ...(proj.runnerGame.objectSettings || {}),
+      [decorRef]: {
+        title: 'Древние руины',
+        decorPlacement: 'ground',
+        visualScale: 4.5,
+        visualOffsetX: 0,
+        visualOffsetY: 0,
+        surfaceOffsetPx: 0,
+      },
+    };
+    proj.runnerGame.levels = [
+      {
+        ...proj.runnerGame.levels[0],
+        gameplayMode: 'platformer',
+        obstacleRefs: [],
+        collectibleRefs: [],
+        enemyRefs: [],
+        primaryGoal: {
+          type: 'portal',
+          label: 'Пройти мимо руин',
+          reachPortal: true,
+          collectKey: false,
+        },
+        tilemap: {
+          cols,
+          rows,
+          tileSize,
+          cells,
+          decorCells: [
+            { col: 6, row: 9, ref: decorRef, category: 'decor', kind: 'decor', decorPlacement: 'ground' },
+          ],
+          spawn: { col: 1, row: 9 },
+          portal: { col: 13, row: 9 },
+        },
+      },
+    ];
+
+    engine = engineNs.createRunnerEngine({
+      canvas: mockCanvas,
+      config: proj.runnerGame,
+      assetUrls: { [decorRef]: 'data:image/png;base64,iVBORw0KGgo=' },
+      customAudioData: {},
+      initialState: 'playing',
+      onStateChange() {},
+    });
+    engine!.startGame(0);
+
+    // Let MockImage onload microtasks settle before stepping frames
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const stepRafFrames = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        nowMs += 16.6667;
+        const cb = rafCb;
+        if (cb) {
+          rafCb = null;
+          cb(nowMs);
+        }
+      }
+    };
+
+    drawCalls.length = 0;
+    stepRafFrames(4);
+
+    const expectedSpan = computeDecorRenderedCellSpan(512, 221, 4.5);
+    const expectedW = expectedSpan.widthCells * tileSize; // 4.5 * 45 = 202.5px
+    const expectedH = expectedSpan.heightCells * tileSize;
+    const matchedWideDraw = drawCalls.some(
+      (c) => Math.abs(c.dw - expectedW) <= 1.5 && Math.abs(c.dh - expectedH) <= 1.5,
+    );
+    assert.ok(
+      matchedWideDraw,
+      `Expected runtime to draw wide decor at exact 1:1 scale (~${expectedW.toFixed(1)}x${expectedH.toFixed(1)}), saw widths: ${drawCalls.map((c) => c.dw.toFixed(1)).join(', ')}`,
+    );
+
+    engine!.setControl?.('right', true);
+    stepRafFrames(240);
+    const st = engine!.getState();
+    assert.equal(st.lives, 3);
+    assert.equal(st.mode, 'victory');
+  } finally {
+    engine?.destroy();
+    g.document = prevDoc;
+    g.Image = prevImg;
+    g.performance = prevPerf;
+    g.requestAnimationFrame = prevRaf;
+    g.cancelAnimationFrame = prevCaf;
+  }
+});

@@ -1135,6 +1135,7 @@ export interface Lesson3ProgressState {
   customDecorCategoryId?: string;
   customDecorTitle?: string;
   customDecorFormat?: 'square' | 'vertical' | 'horizontal';
+  customDecorPlacement?: DecorPlacementMode;
   customDecorTestedInGrid?: boolean;
   customPanoramaAssetId?: string;
   customPanoramaRef?: string;

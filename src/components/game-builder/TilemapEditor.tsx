@@ -104,6 +104,7 @@ import {
   resolveEffectiveHeroConfig,
 } from '../../utils/heroConfig';
 import {
+  DECOR_TRANSFORM_LIMITS,
   computeProportionalPlatformFit,
   inferDefaultDecorPlacement,
   mapSampledBoundsToNaturalRect,
@@ -1940,7 +1941,10 @@ export function TilemapEditor({
         visualScale?: number;
         visualOffsetX?: number;
         visualOffsetY?: number;
+        surfaceOffsetPx?: number;
         globalAlpha?: number;
+        maxScale?: number;
+        minScale?: number;
       },
     ) => {
       const src = resolveSrcForRef(ref);
@@ -1949,9 +1953,11 @@ export function TilemapEditor({
       const bounds = cropOpaque
         ? getOpaqueBoundsForImg(img, imgBoundsCacheRef.current)
         : { sx: 0, sy: 0, sw: img.naturalWidth, sh: img.naturalHeight };
-      const vScale = Math.max(0.5, Math.min(1.8, visualCfg?.visualScale ?? 1));
+      const minS = visualCfg?.minScale ?? 0.5;
+      const maxS = visualCfg?.maxScale ?? 1.8;
+      const vScale = Math.max(minS, Math.min(maxS, visualCfg?.visualScale ?? 1));
       const vOffX = (visualCfg?.visualOffsetX ?? 0) * unitScale;
-      const vOffY = (visualCfg?.visualOffsetY ?? 0) * unitScale;
+      const vOffY = ((visualCfg?.visualOffsetY ?? 0) + (visualCfg?.surfaceOffsetPx ?? 0)) * unitScale;
       const scale = Math.min(w / Math.max(1, bounds.sw), h / Math.max(1, bounds.sh)) * vScale;
       const dw = bounds.sw * scale;
       const dh = bounds.sh * scale;
@@ -1971,15 +1977,18 @@ export function TilemapEditor({
     const resolveDecorPlacementForCell = (c: TilemapCell) =>
       c.decorPlacement ?? objSettings[c.ref]?.decorPlacement ?? inferDefaultDecorPlacement(c.ref);
 
-    // 2A. Background Decor pass (behind solid terrain & platforms)
+    // 2A. Background Decor pass (behind solid terrain & platforms, bottom-anchored to match runtime)
     for (const c of decorCells) {
       if (resolveDecorPlacementForCell(c) !== 'background') continue;
       const os = objSettings[c.ref];
-      drawSpriteFlush(c.ref, c.col * cellPx + 2, c.row * cellPx + 2, cellPx - 4, cellPx - 2, false, true, {
+      drawSpriteFlush(c.ref, c.col * cellPx, c.row * cellPx, cellPx, cellPx, true, true, {
         visualScale: os?.visualScale,
         visualOffsetX: os?.visualOffsetX,
         visualOffsetY: os?.visualOffsetY,
+        surfaceOffsetPx: os?.surfaceOffsetPx,
         globalAlpha: 0.88,
+        minScale: DECOR_TRANSFORM_LIMITS.minScale,
+        maxScale: DECOR_TRANSFORM_LIMITS.maxScale,
       });
     }
 
@@ -2165,7 +2174,7 @@ export function TilemapEditor({
       }
     }
 
-    // 3.5 Ground, Platform & Floating Decor pass (honors decorPlacement & visual transforms)
+    // 3.5 Ground, Platform & Floating Decor pass (honors decorPlacement & full-range visual transforms)
     for (const c of decorCells) {
       const dPlacement = resolveDecorPlacementForCell(c);
       if (dPlacement === 'background') continue;
@@ -2173,16 +2182,19 @@ export function TilemapEditor({
       const isFloating = dPlacement === 'floating';
       drawSpriteFlush(
         c.ref,
-        c.col * cellPx + 2,
-        c.row * cellPx + (isFloating ? 0 : 2),
-        cellPx - 4,
-        isFloating ? cellPx : cellPx - 2,
+        c.col * cellPx,
+        c.row * cellPx,
+        cellPx,
+        cellPx,
         !isFloating,
         true,
         {
           visualScale: os?.visualScale,
           visualOffsetX: os?.visualOffsetX,
           visualOffsetY: os?.visualOffsetY,
+          surfaceOffsetPx: os?.surfaceOffsetPx,
+          minScale: DECOR_TRANSFORM_LIMITS.minScale,
+          maxScale: DECOR_TRANSFORM_LIMITS.maxScale,
         },
       );
     }
@@ -2255,11 +2267,15 @@ export function TilemapEditor({
       ctx.restore();
 
       const charCfg = project.runnerGame.character;
+      const resolvedHeroGp = resolveEffectiveHeroConfig(project, levelIndex);
       const heroScale = Math.max(0.6, Math.min(1.8, charCfg.scale ?? 1));
       const heroBaseY = charCfg.baselineOffset ?? charCfg.spriteSettings?.offsetY ?? 0;
       const heroOffX = charCfg.spriteSettings?.offsetX ?? 0;
-      const heroBoxW = cellPx * 1.38 * heroScale;
-      const heroBoxH = cellPx * 1.58 * heroScale;
+      const heroBoxH = cellPx * resolvedHeroGp.heightCells * 1.06 * heroScale;
+      const heroBoxW = Math.max(
+        cellPx * resolvedHeroGp.widthCells * 1.48 * heroScale,
+        heroBoxH * 1.02,
+      );
       const drewHero = drawSpriteFlush(
         heroIdleRef,
         sx + (cellPx - heroBoxW) / 2,

@@ -29,7 +29,11 @@ import {
   measureHtmlImageOpaqueBounds,
 } from '../../utils/characterSprites';
 import {
+  DECOR_TRANSFORM_LIMITS,
+  OBJECT_TRANSFORM_LIMITS,
+  computeDecorRenderedCellSpan,
   computeProportionalPlatformFit,
+  computeSmartDefaultDecorScale,
   mapSampledBoundsToNaturalRect,
 } from '../../utils/platformNormalization';
 
@@ -83,6 +87,14 @@ export interface UnifiedAssetTransformEditorProps {
   onChange: (next: UnifiedAssetTransformValue) => void;
   /** Optional hero reference image to compare scale & feet placement on platforms/decor/objects */
   heroReferenceSrc?: string;
+  /** Optional hero metrics matching runtime getHeroGameplay() + character.scale for 1:1 scale parity */
+  heroReferenceMetrics?: {
+    scale?: number;
+    widthCells?: number;
+    heightCells?: number;
+    baselineOffset?: number;
+    stateScale?: number;
+  };
   /** Optional hero pose list for Hero mode (Idle / Run / Jump / Fall / Attack) */
   heroPoseOptions?: HeroPreviewPoseOption[];
   /** Controlled active hero pose id */
@@ -185,6 +197,7 @@ export function UnifiedAssetTransformEditor({
   value,
   onChange,
   heroReferenceSrc,
+  heroReferenceMetrics,
   heroPoseOptions,
   activeHeroPoseId,
   onSelectHeroPose,
@@ -266,10 +279,15 @@ export function UnifiedAssetTransformEditor({
     };
   }, [effectiveMainSrc, heroReferenceSrc, platformSurfaceSrc, ghostPoseSrc]);
 
-  const visualScale = Math.max(0.5, Math.min(1.8, value.visualScale ?? 1));
-  const visualOffsetX = Math.max(-40, Math.min(40, value.visualOffsetX ?? 0));
-  const visualOffsetY = Math.max(-40, Math.min(40, value.visualOffsetY ?? 0));
-  const surfaceOffsetPx = Math.max(-28, Math.min(28, value.surfaceOffsetPx ?? 0));
+  const isDecorMode = mode === 'decor';
+  const limits = isDecorMode ? DECOR_TRANSFORM_LIMITS : OBJECT_TRANSFORM_LIMITS;
+  const visualScale = Math.max(limits.minScale, Math.min(limits.maxScale, value.visualScale ?? 1));
+  const visualOffsetX = Math.max(limits.minOffset, Math.min(limits.maxOffset, value.visualOffsetX ?? 0));
+  const visualOffsetY = Math.max(limits.minOffset, Math.min(limits.maxOffset, value.visualOffsetY ?? 0));
+  const surfaceOffsetPx = Math.max(
+    limits.minSurfaceOffset,
+    Math.min(limits.maxSurfaceOffset, value.surfaceOffsetPx ?? 0),
+  );
   const baselineOffset = Math.max(-24, Math.min(24, value.baselineOffset ?? 0));
   const decorPlacement: DecorPlacementMode = value.decorPlacement ?? 'ground';
 
@@ -310,10 +328,10 @@ export function UnifiedAssetTransformEditor({
     if (!ctx) return;
 
     const W =
-      mode === 'hero' || mode === 'platform'
+      mode === 'hero' || mode === 'platform' || isDecorMode
         ? compact
-          ? 440
-          : 520
+          ? 480
+          : 560
         : compact
           ? 420
           : 480;
@@ -326,9 +344,13 @@ export function UnifiedAssetTransformEditor({
           ? compact
             ? 268
             : 316
-          : compact
-            ? 220
-            : 256;
+          : isDecorMode
+            ? compact
+              ? 290
+              : 340
+            : compact
+              ? 220
+              : 256;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -353,7 +375,15 @@ export function UnifiedAssetTransformEditor({
       }
     }
 
-    const cellPx =
+    const mainOpaqueBounds =
+      isDecorMode && loadedImgs.main && loadedImgs.main.complete && loadedImgs.main.naturalWidth > 0
+        ? computeImageOpaqueRect(loadedImgs.main)
+        : null;
+    const decorSpan = mainOpaqueBounds
+      ? computeDecorRenderedCellSpan(mainOpaqueBounds.w, mainOpaqueBounds.h, visualScale)
+      : null;
+
+    let cellPx =
       mode === 'platform'
         ? spanCols === 3
           ? compact
@@ -366,18 +396,30 @@ export function UnifiedAssetTransformEditor({
           ? compact
             ? 72
             : 84
-          : 96;
+          : isDecorMode
+            ? compact
+              ? 48
+              : 56
+            : 96;
+    if (isDecorMode && decorSpan) {
+      const fitCellW = (W * (showHeroRef ? 0.66 : 0.84)) / Math.max(1, decorSpan.widthCells);
+      const fitCellH = (H * 0.72) / Math.max(1, decorSpan.heightCells);
+      cellPx = Math.max(26, Math.min(cellPx, Math.floor(Math.min(fitCellW, fitCellH))));
+    }
     const unitScale = cellPx / 96;
     const totalBoxW = spanCols * cellPx;
-    const boxX = Math.round((W - totalBoxW) / 2);
+    const boxX = isDecorMode && showHeroRef
+      ? Math.round(W * 0.58 - totalBoxW / 2)
+      : Math.round((W - totalBoxW) / 2);
     const groundTopY =
       mode === 'platform'
         ? Math.round(H * 0.56)
         : mode === 'hero'
           ? Math.round(H * 0.8)
-          : Math.round(H * 0.72);
-    const isFloatingDecor =
-      mode === 'decor' && (decorPlacement === 'floating' || decorPlacement === 'background');
+          : isDecorMode
+            ? Math.round(H * 0.82)
+            : Math.round(H * 0.72);
+    const isFloatingDecor = isDecorMode && decorPlacement === 'floating';
     const isAirEnemy = mode === 'enemy' && enemyMovementType === 'air';
     const boxY =
       mode === 'platform'
@@ -613,23 +655,24 @@ export function UnifiedAssetTransformEditor({
           heroFootLineY = footY;
         } else {
           const anchorBottom =
-            mode === 'decor'
+            isDecorMode
               ? !isFloatingDecor
               : mode === 'enemy'
                 ? !isAirEnemy
                 : mode !== 'collectible';
-          const availW = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
-          const availH = mode === 'collectible' ? cellPx * 0.72 : cellPx * 0.96;
+          const availW = mode === 'collectible' ? cellPx * 0.72 : isDecorMode ? cellPx : cellPx * 0.96;
+          const availH = mode === 'collectible' ? cellPx * 0.72 : isDecorMode ? cellPx : cellPx * 0.96;
           const baseScale = Math.min(availW / Math.max(1, mb.w), availH / Math.max(1, mb.h));
           const finalScale = baseScale * visualScale;
           const drawW = mb.w * finalScale;
           const drawH = mb.h * finalScale;
           const baseCenterX = boxX + totalBoxW / 2 + visualOffsetX * unitScale;
           const drawX = baseCenterX - drawW / 2;
+          const decorYShift = isDecorMode ? surfaceOffsetPx + visualOffsetY : visualOffsetY;
           const drawY = anchorBottom
-            ? groundTopY - drawH + visualOffsetY * unitScale
-            : boxY + (cellPx - drawH) / 2 + visualOffsetY * unitScale;
-          if (mode === 'decor' && decorPlacement === 'background') {
+            ? groundTopY - drawH + decorYShift * unitScale
+            : boxY + (cellPx - drawH) / 2 + decorYShift * unitScale;
+          if (isDecorMode && decorPlacement === 'background') {
             ctx.globalAlpha = 0.88;
           }
           ctx.drawImage(mainImg, mb.x, mb.y, mb.w, mb.h, drawX, drawY, drawW, drawH);
@@ -639,22 +682,37 @@ export function UnifiedAssetTransformEditor({
       ctx.restore();
     }
 
-    // 5. Optional Hero Reference on Platform / Decor / Object
+    // 5. Optional Hero Reference on Platform / Decor / Object (exact 1:1 runtime proportions)
     if (showHeroRef && mode !== 'hero') {
       const refHeroImg = loadedImgs.hero;
-      const heroTargetH = Math.round(cellPx * 1.45);
-      const heroMaxW = Math.round(cellPx * 1.18);
+      const refScale = Math.max(0.6, Math.min(1.8, heroReferenceMetrics?.scale ?? 1));
+      const refWCells = heroReferenceMetrics?.widthCells ?? 0.76;
+      const refHCells = heroReferenceMetrics?.heightCells ?? 1.56;
+      const refStateScale = heroReferenceMetrics?.stateScale ?? 1;
+      const heroTargetH = Math.round(cellPx * refHCells * 1.06 * refScale);
+      const heroMaxW = Math.max(
+        Math.round(cellPx * refWCells * 1.48 * refScale),
+        Math.round(heroTargetH * 1.02),
+      );
+      const heroBaseAnchorLeft = drawnRect ? Math.min(boxX, drawnRect.x) : boxX;
       const heroCenterX =
         mode === 'platform'
           ? boxX + totalBoxW * (spanCols === 1 ? 0.52 : 0.36)
-          : boxX - 42;
+          : isDecorMode
+            ? Math.max(
+                cellPx * 0.78,
+                Math.min(boxX - cellPx * 0.75, heroBaseAnchorLeft - cellPx * 0.68),
+              )
+            : boxX - 42;
       if (refHeroImg && refHeroImg.complete && refHeroImg.naturalWidth > 0) {
         const hb = computeImageOpaqueRect(refHeroImg);
-        const hs = Math.min(heroMaxW / Math.max(1, hb.w), heroTargetH / Math.max(1, hb.h));
+        const hs =
+          Math.min(heroMaxW / Math.max(1, hb.w), heroTargetH / Math.max(1, hb.h)) * refStateScale;
         const hw = hb.w * hs;
         const hh = hb.h * hs;
+        const refFootOffset = (heroReferenceMetrics?.baselineOffset ?? 0) * unitScale;
         ctx.save();
-        ctx.globalAlpha = mode === 'decor' ? 0.82 : 0.95;
+        ctx.globalAlpha = isDecorMode && decorPlacement !== 'background' ? 0.88 : 0.96;
         ctx.drawImage(
           refHeroImg,
           hb.x,
@@ -662,7 +720,7 @@ export function UnifiedAssetTransformEditor({
           hb.w,
           hb.h,
           heroCenterX - hw / 2,
-          groundTopY - hh,
+          groundTopY - hh + refFootOffset,
           hw,
           hh,
         );
@@ -673,8 +731,8 @@ export function UnifiedAssetTransformEditor({
         ctx.fillStyle = 'rgba(32, 181, 167, 0.25)';
         ctx.strokeStyle = '#116E67';
         ctx.lineWidth = 1.5;
-        const silW = 36;
-        const silH = Math.round(cellPx * 1.15);
+        const silW = Math.round(cellPx * 0.82);
+        const silH = heroTargetH;
         ctx.fillRect(heroCenterX - silW / 2, groundTopY - silH, silW, silH);
         ctx.strokeRect(heroCenterX - silW / 2, groundTopY - silH, silW, silH);
         ctx.restore();
@@ -740,24 +798,25 @@ export function UnifiedAssetTransformEditor({
 
     // 8. Real game scale badge
     ctx.save();
-    ctx.fillStyle = 'rgba(38, 61, 69, 0.78)';
-    ctx.fillRect(8, 8, isPoseAlignMode ? 210 : 148, 18);
+    const badgeLabel = isPoseAlignMode
+      ? `Размер позы: ${Math.round(poseScale * 100)}% · X ${poseOffsetX} · Y ${poseOffsetY}`
+      : isDecorMode && decorSpan
+        ? `Масштаб: ${Math.round(visualScale * 100)}% · ${decorSpan.widthCells}×${decorSpan.heightCells} кл`
+        : `Масштаб: ${Math.round(visualScale * 100)}% · 1 кл`;
+    ctx.fillStyle = 'rgba(38, 61, 69, 0.82)';
+    ctx.fillRect(8, 8, isPoseAlignMode || (isDecorMode && decorSpan) ? 212 : 148, 18);
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '700 10px Onest, sans-serif';
-    ctx.fillText(
-      isPoseAlignMode
-        ? `Размер позы: ${Math.round(poseScale * 100)}% · X ${poseOffsetX} · Y ${poseOffsetY}`
-        : `Масштаб: ${Math.round(visualScale * 100)}% · 1 кл`,
-      14,
-      20,
-    );
+    ctx.fillText(badgeLabel, 14, 20);
     ctx.restore();
   }, [
     compact,
     backdropTone,
     mode,
+    isDecorMode,
     isPoseAlignMode,
     heroPoseAlign,
+    heroReferenceMetrics,
     alignVirtualSize,
     poseOffsetX,
     poseOffsetY,
@@ -832,8 +891,8 @@ export function UnifiedAssetTransformEditor({
     } else {
       onChange({
         ...value,
-        visualOffsetX: Math.max(-40, Math.min(40, drag.initOffsetX + dx)),
-        visualOffsetY: Math.max(-40, Math.min(40, drag.initOffsetY + dy)),
+        visualOffsetX: Math.max(limits.minOffset, Math.min(limits.maxOffset, drag.initOffsetX + dx)),
+        visualOffsetY: Math.max(limits.minOffset, Math.min(limits.maxOffset, drag.initOffsetY + dy)),
       });
     }
   };
@@ -847,6 +906,14 @@ export function UnifiedAssetTransformEditor({
     }
   };
 
+  const getRecommendedScale = () => {
+    if (isDecorMode && loadedImgs.main && loadedImgs.main.naturalWidth > 0) {
+      const mb = computeImageOpaqueRect(loadedImgs.main);
+      return computeSmartDefaultDecorScale(mb.w, mb.h);
+    }
+    return 1;
+  };
+
   const handleResetPlacement = () => {
     if (isPoseAlignMode && heroPoseAlign) {
       heroPoseAlign.onChangePoseMeta({ offsetX: 0, offsetY: 0, scale: 1 });
@@ -854,7 +921,7 @@ export function UnifiedAssetTransformEditor({
     }
     onChange({
       ...value,
-      visualScale: 1,
+      visualScale: isDecorMode ? getRecommendedScale() : 1,
       visualOffsetX: 0,
       visualOffsetY: 0,
       surfaceOffsetPx: 0,
@@ -869,12 +936,12 @@ export function UnifiedAssetTransformEditor({
     }
     onChange({
       ...value,
-      visualScale: 1,
+      visualScale: isDecorMode ? getRecommendedScale() : 1,
       visualOffsetX: 0,
       visualOffsetY: 0,
       surfaceOffsetPx: 0,
       ...(mode === 'hero' ? { baselineOffset: 0 } : {}),
-      ...(mode === 'decor' && !value.decorPlacement ? { decorPlacement: 'ground' } : {}),
+      ...(isDecorMode && !value.decorPlacement ? { decorPlacement: 'ground' } : {}),
     });
   };
 
@@ -889,7 +956,8 @@ export function UnifiedAssetTransformEditor({
       heroPoseAlign.onChangePoseMeta({ offsetX: poseOffsetX, offsetY: poseOffsetY, scale: nextScale });
       return;
     }
-    const next = Math.round(Math.max(0.5, Math.min(1.8, visualScale + delta)) * 100) / 100;
+    const next =
+      Math.round(Math.max(limits.minScale, Math.min(limits.maxScale, visualScale + delta)) * 100) / 100;
     onChange({ ...value, visualScale: next });
   };
 
@@ -918,7 +986,7 @@ export function UnifiedAssetTransformEditor({
     }
     onChange({
       ...value,
-      visualOffsetY: Math.max(-40, Math.min(40, visualOffsetY + delta)),
+      visualOffsetY: Math.max(limits.minOffset, Math.min(limits.maxOffset, visualOffsetY + delta)),
     });
   };
 
@@ -933,7 +1001,7 @@ export function UnifiedAssetTransformEditor({
     }
     onChange({
       ...value,
-      visualOffsetX: Math.max(-40, Math.min(40, visualOffsetX + delta)),
+      visualOffsetX: Math.max(limits.minOffset, Math.min(limits.maxOffset, visualOffsetX + delta)),
     });
   };
 
@@ -1200,7 +1268,7 @@ export function UnifiedAssetTransformEditor({
             <button
               type="button"
               aria-label="Уменьшить размер"
-              onClick={() => stepSize(-0.05)}
+              onClick={() => stepSize(isDecorMode && !isPoseAlignMode ? -0.2 : -0.05)}
               className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] font-extrabold cursor-pointer shrink-0"
             >
               −
@@ -1208,9 +1276,9 @@ export function UnifiedAssetTransformEditor({
             <input
               type="range"
               aria-label={isPoseAlignMode ? 'Точный размер этой позы' : 'Размер объекта'}
-              min={isPoseAlignMode ? SPRITE_SETTINGS_LIMITS.minStateScale : 0.5}
-              max={isPoseAlignMode ? SPRITE_SETTINGS_LIMITS.maxStateScale : 1.8}
-              step={isPoseAlignMode ? 0.05 : 0.02}
+              min={isPoseAlignMode ? SPRITE_SETTINGS_LIMITS.minStateScale : limits.minScale}
+              max={isPoseAlignMode ? SPRITE_SETTINGS_LIMITS.maxStateScale : limits.maxScale}
+              step={isPoseAlignMode ? 0.05 : isDecorMode ? 0.05 : 0.02}
               value={isPoseAlignMode ? poseScale : visualScale}
               onChange={(e) => {
                 const nextScale = Number(e.target.value);
@@ -1229,12 +1297,33 @@ export function UnifiedAssetTransformEditor({
             <button
               type="button"
               aria-label="Увеличить размер"
-              onClick={() => stepSize(0.05)}
+              onClick={() => stepSize(isDecorMode && !isPoseAlignMode ? 0.2 : 0.05)}
               className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] font-extrabold cursor-pointer shrink-0"
             >
               +
             </button>
           </div>
+          {isDecorMode && !isPoseAlignMode && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {[1, 2, 3, 4, 5].map((presetVal) => {
+                const active = Math.abs(visualScale - presetVal) < 0.06;
+                return (
+                  <button
+                    key={presetVal}
+                    type="button"
+                    onClick={() => onChange({ ...value, visualScale: presetVal })}
+                    className={`px-2 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                        : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                    }`}
+                  >
+                    {presetVal * 100}%
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {isPoseAlignMode && heroPoseAlign && (
             <div className="pt-2 border-t border-[#EDF3F2] space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-bold text-[#263D45] tabular-nums">
@@ -1375,7 +1464,7 @@ export function UnifiedAssetTransformEditor({
                 <button
                   type="button"
                   aria-label="Сдвинуть влево"
-                  onClick={() => nudgeX(-2)}
+                  onClick={() => nudgeX(isDecorMode ? -6 : -2)}
                   className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
@@ -1383,7 +1472,7 @@ export function UnifiedAssetTransformEditor({
                 <button
                   type="button"
                   aria-label="Сдвинуть вправо"
-                  onClick={() => nudgeX(2)}
+                  onClick={() => nudgeX(isDecorMode ? 6 : 2)}
                   className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer"
                 >
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -1391,7 +1480,7 @@ export function UnifiedAssetTransformEditor({
                 <button
                   type="button"
                   aria-label="Поднять вверх"
-                  onClick={() => nudgeY(-2)}
+                  onClick={() => nudgeY(isDecorMode ? -6 : -2)}
                   className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer"
                 >
                   <ArrowUp className="w-3.5 h-3.5" />
@@ -1399,7 +1488,7 @@ export function UnifiedAssetTransformEditor({
                 <button
                   type="button"
                   aria-label="Опустить вниз"
-                  onClick={() => nudgeY(2)}
+                  onClick={() => nudgeY(isDecorMode ? 6 : 2)}
                   className="w-8 h-8 rounded-lg border border-[#DFE9E7] bg-white hover:border-[#20B5A7] inline-flex items-center justify-center cursor-pointer"
                 >
                   <ArrowDown className="w-3.5 h-3.5" />

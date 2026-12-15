@@ -58,7 +58,9 @@ import {
   getPlatformShapeSvgDataUrl,
   getPlatformSizeSvgDataUrl,
 } from '../../utils/platformVisuals';
+import { resolveEffectiveHeroConfig } from '../../utils/heroConfig';
 import {
+  computeSmartDefaultDecorScale,
   inferDefaultDecorPlacement,
   normalizeObjectSpriteFile,
   normalizePlatformImageFile,
@@ -608,7 +610,10 @@ export function CustomObjectCreatorModal({
             aspectWarning: norm.aspectEvaluation.warning,
           });
         } else if (category !== 'block' && !rep.isJpeg && rep.hasAlpha) {
-          const normObj = await normalizeObjectSpriteFile(mainFile);
+          const normObj = await normalizeObjectSpriteFile(
+            mainFile,
+            category === 'decor' ? 768 : 512,
+          );
           if (!active) return;
           createdSpriteNormUrl = URL.createObjectURL(normObj.file);
           setNormalizedSpriteFile(normObj.file);
@@ -616,6 +621,18 @@ export function CustomObjectCreatorModal({
           setNormalizedBlockFile(null);
           setNormalizedBlockUrl('');
           setNormalizedBlockDims(null);
+          if (category === 'decor') {
+            const smartScale = computeSmartDefaultDecorScale(
+              normObj.normalizedWidth,
+              normObj.normalizedHeight,
+            );
+            setTransformValue((prev) => ({
+              ...prev,
+              visualScale: smartScale,
+              visualOffsetX: 0,
+              visualOffsetY: 0,
+            }));
+          }
         } else {
           setNormalizedBlockFile(null);
           setNormalizedBlockUrl('');
@@ -1464,6 +1481,17 @@ export function CustomObjectCreatorModal({
                   imageSrc={normalizedBlockUrl || normalizedSpriteUrl || mainPreviewUrl}
                   imageAlt={name || 'Объект'}
                   heroReferenceSrc={heroRefUrl}
+                  heroReferenceMetrics={(() => {
+                    const hgp = resolveEffectiveHeroConfig(project, 0);
+                    const ch = project.runnerGame.character;
+                    return {
+                      scale: ch.scale ?? 1,
+                      widthCells: hgp.widthCells,
+                      heightCells: hgp.heightCells,
+                      baselineOffset: ch.baselineOffset ?? ch.spriteSettings?.offsetY ?? 0,
+                      stateScale: ch.spriteSettings?.perStateMeta?.idle?.scale ?? 1,
+                    };
+                  })()}
                   platformSurfaceSrc={surfaceRefUrl}
                   platformSize={category === 'block' ? platformSize : undefined}
                   enemyMovementType={

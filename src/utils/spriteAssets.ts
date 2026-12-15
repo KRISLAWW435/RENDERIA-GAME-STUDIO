@@ -730,6 +730,23 @@ async function sliceSpriteCanvas(spec: SpriteSliceSpec): Promise<HTMLCanvasEleme
     if (spec.removeWhiteBg) {
       keyOuterWhiteBackground(ctx, canvas.width, canvas.height);
     }
+    if (spec.cropBoxRatio) {
+      const rx = Math.max(0, Math.min(1, spec.cropBoxRatio.x));
+      const ry = Math.max(0, Math.min(1, spec.cropBoxRatio.y));
+      const rw = Math.max(0.01, Math.min(1 - rx, spec.cropBoxRatio.w));
+      const rh = Math.max(0.01, Math.min(1 - ry, spec.cropBoxRatio.h));
+      const sx = Math.round(canvas.width * rx);
+      const sy = Math.round(canvas.height * ry);
+      const sw = Math.max(1, Math.round(canvas.width * rw));
+      const sh = Math.max(1, Math.round(canvas.height * rh));
+      const cropped = document.createElement('canvas');
+      cropped.width = sw;
+      cropped.height = sh;
+      const cCtx = cropped.getContext('2d');
+      if (!cCtx) throw new Error('Canvas 2D недоступен');
+      cCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      return cropped;
+    }
     if (spec.cropHeightRatio && spec.cropHeightRatio > 0 && spec.cropHeightRatio < 1) {
       const cropped = document.createElement('canvas');
       cropped.width = canvas.width;

@@ -621,3 +621,69 @@ export function inferDefaultDecorPlacement(
   return 'ground';
 }
 
+export const DECOR_TRANSFORM_LIMITS = {
+  minScale: 0.4,
+  maxScale: 6.0,
+  minOffset: -160,
+  maxOffset: 160,
+  minSurfaceOffset: -64,
+  maxSurfaceOffset: 64,
+} as const;
+
+export const OBJECT_TRANSFORM_LIMITS = {
+  minScale: 0.5,
+  maxScale: 1.8,
+  minOffset: -40,
+  maxOffset: 40,
+  minSurfaceOffset: -28,
+  maxSurfaceOffset: 28,
+} as const;
+
+/**
+ * Computes a natural initial visualScale for decor sprites so wide horizontal (16:9)
+ * ruins/hedges and tall vertical (3:4) trees/columns look proportional beside the hero
+ * instead of collapsing inside a 1x1 cell box, while preserving 1.0 for compact 1:1 decor.
+ */
+export function computeSmartDefaultDecorScale(
+  natW: number,
+  natH: number,
+  formatId?: 'square' | 'vertical' | 'horizontal',
+): number {
+  const safeW = Math.max(1, natW || 1);
+  const safeH = Math.max(1, natH || 1);
+  const aspect = safeW / safeH;
+
+  if (aspect >= 1.45 || (formatId === 'horizontal' && aspect >= 1.25)) {
+    const raw = 1.72 * Math.min(2.6, Math.max(1.5, aspect));
+    const rounded = Math.round(raw * 20) / 20;
+    return Number(Math.max(2.6, Math.min(4.5, rounded)).toFixed(2));
+  }
+
+  if (aspect <= 0.82 || (formatId === 'vertical' && aspect <= 0.92)) {
+    return 2.4;
+  }
+
+  return 1;
+}
+
+/**
+ * Returns the exact width & height in grid cells that a decor sprite occupies
+ * in both the Transform Editor, Tilemap Editor, and Live Game Engine.
+ */
+export function computeDecorRenderedCellSpan(
+  natW: number,
+  natH: number,
+  visualScale = 1,
+): { widthCells: number; heightCells: number } {
+  const safeW = Math.max(1, natW || 1);
+  const safeH = Math.max(1, natH || 1);
+  const vScale = Math.max(
+    DECOR_TRANSFORM_LIMITS.minScale,
+    Math.min(DECOR_TRANSFORM_LIMITS.maxScale, Number(visualScale) || 1),
+  );
+  const baseScale = Math.min(1 / safeW, 1 / safeH);
+  return {
+    widthCells: Number((safeW * baseScale * vScale).toFixed(2)),
+    heightCells: Number((safeH * baseScale * vScale).toFixed(2)),
+  };
+}

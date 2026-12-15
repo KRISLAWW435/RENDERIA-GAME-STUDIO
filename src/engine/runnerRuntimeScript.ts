@@ -5679,16 +5679,18 @@ export const STANDALONE_RUNNER_JS = `
       }
     }
 
-    function drawObjectContain(img, x, y, boxW, boxH, anchorBottom, visCfg) {
+    function drawObjectContain(img, x, y, boxW, boxH, anchorBottom, visCfg, maxVScale) {
       var sb = getSpriteContentBounds(img);
       var sx = sb ? sb.x : 0;
       var sy = sb ? sb.y : 0;
       var natW = Math.max(1, (sb && sb.w) || img.naturalWidth || boxW);
       var natH = Math.max(1, (sb && sb.h) || img.naturalHeight || boxH);
-      var vScale = visCfg ? clampNum(Number(visCfg.visualScale) || 1, 0.5, 1.8) : 1;
+      var capVScale = (typeof maxVScale === 'number' && maxVScale > 0) ? maxVScale : 1.8;
+      var minVScale = capVScale > 2 ? 0.4 : 0.5;
+      var vScale = visCfg ? clampNum(Number(visCfg.visualScale) || 1, minVScale, capVScale) : 1;
       var vUnit = Math.max(20, state.tileSize || 45) / 96;
       var vOffX = visCfg ? (Number(visCfg.visualOffsetX) || 0) * vUnit : 0;
-      var vOffY = visCfg ? (Number(visCfg.visualOffsetY) || 0) * vUnit : 0;
+      var vOffY = visCfg ? ((Number(visCfg.visualOffsetY) || 0) + (Number(visCfg.surfaceOffsetPx) || 0)) * vUnit : 0;
       var scale = Math.min(boxW / natW, boxH / natH) * vScale;
       var dw = natW * scale;
       var dh = natH * scale;
@@ -6849,12 +6851,13 @@ export const STANDALONE_RUNNER_JS = `
           var dPlaceBg = dtileBg.decorPlacement || (objSettings[dtileBg.ref] && objSettings[dtileBg.ref].decorPlacement) || inferRuntimeDecorPlacement(dtileBg.ref);
           if (dPlaceBg !== 'background') continue;
           var dxBg = dtileBg.x - state.scrollX;
-          if (dxBg < -dtileBg.w - 20 || dxBg > W + 20) continue;
+          var bgCullPad = Math.max(dtileBg.w * 4.5, 280);
+          if (dxBg < -bgCullPad || dxBg > W + bgCullPad) continue;
           var dImgBg = getImg(dtileBg.ref);
           if (dImgBg && dImgBg.complete && dImgBg.naturalWidth > 0) {
             ctx.save();
             ctx.globalAlpha = 0.88;
-            drawObjectContain(dImgBg, dxBg, dtileBg.y, dtileBg.w, dtileBg.h, false, objSettings[dtileBg.ref]);
+            drawObjectContain(dImgBg, dxBg, dtileBg.y, dtileBg.w, dtileBg.h, true, objSettings[dtileBg.ref], 6.0);
             ctx.restore();
           }
         }
@@ -7144,10 +7147,11 @@ export const STANDALONE_RUNNER_JS = `
           var dPlace = dtile.decorPlacement || (objSettings[dtile.ref] && objSettings[dtile.ref].decorPlacement) || inferRuntimeDecorPlacement(dtile.ref);
           if (dPlace === 'background') continue;
           var dx = dtile.x - state.scrollX;
-          if (dx < -dtile.w - 20 || dx > W + 20) continue;
+          var dCullPad = Math.max(dtile.w * 4.5, 280);
+          if (dx < -dCullPad || dx > W + dCullPad) continue;
           var dImg = getImg(dtile.ref);
           if (dImg && dImg.complete && dImg.naturalWidth > 0) {
-            drawObjectContain(dImg, dx, dtile.y, dtile.w, dtile.h, dPlace !== 'floating', objSettings[dtile.ref]);
+            drawObjectContain(dImg, dx, dtile.y, dtile.w, dtile.h, dPlace !== 'floating', objSettings[dtile.ref], 6.0);
           }
         }
 
@@ -8765,6 +8769,57 @@ export const STANDALONE_RUNNER_JS = `
         }
         if (state.mode !== 'playing' || prevLevelCount !== projectConfig.levels.length) {
           buildLevelEntities(currentLevel());
+        } else {
+          var liveLvl = currentLevel();
+          var liveTm = liveLvl && liveLvl.tilemap;
+          var liveObjSet = projectConfig.objectSettings || {};
+          if (liveTm) {
+            var liveTs = liveTm.tileSize || state.tileSize || 45;
+            var liveCols = liveTm.cols || 40;
+            var liveRows = liveTm.rows || 12;
+            var nextDecor = [];
+            if (Array.isArray(liveTm.cells)) {
+              for (var lci = 0; lci < liveTm.cells.length; lci++) {
+                var lc = liveTm.cells[lci];
+                if (!lc || !lc.ref || lc.kind !== 'decor') continue;
+                var lCol = Math.floor(Number(lc.col));
+                var lRow = Math.floor(Number(lc.row));
+                if (lCol < 0 || lCol >= liveCols || lRow < 0 || lRow >= liveRows) continue;
+                var lSet = liveObjSet[lc.ref] || {};
+                nextDecor.push({
+                  col: lCol,
+                  row: lRow,
+                  x: lCol * liveTs,
+                  y: lRow * liveTs,
+                  w: liveTs,
+                  h: liveTs,
+                  ref: lc.ref,
+                  decorPlacement: lc.decorPlacement || lSet.decorPlacement || inferRuntimeDecorPlacement(lc.ref)
+                });
+              }
+            }
+            if (Array.isArray(liveTm.decorCells)) {
+              for (var ldci = 0; ldci < liveTm.decorCells.length; ldci++) {
+                var ldc = liveTm.decorCells[ldci];
+                if (!ldc || !ldc.ref) continue;
+                var ldCol = Math.floor(Number(ldc.col));
+                var ldRow = Math.floor(Number(ldc.row));
+                if (ldCol < 0 || ldCol >= liveCols || ldRow < 0 || ldRow >= liveRows) continue;
+                var ldSet = liveObjSet[ldc.ref] || {};
+                nextDecor.push({
+                  col: ldCol,
+                  row: ldRow,
+                  x: ldCol * liveTs,
+                  y: ldRow * liveTs,
+                  w: liveTs,
+                  h: liveTs,
+                  ref: ldc.ref,
+                  decorPlacement: ldc.decorPlacement || ldSet.decorPlacement || inferRuntimeDecorPlacement(ldc.ref)
+                });
+              }
+            }
+            state.decorTiles = nextDecor;
+          }
         }
         notifyState();
         notifyAssetStatus();

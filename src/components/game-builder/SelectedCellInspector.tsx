@@ -11,7 +11,10 @@ import type {
   PlatformBehaviorType,
   TilemapCell,
 } from '../../types/project';
-import { inferDefaultDecorPlacement } from '../../utils/platformNormalization';
+import {
+  DECOR_TRANSFORM_LIMITS,
+  inferDefaultDecorPlacement,
+} from '../../utils/platformNormalization';
 import {
   HAZARD_BEHAVIOR_OPTIONS,
   PLATFORM_BEHAVIOR_OPTIONS,
@@ -1080,6 +1083,32 @@ export function SelectedCellInspector({
                   <div className="p-2 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] text-[#4C656C] font-semibold">
                     {placementOptions.find((o) => o.id === currentPlacement)?.hint}
                   </div>
+                  {onUpdateObjectSetting && (
+                    <div className="pt-1.5 border-t border-[#EDF3F2] space-y-1.5">
+                      <label className="block space-y-1">
+                        <div className="flex justify-between text-[11px] font-bold text-[#263D45] tabular-nums">
+                          <span>Размер декора</span>
+                          <span className="text-[#168E86]">
+                            {Math.round((objectSettings?.[cell.ref]?.visualScale ?? 1) * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Размер декора"
+                          min={Math.round(DECOR_TRANSFORM_LIMITS.minScale * 100)}
+                          max={Math.round(DECOR_TRANSFORM_LIMITS.maxScale * 100)}
+                          step={10}
+                          value={Math.round((objectSettings?.[cell.ref]?.visualScale ?? 1) * 100)}
+                          onChange={(e) =>
+                            onUpdateObjectSetting(cell.ref, {
+                              visualScale: Number(e.target.value) / 100,
+                            })
+                          }
+                          className="w-full accent-[#20B5A7]"
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
               );
             })()}

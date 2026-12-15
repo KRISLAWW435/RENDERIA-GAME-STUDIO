@@ -41,6 +41,8 @@ interface SelectedCellInspectorProps {
   coexistingLayerLabel?: string;
   objectSettings?: Record<string, ObjectItemSettings>;
   tileSize?: number;
+  replaceableVisuals?: Array<{ ref: string; title: string }>;
+  onReplaceCellVisual?: (col: number, row: number, nextRef: string) => void;
   onSwitchLayer?: () => void;
   onUpdateCell: (
     col: number,
@@ -60,6 +62,8 @@ export function SelectedCellInspector({
   coexistingLayerLabel,
   objectSettings,
   tileSize = 45,
+  replaceableVisuals,
+  onReplaceCellVisual,
   onSwitchLayer,
   onUpdateCell,
   onUpdateObjectSetting,
@@ -204,6 +208,42 @@ export function SelectedCellInspector({
           </button>
         </div>
       </div>
+
+      {onReplaceCellVisual &&
+        replaceableVisuals &&
+        replaceableVisuals.length > 1 &&
+        (isPlatform || isHazard || isEnemy || isCollectible || isDecor) && (
+          <label
+            className="block space-y-1 p-2 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7]"
+            data-testid="inspector-visual-replace"
+          >
+            <span className="text-[11px] font-bold text-[#116E67]">
+              Заменить картинку (поведение сохранится)
+            </span>
+            <select
+              aria-label="Заменить картинку объекта"
+              value={
+                replaceableVisuals.some((item) => item.ref === cell.ref) ? cell.ref : '__current__'
+              }
+              onChange={(e) => {
+                const nextRef = e.target.value;
+                if (nextRef && nextRef !== '__current__' && nextRef !== cell.ref) {
+                  onReplaceCellVisual(cell.col, cell.row, nextRef);
+                }
+              }}
+              className="w-full min-h-[34px] px-2.5 py-1 rounded-xl bg-white border border-[#DFE9E7] text-xs font-bold text-[#263D45] focus:border-[#20B5A7] outline-none cursor-pointer"
+            >
+              {!replaceableVisuals.some((item) => item.ref === cell.ref) && (
+                <option value="__current__">{fallbackTitle}</option>
+              )}
+              {replaceableVisuals.map((item) => (
+                <option key={item.ref} value={item.ref}>
+                  {item.ref.startsWith('blob:') ? `★ ${item.title}` : item.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
       {/* Platform Contextual Controls */}
       {isPlatform && platformCfg && (

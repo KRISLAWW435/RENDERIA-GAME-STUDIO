@@ -197,11 +197,15 @@ interface TilemapEditorProps {
   } | null;
   simplifiedLesson2?: boolean;
   lesson2Focus?: 'game-setup' | 'level-build' | 'items-hazards' | 'finish-play';
+  lesson3Level2Mode?: boolean;
   defaultFullscreen?: boolean;
   fullscreenRequestNonce?: number;
   hideBackButtonInFullscreen?: boolean;
   onPlayTestRequest?: () => void;
   onPlayTested?: () => void;
+  onPlaytestSessionEnded?: (info: { completed: boolean }) => void;
+  onLevelSaved?: () => void;
+  onExitFullscreen?: () => void;
   onLevelCompleted?: () => void;
   onPlayProgressExtra?: (info: {
     moved: boolean;
@@ -351,11 +355,15 @@ export function TilemapEditor({
   externalBrushSelection,
   simplifiedLesson2 = false,
   lesson2Focus,
+  lesson3Level2Mode = false,
   defaultFullscreen = false,
   fullscreenRequestNonce = 0,
   hideBackButtonInFullscreen = false,
   onPlayTestRequest,
   onPlayTested,
+  onPlaytestSessionEnded,
+  onLevelSaved,
+  onExitFullscreen,
   onLevelCompleted,
   onPlayProgressExtra,
   onOpenAssetLibrary,
@@ -403,6 +411,11 @@ export function TilemapEditor({
   const [checkpointTipDismissed, setCheckpointTipDismissed] = useState(false);
   const enteredPlaytestFsRef = useRef(false);
   const isPlayTestingRef = useRef(false);
+  const playtestCompletedInSessionRef = useRef(false);
+  const playtestEndedCbRef = useRef(onPlaytestSessionEnded);
+  useEffect(() => {
+    playtestEndedCbRef.current = onPlaytestSessionEnded;
+  }, [onPlaytestSessionEnded]);
   useEffect(() => {
     isPlayTestingRef.current = isPlayTesting;
   }, [isPlayTesting]);
@@ -414,6 +427,7 @@ export function TilemapEditor({
       if (!fsEl && enteredPlaytestFsRef.current && isPlayTestingRef.current) {
         enteredPlaytestFsRef.current = false;
         setIsPlayTesting(false);
+        playtestEndedCbRef.current?.({ completed: playtestCompletedInSessionRef.current });
         const saved = savedPlaytestScrollRef.current;
         if (saved) {
           requestAnimationFrame(() => {
@@ -446,6 +460,7 @@ export function TilemapEditor({
         objectSettings: project.runnerGame.objectSettings,
         customWorldName: project.gameBrief.isCustomWorld ? project.gameBrief.world : undefined,
         simplifiedLesson2,
+        prioritizeUserMaterials: lesson3Level2Mode,
       }),
     [
       activeThemeId,
@@ -455,6 +470,7 @@ export function TilemapEditor({
       project.gameBrief.isCustomWorld,
       project.gameBrief.world,
       simplifiedLesson2,
+      lesson3Level2Mode,
     ],
   );
 
@@ -1125,6 +1141,7 @@ export function TilemapEditor({
     setSavedFeedback(null);
     try {
       await onSaveRequest?.();
+      onLevelSaved?.();
       soundFx.playSuccess();
       setSavedFeedback('Сохранено ✓');
       if (typeof window !== 'undefined') {
@@ -1133,7 +1150,7 @@ export function TilemapEditor({
     } catch {
       soundFx.playError();
     }
-  }, [onSaveRequest]);
+  }, [onSaveRequest, onLevelSaved]);
 
   const commitMoveTarget = useCallback(
     (origin: SelectedPlacedTarget, destCol: number, destRow: number) => {
@@ -3017,6 +3034,7 @@ export function TilemapEditor({
         top: canvasScrollRef.current.scrollTop,
       };
     }
+    playtestCompletedInSessionRef.current = false;
     setPlayTestNonce((n) => n + 1);
     setIsPlayTesting(true);
     const fsRoot = editorRootRef.current;
@@ -3062,6 +3080,7 @@ export function TilemapEditor({
   const closePlayTest = useCallback(() => {
     soundFx.playClick();
     setIsPlayTesting(false);
+    playtestEndedCbRef.current?.({ completed: playtestCompletedInSessionRef.current });
     if (
       enteredPlaytestFsRef.current &&
       typeof document !== 'undefined' &&
@@ -3831,6 +3850,7 @@ export function TilemapEditor({
                     void document.exitFullscreen?.().catch(() => {});
                   }
                   setIsFullscreen(false);
+                  onExitFullscreen?.();
                 }}
                 title="Вернуться в урок"
                 className="min-h-[32px] px-2.5 py-1 rounded-xl bg-[#F4F8F7] hover:bg-[#E7F0EE] border border-[#DFE9E7] text-[#263D45] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
@@ -4547,6 +4567,52 @@ export function TilemapEditor({
                   layer={selectedActiveLayer}
                   objectSettings={project.runnerGame?.objectSettings}
                   tileSize={tilemap.tileSize}
+                  replaceableVisuals={(() => {
+                    const sourceList =
+                      selectedCellKind === 'solid'
+                        ? catalog.blocks
+                        : selectedCellKind === 'collectible'
+                          ? catalog.bonuses
+                          : selectedCellKind === 'hazard'
+                            ? catalog.hazards
+                            : selectedCellKind === 'enemy'
+                              ? catalog.enemies
+                              : selectedCellKind === 'decor'
+                                ? catalog.decor
+                                : [];
+                    return sourceList.map((item) => ({
+                      ref: item.ref,
+                      title: item.title,
+                    }));
+                  })()}
+                  onReplaceCellVisual={(col, row, nextRef) => {
+                    const targetsMap = new Map<string, { col: number; row: number }>();
+                    targetsMap.set(`${col},${row}`, { col, row });
+                    if (selectedActiveLayer !== 'decor') {
+                      const spanGroup = getSpanGroupCells(tilemap, col, row);
+                      for (const scCell of spanGroup) {
+                        targetsMap.set(`${scCell.col},${scCell.row}`, {
+                          col: scCell.col,
+                          row: scCell.row,
+                        });
+                      }
+                    }
+                    let nextMap = tilemap;
+                    for (const pt of targetsMap.values()) {
+                      nextMap = updateCellAtCoordinates(
+                        nextMap,
+                        pt.col,
+                        pt.row,
+                        (prev) => ({
+                          ...prev,
+                          ref: nextRef,
+                        }),
+                        selectedActiveLayer,
+                      );
+                    }
+                    soundFx.playClick();
+                    commitTilemapChange(nextMap, true, 'Заменена картинка объекта');
+                  }}
                   coexistingLayerLabel={
                     selectedCoexistingCell
                       ? selectedActiveLayer === 'decor'
@@ -5175,19 +5241,19 @@ export function TilemapEditor({
                           },
                           decor: {
                             category: 'decor',
-                            label: '+ Декор',
+                            label: lesson3Level2Mode ? '+ Украшение' : '+ Декор',
                             hint: 'Создай или загрузи своё украшение для уровня',
                             testId: 'add-custom-decor-btn',
                           },
                           bonuses: {
                             category: 'collectible',
-                            label: '+ Бонус',
+                            label: lesson3Level2Mode ? '+ Монета / бонус' : '+ Бонус',
                             hint: 'Создай свою монету, кристалл или награду',
                             testId: 'add-custom-collectible-btn',
                           },
                           hazards: {
                             category: 'hazard',
-                            label: '+ Опасность',
+                            label: lesson3Level2Mode ? '+ Препятствие' : '+ Опасность',
                             hint: 'Создай своё препятствие или ловушку',
                             testId: 'add-custom-hazard-btn',
                           },
@@ -5933,6 +5999,9 @@ export function TilemapEditor({
                 onPlayProgress={(progressInfo) => {
                   onPlayProgressExtra?.(progressInfo);
                   const { moved, jumped, completed } = progressInfo;
+                  if (completed) {
+                    playtestCompletedInSessionRef.current = true;
+                  }
                   if (!simplifiedLesson2 || !onUpdateProject) return;
                   if (!moved && !jumped && !completed) return;
                   onUpdateProject((prev) => {
@@ -5974,7 +6043,10 @@ export function TilemapEditor({
                     };
                   });
                 }}
-                onLevelCompleted={onLevelCompleted}
+                onLevelCompleted={() => {
+                  playtestCompletedInSessionRef.current = true;
+                  onLevelCompleted?.();
+                }}
               />
             </div>
           </div>
@@ -6032,6 +6104,9 @@ export function TilemapEditor({
               onPlayProgress={(progressInfo) => {
                 onPlayProgressExtra?.(progressInfo);
                 const { moved, jumped, completed } = progressInfo;
+                if (completed) {
+                  playtestCompletedInSessionRef.current = true;
+                }
                 if (!simplifiedLesson2 || !onUpdateProject) return;
                 if (!moved && !jumped && !completed) return;
                 onUpdateProject((prev) => {
@@ -6073,7 +6148,10 @@ export function TilemapEditor({
                   };
                 });
               }}
-              onLevelCompleted={onLevelCompleted}
+              onLevelCompleted={() => {
+                playtestCompletedInSessionRef.current = true;
+                onLevelCompleted?.();
+              }}
             />
           </div>
         </div>

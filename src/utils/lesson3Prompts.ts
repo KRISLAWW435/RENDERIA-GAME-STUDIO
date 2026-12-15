@@ -9,8 +9,14 @@ import panoThemeSpaceStationImg from '../assets/images/pano_theme_space_station_
 import panoThemeUnderwaterWorldImg from '../assets/images/pano_theme_underwater_world_1797327009375.jpg';
 import panoThemeAncientDesertImg from '../assets/images/pano_theme_ancient_desert_1797327010542.jpg';
 import panoThemeNeonCityImg from '../assets/images/pano_theme_neon_city_1797327010527.jpg';
-import { CHARACTER_PRESETS } from '../assets/starterLibrary';
+import {
+  CHARACTER_PRESETS,
+  getDefaultSurfaceTileRefForTheme,
+} from '../assets/starterLibrary';
+import { LESSON3_MAX_COINS } from '../data/rewardsConfig';
+import { awardCoinsIdempotent } from '../storage/projectFactory';
 import type {
+  CoinWallet,
   DecorPlacementMode,
   GameBrief,
   Lesson3QuestId,
@@ -24,6 +30,7 @@ import type {
   RunnerGameConfig,
   RunnerLevelConfig,
   ThemeId,
+  TilemapLevelData,
 } from '../types/project';
 import {
   analyzeVideoBgRecommendation,
@@ -2444,3 +2451,215 @@ export function resolveLesson3HeroDisplayName(project: Pick<Project, 'gameBrief'
   }
   return 'Твой герой';
 }
+
+// ============================================================
+// Stage 6 (Step 8) Helpers: Length Presets, Resizer, 5 Quests & 15 ReCoins Cap
+// ============================================================
+
+export interface Level2LengthPresetSpec {
+  id: 'short' | 'standard' | 'long';
+  cols: 32 | 48 | 64;
+  title: string;
+  subtitle: string;
+  recommended?: boolean;
+  recommendedPanoramaAspect: '21:9' | '4:1' | '8:1';
+}
+
+export const LEVEL2_LENGTH_PRESETS: Level2LengthPresetSpec[] = [
+  {
+    id: 'short',
+    cols: 32,
+    title: 'Короткий уровень',
+    subtitle: '32 клетки — быстрый динамичный забег',
+    recommendedPanoramaAspect: '21:9',
+  },
+  {
+    id: 'standard',
+    cols: 48,
+    title: 'Стандартный уровень',
+    subtitle: '48 клеток — удобный баланс маршрута и испытаний',
+    recommended: true,
+    recommendedPanoramaAspect: '4:1',
+  },
+  {
+    id: 'long',
+    cols: 64,
+    title: 'Длинный уровень',
+    subtitle: '64 клетки — большое путешествие с чекпоинтами',
+    recommendedPanoramaAspect: '8:1',
+  },
+];
+
+export interface Lesson3Step8QuestDef {
+  id: 'l3_s8_goal' | 'l3_s8_length' | 'l3_s8_route' | 'l3_s8_challenges' | 'l3_s8_playtest';
+  order: number;
+  title: string;
+  hint: string;
+}
+
+export const LESSON3_STEP8_QUESTS: Lesson3Step8QuestDef[] = [
+  {
+    id: 'l3_s8_goal',
+    order: 1,
+    title: 'Определи цель своего уровня',
+    hint: 'Выбери, как игрок победит на Уровне 2 (добраться до финиша, собрать предметы, успеть по времени или найти ключ).',
+  },
+  {
+    id: 'l3_s8_length',
+    order: 2,
+    title: 'Выбери длину маршрута',
+    hint: 'Подбери размер уровня: 32, 48 (рекомендуется) или 64 клетки.',
+  },
+  {
+    id: 'l3_s8_route',
+    order: 3,
+    title: 'Построй путь от старта к финишу',
+    hint: 'Убедись, что по платформам можно добраться от старта до финишного портала.',
+  },
+  {
+    id: 'l3_s8_challenges',
+    order: 4,
+    title: 'Добавь интересные испытания, награды или противников по своему замыслу',
+    hint: 'Используй свои платформы, бонусы, декор или врагов по желанию — ограничений по количеству нет!',
+  },
+  {
+    id: 'l3_s8_playtest',
+    order: 5,
+    title: 'Проверь уровень в игре',
+    hint: 'Запусти тестовую игру, побегай по Уровню 2 и заверши проверку.',
+  },
+];
+
+export function resolveLevel2LengthPresetId(cols?: number): 'short' | 'standard' | 'long' {
+  const safeCols = Number(cols) || 48;
+  if (safeCols <= 36) return 'short';
+  if (safeCols >= 58) return 'long';
+  return 'standard';
+}
+
+export function resizeLevel2TilemapCols(
+  tilemap: TilemapLevelData,
+  nextColsInput: number,
+  themeId: ThemeId = 'forest',
+): TilemapLevelData {
+  const nextCols = Math.max(24, Math.min(120, Math.round(nextColsInput)));
+  const prevCols = Math.max(12, Math.round(tilemap.cols || 48));
+  const rows = Math.max(8, Math.round(tilemap.rows || 12));
+  if (nextCols === prevCols) {
+    return tilemap;
+  }
+
+  const { topRef, fillRef } = getDefaultSurfaceTileRefForTheme(themeId);
+  const clampedSpawnCol = Math.max(1, Math.min(nextCols - 4, tilemap.spawn.col));
+  const clampedSpawnRow = Math.max(0, Math.min(rows - 2, tilemap.spawn.row));
+
+  const nextPortalCol =
+    nextCols > prevCols
+      ? Math.max(clampedSpawnCol + 4, nextCols - 4)
+      : Math.max(clampedSpawnCol + 3, Math.min(nextCols - 2, tilemap.portal.col));
+  const nextPortalRow = Math.max(0, Math.min(rows - 2, tilemap.portal.row));
+
+  const nextCells = (tilemap.cells || []).filter(
+    (c) => c.col >= 0 && c.col < nextCols && c.row >= 0 && c.row < rows,
+  );
+  const nextDecor = (tilemap.decorCells || []).filter(
+    (c) => c.col >= 0 && c.col < nextCols && c.row >= 0 && c.row < rows,
+  );
+
+  // If extended, add clean starter ground continuation so the new tail isn't an empty void
+  if (nextCols > prevCols) {
+    const existingKeys = new Set(nextCells.map((c) => `${c.col},${c.row}`));
+    const groundTopRow = Math.max(1, rows - 2);
+    const groundFillRow = Math.max(1, rows - 1);
+    for (let c = prevCols; c < nextCols; c++) {
+      if (!existingKeys.has(`${c},${groundTopRow}`)) {
+        nextCells.push({
+          col: c,
+          row: groundTopRow,
+          ref: topRef,
+          category: 'surface',
+          kind: 'solid',
+        });
+      }
+      if (groundFillRow !== groundTopRow && !existingKeys.has(`${c},${groundFillRow}`)) {
+        nextCells.push({
+          col: c,
+          row: groundFillRow,
+          ref: fillRef,
+          category: 'surface',
+          kind: 'solid',
+        });
+      }
+    }
+  }
+
+  // Ensure portal stands over solid ground when shrinking or extending
+  const portalGroundRow = Math.min(rows - 1, nextPortalRow + 1);
+  const hasGroundUnderPortal = nextCells.some(
+    (c) =>
+      c.col === nextPortalCol &&
+      c.row === portalGroundRow &&
+      (c.kind === 'solid' || c.category === 'platform' || c.category === 'surface'),
+  );
+  if (!hasGroundUnderPortal) {
+    for (let c = Math.max(0, nextPortalCol - 1); c <= Math.min(nextCols - 1, nextPortalCol + 1); c++) {
+      const hasSolidAtCol = nextCells.some(
+        (cell) =>
+          cell.col === c &&
+          cell.row === portalGroundRow &&
+          (cell.kind === 'solid' || cell.category === 'platform' || cell.category === 'surface'),
+      );
+      if (!hasSolidAtCol) {
+        nextCells.push({
+          col: c,
+          row: portalGroundRow,
+          ref: topRef,
+          category: 'surface',
+          kind: 'solid',
+        });
+      }
+    }
+  }
+
+  return {
+    ...tilemap,
+    cols: nextCols,
+    rows,
+    cells: nextCells,
+    decorCells: nextDecor,
+    spawn: { col: clampedSpawnCol, row: clampedSpawnRow },
+    portal: { col: nextPortalCol, row: nextPortalRow },
+  };
+}
+
+export function getMission3CoinsEarned(wallet: CoinWallet): number {
+  return wallet.transactions
+    .filter((tx) => tx.missionId === 'mission-03')
+    .reduce((sum, tx) => sum + Math.max(0, tx.amount), 0);
+}
+
+export function awardLesson3CoinsWithCap(
+  wallet: CoinWallet,
+  requestedAmount: number,
+  reason: string,
+  idempotencyKey: string,
+  stepId?: string,
+): { wallet: CoinWallet; awarded: number } {
+  if (requestedAmount <= 0) {
+    return { wallet, awarded: 0 };
+  }
+  if (wallet.transactions.some((tx) => tx.idempotencyKey === idempotencyKey)) {
+    return { wallet, awarded: 0 };
+  }
+  const alreadyEarned = getMission3CoinsEarned(wallet);
+  const remainingRoom = Math.max(0, LESSON3_MAX_COINS - alreadyEarned);
+  const grant = Math.min(requestedAmount, remainingRoom);
+  if (grant <= 0) {
+    return { wallet, awarded: 0 };
+  }
+  return {
+    wallet: awardCoinsIdempotent(wallet, grant, reason, idempotencyKey, 'mission-03', stepId),
+    awarded: grant,
+  };
+}
+

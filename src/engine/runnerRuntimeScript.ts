@@ -4081,9 +4081,16 @@ export const STANDALONE_RUNNER_JS = `
       }
       state.animState = resolveHeroAnimState(true);
 
-      // Camera smooth horizontal follow
-      var targetScroll = clampNum(state.playerX - W * 0.36, 0, Math.max(0, state.levelLength - W));
-      state.scrollX += (targetScroll - state.scrollX) * Math.min(1, dt * 12);
+      // Camera smooth horizontal follow (frame-rate independent exponential damping)
+      var maxScrollX = Math.max(0, state.levelLength - W);
+      var targetScroll = clampNum(state.playerX - W * 0.36, 0, maxScrollX);
+      var camDiff = targetScroll - state.scrollX;
+      if (Math.abs(camDiff) < 0.25) {
+        state.scrollX = targetScroll;
+      } else {
+        var camAlpha = 1 - Math.exp(-10 * Math.min(dt, 0.05));
+        state.scrollX = clampNum(state.scrollX + camDiff * camAlpha, 0, maxScrollX);
+      }
       state.bgOffset = state.scrollX * 0.25;
 
       // Abyss fall -> lose life & respawn at latest checkpoint or spawn
@@ -6334,7 +6341,7 @@ export const STANDALONE_RUNNER_JS = `
           var maxPanX = Math.max(0, panoDrawW - W);
           var maxLevelScroll = Math.max(1, (state.levelLength || W) - W);
           var panProg = clampNum((state.scrollX || 0) / maxLevelScroll, 0, 1);
-          var panoX = maxPanX > 0 ? -Math.round(panProg * maxPanX) : 0;
+          var panoX = maxPanX > 0 ? -(panProg * maxPanX) : 0;
           var devPanoW = Math.min(4096, Math.max(W, Math.round(panoDrawW * renderBackingScale)));
           var devPanoH = Math.round(H * renderBackingScale);
           var panoCache = getCachedBgSurface(

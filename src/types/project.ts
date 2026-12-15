@@ -1064,7 +1064,12 @@ export type Lesson3QuestId =
   | 'l3_q3_decor'
   | 'l3_q4_panorama'
   | 'l3_q5_route'
-  | 'l3_q6_playtest';
+  | 'l3_q6_playtest'
+  | 'l3_s8_goal'
+  | 'l3_s8_length'
+  | 'l3_s8_route'
+  | 'l3_s8_challenges'
+  | 'l3_s8_playtest';
 
 export interface Lesson3MusicIdeaState {
   primaryMood: string;
@@ -1074,7 +1079,7 @@ export interface Lesson3MusicIdeaState {
   instruments: string[];
   tempo: string;
   nuance?: string;
-  target: 'menu' | 'level' | 'boss' | 'finale';
+  target: 'menu' | 'level' | 'both' | 'boss' | 'finale';
   description: string;
   generatedPrompt: string;
   variantSeed?: number;
@@ -1153,6 +1158,9 @@ export interface Lesson3ProgressState {
   soundMusicMode?: 'single' | 'dual';
   soundMusicSelected?: boolean;
   soundDamageSelected?: boolean;
+  soundAttackSelected?: boolean;
+  soundAttackSlot?: 'melee' | 'ranged';
+  soundAttackPresetId?: string;
   soundMusicIdea?: Lesson3MusicIdeaState;
   soundAssignedEvents?: SfxEvent[];
   soundTestedInSandbox?: boolean;
@@ -1161,6 +1169,20 @@ export interface Lesson3ProgressState {
   level2CompletedQuests?: Lesson3QuestId[];
   level2ActiveQuestId?: Lesson3QuestId;
   level2Verified?: boolean;
+  level2LengthPreset?: 'short' | 'standard' | 'long';
+  level2GoalConfigured?: boolean;
+  level2Edited?: boolean;
+  level2Saved?: boolean;
+  level2PlaytestLaunched?: boolean;
+  level2PlaytestCompleted?: boolean;
+  level2FreeBuildUnlocked?: boolean;
+  level2Reflection?: {
+    diffFromLevel1?: string;
+    passedAsPlanned?: string;
+    nextImprovement?: string;
+    skipped?: boolean;
+    savedAt?: string;
+  };
 }
 
 export interface Lesson3ReviewReflectionRecord {

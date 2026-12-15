@@ -4,33 +4,55 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Copy,
+  ExternalLink,
   FolderOpen,
-  Heart,
   Music,
   Pause,
   Play,
   RefreshCw,
-  ShieldAlert,
   Sparkles,
   Square,
+  Swords,
   Upload,
   Volume2,
   VolumeX,
+  Wand2,
   Zap,
 } from 'lucide-react';
 import menuWorldImg from '../../../assets/images/sound_menu_world_scene_1797329422461.jpg';
 import levelWorldImg from '../../../assets/images/sound_level_adventure_scene_1797329421102.jpg';
-import damageSparkImg from '../../../assets/images/sound_damage_spark_scene_1797329421496.jpg';
 import { resolvePresetAssetDataUrlAsync } from '../../../assets/starterLibrary';
-import { MUSIC_PRESETS, studioAudio } from '../../../audio/audioEngine';
+import {
+  MUSIC_PRESETS,
+  SFX_ALTERNATIVES,
+  studioAudio,
+} from '../../../audio/audioEngine';
+import {
+  FLOW_MUSIC_DOWNLOAD_SCREENSHOT,
+  FLOW_MUSIC_GUIDE_STEPS,
+  FLOW_MUSIC_URL,
+} from '../../../data/flowMusicGuide';
 import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
 import { saveCustomAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import { appendBuildEvent } from '../../../storage/projectFactory';
-import { UNASSIGNED_PROFILE_ID, type Project, type SfxEvent } from '../../../types/project';
+import {
+  UNASSIGNED_PROFILE_ID,
+  type Lesson3MusicIdeaState,
+  type Project,
+  type SfxEvent,
+} from '../../../types/project';
 import {
   formatAudioDuration,
   validateUploadedAudioFile,
 } from '../../../utils/audioValidation';
+import { clampHeroGameplayConfig } from '../../../utils/heroConfig';
+import {
+  MUSIC_MOOD_OPTIONS,
+  MUSIC_STYLE_OPTIONS,
+  MUSIC_TEMPO_OPTIONS,
+  buildMusicGenerationPrompt,
+} from '../../../utils/soundPromptBuilder';
 import { soundFx } from '../../../utils/soundFx';
 import { getMarkSpriteKey } from '../../../utils/spriteAssets';
 import { SpriteImage } from '../../common/SpriteImage';
@@ -42,41 +64,71 @@ interface Lesson3SoundStepProps {
 }
 
 type MusicSlotTarget = 'single' | 'menu' | 'gameplay';
+type AttackSoundGroup = 'melee' | 'ranged';
 
-interface DamageOptionCard {
-  id: 'damage-crunch' | 'damage-zap' | 'damage-soft';
+interface AttackSoundOptionCard {
+  id: string;
   title: string;
   description: string;
-  accentBg: string;
-  accentBorder: string;
-  accentText: string;
+  slot: AttackSoundGroup;
+  event: 'melee_attack' | 'shoot';
 }
 
-const DAMAGE_SOUND_OPTIONS: DamageOptionCard[] = [
+const MELEE_DESCRIPTIONS: Record<string, string> = {
+  'melee-slash': 'Быстрый чистый взмах клинка или энергии вблизи.',
+  'melee-whoosh': 'Воздушный рывок для лёгких и быстрых героев.',
+  'melee-punch': 'Чёткий удар лапой, кулаком или посохом.',
+  'melee-sparks': 'Звонкие электрические искры и вспышка при ударе.',
+  'melee-claw': 'Двойной резкий выпад для хищных или крылатых героев.',
+  'melee-magic': 'Волшебный импульс с переливом при взмахе.',
+  'melee-heavy': 'Мощный сокрушительный удар с басовым акцентом.',
+};
+
+const SHOOT_DESCRIPTIONS: Record<string, string> = {
+  'shoot-laser': 'Яркий энергетический импульс для фантастики и лазеров.',
+  'shoot-magic': 'Волшебная искра с лёгким звенящим хвостом.',
+  'shoot-fire': 'Мощный огненный залп с рычащим шлейфом.',
+  'shoot-plasma': 'Плотный футуристичный выстрел плазмой.',
+  'shoot-whoosh': 'Быстрый свист броска пера, камня или стрелы.',
+};
+
+const ATTACK_MELEE_OPTIONS: AttackSoundOptionCard[] = [
+  ...SFX_ALTERNATIVES.melee_attack.map((opt) => ({
+    id: opt.id,
+    title: opt.title,
+    description: MELEE_DESCRIPTIONS[opt.id] || 'Звук ближнего удара героя.',
+    slot: 'melee' as const,
+    event: 'melee_attack' as const,
+  })),
   {
-    id: 'damage-crunch',
-    title: 'Резкий удар',
-    description: 'Чёткий плотный удар — сразу предупреждает о столкновении.',
-    accentBg: 'bg-[#FFF3F1]',
-    accentBorder: 'border-[#E66B5B]',
-    accentText: 'text-[#B23D2E]',
+    id: 'none',
+    title: 'Без звука удара',
+    description: 'Ближняя атака срабатывает бесшумно.',
+    slot: 'melee',
+    event: 'melee_attack',
   },
+];
+
+const ATTACK_RANGED_OPTIONS: AttackSoundOptionCard[] = [
+  ...SFX_ALTERNATIVES.shoot.map((opt) => ({
+    id: opt.id,
+    title: opt.title,
+    description: SHOOT_DESCRIPTIONS[opt.id] || 'Звук выстрела или дальней атаки.',
+    slot: 'ranged' as const,
+    event: 'shoot' as const,
+  })),
   {
-    id: 'damage-zap',
-    title: 'Магический импульс',
-    description: 'Энергетический разряд для ярких, сказочных и космических миров.',
-    accentBg: 'bg-[#F5F1FD]',
-    accentBorder: 'border-[#8D6CE0]',
-    accentText: 'text-[#5C41A8]',
+    id: 'none',
+    title: 'Без звука выстрела',
+    description: 'Дальняя атака запускает снаряд бесшумно.',
+    slot: 'ranged',
+    event: 'shoot',
   },
-  {
-    id: 'damage-soft',
-    title: 'Мягкий сигнал',
-    description: 'Спокойный понижающийся сигнал без резкого шума.',
-    accentBg: 'bg-[#EAF8F6]',
-    accentBorder: 'border-[#20B5A7]',
-    accentText: 'text-[#116E67]',
-  },
+];
+
+const ALL_ATTACK_OPTIONS: AttackSoundOptionCard[] = [
+  ...ATTACK_MELEE_OPTIONS,
+  ...ATTACK_RANGED_OPTIONS,
 ];
 
 function resolveTrackTitle(
@@ -106,42 +158,109 @@ function resolveTrackTitle(
 
 export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepProps) {
   const audio = project.runnerGame.audio;
+  const gameplay = project.runnerGame.character.gameplay;
   const l3 = project.missions?.['mission-03']?.lesson3;
 
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const attackUploadInputRef = useRef<HTMLInputElement>(null);
   const createdUrlsRef = useRef<string[]>([]);
   const customAudioUrlsRef = useRef<Record<string, string>>({});
 
-  // Mode A (single track) is selected by default unless student picked dual mode
+  // Music role selection: 'menu' | 'level' | 'both'
   const musicMode: 'single' | 'dual' = l3?.soundMusicMode === 'dual' ? 'dual' : 'single';
+  const [focusedDualSlot, setFocusedDualSlot] = useState<'menu' | 'level'>(() =>
+    l3?.soundMusicIdea?.target === 'menu' ? 'menu' : 'level',
+  );
+  const selectedMusicChoice: 'menu' | 'level' | 'both' =
+    musicMode === 'single' ? 'both' : focusedDualSlot;
 
   const [uploadTargetSlot, setUploadTargetSlot] = useState<MusicSlotTarget>('single');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [playingSlot, setPlayingSlot] = useState<MusicSlotTarget | null>(null);
+  const [promptCopied, setPromptCopied] = useState(false);
 
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryTargetSlot, setLibraryTargetSlot] = useState<MusicSlotTarget>('single');
 
-  // Interactive Stage ("Послушай свою игру") state
+  // Always-available Google Flow Music prompt generator state (synced cleanly to lesson3.soundMusicIdea)
+  const defaultIdea: Lesson3MusicIdeaState = useMemo(() => {
+    const saved = l3?.soundMusicIdea;
+    const resolvedTarget: Lesson3MusicIdeaState['target'] =
+      saved?.target === 'menu' || saved?.target === 'level' || saved?.target === 'both'
+        ? saved.target
+        : musicMode === 'dual'
+          ? 'menu'
+          : 'both';
+    const base: Lesson3MusicIdeaState = {
+      primaryMood: saved?.primaryMood || 'adventure',
+      secondaryMood: saved?.secondaryMood,
+      style: saved?.style || 'adventure',
+      customStyle: saved?.customStyle || '',
+      instruments: saved?.instruments?.length ? saved.instruments : ['piano', 'strings'],
+      tempo: saved?.tempo || 'medium',
+      nuance: saved?.nuance,
+      target: resolvedTarget,
+      description: saved?.description || '',
+      variantSeed: saved?.variantSeed ?? 0,
+      generatedPrompt: saved?.generatedPrompt || '',
+    };
+    return {
+      ...base,
+      generatedPrompt: buildMusicGenerationPrompt({
+        ...base,
+        worldName: project.gameBrief.world,
+      }),
+    };
+  }, [l3?.soundMusicIdea, musicMode, project.gameBrief.world]);
+
+  const [musicIdea, setMusicIdea] = useState<Lesson3MusicIdeaState>(defaultIdea);
+
+  useEffect(() => {
+    if (l3?.soundMusicIdea) {
+      if (l3.soundMusicIdea.target === 'menu' || l3.soundMusicIdea.target === 'level') {
+        setFocusedDualSlot(l3.soundMusicIdea.target);
+      }
+      setMusicIdea((prev) => ({
+        ...prev,
+        ...l3.soundMusicIdea,
+        generatedPrompt: buildMusicGenerationPrompt({
+          ...prev,
+          ...l3.soundMusicIdea,
+          worldName: project.gameBrief.world,
+        }),
+      }));
+    }
+  }, [l3?.soundMusicIdea, project.gameBrief.world]);
+
+  // Interactive Stage & Part 2 Live Attack Preview state
   const [scenePlaying, setScenePlaying] = useState(false);
   const [scenePhase, setScenePhase] = useState<'menu' | 'playing'>('menu');
-  const [sceneDamageFlash, setSceneDamageFlash] = useState(false);
+  const [sceneAttackFlash, setSceneAttackFlash] = useState(false);
   const [sceneJumpAnim, setSceneJumpAnim] = useState(false);
-  const [sceneHearts, setSceneHearts] = useState(3);
   const [sceneLastEventLabel, setSceneLastEventLabel] = useState<string | null>(null);
+  const [attackPreviewAnimating, setAttackPreviewAnimating] = useState(false);
+  const [attackPreviewSlot, setAttackPreviewSlot] = useState<AttackSoundGroup | null>(null);
+  const [showOtherAttackGroup, setShowOtherAttackGroup] = useState(false);
+  const attackPreviewTimerRef = useRef<number | null>(null);
 
   // Resolved preview visuals for interactive stage
   const [heroImgUrl, setHeroImgUrl] = useState<string>('');
+  const [heroAttackImgUrl, setHeroAttackImgUrl] = useState<string>('');
+  const [projectileImgUrl, setProjectileImgUrl] = useState<string>('');
   const [levelBgUrl, setLevelBgUrl] = useState<string>('');
 
-  // Hydrate custom audio blob URLs from IndexedDB so uploaded tracks play smoothly
+  // Hydrate custom audio blob URLs from IndexedDB so uploaded tracks & SFX play smoothly
   useEffect(() => {
     let cancelled = false;
     const refs = new Set<string>(
-      [audio.menuMusicId, audio.gameplayMusicId, ...Object.keys(audio.customAudioMeta || {})].filter(
-        (id): id is string => Boolean(id && id.startsWith('blob:')),
-      ),
+      [
+        audio.menuMusicId,
+        audio.gameplayMusicId,
+        audio.sfxPresets?.melee_attack,
+        audio.sfxPresets?.shoot,
+        ...Object.keys(audio.customAudioMeta || {}),
+      ].filter((id): id is string => Boolean(id && id.startsWith('blob:'))),
     );
     if (refs.size === 0) return;
 
@@ -163,15 +282,24 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
     return () => {
       cancelled = true;
     };
-  }, [project.projectId, audio.menuMusicId, audio.gameplayMusicId, audio.customAudioMeta]);
+  }, [
+    project.projectId,
+    audio.menuMusicId,
+    audio.gameplayMusicId,
+    audio.sfxPresets?.melee_attack,
+    audio.sfxPresets?.shoot,
+    audio.customAudioMeta,
+  ]);
 
-  // Resolve student's hero sprite & level background for the interactive listening stage
+  // Resolve student's hero idle + attack + projectile sprites & level background for the interactive previews
   useEffect(() => {
     let cancelled = false;
     const heroRef =
       project.runnerGame.character.poses.idle ||
       project.runnerGame.character.poses.runA ||
       project.runnerGame.character.lesson1HeroRef;
+    const attackRef = project.runnerGame.character.poses.attack || heroRef;
+    const projRef = project.runnerGame.character.gameplay?.projectileSpriteRef;
     const bgRef =
       project.runnerGame.levels[1]?.backgroundRef ||
       project.runnerGame.levels[0]?.backgroundRef;
@@ -196,6 +324,8 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
     };
 
     void loadRef(heroRef, setHeroImgUrl);
+    void loadRef(attackRef, setHeroAttackImgUrl);
+    void loadRef(projRef, setProjectileImgUrl);
     void loadRef(bgRef, setLevelBgUrl);
 
     return () => {
@@ -205,26 +335,89 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
     project.projectId,
     project.runnerGame.character.poses.idle,
     project.runnerGame.character.poses.runA,
+    project.runnerGame.character.poses.attack,
     project.runnerGame.character.lesson1HeroRef,
+    project.runnerGame.character.gameplay?.projectileSpriteRef,
     project.runnerGame.levels,
   ]);
 
   useEffect(() => {
     const urls = createdUrlsRef.current;
     return () => {
+      if (attackPreviewTimerRef.current !== null) {
+        window.clearTimeout(attackPreviewTimerRef.current);
+      }
       studioAudio.stopMusic();
       studioAudio.stopAtmosphere();
       urls.forEach((u) => URL.revokeObjectURL(u));
     };
   }, []);
 
-  const rawDamagePreset = audio.sfxPresets?.player_damage || 'damage-crunch';
-  const activeDamageId: 'damage-crunch' | 'damage-zap' | 'damage-soft' =
-    rawDamagePreset === 'damage-zap'
-      ? 'damage-zap'
-      : rawDamagePreset === 'damage-soft'
-        ? 'damage-soft'
-        : 'damage-crunch';
+  // Always follow the attack type chosen by the student on previous steps (Step 2)
+  const step2ChosenAttackType: AttackSoundGroup = useMemo(() => {
+    if (l3?.attackType === 'ranged') return 'ranged';
+    if (l3?.attackType === 'melee') return 'melee';
+    const attacks = gameplay?.attacks || [];
+    if (attacks.includes('ranged') && !attacks.includes('melee')) return 'ranged';
+    if (attacks.includes('ranged') && Boolean(gameplay?.projectileSpriteRef)) return 'ranged';
+    return 'melee';
+  }, [l3?.attackType, gameplay?.attacks, gameplay?.projectileSpriteRef]);
+
+  const heroUsesRanged = step2ChosenAttackType === 'ranged';
+
+  // Reset local override if Step 2 choice changed
+  useEffect(() => {
+    setAttackPreviewSlot(null);
+  }, [step2ChosenAttackType]);
+
+  const activeAttackSlot: AttackSoundGroup = step2ChosenAttackType;
+
+  const activeMeleeId =
+    audio.sfxPresets?.melee_attack ||
+    gameplay?.meleeSoundPreset ||
+    'melee-slash';
+  const activeShootId =
+    audio.sfxPresets?.shoot ||
+    gameplay?.projectileSoundPreset ||
+    'shoot-laser';
+
+  const activeAttackPresetId =
+    activeAttackSlot === 'ranged'
+      ? activeShootId
+      : activeMeleeId;
+
+  const activeAttackEvent: 'melee_attack' | 'shoot' =
+    activeAttackSlot === 'ranged' ? 'shoot' : 'melee_attack';
+
+  const previewDisplaySlot: AttackSoundGroup = attackPreviewSlot || activeAttackSlot;
+  const meleeFxColor = gameplay?.meleeEffectColor || '#4AE0D2';
+  const projectileFxColor = gameplay?.projectileColor || '#38BDF8';
+  const flowScreenshotSrc = `${import.meta.env.BASE_URL}${FLOW_MUSIC_DOWNLOAD_SCREENSHOT}`;
+
+  const triggerAttackPreviewVisual = (slot: AttackSoundGroup) => {
+    setAttackPreviewSlot(slot);
+    setAttackPreviewAnimating(false);
+    if (attackPreviewTimerRef.current !== null) {
+      window.clearTimeout(attackPreviewTimerRef.current);
+    }
+    window.requestAnimationFrame(() => {
+      setAttackPreviewAnimating(true);
+      attackPreviewTimerRef.current = window.setTimeout(() => {
+        setAttackPreviewAnimating(false);
+        attackPreviewTimerRef.current = null;
+      }, 620);
+    });
+  };
+
+  const activeAttackTitle = useMemo(() => {
+    const match = ALL_ATTACK_OPTIONS.find(
+      (opt) => opt.slot === activeAttackSlot && opt.id === activeAttackPresetId,
+    );
+    if (match) return match.title;
+    const customMeta = audio.customAudioMeta?.[activeAttackPresetId];
+    if (customMeta) return customMeta.title || customMeta.fileName;
+    return activeAttackSlot === 'ranged' ? 'Лазерный луч' : 'Взмах клинка';
+  }, [activeAttackSlot, activeAttackPresetId, audio.customAudioMeta]);
 
   const musicSelectedDone = Boolean(
     l3?.soundMusicSelected ||
@@ -234,9 +427,11 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
       l3?.soundSkippedMusic ||
       l3?.soundDesignConfigured,
   );
-  const damageSelectedDone = Boolean(
-    l3?.soundDamageSelected ||
-      (l3?.soundAssignedEvents || []).includes('player_damage') ||
+  const attackSelectedDone = Boolean(
+    l3?.soundAttackSelected ||
+      l3?.soundDamageSelected ||
+      (l3?.soundAssignedEvents || []).includes('melee_attack') ||
+      (l3?.soundAssignedEvents || []).includes('shoot') ||
       l3?.soundDesignConfigured,
   );
 
@@ -270,6 +465,7 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
     nextAudio: typeof audio,
     eventTitle?: string,
     eventDetail?: string,
+    nextGameplay?: Project['runnerGame']['character']['gameplay'],
   ) => {
     studioAudio.updateConfig(nextAudio, customAudioUrlsRef.current);
     onUpdateProject((prev) => {
@@ -284,7 +480,7 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
       };
       if (
         (nextL3.soundMusicSelected || nextL3.soundMusicMode) &&
-        nextL3.soundDamageSelected
+        (nextL3.soundAttackSelected || nextL3.soundDamageSelected)
       ) {
         nextL3.soundDesignConfigured = true;
       }
@@ -293,6 +489,14 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
         runnerGame: {
           ...prev.runnerGame,
           audio: nextAudio,
+          ...(nextGameplay
+            ? {
+                character: {
+                  ...prev.runnerGame.character,
+                  gameplay: nextGameplay,
+                },
+              }
+            : {}),
         },
         missions: {
           ...prev.missions,
@@ -314,9 +518,63 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
     });
   };
 
-  const handleSelectMusicMode = (nextMode: 'single' | 'dual') => {
+  const commitMusicIdea = (
+    patch: Partial<Lesson3MusicIdeaState>,
+    incrementVariant = false,
+  ) => {
+    const nextVariantSeed = incrementVariant
+      ? (musicIdea.variantSeed ?? 0) + 1
+      : (patch.variantSeed ?? musicIdea.variantSeed ?? 0);
+    const mergedBase: Lesson3MusicIdeaState = {
+      ...musicIdea,
+      ...patch,
+      variantSeed: nextVariantSeed,
+    };
+    const nextPrompt = buildMusicGenerationPrompt({
+      ...mergedBase,
+      worldName: project.gameBrief.world,
+    });
+    const nextIdea: Lesson3MusicIdeaState = {
+      ...mergedBase,
+      generatedPrompt: nextPrompt,
+    };
+    setMusicIdea(nextIdea);
+    updateSoundState({ soundMusicIdea: nextIdea }, { ...audio });
+  };
+
+  const handleRegenerateMusicPrompt = () => {
     soundFx.playClick();
-    if (nextMode === 'single') {
+    setPromptCopied(false);
+    commitMusicIdea({}, true);
+  };
+
+  const handleCopyMusicPrompt = async () => {
+    soundFx.playSuccess();
+    try {
+      await navigator.clipboard.writeText(musicIdea.generatedPrompt);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+    setPromptCopied(true);
+    window.setTimeout(() => setPromptCopied(false), 2400);
+  };
+
+  const handleSelectMusicRole = (choice: 'menu' | 'level' | 'both') => {
+    soundFx.playClick();
+    const nextIdeaBase: Lesson3MusicIdeaState = {
+      ...musicIdea,
+      target: choice,
+    };
+    const nextIdea: Lesson3MusicIdeaState = {
+      ...nextIdeaBase,
+      generatedPrompt: buildMusicGenerationPrompt({
+        ...nextIdeaBase,
+        worldName: project.gameBrief.world,
+      }),
+    };
+    setMusicIdea(nextIdea);
+
+    if (choice === 'both') {
       const sharedTrack = audio.gameplayMusicId || audio.menuMusicId || 'adventure';
       const nextAudio = {
         ...audio,
@@ -325,15 +583,16 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
         gameplayMusicId: sharedTrack,
       };
       updateSoundState(
-        { soundMusicMode: 'single', soundMusicSelected: true },
+        { soundMusicMode: 'single', soundMusicSelected: true, soundMusicIdea: nextIdea },
         nextAudio,
-        'Выбран режим одной композиции',
+        'Выбрана общая музыка для всей игры',
         'Один трек звучит и в главном меню, и на всех уровнях.',
       );
       if (scenePlaying || playingSlot) {
         studioAudio.startMusic(sharedTrack);
       }
     } else {
+      setFocusedDualSlot(choice);
       const nextMenu = audio.menuMusicId || 'calm';
       const nextGame =
         audio.gameplayMusicId && audio.gameplayMusicId !== nextMenu
@@ -346,10 +605,10 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
         gameplayMusicId: nextGame,
       };
       updateSoundState(
-        { soundMusicMode: 'dual', soundMusicSelected: true },
+        { soundMusicMode: 'dual', soundMusicSelected: true, soundMusicIdea: nextIdea },
         nextAudio,
-        'Выбран режим двух композиций',
-        'Отдельные треки для главного меню и игровых уровней.',
+        choice === 'menu' ? 'Настройка музыки главного меню' : 'Настройка основной музыки уровня',
+        'Можно создать и загрузить отдельный трек для меню и для уровней.',
       );
       if (scenePlaying) {
         studioAudio.startMusic(scenePhase === 'menu' ? nextMenu : nextGame);
@@ -504,7 +763,9 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
         soundMusicMode: (slot === 'single' ? 'single' : 'dual') as 'single' | 'dual',
         soundMusicSelected: true,
         soundSkippedMusic: false,
-        ...(prevL3.soundDamageSelected ? { soundDesignConfigured: true } : {}),
+        ...(prevL3.soundAttackSelected || prevL3.soundDamageSelected
+          ? { soundDesignConfigured: true }
+          : {}),
       };
       return {
         ...prev,
@@ -545,32 +806,160 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
     );
   };
 
-  const handleSelectDamageSound = (option: DamageOptionCard, previewOnly = false) => {
+  const handleSelectAttackSound = (
+    option: AttackSoundOptionCard,
+    previewOnly = false,
+  ) => {
     studioAudio.updateConfig({ ...audio, enabled: true }, customAudioUrlsRef.current);
-    studioAudio.playSfx('player_damage', option.id);
+    if (option.id === 'none') {
+      soundFx.playClick();
+    } else {
+      studioAudio.playSfx(option.event, option.id);
+    }
+    triggerAttackPreviewVisual(option.slot);
 
     if (previewOnly) return;
 
     const nextAssigned: SfxEvent[] = Array.from(
-      new Set<SfxEvent>([...(l3?.soundAssignedEvents || []), 'player_damage']),
+      new Set<SfxEvent>([...(l3?.soundAssignedEvents || []), option.event]),
     );
     const nextAudio = {
       ...audio,
       enabled: true,
       sfxPresets: {
         ...audio.sfxPresets,
-        player_damage: option.id,
+        [option.event]: option.id,
       },
     };
+    const nextGameplay = clampHeroGameplayConfig({
+      ...gameplay,
+      ...(option.slot === 'melee'
+        ? {
+            meleeSoundPreset:
+              option.id as NonNullable<typeof gameplay>['meleeSoundPreset'],
+          }
+        : {
+            projectileSoundPreset:
+              option.id as NonNullable<typeof gameplay>['projectileSoundPreset'],
+          }),
+    });
+
     updateSoundState(
       {
-        soundDamageSelected: true,
+        soundAttackSelected: true,
+        soundAttackSlot: option.slot,
+        soundAttackPresetId: option.id,
         soundAssignedEvents: nextAssigned,
       },
       nextAudio,
-      'Выбран звук получения урона',
+      'Выбран звук атаки персонажа',
       `Назначен эффект: «${option.title}».`,
+      nextGameplay,
     );
+  };
+
+  const handleUploadCustomAttackSfx = async (file: File) => {
+    setUploadError(null);
+    setUploadNotice(null);
+    const val = await validateUploadedAudioFile(file);
+    if (!val.valid) {
+      soundFx.playError();
+      setUploadError(val.error || 'Не удалось загрузить звуковой эффект атаки.');
+      return;
+    }
+
+    const assetId = `sfx-attack-${Date.now()}`;
+    await saveAssetBlob(project.projectId, assetId, file, file.name);
+    const ref = `blob:${assetId}`;
+    const objUrl = URL.createObjectURL(file);
+    createdUrlsRef.current.push(objUrl);
+    customAudioUrlsRef.current[ref] = objUrl;
+
+    const targetEvent: 'melee_attack' | 'shoot' = heroUsesRanged ? 'shoot' : 'melee_attack';
+    const targetSlot: AttackSoundGroup = heroUsesRanged ? 'ranged' : 'melee';
+    const cleanTitle = file.name.replace(/\.[^.]+$/, '') || 'Звук атаки';
+
+    const nextAssigned: SfxEvent[] = Array.from(
+      new Set<SfxEvent>([...(l3?.soundAssignedEvents || []), targetEvent]),
+    );
+    const nextAudio = {
+      ...audio,
+      enabled: true,
+      sfxPresets: {
+        ...audio.sfxPresets,
+        [targetEvent]: ref,
+      },
+      customAudioMeta: {
+        ...(audio.customAudioMeta || {}),
+        [ref]: {
+          fileName: file.name,
+          title: cleanTitle,
+          sourceService: 'Загруженный файл',
+          createdAt: new Date().toISOString(),
+          durationSec: val.durationSec,
+          mimeType: val.mimeType,
+          category: 'sfx' as const,
+          targetRole: 'Атака героя',
+        },
+      },
+    };
+
+    studioAudio.updateConfig(nextAudio, customAudioUrlsRef.current);
+    studioAudio.playSfx(targetEvent, ref);
+    triggerAttackPreviewVisual(targetSlot);
+
+    onUpdateProject((prev) => {
+      const m3 = prev.missions['mission-03'] ?? {
+        missionId: 'mission-03',
+        status: 'in_progress' as const,
+        steps: {},
+      };
+      const prevL3 = m3.lesson3 || {};
+      const nextL3 = {
+        ...prevL3,
+        soundAttackSelected: true,
+        soundAttackSlot: targetSlot,
+        soundAttackPresetId: ref,
+        soundAssignedEvents: nextAssigned,
+        ...(prevL3.soundMusicSelected || prevL3.soundMusicMode
+          ? { soundDesignConfigured: true }
+          : {}),
+      };
+      return {
+        ...prev,
+        assets: [
+          {
+            assetId,
+            fileName: file.name,
+            mimeType: val.mimeType,
+            size: file.size,
+            purpose: 'audio',
+            label: `Атака: ${cleanTitle}`,
+            createdAt: new Date().toISOString(),
+          },
+          ...prev.assets,
+        ],
+        runnerGame: {
+          ...prev.runnerGame,
+          audio: nextAudio,
+        },
+        missions: {
+          ...prev.missions,
+          'mission-03': {
+            ...m3,
+            lesson3: nextL3,
+          },
+        },
+        buildEvents: appendBuildEvent(
+          prev.buildEvents,
+          'Загружен свой звук атаки',
+          `Файл «${file.name}» назначен на атаку героя.`,
+        ),
+      };
+    });
+
+    soundFx.playSuccess();
+    setUploadNotice(`Звук атаки «${cleanTitle}» подключён!`);
   };
 
   // Interactive Scene Controls ("Послушай свою игру")
@@ -618,22 +1007,25 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
     setSceneLastEventLabel('Звук поставлен на паузу');
   };
 
-  const handleTriggerSceneDamage = () => {
+  const handleTriggerSceneAttack = () => {
     studioAudio.updateConfig({ ...audio, enabled: true }, customAudioUrlsRef.current);
-    studioAudio.playSfx('player_damage', activeDamageId);
+    if (activeAttackPresetId !== 'none') {
+      studioAudio.playSfx(activeAttackEvent, activeAttackPresetId);
+    }
     if (!scenePlaying) {
       setScenePlaying(true);
       setScenePhase('playing');
       studioAudio.startMusic(musicMode === 'single' ? singleTrackId : gameplayTrackId);
     }
-    setSceneDamageFlash(true);
-    setSceneHearts((h) => (h > 1 ? h - 1 : 3));
+    setSceneAttackFlash(false);
+    window.requestAnimationFrame(() => setSceneAttackFlash(true));
+    triggerAttackPreviewVisual(activeAttackSlot);
     setSceneLastEventLabel(
-      `Герой получил урон · проигран эффект «${
-        DAMAGE_SOUND_OPTIONS.find((d) => d.id === activeDamageId)?.title || 'Резкий удар'
-      }»`,
+      activeAttackSlot === 'ranged'
+        ? `Дальний выстрел · проигран эффект «${activeAttackTitle}»`
+        : `Ближний удар · проигран эффект «${activeAttackTitle}»`,
     );
-    window.setTimeout(() => setSceneDamageFlash(false), 600);
+    window.setTimeout(() => setSceneAttackFlash(false), 620);
     if (!l3?.soundTestedInSandbox) {
       updateSoundState({ soundTestedInSandbox: true }, { ...audio, enabled: true });
     }
@@ -672,7 +1064,6 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
         data-testid={`music-slot-${slot}`}
         className={`rounded-3xl border-2 overflow-hidden flex flex-col ${borderAccent}`}
       >
-        {/* Game-world illustration banner */}
         <div className="relative h-40 sm:h-44 overflow-hidden bg-[#1D2D35]">
           <img
             src={artworkSrc}
@@ -723,7 +1114,6 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
           </div>
         </div>
 
-        {/* Preset picker + Library & File Upload */}
         <div className="p-4 sm:p-5 bg-white space-y-4 flex-1 flex flex-col justify-between">
           <div className="space-y-2.5">
             <div className="text-xs sm:text-sm font-bold text-[#4C656C]">{subtitle}</div>
@@ -833,9 +1223,77 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
     );
   };
 
+  const renderAttackCard = (opt: AttackSoundOptionCard) => {
+    const isSelected =
+      attackSelectedDone &&
+      activeAttackSlot === opt.slot &&
+      activeAttackPresetId === opt.id;
+    return (
+      <div
+        key={`${opt.slot}-${opt.id}`}
+        data-testid={`attack-option-${opt.slot}-${opt.id}`}
+        onClick={() => handleSelectAttackSound(opt)}
+        className={`rounded-2xl border-2 p-3.5 flex flex-col justify-between gap-3 cursor-pointer transition-all ${
+          isSelected
+            ? opt.slot === 'ranged'
+              ? 'bg-[#F5F1FD] border-[#7E60CF] ring-2 ring-[#9679DD]/25 shadow-xs'
+              : 'bg-[#EAF8F6] border-[#20B5A7] ring-2 ring-[#20B5A7]/25 shadow-xs'
+            : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
+        }`}
+      >
+        <div className="space-y-1.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="font-display font-extrabold text-base text-[#263D45]">
+              {opt.title}
+            </div>
+            {isSelected && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#20B5A7] text-white text-[11px] font-extrabold shrink-0">
+                <Check className="w-3 h-3" />
+                Выбрано
+              </span>
+            )}
+          </div>
+          <p className="text-xs sm:text-sm text-[#4C656C] leading-snug">{opt.description}</p>
+        </div>
+
+        <div className="flex items-center gap-2 pt-1">
+          {opt.id !== 'none' && (
+            <button
+              type="button"
+              data-testid={`attack-preview-${opt.slot}-${opt.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSelectAttackSound(opt, true);
+              }}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#D4E6E3] hover:border-[#20B5A7] text-xs font-extrabold text-[#116E67] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Послушать</span>
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid={`attack-select-${opt.slot}-${opt.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleSelectAttackSound(opt);
+            }}
+            className={`flex-1 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+              isSelected
+                ? 'bg-[#20B5A7] text-white'
+                : 'bg-[#263D45] hover:bg-[#1B2D33] text-white'
+            }`}
+          >
+            {isSelected ? 'Выбрано ✓' : 'Выбрать'}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div data-testid="lesson3-sound-step" className="space-y-7">
-      {/* Hidden audio file input supporting MP3, WAV, OGG, M4A */}
+      {/* Hidden audio inputs supporting MP3, WAV, OGG, M4A */}
       <input
         ref={uploadInputRef}
         type="file"
@@ -848,8 +1306,20 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
           if (f) void handleUploadTrackFile(f, uploadTargetSlot);
         }}
       />
+      <input
+        ref={attackUploadInputRef}
+        type="file"
+        data-testid="lesson3-attack-file-input"
+        accept=".mp3,.wav,.ogg,.m4a,audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/x-m4a"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void handleUploadCustomAttackSfx(f);
+        }}
+      />
 
-      {/* INTRO: Single concise methodological explanation (appears ONCE) */}
+      {/* INTRO: Single concise methodological explanation */}
       <section className="rounded-3xl border-2 border-[#20B5A7]/35 bg-gradient-to-br from-[#EAF8F6] via-white to-[#F6F3FD] p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
           <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-white border border-[#DFE9E7] overflow-hidden shrink-0 flex items-end justify-center shadow-xs">
@@ -871,20 +1341,20 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
                 <Music className="w-4 h-4 text-[#168E86] shrink-0 mt-1" />
                 <span>
                   <strong className="text-[#263D45]">Музыка</strong> звучит фоном и создаёт
-                  настроение.
+                  настроение мира.
                 </span>
               </li>
               <li className="flex items-start gap-2 justify-center sm:justify-start">
                 <Volume2 className="w-4 h-4 text-[#6E52B8] shrink-0 mt-1" />
                 <span>
                   <strong className="text-[#263D45]">Звуковые эффекты</strong> сопровождают
-                  события: прыжок, получение урона, сбор предметов.
+                  действия: прыжок, атаку, сбор предметов.
                 </span>
               </li>
             </ul>
             <p className="text-sm sm:text-base font-semibold text-[#116E67] pt-0.5">
-              Большинство игровых эффектов уже настроено. Тебе осталось выбрать музыку и звук
-              получения урона.
+              Большинство игровых эффектов уже настроено. Тебе осталось выбрать музыку и звук атаки
+              персонажа!
             </p>
           </div>
         </div>
@@ -919,26 +1389,26 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
 
           <div
             className={`rounded-2xl border px-4 py-3 flex items-center gap-3 ${
-              damageSelectedDone
+              attackSelectedDone
                 ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
                 : 'bg-white border-[#DFE9E7] text-[#263D45]'
             }`}
           >
             <div
               className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 font-extrabold text-xs ${
-                damageSelectedDone
+                attackSelectedDone
                   ? 'bg-[#20B5A7] text-white'
                   : 'bg-[#F4F8F7] text-[#4C656C] border border-[#D4E6E3]'
               }`}
             >
-              {damageSelectedDone ? <Check className="w-4 h-4" /> : '2'}
+              {attackSelectedDone ? <Check className="w-4 h-4" /> : '2'}
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-extrabold">Звук получения урона</div>
+              <div className="text-sm font-extrabold">Звук атаки персонажа</div>
               <div className="text-xs opacity-85 truncate">
-                {damageSelectedDone
-                  ? DAMAGE_SOUND_OPTIONS.find((d) => d.id === activeDamageId)?.title
-                  : 'Выбери один из трёх вариантов ниже'}
+                {attackSelectedDone
+                  ? activeAttackTitle
+                  : 'Выбери звук ближнего удара или выстрела'}
               </div>
             </div>
           </div>
@@ -971,9 +1441,203 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
             Выбери музыку для своей игры
           </h3>
           <p className="text-sm sm:text-base text-[#4C656C] leading-relaxed">
-            Музыка помогает почувствовать атмосферу игры. Подумай, какой должна быть твоя история:
-            загадочной, весёлой, спокойной или захватывающей.
+            Музыка помогает почувствовать атмосферу игры. Выбери готовую мелодию или сгенерируй
+            свой саундтрек в Google Flow Music и загрузи файл в игру.
           </p>
+        </div>
+
+        {/* Always-Working Google Flow Music Prompt Generator + Regeneration + Guide */}
+        <div
+          data-testid="music-prompt-generator"
+          className="rounded-2xl border-2 border-[#9679DD]/35 bg-gradient-to-br from-[#F7F4FD] via-white to-[#EAF8F6] p-4 sm:p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Wand2 className="w-5 h-5 text-[#6E52B8] shrink-0" />
+              <div>
+                <h4 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                  Генератор описания (промпта) для своей музыки
+                </h4>
+                <p className="text-xs text-[#4C656C]">
+                  Работает всегда: настраивай параметры и создавай сколько угодно новых вариантов
+                </p>
+              </div>
+            </div>
+            <a
+              href={FLOW_MUSIC_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="open-flow-music-link"
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#6E52B8] hover:bg-[#593FA1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <span>Открыть Google Flow Music</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+
+          {/* Mood, Style, Tempo, Target controls */}
+          <div className="space-y-3">
+            <div>
+              <div className="text-xs font-extrabold text-[#263D45] mb-1.5">Настроение:</div>
+              <div className="flex flex-wrap gap-1.5">
+                {MUSIC_MOOD_OPTIONS.map((m) => {
+                  const active = musicIdea.primaryMood === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        commitMusicIdea({ primaryMood: m.id });
+                      }}
+                      className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#6E52B8] border-[#6E52B8] text-white'
+                          : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#6E52B8]'
+                      }`}
+                    >
+                      {m.badge} {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label className="block space-y-1 text-xs">
+                <span className="font-extrabold text-[#263D45]">Стиль музыки</span>
+                <select
+                  value={musicIdea.style}
+                  onChange={(e) => commitMusicIdea({ style: e.target.value })}
+                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white font-bold text-[#263D45]"
+                >
+                  {MUSIC_STYLE_OPTIONS.filter((s) => s.id !== 'custom').map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1 text-xs">
+                <span className="font-extrabold text-[#263D45]">Темп</span>
+                <select
+                  value={musicIdea.tempo}
+                  onChange={(e) => commitMusicIdea({ tempo: e.target.value })}
+                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white font-bold text-[#263D45]"
+                >
+                  {MUSIC_TEMPO_OPTIONS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1 text-xs">
+                <span className="font-extrabold text-[#263D45]">Для какого экрана</span>
+                <select
+                  value={musicIdea.target}
+                  onChange={(e) =>
+                    commitMusicIdea({
+                      target: e.target.value as Lesson3MusicIdeaState['target'],
+                    })
+                  }
+                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white font-bold text-[#263D45]"
+                >
+                  {MUSIC_TARGET_OPTIONS.map((tg) => (
+                    <option key={tg.id} value={tg.id}>
+                      {tg.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <label className="block space-y-1 text-xs">
+              <span className="font-extrabold text-[#263D45]">
+                Твоя идея (по желанию — например: «лесная поляна с колокольчиками»)
+              </span>
+              <input
+                type="text"
+                data-testid="music-idea-input"
+                value={musicIdea.description}
+                onChange={(e) => commitMusicIdea({ description: e.target.value })}
+                placeholder="Опиши, какая мелодия подойдёт твоему миру..."
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white text-sm text-[#263D45]"
+              />
+            </label>
+          </div>
+
+          {/* Generated Prompt + Always-Working Regenerate + Copy */}
+          <div className="rounded-2xl bg-white border border-[#DFE9E7] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[#168E86]">
+                Готовый промпт (вариант #{(musicIdea.variantSeed ?? 0) + 1}):
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="music-regenerate-prompt-btn"
+                  onClick={handleRegenerateMusicPrompt}
+                  className="min-h-[36px] px-3 py-1 rounded-xl border border-[#D4E6E3] bg-[#F8FBFA] hover:border-[#6E52B8] text-xs font-extrabold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[#6E52B8]" />
+                  <span>Сгенерировать ещё вариант</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="music-copy-prompt-btn"
+                  onClick={() => void handleCopyMusicPrompt()}
+                  className="min-h-[36px] px-3 py-1 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {promptCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Скопировано!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Скопировать промпт</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+            <p
+              data-testid="music-generated-prompt-text"
+              className="text-xs sm:text-sm text-[#263D45] leading-relaxed bg-[#F8FBFA] rounded-xl p-3 border border-[#EDF3F2] select-all"
+            >
+              {musicIdea.generatedPrompt}
+            </p>
+          </div>
+
+          {/* Step-by-step instructions on how to generate & upload music */}
+          <div
+            data-testid="music-generation-instructions"
+            className="rounded-2xl bg-white/90 border border-[#DFE9E7] p-3.5 space-y-2"
+          >
+            <div className="text-xs font-extrabold text-[#263D45]">
+              Как создать свою музыку и добавить её в игру:
+            </div>
+            <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs text-[#4C656C]">
+              {FLOW_MUSIC_GUIDE_STEPS.map((st) => (
+                <li
+                  key={st.stepNumber}
+                  className="rounded-xl bg-[#F8FBFA] border border-[#EDF3F2] p-2.5 flex items-start gap-2"
+                >
+                  <span className="w-5 h-5 rounded-full bg-[#20B5A7] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                    {st.stepNumber}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-[#263D45]">{st.title}</div>
+                    <div className="leading-snug mt-0.5">{st.description}</div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
         </div>
 
         {/* Mode A vs Mode B Selector */}
@@ -1109,100 +1773,82 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
         )}
       </section>
 
-      {/* PART 2: Звук получения урона */}
+      {/* PART 2: Звук атаки персонажа (все доступные звуки ближней и дальней атаки) */}
       <section
-        data-testid="lesson3-sound-damage-section"
+        data-testid="lesson3-sound-attack-section"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-5"
       >
         <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-5 items-center">
           <div className="space-y-2">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-[#B23D2E]">
-              Шаг 2 · Звуковой эффект
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8]">
+              Шаг 2 · Звуковой эффект атаки
             </div>
             <h3 className="font-display font-extrabold text-2xl text-[#263D45]">
-              Как будет звучать получение урона?
+              Выбери звук атаки персонажа
             </h3>
             <p className="text-sm sm:text-base text-[#4C656C] leading-relaxed">
-              Когда герой касается врага или опасного препятствия, он теряет жизнь. Выбери звук,
-              который поможет игроку заметить этот момент.
+              Когда герой наносит ближний удар или стреляет на расстоянии, в игре звучит выбранный
+              эффект. Послушай все варианты и выбери звук, который лучше всего подходит твоему герою!
             </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                data-testid="upload-custom-attack-sfx-btn"
+                onClick={() => {
+                  soundFx.playClick();
+                  attackUploadInputRef.current?.click();
+                }}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-dashed border-[#6E52B8]/70 bg-[#F7F4FD] hover:bg-[#EDE6FB] text-xs font-extrabold text-[#5C41A8] inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Загрузить свой звук атаки (MP3 / WAV)</span>
+              </button>
+            </div>
           </div>
 
           <div className="rounded-2xl overflow-hidden border border-[#DFE9E7] h-40 sm:h-44 relative bg-[#1D2D35]">
             <img
-              src={damageSparkImg}
-              alt="Момент получения урона героем"
+              src={attackSparkImg}
+              alt="Момент атаки персонажа"
               className="w-full h-full object-cover"
             />
             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#132128]/85 to-transparent px-3.5 py-2.5 flex items-center gap-2 text-white text-xs font-bold">
-              <ShieldAlert className="w-4 h-4 text-[#F3C54A] shrink-0" />
-              <span>Событие: герой коснулся препятствия или врага</span>
+              <Swords className="w-4 h-4 text-[#4AE0D2] shrink-0" />
+              <span>Выбрано: {activeAttackTitle}</span>
             </div>
           </div>
         </div>
 
-        {/* Exactly 3 damage sound options */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          {DAMAGE_SOUND_OPTIONS.map((opt) => {
-            const isSelected = activeDamageId === opt.id && damageSelectedDone;
-            return (
-              <div
-                key={opt.id}
-                data-testid={`damage-option-${opt.id}`}
-                onClick={() => handleSelectDamageSound(opt)}
-                className={`rounded-2xl border-2 p-4 flex flex-col justify-between gap-4 cursor-pointer transition-all ${
-                  isSelected
-                    ? `${opt.accentBg} ${opt.accentBorder} ring-2 ring-[#20B5A7]/25 shadow-xs`
-                    : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="font-display font-extrabold text-lg text-[#263D45]">
-                      {opt.title}
-                    </div>
-                    {isSelected && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#20B5A7] text-white text-xs font-extrabold shrink-0">
-                        <Check className="w-3.5 h-3.5" />
-                        Выбрано
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm text-[#4C656C] leading-snug">{opt.description}</p>
-                </div>
+        {/* All Melee Attack Sounds */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="font-display font-extrabold text-base text-[#263D45] flex items-center gap-2">
+              <Swords className="w-4 h-4 text-[#168E86]" />
+              <span>Ближний удар (все звуки)</span>
+            </h4>
+            <span className="text-xs font-bold text-[#667D82]">
+              {ATTACK_MELEE_OPTIONS.length} вариантов
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {ATTACK_MELEE_OPTIONS.map((opt) => renderAttackCard(opt))}
+          </div>
+        </div>
 
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    data-testid={`damage-preview-${opt.id}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleSelectDamageSound(opt, true);
-                    }}
-                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-[#D4E6E3] hover:border-[#20B5A7] text-xs sm:text-sm font-extrabold text-[#116E67] inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Volume2 className="w-4 h-4" />
-                    <span>Послушать</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid={`damage-select-${opt.id}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleSelectDamageSound(opt);
-                    }}
-                    className={`flex-1 min-h-[40px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-[#20B5A7] text-white'
-                        : 'bg-[#263D45] hover:bg-[#1B2D33] text-white'
-                    }`}
-                  >
-                    {isSelected ? 'Выбрано ✓' : 'Выбрать'}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+        {/* All Ranged / Shoot Attack Sounds */}
+        <div className="space-y-2.5 pt-2 border-t border-[#EDF3F2]">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="font-display font-extrabold text-base text-[#263D45] flex items-center gap-2">
+              <Zap className="w-4 h-4 text-[#6E52B8]" />
+              <span>Дальний выстрел (все звуки)</span>
+            </h4>
+            <span className="text-xs font-bold text-[#667D82]">
+              {ATTACK_RANGED_OPTIONS.length} вариантов
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {ATTACK_RANGED_OPTIONS.map((opt) => renderAttackCard(opt))}
+          </div>
         </div>
       </section>
 
@@ -1220,8 +1866,8 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
               Послушай свою игру
             </h3>
             <p className="text-sm sm:text-base text-[#4C656C]">
-              Переключайся между меню и уровнем, чтобы услышать музыку, и проверь звук получения
-              урона на сцене.
+              Переключайся между меню и уровнем, чтобы услышать музыку, и проверь звук атаки
+              персонажа на сцене.
             </p>
           </div>
 
@@ -1240,7 +1886,6 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
 
         {/* Interactive Game Scene Stage */}
         <div className="rounded-3xl overflow-hidden border-2 border-[#263D45]/15 bg-[#162730] relative">
-          {/* Backdrop image */}
           <div className="relative h-64 sm:h-72 overflow-hidden">
             <img
               src={
@@ -1255,13 +1900,12 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
               className={`absolute inset-0 transition-colors duration-300 ${
                 scenePhase === 'menu'
                   ? 'bg-[#121D2D]/55'
-                  : sceneDamageFlash
-                    ? 'bg-[#E66B5B]/35'
+                  : sceneAttackFlash
+                    ? 'bg-[#20B5A7]/25'
                     : 'bg-[#12252A]/20'
               }`}
             />
 
-            {/* Top HUD strip */}
             <div className="absolute top-3 inset-x-4 flex flex-wrap items-center justify-between gap-2">
               <div className="px-3 py-1.5 rounded-xl bg-[#132128]/80 backdrop-blur-xs text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 border border-white/15">
                 <Music className="w-4 h-4 text-[#4AE0D2]" />
@@ -1273,22 +1917,13 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
               </div>
 
               {scenePhase === 'playing' && (
-                <div className="px-3 py-1.5 rounded-xl bg-[#132128]/80 backdrop-blur-xs flex items-center gap-1.5 border border-white/15">
-                  {[1, 2, 3].map((idx) => (
-                    <Heart
-                      key={idx}
-                      className={`w-4 h-4 transition-transform ${
-                        idx <= sceneHearts
-                          ? 'text-[#FF6B6B] fill-[#FF6B6B]'
-                          : 'text-white/30'
-                      }`}
-                    />
-                  ))}
+                <div className="px-3 py-1.5 rounded-xl bg-[#132128]/80 backdrop-blur-xs text-[#9DECE3] text-xs font-extrabold inline-flex items-center gap-1.5 border border-white/15">
+                  <Swords className="w-3.5 h-3.5" />
+                  <span>Атака: {activeAttackTitle}</span>
                 </div>
               )}
             </div>
 
-            {/* Menu Screen Overlay OR Active Level Scene */}
             {scenePhase === 'menu' ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center space-y-4">
                 <div className="space-y-1">
@@ -1324,7 +1959,6 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
               </div>
             ) : (
               <div className="absolute inset-0 flex items-end justify-between px-6 sm:px-12 pb-6">
-                {/* Ground strip */}
                 <div className="absolute inset-x-0 bottom-0 h-8 bg-[#1F4A44]/90 border-t-2 border-[#4AE0D2]/60" />
 
                 {/* Hero Avatar */}
@@ -1335,14 +1969,16 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
                   className={`relative z-10 cursor-pointer transition-transform duration-300 ${
                     sceneJumpAnim
                       ? '-translate-y-12 scale-105'
-                      : sceneDamageFlash
-                        ? '-translate-x-2 rotate-[-8deg] brightness-125'
+                      : sceneAttackFlash
+                        ? activeAttackSlot === 'melee'
+                          ? 'translate-x-10 scale-105 brightness-110'
+                          : 'scale-105 brightness-110'
                         : 'translate-y-0'
                   }`}
                 >
-                  {heroImgUrl ? (
+                  {(sceneAttackFlash ? heroAttackImgUrl || heroImgUrl : heroImgUrl) ? (
                     <img
-                      src={heroImgUrl}
+                      src={sceneAttackFlash ? heroAttackImgUrl || heroImgUrl : heroImgUrl}
                       alt="Герой"
                       className="h-24 sm:h-28 w-auto object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.45)]"
                     />
@@ -1351,25 +1987,82 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
                       Герой
                     </div>
                   )}
-                  {sceneDamageFlash && (
-                    <div className="absolute -top-4 -right-4 w-9 h-9 rounded-full bg-[#FF6B6B] text-white flex items-center justify-center shadow-md animate-bounce">
-                      <Zap className="w-5 h-5 fill-current" />
+                  {sceneAttackFlash && activeAttackSlot === 'melee' && (
+                    <div
+                      className="pointer-events-none absolute -right-12 top-2 w-16 h-16 flex items-center justify-center"
+                      style={{ color: meleeFxColor }}
+                    >
+                      <svg viewBox="0 0 64 64" className="w-16 h-16 drop-shadow-[0_0_10px_currentColor]">
+                        <path
+                          d="M14 10 Q48 32 14 54"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="6"
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d="M22 16 Q50 32 22 48"
+                          fill="none"
+                          stroke="#FFFFFF"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                        />
+                      </svg>
                     </div>
                   )}
                 </button>
 
-                {/* Interactive Hazard Crystal (clickable to test damage!) */}
+                {activeAttackSlot === 'ranged' && (
+                  <div
+                    className="pointer-events-none absolute left-24 sm:left-32 right-24 bottom-12 h-8 flex items-center z-20"
+                    aria-hidden="true"
+                  >
+                    <div
+                      className={`w-10 h-10 flex items-center justify-center ${
+                        sceneAttackFlash
+                          ? 'transition-all duration-500 ease-out opacity-100 translate-x-[180px] sm:translate-x-[320px]'
+                          : 'opacity-0 translate-x-0'
+                      }`}
+                      style={{ color: projectileFxColor }}
+                    >
+                      {projectileImgUrl ? (
+                        <img
+                          src={projectileImgUrl}
+                          alt="Снаряд"
+                          className="w-9 h-9 object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.85)]"
+                        />
+                      ) : (
+                        <div
+                          className="w-7 h-7 rounded-full border-2 border-white shadow-[0_0_14px_currentColor]"
+                          style={{ backgroundColor: projectileFxColor }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Interactive Training Target (clickable to test attack sound!) */}
                 <button
                   type="button"
-                  data-testid="scene-hazard-hitbox"
-                  onClick={handleTriggerSceneDamage}
+                  data-testid="scene-attack-target"
+                  onClick={handleTriggerSceneAttack}
                   className="relative z-10 group cursor-pointer flex flex-col items-center gap-1"
                 >
-                  <div className="px-2.5 py-1 rounded-lg bg-[#FF6B6B] text-white text-[11px] font-extrabold shadow-sm group-hover:scale-105 transition-transform">
-                    Нажми для проверки урона
+                  <div className="px-2.5 py-1 rounded-lg bg-[#20B5A7] text-white text-[11px] font-extrabold shadow-sm group-hover:scale-105 transition-transform">
+                    Нажми для атаки
                   </div>
-                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#2A1B2E]/85 border-2 border-[#FF6B6B] flex items-center justify-center shadow-lg group-hover:bg-[#3E2036] transition-colors">
-                    <ShieldAlert className="w-9 h-9 text-[#FF8878]" />
+                  <div
+                    className={`w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border-2 flex items-center justify-center shadow-lg transition-all ${
+                      sceneAttackFlash
+                        ? 'bg-[#F28C69]/40 border-[#FFD2C2] scale-95 rotate-3'
+                        : 'bg-[#1D283A]/85 border-[#4AE0D2] group-hover:bg-[#24374C]'
+                    }`}
+                  >
+                    {activeAttackSlot === 'ranged' ? (
+                      <Zap className="w-9 h-9 text-[#38BDF8]" />
+                    ) : (
+                      <Swords className="w-9 h-9 text-[#4AE0D2]" />
+                    )}
                   </div>
                 </button>
               </div>
@@ -1409,12 +2102,12 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
 
               <button
                 type="button"
-                data-testid="sandbox-trigger-player_damage"
-                onClick={handleTriggerSceneDamage}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#FFF3F1] hover:bg-[#FFE3DF] border border-[#E66B5B] text-xs sm:text-sm font-extrabold text-[#B23D2E] inline-flex items-center gap-2 cursor-pointer"
+                data-testid="sandbox-trigger-attack"
+                onClick={handleTriggerSceneAttack}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F3EE] border border-[#20B5A7] text-xs sm:text-sm font-extrabold text-[#116E67] inline-flex items-center gap-2 cursor-pointer"
               >
-                <ShieldAlert className="w-4 h-4" />
-                <span>Проверить звук урона</span>
+                <Swords className="w-4 h-4" />
+                <span>Проверить звук атаки</span>
               </button>
 
               <button
@@ -1534,7 +2227,7 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
                       libraryTargetSlot === 'single' ? 'single' : 'dual',
                     soundMusicSelected: true,
                     soundSkippedMusic: false,
-                    ...(prevL3.soundDamageSelected
+                    ...(prevL3.soundAttackSelected || prevL3.soundDamageSelected
                       ? { soundDesignConfigured: true }
                       : {}),
                   },

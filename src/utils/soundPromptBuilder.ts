@@ -115,29 +115,28 @@ export const MUSIC_NUANCE_OPTIONS = [
 export const MUSIC_TARGET_OPTIONS = [
   {
     id: 'menu' as const,
-    label: 'Главное меню',
-    hint: 'Приветствует игрока на стартовом экране',
+    label: 'Для главного меню',
+    hint: 'Встречает игрока на первом экране перед стартом',
     promptPhrase: 'Музыка предназначена для стартового меню игры и спокойного знакомства с миром.',
   },
   {
     id: 'level' as const,
     label: 'Основная музыка уровня',
-    hint: 'Главный трек для прохождения уровня',
+    hint: 'Звучит во время прохождения игровых уровней',
     promptPhrase: 'Музыка предназначена для постоянного фонового сопровождения игрового уровня.',
   },
   {
-    id: 'boss' as const,
-    label: 'Битва с боссом',
-    hint: 'Динамичная тема для важного сражения',
-    promptPhrase: 'Музыка предназначена для динамичного сражения с главным противником уровня.',
-  },
-  {
-    id: 'finale' as const,
-    label: 'Финал приключения',
-    hint: 'Звучит в момент победы и завершения',
-    promptPhrase: 'Музыка предназначена для торжественного финала приключения.',
+    id: 'both' as const,
+    label: 'Оба варианта (для всей игры)',
+    hint: 'Одна универсальная мелодия и для меню, и для всех уровней',
+    promptPhrase: 'Универсальная игровая тема, которая подходит и для главного меню, и для фонового сопровождения уровней.',
   },
 ] as const;
+
+const LEGACY_TARGET_PHRASES: Record<string, string> = {
+  boss: 'Музыка предназначена для динамичного сражения с главным противником уровня.',
+  finale: 'Музыка предназначена для торжественного финала приключения.',
+};
 
 export const CUSTOM_SFX_IDEA_EXAMPLES = [
   'Магический выстрел с переливом искр',
@@ -156,7 +155,7 @@ export interface MusicPromptParams {
   instruments: string[];
   tempo: string;
   nuance?: string;
-  target: 'menu' | 'level' | 'boss' | 'finale';
+  target: 'menu' | 'level' | 'both' | 'boss' | 'finale';
   description: string;
   worldName?: string;
   variantSeed?: number;
@@ -200,8 +199,11 @@ export function buildMusicGenerationPrompt(params: MusicPromptParams): string {
   const nuanceObj = params.nuance
     ? MUSIC_NUANCE_OPTIONS.find((n) => n.id === params.nuance)
     : undefined;
-  const targetObj =
-    MUSIC_TARGET_OPTIONS.find((t) => t.id === params.target) ?? MUSIC_TARGET_OPTIONS[1];
+  const targetObj = MUSIC_TARGET_OPTIONS.find((t) => t.id === params.target);
+  const targetPhrase =
+    targetObj?.promptPhrase ||
+    LEGACY_TARGET_PHRASES[params.target] ||
+    MUSIC_TARGET_OPTIONS[1].promptPhrase;
 
   const worldClean = cleanHumanText(params.worldName);
   const worldPhrase =
@@ -236,7 +238,7 @@ export function buildMusicGenerationPrompt(params: MusicPromptParams): string {
     instrumentsSentence,
     tempoSentence,
     ideaSentence,
-    targetObj.promptPhrase,
+    targetPhrase,
     loopVariants[variant],
   ].filter(Boolean);
 

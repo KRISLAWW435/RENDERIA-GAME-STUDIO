@@ -204,7 +204,7 @@ test('Lesson 3 Sound Design: Sequence, gating, backward compatibility for old sa
   };
   assert.equal(evaluateStepRequirements(normalized, MISSION_03_V3, soundStep).canAdvance, true);
 
-  // Simplified new sound flow gating: requires music choice + player_damage selection
+  // Simplified new sound flow gating: requires music choice + character attack sound selection
   const freshSoundProj = createNewProject('Тимур', 'Громов');
   assert.equal(evaluateStepRequirements(freshSoundProj, MISSION_03_V3, soundStep).canAdvance, false);
   freshSoundProj.missions['mission-03'] = {
@@ -214,35 +214,36 @@ test('Lesson 3 Sound Design: Sequence, gating, backward compatibility for old sa
     lesson3: {
       soundMusicMode: 'single',
       soundMusicSelected: true,
-      soundDamageSelected: false,
+      soundAttackSelected: false,
     },
   };
   assert.equal(evaluateStepRequirements(freshSoundProj, MISSION_03_V3, soundStep).canAdvance, false);
-  freshSoundProj.missions['mission-03'].lesson3!.soundDamageSelected = true;
+  freshSoundProj.missions['mission-03'].lesson3!.soundAttackSelected = true;
   assert.equal(evaluateStepRequirements(freshSoundProj, MISSION_03_V3, soundStep).canAdvance, true);
 });
 
-test('Lesson 3 Sound Design: Runtime audio controller includes atmosphere, musicLoop, pause/stop cleanup, and all 3 damage presets', () => {
+test('Lesson 3 Sound Design: Runtime audio controller includes atmosphere, musicLoop, pause/stop cleanup, and Step 7 exposes prompt regeneration & attack SFX picker', () => {
   assert.ok(STANDALONE_RUNNER_JS.includes('ATMOSPHERE_MAP'));
   assert.ok(STANDALONE_RUNNER_JS.includes('startAtmosphere'));
   assert.ok(STANDALONE_RUNNER_JS.includes('stopAtmosphere'));
   assert.ok(STANDALONE_RUNNER_JS.includes('musicLoop'));
   assert.ok(STANDALONE_RUNNER_JS.includes('atmosphereVolume'));
-  assert.ok(STANDALONE_RUNNER_JS.includes("preset === 'damage-zap'"));
-  assert.ok(STANDALONE_RUNNER_JS.includes("preset === 'damage-soft'"));
 
   const soundStepSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3SoundStep.tsx'),
     'utf8',
   );
   assert.ok(soundStepSrc.includes('Выбери музыку для своей игры'));
-  assert.ok(soundStepSrc.includes('Как будет звучать получение урона?'));
+  assert.ok(soundStepSrc.includes('Сгенерировать ещё вариант'));
+  assert.ok(soundStepSrc.includes('FLOW_MUSIC_GUIDE_STEPS'));
+  assert.ok(soundStepSrc.includes('Выбери звук атаки персонажа'));
   assert.ok(soundStepSrc.includes('Послушай свою игру'));
   assert.ok(soundStepSrc.includes('Режим А. Одна композиция для всей игры'));
   assert.ok(soundStepSrc.includes('Режим Б. Две композиции'));
-  assert.ok(soundStepSrc.includes('Резкий удар'));
-  assert.ok(soundStepSrc.includes('Магический импульс'));
-  assert.ok(soundStepSrc.includes('Мягкий сигнал'));
+  assert.ok(soundStepSrc.includes('SFX_ALTERNATIVES.melee_attack'));
+  assert.ok(soundStepSrc.includes('SFX_ALTERNATIVES.shoot'));
+  assert.ok(soundStepSrc.includes('meleeSoundPreset'));
+  assert.ok(soundStepSrc.includes('projectileSoundPreset'));
   assert.equal(soundStepSrc.includes('SFX_LIBRARY_CATEGORIES'), false);
   assert.equal(soundStepSrc.includes('Создать свой звук'), false);
   assert.equal(soundStepSrc.includes('BINDING_EVENTS_ORDER'), false);

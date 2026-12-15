@@ -1182,7 +1182,8 @@ export function MissionRunner({
                   currentStep.id !== 'm3-s3-bonus' &&
                   currentStep.id !== 'm3-s4-decor' &&
                   currentStep.id !== 'm3-s5-panorama' &&
-                  currentStep.id !== 'm3-s5b-sound' && (
+                  currentStep.id !== 'm3-s5b-sound' &&
+                  currentStep.id !== 'm3-s6-level2' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1222,7 +1223,8 @@ export function MissionRunner({
             currentStep.id !== 'm3-s3-bonus' &&
             currentStep.id !== 'm3-s4-decor' &&
             currentStep.id !== 'm3-s5-panorama' &&
-            currentStep.id !== 'm3-s5b-sound' && (
+            currentStep.id !== 'm3-s5b-sound' &&
+            currentStep.id !== 'm3-s6-level2' && (
               <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-xs sm:text-sm text-[#263D45] leading-relaxed">
                 {currentStep.whyNeeded}
               </div>

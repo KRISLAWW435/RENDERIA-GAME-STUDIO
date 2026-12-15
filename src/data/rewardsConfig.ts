@@ -78,4 +78,23 @@ export const STAGE_REWARDS = {
 } as const;
 
 export const LESSON2_MAX_COINS = 15;
+export const LESSON3_MAX_COINS = 15;
+
+export const LESSON3_STAGE_REWARDS = {
+  goalParams: {
+    id: 'lesson3-goal-params-reward',
+    amount: 3,
+    reason: 'Урок 3: выбраны цель и длина Уровня 2',
+  },
+  level2Save: {
+    id: 'lesson3-level2-save-reward',
+    amount: 7,
+    reason: 'Урок 3: собственный Уровень 2 собран и сохранён',
+  },
+  playtestComplete: {
+    id: 'lesson3-playtest-reward',
+    amount: 5,
+    reason: 'Урок 3: Уровень 2 проверен в игре',
+  },
+} as const;
 

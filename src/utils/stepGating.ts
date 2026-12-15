@@ -829,9 +829,11 @@ export function evaluateStepRequirements(
         l3?.soundSkippedMusic ||
         l3?.soundDesignConfigured,
     );
-    const hasDamageSound = Boolean(
-      l3?.soundDamageSelected ||
-        (l3?.soundAssignedEvents || []).includes('player_damage') ||
+    const hasAttackSound = Boolean(
+      l3?.soundAttackSelected ||
+        l3?.soundDamageSelected ||
+        (l3?.soundAssignedEvents || []).includes('melee_attack') ||
+        (l3?.soundAssignedEvents || []).includes('shoot') ||
         ((l3?.soundAssignedEvents?.length ?? 0) >= 3 && l3?.soundTestedInSandbox) ||
         l3?.soundDesignConfigured,
     );
@@ -843,9 +845,9 @@ export function evaluateStepRequirements(
         done: hasMusic,
       },
       {
-        id: 'l3-sound-damage',
-        label: 'Выбран звуковой эффект получения урона',
-        done: hasDamageSound,
+        id: 'l3-sound-attack',
+        label: 'Выбран звуковой эффект атаки персонажа',
+        done: hasAttackSound,
       },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
@@ -858,41 +860,19 @@ export function evaluateStepRequirements(
 
   if (step.interactionType === 'lesson3-level2') {
     const l3 = project.missions?.['mission-03']?.lesson3;
-    const lvl2 = project.runnerGame.levels[1];
-    const cells = lvl2?.tilemap?.cells ?? [];
-    const decorCells = lvl2?.tilemap?.decorCells ?? [];
-    const hasPlatform = Boolean(
-      lvl2 &&
-        (l3?.customPlatformRef
-          ? cells.some((c) => c.ref === l3.customPlatformRef)
-          : cells.some((c) => c.kind === 'solid' || c.category === 'platform')),
-    );
-    const hasBonus = Boolean(
-      lvl2 &&
-        (l3?.customBonusRef
-          ? cells.some((c) => c.ref === l3.customBonusRef)
-          : cells.some((c) => c.kind === 'collectible')),
-    );
-    const hasDecor = Boolean(
-      lvl2 &&
-        (l3?.customDecorRef
-          ? decorCells.some((c) => c.ref === l3.customDecorRef) ||
-            cells.some((c) => c.ref === l3.customDecorRef)
-          : decorCells.length > 0 || cells.some((c) => c.kind === 'decor')),
-    );
-    const hasPanorama = Boolean(lvl2 && lvl2.backgroundRef);
-    const verified = Boolean(l3?.level2Verified);
-    const routeReachable = Boolean(
-      verified ||
-        (lvl2?.tilemap && analyzePlatformerPassability(lvl2.tilemap).portalReachable),
-    );
+    const saved = Boolean(l3?.level2Saved || l3?.level2Verified);
+    const playtested = Boolean(l3?.level2PlaytestCompleted || l3?.level2Verified);
     const items: DirectorChecklistItem[] = [
-      { id: 'l3-q1', label: 'На Уровне 2 размещена своя платформа', done: hasPlatform },
-      { id: 'l3-q2', label: 'На Уровне 2 размещён свой бонус', done: hasBonus },
-      { id: 'l3-q3', label: 'На Уровень 2 добавлен декор', done: hasDecor },
-      { id: 'l3-q4', label: 'Подключён панорамный фон Уровня 2', done: hasPanorama },
-      { id: 'l3-q5', label: 'Маршрут от старта до портала проходим', done: routeReachable },
-      { id: 'l3-q6', label: 'Уровень 2 пройден в живом Play-тесте', done: verified },
+      {
+        id: 'l3-s8-saved',
+        label: 'Уровень 2 собран и сохранён',
+        done: saved,
+      },
+      {
+        id: 'l3-s8-playtest',
+        label: 'Уровень 2 проверен в игре (запущен и завершён тест)',
+        done: playtested,
+      },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {

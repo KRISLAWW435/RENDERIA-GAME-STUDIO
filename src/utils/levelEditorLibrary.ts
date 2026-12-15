@@ -294,6 +294,7 @@ export function buildLevelEditorCatalog(params: {
   customWorldName?: string;
   objectSettings?: Record<string, import('../types/project').ObjectItemSettings>;
   simplifiedLesson2?: boolean;
+  prioritizeUserMaterials?: boolean;
 }): Record<LevelEditorLibraryTab, LevelEditorCatalogItem[]> {
   const {
     themeId,
@@ -302,6 +303,7 @@ export function buildLevelEditorCatalog(params: {
     customWorldName,
     objectSettings,
     simplifiedLesson2 = false,
+    prioritizeUserMaterials = false,
   } = params;
   const isCastleWorld = /замок|castle|подзем/i.test(customWorldName || '');
 
@@ -632,11 +634,18 @@ export function buildLevelEditorCatalog(params: {
     }
   }
 
-  const withTooltips = (items: LevelEditorCatalogItem[]): LevelEditorCatalogItem[] =>
-    items.map((item) => ({
+  const withTooltips = (items: LevelEditorCatalogItem[]): LevelEditorCatalogItem[] => {
+    const ordered = prioritizeUserMaterials
+      ? [
+          ...items.filter((item) => item.ref.startsWith('blob:')),
+          ...items.filter((item) => !item.ref.startsWith('blob:')),
+        ]
+      : items;
+    return ordered.map((item) => ({
       ...item,
       tooltipText: buildCatalogItemTooltip(item),
     }));
+  };
 
   return {
     blocks: withTooltips(blocks),

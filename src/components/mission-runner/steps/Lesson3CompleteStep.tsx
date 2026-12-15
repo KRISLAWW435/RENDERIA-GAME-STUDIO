@@ -9,12 +9,12 @@ import {
   Trophy,
   Wrench,
 } from 'lucide-react';
-import {
-  awardCoinsIdempotent,
-  unlockAchievementOnce,
-} from '../../../storage/projectFactory';
+import { unlockAchievementOnce } from '../../../storage/projectFactory';
 import type { Project } from '../../../types/project';
-import { SUPPORTED_BONUS_EFFECTS } from '../../../utils/lesson3Prompts';
+import {
+  SUPPORTED_BONUS_EFFECTS,
+  getMission3CoinsEarned,
+} from '../../../utils/lesson3Prompts';
 import { soundFx } from '../../../utils/soundFx';
 import { getMarkSpriteKey } from '../../../utils/spriteAssets';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
@@ -76,7 +76,7 @@ export function Lesson3CompleteStep({
   const l3 = project.missions?.['mission-03']?.lesson3;
   const level2 = project.runnerGame.levels[1];
 
-  // Idempotently finalize Lesson 3 completion + award +20 ReCoins + level-master badge
+  // Idempotently finalize Lesson 3 completion + level-master badge + CP05 (ReCoins are capped at 15 during Lesson 3 stages)
   useEffect(() => {
     onUpdateProject((prev) => {
       const m3 = prev.missions['mission-03'] ?? {
@@ -87,18 +87,10 @@ export function Lesson3CompleteStep({
       const alreadyDone =
         m3.status === 'completed' &&
         prev.achievements.some((a) => a.achievementId === 'level-master') &&
-        prev.coins.transactions.some((t) => t.idempotencyKey === 'lesson3-complete-reward');
+        prev.checkpoints.some((c) => c.checkpointId === 'CP05');
       if (alreadyDone) return prev;
 
       const now = new Date().toISOString();
-      const nextCoins = awardCoinsIdempotent(
-        prev.coins,
-        20,
-        'Завершение Урока 3 · Свой игровой мир и Уровень 2',
-        'lesson3-complete-reward',
-        'mission-03',
-        'm3-s7-complete',
-      );
       const nextAchievements = unlockAchievementOnce(
         prev.achievements,
         'level-master',
@@ -118,7 +110,6 @@ export function Lesson3CompleteStep({
 
       return {
         ...prev,
-        coins: nextCoins,
         achievements: nextAchievements,
         checkpoints: nextCheckpoints,
         missions: {
@@ -219,7 +210,7 @@ export function Lesson3CompleteStep({
           <div>
             <div className="text-xs font-bold text-[#7D5700]">Награда за Урок 3</div>
             <div className="font-display font-extrabold text-xl text-[#263D45] tabular-nums">
-              +20 ReCoins · «Мастер уровней»
+              +{getMission3CoinsEarned(project.coins)} ReCoins · «Мастер уровней»
             </div>
           </div>
         </div>

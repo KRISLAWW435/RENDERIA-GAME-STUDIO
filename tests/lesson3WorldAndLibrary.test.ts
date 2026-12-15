@@ -1044,11 +1044,10 @@ test('Lesson 3 Melee Attack Customization: preserves visual effects (sparks/arc/
   assert.ok(soundStepSrc.includes('data-testid="lesson3-sound-step"'));
   assert.ok(soundStepSrc.includes('data-testid="sound-mode-single"'));
   assert.ok(soundStepSrc.includes('data-testid="sound-mode-dual"'));
-  assert.ok(soundStepSrc.includes('damage-crunch'));
-  assert.ok(soundStepSrc.includes('damage-zap'));
-  assert.ok(soundStepSrc.includes('damage-soft'));
-  assert.equal(soundStepSrc.includes('melee-sound-'), false);
-  assert.equal(soundStepSrc.includes('projectile-sound-'), false);
+  assert.ok(soundStepSrc.includes('data-testid={`attack-option-${opt.slot}-${opt.id}`}'));
+  assert.ok(soundStepSrc.includes('meleeSoundPreset'));
+  assert.ok(soundStepSrc.includes('projectileSoundPreset'));
+  assert.ok(soundStepSrc.includes('Сгенерировать ещё вариант'));
 });
 
 test('Lesson 3 Stage 1 Two-Page Rework: enforces 3 review challenges, persists reflection with custom answers, preserves contrast & backwards compatibility, and removes mode switcher', async () => {
@@ -1746,6 +1745,189 @@ test('Lesson 3 Step 6 Panorama Rework: dynamic format math (21:9/4:1/8:1), theme
   );
   assert.ok(missionRunnerSrc.includes("currentStep.id !== 'm3-s5-panorama'"));
 });
+
+test('Lesson 3 Step 8 Rework: 3-level progression, Level 2 resize preserving Level 1, 15 ReCoins cap, non-blocking gating, prioritized custom catalog & smooth camera', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { MISSION_03_V3 } = await import('../src/data/missionsV3.ts');
+  const { LESSON3_MAX_COINS, LESSON3_STAGE_REWARDS } = await import('../src/data/rewardsConfig.ts');
+  const { STANDALONE_RUNNER_JS } = await import('../src/engine/runnerRuntimeScript.ts');
+  const { buildLevelEditorCatalog } = await import('../src/utils/levelEditorLibrary.ts');
+  const {
+    LEVEL2_LENGTH_PRESETS,
+    LESSON3_STEP8_QUESTS,
+    awardLesson3CoinsWithCap,
+    getMission3CoinsEarned,
+    resizeLevel2TilemapCols,
+  } = await import('../src/utils/lesson3Prompts.ts');
+  const { evaluateStepRequirements } = await import('../src/utils/stepGating.ts');
+
+  // 1. Copy & rewards metadata
+  const step8 = MISSION_03_V3.steps.find((s) => s.id === 'm3-s6-level2')!;
+  const step9 = MISSION_03_V3.steps.find((s) => s.id === 'm3-s7-complete')!;
+  assert.equal(step8.title, 'Собери второй уровень своей игры!');
+  assert.equal(step9.coinReward, 15);
+  assert.equal(LESSON3_MAX_COINS, 15);
+  assert.equal(
+    LESSON3_STAGE_REWARDS.goalParams.amount +
+      LESSON3_STAGE_REWARDS.level2Save.amount +
+      LESSON3_STAGE_REWARDS.playtestComplete.amount,
+    15,
+  );
+  assert.equal(LEVEL2_LENGTH_PRESETS.map((p) => p.cols).join(','), '32,48,64');
+  assert.equal(LESSON3_STEP8_QUESTS.length, 5);
+
+  // 2. Level 2 resize preserves Level 1 untouched
+  const proj = createNewProject('Мила', 'Соколова');
+  proj.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+  proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame, {
+    panoramaRef: 'blob:pano-test',
+    panoramaAspect: '4:1',
+  });
+  const lvl1Snapshot = JSON.stringify(proj.runnerGame.levels[0]);
+
+  const lvl2Long = resizeLevel2TilemapCols(proj.runnerGame.levels[1].tilemap!, 64, 'forest');
+  assert.equal(lvl2Long.cols, 64);
+  assert.ok(lvl2Long.portal.col >= 58);
+
+  const lvl2Short = resizeLevel2TilemapCols(lvl2Long, 32, 'forest');
+  assert.equal(lvl2Short.cols, 32);
+  assert.ok(lvl2Short.portal.col < 32);
+  assert.equal(JSON.stringify(proj.runnerGame.levels[0]), lvl1Snapshot);
+
+  // 3. Strict 15 ReCoins cap across Lesson 3 (3 + 7 + 5) & no +20 payout in Lesson3CompleteStep
+  let wallet = proj.coins;
+  const r1 = awardLesson3CoinsWithCap(
+    wallet,
+    LESSON3_STAGE_REWARDS.goalParams.amount,
+    LESSON3_STAGE_REWARDS.goalParams.reason,
+    LESSON3_STAGE_REWARDS.goalParams.id,
+    'm3-s6-level2',
+  );
+  wallet = r1.wallet;
+  assert.equal(r1.awarded, 3);
+
+  const r2 = awardLesson3CoinsWithCap(
+    wallet,
+    LESSON3_STAGE_REWARDS.level2Save.amount,
+    LESSON3_STAGE_REWARDS.level2Save.reason,
+    LESSON3_STAGE_REWARDS.level2Save.id,
+    'm3-s6-level2',
+  );
+  wallet = r2.wallet;
+  assert.equal(r2.awarded, 7);
+
+  const r3 = awardLesson3CoinsWithCap(
+    wallet,
+    LESSON3_STAGE_REWARDS.playtestComplete.amount,
+    LESSON3_STAGE_REWARDS.playtestComplete.reason,
+    LESSON3_STAGE_REWARDS.playtestComplete.id,
+    'm3-s6-level2',
+  );
+  wallet = r3.wallet;
+  assert.equal(r3.awarded, 5);
+  assert.equal(getMission3CoinsEarned(wallet), 15);
+
+  const rExtra = awardLesson3CoinsWithCap(
+    wallet,
+    20,
+    'Extra bonus attempt',
+    'lesson3-extra-attempt',
+    'm3-s7-complete',
+  );
+  assert.equal(rExtra.awarded, 0);
+  assert.equal(getMission3CoinsEarned(rExtra.wallet), 15);
+
+  // 4. Non-blocking Step 8 gating: completes once saved + playtest completed (even without fixed item counts/decor)
+  assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, step8).canAdvance, false);
+  proj.missions['mission-03'] = {
+    missionId: 'mission-03',
+    status: 'in_progress',
+    steps: {},
+    lesson3: {
+      level2Edited: true,
+      level2Saved: true,
+      level2PlaytestLaunched: true,
+      level2PlaytestCompleted: true,
+      level2FreeBuildUnlocked: true,
+    },
+  };
+  assert.equal(evaluateStepRequirements(proj, MISSION_03_V3, step8).canAdvance, true);
+
+  // 5. User materials prioritized in catalog when prioritizeUserMaterials = true
+  proj.assets.push(
+    {
+      assetId: 'custom_plat_1',
+      fileName: 'plat.png',
+      mimeType: 'image/png',
+      size: 1200,
+      width: 64,
+      height: 64,
+      hasAlpha: true,
+      purpose: 'other',
+      materialRole: 'block',
+      userLevelMaterial: true,
+      label: 'Кристальный мост',
+      createdAt: '2026-12-15T00:00:00.000Z',
+    },
+    {
+      assetId: 'custom_bonus_1',
+      fileName: 'gem.png',
+      mimeType: 'image/png',
+      size: 900,
+      width: 64,
+      height: 64,
+      hasAlpha: true,
+      purpose: 'collectible',
+      materialRole: 'collectible',
+      label: 'Сияющий рубин',
+      createdAt: '2026-12-15T00:00:00.000Z',
+    },
+  );
+  const prioritizedCatalog = buildLevelEditorCatalog({
+    themeId: 'forest',
+    showAllWorlds: false,
+    assets: proj.assets,
+    prioritizeUserMaterials: true,
+  });
+  assert.equal(prioritizedCatalog.blocks[0]?.ref, 'blob:custom_plat_1');
+  assert.equal(prioritizedCatalog.bonuses[0]?.ref, 'blob:custom_bonus_1');
+
+  // 6. Camera damping & source UI contracts
+  assert.ok(STANDALONE_RUNNER_JS.includes('Math.exp(-10 * Math.min(dt, 0.05))'));
+  assert.equal(STANDALONE_RUNNER_JS.includes('Math.round(camX * 0.35)'), false);
+
+  const step8Src = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3Level2Step.tsx'),
+    'utf8',
+  );
+  assert.ok(step8Src.includes('Большое испытание'));
+  assert.ok(step8Src.includes('Пример на будущее'));
+  assert.ok(step8Src.includes('Начать строительство'));
+  assert.ok(step8Src.includes('Чем твой второй уровень отличается от первого?'));
+  assert.ok(step8Src.includes('Удалось ли пройти уровень так, как ты задумал?'));
+  assert.ok(step8Src.includes('Что ты хотел бы улучшить в своей игре дальше?'));
+
+  const completeSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3CompleteStep.tsx'),
+    'utf8',
+  );
+  assert.equal(completeSrc.includes('lesson3-complete-reward'), false);
+  assert.ok(completeSrc.includes('getMission3CoinsEarned'));
+
+  const inspectorSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/game-builder/SelectedCellInspector.tsx'),
+    'utf8',
+  );
+  assert.ok(inspectorSrc.includes('Заменить картинку (поведение сохранится)'));
+
+  const missionRunnerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/MissionRunner.tsx'),
+    'utf8',
+  );
+  assert.ok(missionRunnerSrc.includes("currentStep.id !== 'm3-s6-level2'"));
+});
+
 
 
 

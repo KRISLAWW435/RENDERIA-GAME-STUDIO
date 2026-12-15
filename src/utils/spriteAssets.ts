@@ -36,6 +36,9 @@ import bonusOceanPearlUrl from '../assets/images/bonus_ocean_pearl_1797319405574
 import bonusCyberChipUrl from '../assets/images/bonus_cyber_chip_1797319405380.jpg';
 import bonusIceGemUrl from '../assets/images/bonus_ice_gem_1797319405358.jpg';
 import bonusWingedStarUrl from '../assets/images/bonus_winged_star_1797319405719.jpg';
+import decorGalleryNatureUrl from '../assets/images/decor_gallery_nature_1797320710997.jpg';
+import decorGalleryWorldUrl from '../assets/images/decor_gallery_world_1797320710909.jpg';
+import decorVsObstacleCompareUrl from '../assets/images/decor_vs_obstacle_compare_1797320711369.jpg';
 import type { AssetPurpose, MarkEmotion, PoseKey } from '../types/project';
 
 export const POSE_EXAMPLE_IMAGES: Record<PoseKey, string> = {
@@ -85,6 +88,9 @@ export const GENERATED_IMAGES = {
   bonusCyberChip: bonusCyberChipUrl,
   bonusIceGem: bonusIceGemUrl,
   bonusWingedStar: bonusWingedStarUrl,
+  decorGalleryNature: decorGalleryNatureUrl,
+  decorGalleryWorld: decorGalleryWorldUrl,
+  decorVsObstacleCompare: decorVsObstacleCompareUrl,
 } as const;
 
 interface SpriteSliceSpec {
@@ -549,6 +555,17 @@ export const SPRITE_SPECS: Record<string, SpriteSliceSpec> = {
   'decor-crystals': { src: GENERATED_IMAGES.tilemapDecorProps, col: 0, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
   'decor-sign': { src: GENERATED_IMAGES.tilemapDecorProps, col: 1, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
   'obj-thorns-strip': { src: GENERATED_IMAGES.tilemapDecorProps, col: 2, row: 2, gridCols: 3, gridRows: 3, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 4 },
+
+  // Lesson 3 Step 5 inspiration gallery (visual examples only, not usable as preset game objects)
+  'decor-inspire-grass': { src: GENERATED_IMAGES.decorGalleryNature, col: 0, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 6 },
+  'decor-inspire-flowers': { src: GENERATED_IMAGES.decorGalleryNature, col: 1, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 6 },
+  'decor-inspire-trees': { src: GENERATED_IMAGES.decorGalleryNature, col: 0, row: 1, gridCols: 2, gridRows: 2, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 6 },
+  'decor-inspire-mushrooms': { src: GENERATED_IMAGES.decorGalleryNature, col: 1, row: 1, gridCols: 2, gridRows: 2, removeWhiteBg: true, squareCrop: true, alignBottom: true, edgePadPx: 6 },
+  'decor-inspire-stones': { src: GENERATED_IMAGES.decorGalleryWorld, col: 0, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: true, squareCrop: true, alignBottom: true, cropBoxRatio: { x: 0.03, y: 0.03, w: 0.92, h: 0.92 } },
+  'decor-inspire-lanterns': { src: GENERATED_IMAGES.decorGalleryWorld, col: 1, row: 0, gridCols: 2, gridRows: 2, removeWhiteBg: true, squareCrop: true, alignBottom: true, cropBoxRatio: { x: 0.05, y: 0.03, w: 0.92, h: 0.92 } },
+  'decor-inspire-signs': { src: GENERATED_IMAGES.decorGalleryWorld, col: 0, row: 1, gridCols: 2, gridRows: 2, removeWhiteBg: true, squareCrop: true, alignBottom: true, cropBoxRatio: { x: 0.03, y: 0.05, w: 0.92, h: 0.92 } },
+  'decor-compare-decor': { src: GENERATED_IMAGES.decorVsObstacleCompare, col: 0, row: 0, gridCols: 1, gridRows: 1, removeWhiteBg: false, fullImage: true, cropBoxRatio: { x: 0.048, y: 0.068, w: 0.415, h: 0.86 } },
+  'decor-compare-obstacle': { src: GENERATED_IMAGES.decorVsObstacleCompare, col: 0, row: 0, gridCols: 1, gridRows: 1, removeWhiteBg: false, fullImage: true, cropBoxRatio: { x: 0.537, y: 0.068, w: 0.415, h: 0.86 } },
 };
 
 const cachedDataUrls = new Map<string, Promise<string>>();

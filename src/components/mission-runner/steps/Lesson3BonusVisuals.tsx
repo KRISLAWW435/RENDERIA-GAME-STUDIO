@@ -72,7 +72,7 @@ export function BonusConceptCompareCards() {
       id: 'bonus',
       badge: 'Бонус',
       title: 'Можно подобрать и получить награду',
-      desc: 'Даёт очки, восстанавливает жизнь, ускоряет героя или открывает портал.',
+      desc: 'Даёт очки, восстанавливает жизнь, ускоряет героя или открывает путь к порталу.',
       img: coinUrl,
       cardClass: 'bg-[#F0FBF9] border-[#20B5A7]/50',
       badgeClass: 'bg-[#20B5A7] text-white',
@@ -81,8 +81,8 @@ export function BonusConceptCompareCards() {
     {
       id: 'decor',
       badge: 'Декор',
-      title: 'Украшает мир, без награды',
-      desc: 'Оживляет уровень на фоне. Герой проходит мимо и ничего не подбирает.',
+      title: 'Украшение без игрового эффекта',
+      desc: 'Делает мир красивым. Герой проходит мимо и ничего не подбирает.',
       img: decorUrl,
       cardClass: 'bg-[#F8FBFA] border-[#B7D1CD]',
       badgeClass: 'bg-[#4E7E4C] text-white',
@@ -91,8 +91,8 @@ export function BonusConceptCompareCards() {
     {
       id: 'hazard',
       badge: 'Опасность',
-      title: 'Мешает или забирает жизнь',
-      desc: 'Шипы, ловушки или бомбы, которых герой должен избегать на уровне.',
+      title: 'Объект, которого нужно избегать',
+      desc: 'Шипы, ловушки или бомбы, которые мешают герою и забирают жизнь.',
       img: hazardUrl,
       cardClass: 'bg-[#FFF5F2] border-[#F28C69]/60',
       badgeClass: 'bg-[#E1583E] text-white',
@@ -107,11 +107,14 @@ export function BonusConceptCompareCards() {
     >
       <div className="space-y-1.5">
         <div className="text-sm font-extrabold text-[#168E86]">
-          Что такое игровой бонус?
+          Часть 1 · Что такое бонус?
         </div>
-        <p className="text-[15px] sm:text-base text-[#263D45] leading-relaxed">
-          Бонус — это предмет, который игрок может подобрать и получить за это награду: очки,
-          жизнь, ускорение или возможность открыть портал.
+        <h3 className="font-display font-extrabold text-xl text-[#263D45]">
+          Чем бонус отличается от декора и опасности?
+        </h3>
+        <p className="text-[15px] sm:text-base text-[#4C656C] leading-relaxed">
+          В игре предметы делятся по своей роли. Бонус — это предмет, который игрок подбирает и
+          сразу получает полезный эффект или награду.
         </p>
       </div>
 
@@ -149,15 +152,13 @@ export function BonusConceptCompareCards() {
         ))}
       </div>
 
-      {/* Pedagogical micro-check: appearance != behavior */}
+      {/* Pedagogical micro-check */}
       <div className="rounded-2xl border border-[#DFE9E7] bg-[#F4F8F7] p-4 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-2 font-display font-extrabold text-[15px] text-[#263D45]">
-            <HelpCircle className="w-4 h-4 text-[#168E86] shrink-0" />
-            <span>
-              Мини-вопрос: может ли сердечко или кристалл быть обычным украшением, а не бонусом?
-            </span>
-          </div>
+        <div className="inline-flex items-center gap-2 font-display font-extrabold text-[15px] text-[#263D45]">
+          <HelpCircle className="w-4 h-4 text-[#168E86] shrink-0" />
+          <span>
+            Мини-вопрос: если цветок в игре ничего не даёт и герой просто пробегает мимо — это бонус или декор?
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -172,7 +173,7 @@ export function BonusConceptCompareCards() {
                 : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
             }`}
           >
-            Да, если так настроит разработчик
+            Это декор (украшение без эффекта)
           </button>
           <button
             type="button"
@@ -186,7 +187,7 @@ export function BonusConceptCompareCards() {
                 : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#F28C69]'
             }`}
           >
-            Нет, картинка сама всё решает
+            Это всегда бонус
           </button>
         </div>
         {quizAnswer && (
@@ -199,13 +200,13 @@ export function BonusConceptCompareCards() {
           >
             {quizAnswer === 'yes' ? (
               <span>
-                <strong>Верно!</strong> Картинка сама по себе ничего не делает — действие бонуса
-                в игре задаёшь ты как разработчик.
+                <strong>Верно!</strong> Пока предмет просто украшает мир и не даёт награды — это
+                декор. Бонусом предмет становится, когда ты задаёшь ему игровое действие!
               </span>
             ) : (
               <span>
-                <strong>Почти!</strong> На самом деле картинка сама по себе — это просто внешний
-                вид. Предмет становится бонусом, только когда разработчик задаёт ему действие!
+                <strong>Почти!</strong> Если предмет нельзя подобрать и он не меняет показатели
+                героя — это декор. А бонус всегда даёт награду: очки, жизнь, ускорение или ключ.
               </span>
             )}
           </div>
@@ -215,10 +216,160 @@ export function BonusConceptCompareCards() {
   );
 }
 
+/**
+ * Compact interactive/animated visual demonstration of a single bonus action
+ * so the child immediately sees how each of the 4 mechanics behaves in gameplay.
+ */
+export function BonusActionDemoPreview({
+  effectId,
+  points = 5,
+  active = false,
+}: {
+  effectId: SupportedBonusEffectId;
+  points?: 1 | 5 | 10;
+  active?: boolean;
+}) {
+  const starUrl = useResolvedPresetUrl('preset:col:space-star');
+  const heartUrl = useResolvedPresetUrl('preset:col:bonus-heart');
+  const boltUrl = useResolvedPresetUrl('preset:col:space-orb');
+  const keyUrl = useResolvedPresetUrl('preset:col:gold-key');
+
+  const [stepPhase, setStepPhase] = useState<'before' | 'after'>('before');
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setStepPhase((p) => (p === 'before' ? 'after' : 'before'));
+    }, active ? 1350 : 2100);
+    return () => window.clearInterval(interval);
+  }, [active]);
+
+  const isAfter = stepPhase === 'after';
+
+  if (effectId === 'points') {
+    const afterScore = 10 + points;
+    return (
+      <div
+        data-testid="bonus-action-demo-points"
+        className="rounded-xl border border-[#DFE9E7] bg-white px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#FFFDF4] border border-[#F3C54A]/60 flex items-center justify-center p-1 shrink-0">
+            {starUrl ? (
+              <img src={starUrl} alt="Очки" className="w-full h-full object-contain" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-[#D98B14]" />
+            )}
+          </div>
+          <span className="font-bold text-[#4C656C] truncate">
+            {isAfter ? `Подобрано! +${points}` : 'Герой касается бонуса'}
+          </span>
+        </div>
+        <div className="font-display font-extrabold text-sm tabular-nums shrink-0 transition-all">
+          <span className="text-[#667D82]">10</span>
+          <span className="mx-1 text-[#20B5A7]">→</span>
+          <span className={isAfter ? 'text-[#D98B14] scale-110 inline-block' : 'text-[#263D45]'}>
+            {isAfter ? afterScore : '10'}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  if (effectId === 'life') {
+    return (
+      <div
+        data-testid="bonus-action-demo-life"
+        className="rounded-xl border border-[#DFE9E7] bg-white px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#FFF2F4] border border-[#FDA4AF]/70 flex items-center justify-center p-1 shrink-0">
+            {heartUrl ? (
+              <img src={heartUrl} alt="Жизнь" className="w-full h-full object-contain" />
+            ) : (
+              <Heart className="w-4 h-4 text-[#E1583E]" />
+            )}
+          </div>
+          <span className="font-bold text-[#4C656C] truncate">
+            {isAfter ? '+1 жизнь (до макс.)' : 'Было 2 жизни из 3'}
+          </span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <Heart className="w-4 h-4 text-[#E1583E] fill-[#E1583E]" />
+          <Heart className="w-4 h-4 text-[#E1583E] fill-[#E1583E]" />
+          <Heart
+            className={`w-4 h-4 transition-all ${
+              isAfter ? 'text-[#E1583E] fill-[#E1583E] scale-110' : 'text-[#CBD5E1]'
+            }`}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (effectId === 'energy') {
+    return (
+      <div
+        data-testid="bonus-action-demo-energy"
+        className="rounded-xl border border-[#DFE9E7] bg-white px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#F0F9FF] border border-[#7DD3FC]/70 flex items-center justify-center p-1 shrink-0">
+            {boltUrl ? (
+              <img src={boltUrl} alt="Ускорение" className="w-full h-full object-contain" />
+            ) : (
+              <Zap className="w-4 h-4 text-[#0284C7]" />
+            )}
+          </div>
+          <span className="font-bold text-[#4C656C] truncate">
+            {isAfter ? 'Быстрее бег + выше прыжок!' : 'Обычная скорость'}
+          </span>
+        </div>
+        <span
+          className={`font-display font-extrabold text-xs tabular-nums shrink-0 px-2 py-1 rounded-lg transition-colors ${
+            isAfter ? 'bg-[#E0F2FE] text-[#0369A1]' : 'bg-[#F4F8F7] text-[#667D82]'
+          }`}
+        >
+          {isAfter ? '⚡ 6.0с' : '1×'}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="bonus-action-demo-unlock_door"
+      className="rounded-xl border border-[#DFE9E7] bg-white px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <div className="w-8 h-8 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/50 flex items-center justify-center p-1 shrink-0">
+          {keyUrl ? (
+            <img src={keyUrl} alt="Ключ" className="w-full h-full object-contain" />
+          ) : (
+            <KeyRound className="w-4 h-4 text-[#168E86]" />
+          )}
+        </div>
+        <span className="font-bold text-[#4C656C] truncate">
+          {isAfter ? 'Портал открыт!' : 'Портал под замком'}
+        </span>
+      </div>
+      <span
+        className={`inline-flex items-center gap-1 font-display font-extrabold text-xs shrink-0 px-2 py-1 rounded-lg transition-colors ${
+          isAfter ? 'bg-[#EAF8F6] text-[#168E86]' : 'bg-[#FFFDF4] text-[#8A6108]'
+        }`}
+      >
+        {isAfter ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+        <span>{isAfter ? 'Выход' : 'Замок'}</span>
+      </span>
+    </div>
+  );
+}
+
 export function BonusBgRemovalComparison({
   previewSrc,
+  objectLabel = 'бонус',
 }: {
   previewSrc?: string;
+  objectLabel?: string;
 }) {
   const fallbackCrystal = useResolvedPresetUrl('preset:col:forest-crystal');
   const imgSrc = previewSrc || fallbackCrystal;
@@ -228,28 +379,28 @@ export function BonusBgRemovalComparison({
       <div className="rounded-2xl border border-[#F28C69]/50 bg-[#FFF8F6] p-3.5 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-extrabold uppercase tracking-wide text-[#B54325]">
-            До удаления фона
+            Белый фон до удаления
           </span>
           <span className="text-xs font-bold text-[#B54325]">Белый квадрат</span>
         </div>
         <div className="h-28 rounded-xl bg-gradient-to-b from-[#BCEEE7] to-[#D9F4D8] border border-[#DFE9E7] flex items-center justify-center p-3">
           <div className="w-20 h-20 bg-white border border-slate-200 shadow-xs flex items-center justify-center p-2">
             {imgSrc && (
-              <img src={imgSrc} alt="До удаления фона" className="w-full h-full object-contain" />
+              <img src={imgSrc} alt="Белый фон до удаления" className="w-full h-full object-contain" />
             )}
           </div>
         </div>
         <p className="text-sm text-[#667D82] leading-snug">
-          Вокруг предмета виден белый прямоугольник, который перекрывает фон уровня.
+          Вокруг предмета остаётся белый прямоугольник, который перекрывает фон уровня.
         </p>
       </div>
 
       <div className="rounded-2xl border border-[#20B5A7]/50 bg-[#F0FBF9] p-3.5 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-extrabold uppercase tracking-wide text-[#168E86]">
-            После удаления фона
+            Прозрачный PNG после удаления
           </span>
-          <span className="text-xs font-bold text-[#168E86]">Прозрачный PNG</span>
+          <span className="text-xs font-bold text-[#168E86]">Без фона</span>
         </div>
         <div
           className="h-28 rounded-xl border border-[#B7D1CD] flex items-center justify-center p-3"
@@ -265,14 +416,14 @@ export function BonusBgRemovalComparison({
             {imgSrc && (
               <img
                 src={imgSrc}
-                alt="После удаления фона"
+                alt="Прозрачный PNG после удаления"
                 className="w-full h-full object-contain drop-shadow-sm"
               />
             )}
           </div>
         </div>
         <p className="text-sm text-[#168E86] leading-snug">
-          Клеточка показывает прозрачность — в игре останется только сам предмет!
+          Клеточка показывает прозрачность — в игре виден только сам {objectLabel}!
         </p>
       </div>
     </div>
@@ -288,6 +439,19 @@ interface BonusTestMiniStageProps {
   onTestedPickup?: () => void;
 }
 
+function getDemoBonusPresetRef(effect: SupportedBonusEffectId): string {
+  switch (effect) {
+    case 'life':
+      return 'preset:col:bonus-heart';
+    case 'energy':
+      return 'preset:col:forest-crystal';
+    case 'unlock_door':
+      return 'preset:col:gold-key';
+    default:
+      return 'preset:col:space-star';
+  }
+}
+
 export function BonusTestMiniStage({
   project,
   bonusRef,
@@ -299,6 +463,7 @@ export function BonusTestMiniStage({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<RunnerEngineInstance | null>(null);
   const testedReportedRef = useRef(false);
+  const hasMountedConfigEffectRef = useRef(false);
 
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
   const [presetUrls, setPresetUrls] = useState<Record<string, string>>({});
@@ -310,6 +475,22 @@ export function BonusTestMiniStage({
   const [snap, setSnap] = useState<RunnerEngineSnapshot | null>(null);
   const [pickupBanner, setPickupBanner] = useState<string>('');
   const prevCollectedRef = useRef(0);
+
+  const latestBonusPropsRef = useRef({
+    bonusRef,
+    bonusEffect,
+    bonusPoints,
+    onTestedPickup,
+  });
+  latestBonusPropsRef.current = {
+    bonusRef,
+    bonusEffect,
+    bonusPoints,
+    onTestedPickup,
+  };
+
+  const effectiveStageBonusRef = bonusRef || getDemoBonusPresetRef(bonusEffect);
+  const isUsingDemoBonus = !bonusRef;
 
   const activeThemeId =
     project.runnerGame.levels[0]?.themeId ||
@@ -396,23 +577,21 @@ export function BonusTestMiniStage({
       });
     }
 
-    if (bonusRef) {
+    cells.push({
+      col: 6,
+      row: 9,
+      ref: effectiveStageBonusRef,
+      category: 'object',
+      kind: 'collectible',
+    });
+    if (bonusEffect !== 'unlock_door') {
       cells.push({
-        col: 6,
-        row: 9,
-        ref: bonusRef,
+        col: 10,
+        row: 7,
+        ref: effectiveStageBonusRef,
         category: 'object',
         kind: 'collectible',
       });
-      if (bonusEffect !== 'unlock_door') {
-        cells.push({
-          col: 10,
-          row: 7,
-          ref: bonusRef,
-          category: 'object',
-          kind: 'collectible',
-        });
-      }
     }
 
     const baseMaxLives = Math.max(
@@ -426,25 +605,47 @@ export function BonusTestMiniStage({
     const rawPts = currentSettings?.points;
     const fallbackPts: 1 | 5 | 10 = rawPts === 1 || rawPts === 10 ? rawPts : 5;
     const effectivePoints: 1 | 5 | 10 = bonusEffect === 'points' ? bonusPoints : fallbackPts;
+    const stagePrimaryGoal = {
+      type: 'portal' as const,
+      label:
+        bonusEffect === 'unlock_door'
+          ? 'Найти ключ и открыть портал'
+          : 'Добраться до портала',
+      reachPortal: true,
+      collectKey: bonusEffect === 'unlock_door',
+    };
 
     return {
       ...baseCfg,
       gameplayMode: 'platformer',
       lives: baseMaxLives,
       startLives,
+      audio: {
+        ...baseCfg.audio,
+        menuMusicId: 'none',
+        gameplayMusicId: 'none',
+        atmosphereId: 'none',
+      },
+      gameRules: {
+        goalTemplateId: 'portal',
+        goalTargetCount: 0,
+        timerMode: 'off',
+        timerSeconds: 0,
+        timeUpOutcome: 'retry',
+        bonusRuleId: 'none',
+        levelClearBonusPoints: 0,
+        primaryGoal: stagePrimaryGoal,
+        bonusGoals: [],
+      },
       objectSettings: {
         ...(baseCfg.objectSettings || {}),
-        ...(bonusRef
-          ? {
-              [bonusRef]: {
-                ...currentSettings,
-                title: bonusTitle || currentSettings?.title || 'Бонус',
-                effect: bonusEffect,
-                points: effectivePoints,
-                energyDurationSec: 6,
-              },
-            }
-          : {}),
+        [effectiveStageBonusRef]: {
+          ...currentSettings,
+          title: bonusTitle || currentSettings?.title || 'Бонус',
+          effect: bonusEffect,
+          points: effectivePoints,
+          energyDurationSec: 6,
+        },
       },
       levels: [
         {
@@ -458,7 +659,7 @@ export function BonusTestMiniStage({
           groundColor: baseLvl?.groundColor || '#3E6B48',
           groundAccentColor: baseLvl?.groundAccentColor || '#66B05E',
           obstacleRefs: [],
-          collectibleRefs: bonusRef ? [bonusRef] : [],
+          collectibleRefs: [effectiveStageBonusRef],
           enemyRefs: [],
           speedPreset: 'normal',
           jumpPreset: baseLvl?.jumpPreset || 'standard',
@@ -468,12 +669,7 @@ export function BonusTestMiniStage({
           targetScore: 10,
           collectibleEffect: bonusEffect,
           collectiblePoints: effectivePoints,
-          primaryGoal: {
-            type: 'portal',
-            label: bonusEffect === 'unlock_door' ? 'Найти ключ и открыть портал' : 'Добраться до портала',
-            reachPortal: true,
-            collectKey: bonusEffect === 'unlock_door',
-          },
+          primaryGoal: stagePrimaryGoal,
           tilemap: {
             cols,
             rows,
@@ -486,7 +682,15 @@ export function BonusTestMiniStage({
         },
       ],
     };
-  }, [project.runnerGame, activeThemeId, bonusRef, bonusTitle, bonusEffect, bonusPoints]);
+  }, [
+    project.runnerGame,
+    activeThemeId,
+    bonusRef,
+    effectiveStageBonusRef,
+    bonusTitle,
+    bonusEffect,
+    bonusPoints,
+  ]);
 
   // Resolve preset URLs used in mini-scene
   useEffect(() => {
@@ -570,7 +774,7 @@ export function BonusTestMiniStage({
     [blobUrls],
   );
 
-  // Mount Canvas engine once for the mini-stage
+  // Mount Canvas engine once for the mini-stage and auto-start in playing state
   useEffect(() => {
     if (!canvasRef.current) return;
     const engine = createRunnerEngineInstance({
@@ -578,36 +782,47 @@ export function BonusTestMiniStage({
       config: miniConfig,
       assetUrls: assetUrlMap,
       customAudioData: audioMap,
-      initialState: 'menu',
+      initialState: 'playing',
       initialLevelIndex: 0,
       useExternalThemedHud: true,
+      requireFocusForKeyboard: true,
       onStateChange: (nextSnap) => {
         setSnap(nextSnap);
+        const {
+          bonusRef: curBonusRef,
+          bonusEffect: curEffect,
+          bonusPoints: curPoints,
+          onTestedPickup: reportTested,
+        } = latestBonusPropsRef.current;
+
         if (nextSnap.collectedCount > prevCollectedRef.current) {
           prevCollectedRef.current = nextSnap.collectedCount;
-          if (!testedReportedRef.current) {
+          if (curBonusRef && !testedReportedRef.current) {
             testedReportedRef.current = true;
-            onTestedPickup?.();
+            reportTested?.();
           }
-          if (bonusEffect === 'life') {
+          const suffix = curBonusRef
+            ? ''
+            : ' (демо-пример — загрузи свой PNG в части 4, чтобы проверить именно его)';
+          if (curEffect === 'life') {
             setPickupBanner(
-              `Бонус подобран! Жизни: ${nextSnap.lives}/${nextSnap.maxLives} (+1 жизнь, не выше максимума).`,
+              `Бонус подобран! Жизни: ${nextSnap.lives}/${nextSnap.maxLives} (+1 жизнь, не выше максимума)${suffix}.`,
             );
-          } else if (bonusEffect === 'energy') {
+          } else if (curEffect === 'energy') {
             setPickupBanner(
-              'Бонус подобран! Включилось ускорение героя на 6 секунд.',
+              `Бонус подобран! Включилось ускорение героя на 6 секунд${suffix}.`,
             );
-          } else if (bonusEffect === 'unlock_door') {
+          } else if (curEffect === 'unlock_door') {
             setPickupBanner(
-              'Ключ собран! Финишный портал теперь открыт — можно бежать к финишу!',
+              `Ключ собран! Финишный портал теперь открыт — можно бежать к финишу${suffix}!`,
             );
-          } else if (bonusEffect === 'bonus') {
+          } else if (curEffect === 'bonus') {
             setPickupBanner(
-              `Редкая награда подобрана! Счёт: ${nextSnap.score} (удвоенные очки!).`,
+              `Редкая награда подобрана! Счёт: ${nextSnap.score} (удвоенные очки)${suffix}.`,
             );
           } else {
             setPickupBanner(
-              `Бонус подобран! Игрок получил +${bonusPoints} очк. · Счёт: ${nextSnap.score}.`,
+              `Бонус подобран! Игрок получил +${curPoints} очк. · Счёт: ${nextSnap.score}${suffix}.`,
             );
           }
         }
@@ -628,11 +843,17 @@ export function BonusTestMiniStage({
     engineRef.current?.updateConfig(miniConfig, assetUrlMap, audioMap);
   }, [miniConfig, assetUrlMap, audioMap]);
 
-  // Reset feedback banner when bonus config changes
+  // Restart mini-stage cleanly whenever bonus PNG, effect, or points change after initial mount
   useEffect(() => {
+    if (!hasMountedConfigEffectRef.current) {
+      hasMountedConfigEffectRef.current = true;
+      return;
+    }
     prevCollectedRef.current = 0;
+    testedReportedRef.current = false;
     setPickupBanner('');
-    if (engineRef.current && snap?.mode === 'playing') {
+    if (engineRef.current) {
+      engineRef.current.updateConfig(miniConfig, assetUrlMap, audioMap);
       engineRef.current.startGame(0);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -643,20 +864,28 @@ export function BonusTestMiniStage({
     prevCollectedRef.current = 0;
     setPickupBanner('');
     engineRef.current?.startGame(0);
-    canvasRef.current?.focus();
+    canvasRef.current?.focus({ preventScroll: true });
   };
 
   const ensurePlayingThenControl = (dir: 'left' | 'right', active: boolean) => {
-    if (active && snap?.mode !== 'playing') {
-      prevCollectedRef.current = 0;
-      setPickupBanner('');
-      engineRef.current?.startGame(0);
+    if (active) {
+      canvasRef.current?.focus({ preventScroll: true });
+      if (snap?.mode === 'paused') {
+        engineRef.current?.togglePause();
+      } else if (snap?.mode !== 'playing') {
+        prevCollectedRef.current = 0;
+        setPickupBanner('');
+        engineRef.current?.startGame(0);
+      }
     }
     engineRef.current?.setControl?.(dir, active);
   };
 
   const ensurePlayingThenJump = () => {
-    if (snap?.mode !== 'playing') {
+    canvasRef.current?.focus({ preventScroll: true });
+    if (snap?.mode === 'paused') {
+      engineRef.current?.togglePause();
+    } else if (snap?.mode !== 'playing') {
       prevCollectedRef.current = 0;
       setPickupBanner('');
       engineRef.current?.startGame(0);
@@ -664,7 +893,7 @@ export function BonusTestMiniStage({
     engineRef.current?.jump();
   };
 
-  const isPlaying = snap?.mode === 'playing';
+  const isPlaying = !snap || snap.mode === 'playing';
   const isFinished = snap?.mode === 'victory' || snap?.mode === 'levelComplete';
   const livesNow = snap?.lives ?? miniConfig.startLives ?? miniConfig.lives;
   const maxLivesNow = snap?.maxLives ?? miniConfig.lives;
@@ -693,26 +922,25 @@ export function BonusTestMiniStage({
         <button
           type="button"
           onClick={handleStartOrRestart}
-          disabled={!bonusRef}
-          className="min-h-[42px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] hover:border-[#20B5A7] hover:bg-[#EAF8F6] text-sm font-extrabold text-[#263D45] inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+          className="min-h-[42px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-[#F4F8F7] hover:border-[#20B5A7] hover:bg-[#EAF8F6] text-sm font-extrabold text-[#263D45] inline-flex items-center gap-2 cursor-pointer"
         >
           <RotateCcw className="w-4 h-4 text-[#168E86]" />
           <span>{isPlaying || isFinished ? 'Попробовать ещё раз' : 'Запустить проверку'}</span>
         </button>
       </div>
 
-      {!bonusRef ? (
-        <div className="rounded-2xl border border-dashed border-[#B7D1CD] bg-[#F8FBFA] p-6 text-center space-y-2">
-          <Sparkles className="w-8 h-8 text-[#20B5A7] mx-auto" />
-          <div className="font-display font-extrabold text-base text-[#263D45]">
-            Сначала выбери готовый бонус или загрузи свой PNG выше
-          </div>
-          <p className="text-sm text-[#667D82]">
-            Как только предмет появится в мастерской, здесь откроется живая мини-сцена с твоим героем.
-          </p>
+      {isUsingDemoBonus && (
+        <div className="p-3.5 rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/80 text-sm text-[#5C4408] flex items-start gap-2.5">
+          <Sparkles className="w-4 h-4 text-[#D98B14] shrink-0 mt-0.5" />
+          <span>
+            <strong>Сцена уже запущена с временным примером.</strong> Можешь прямо сейчас
+            подвигать героя и проверить действие бонуса, а как только загрузишь свой PNG в части 4,
+            он автоматически появится на месте этого предмета.
+          </span>
         </div>
-      ) : (
-        <div className="space-y-3">
+      )}
+
+      <div className="space-y-3">
           {/* Live mini-HUD bar */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7]">
             <div className="flex flex-wrap items-center gap-3">
@@ -846,11 +1074,10 @@ export function BonusTestMiniStage({
 
             <div className="text-sm text-[#667D82] font-medium inline-flex items-center gap-1.5">
               {bonusEffect === 'unlock_door' && <KeyRound className="w-4 h-4 text-[#168E86]" />}
-              <span>Управление: стрелки ← → или A / D, прыжок — Пробел</span>
+              <span>Нажми на сцену или кнопки, чтобы управлять: ← → / A D и Пробел</span>
             </div>
           </div>
         </div>
-      )}
     </section>
   );
 }

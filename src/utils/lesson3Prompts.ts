@@ -1392,6 +1392,7 @@ export type BonusAppearanceId =
   | 'berry'
   | 'key'
   | 'artifact'
+  | 'chest'
   | 'custom';
 
 export interface BonusAppearanceSpec {
@@ -1415,18 +1416,10 @@ export const BONUS_APPEARANCE_OPTIONS: BonusAppearanceSpec[] = [
   {
     id: 'heart',
     title: 'Сердце',
-    hint: 'Светящееся сердце, эликсир или аптечка',
-    promptSubject: 'объёмное сияющее игровое сердце или флакон-сердце здоровья',
+    hint: 'Светящееся сердце, эликсир или флакон',
+    promptSubject: 'объёмное сияющее игровое сердце или флакон-сердце',
     samplePresetRef: 'preset:col:bonus-heart',
     recommendedThemes: ['forest', 'clouds', 'underwater'],
-  },
-  {
-    id: 'crystal',
-    title: 'Кристалл',
-    hint: 'Самоцвет, кристалл силы или энергоядро',
-    promptSubject: 'гранёный светящийся энергетический кристалл с яркими гранями',
-    samplePresetRef: 'preset:col:forest-crystal',
-    recommendedThemes: ['space', 'cyber', 'ice', 'forest', 'underwater'],
   },
   {
     id: 'star',
@@ -1437,9 +1430,17 @@ export const BONUS_APPEARANCE_OPTIONS: BonusAppearanceSpec[] = [
     recommendedThemes: ['space', 'clouds', 'cyber'],
   },
   {
+    id: 'crystal',
+    title: 'Кристалл',
+    hint: 'Самоцвет, кристалл силы или энергоядро',
+    promptSubject: 'гранёный светящийся кристалл с яркими гранями',
+    samplePresetRef: 'preset:col:forest-crystal',
+    recommendedThemes: ['space', 'cyber', 'ice', 'forest', 'underwater'],
+  },
+  {
     id: 'berry',
-    title: 'Магическая ягода',
-    hint: 'Сказочный плод или лесной нектар',
+    title: 'Ягода',
+    hint: 'Волшебный плод или лесной нектар',
     promptSubject: 'сочная светящаяся магическая ягода с маленьким листочком',
     samplePresetRef: 'preset:col:forest-berry',
     recommendedThemes: ['forest', 'clouds'],
@@ -1448,17 +1449,25 @@ export const BONUS_APPEARANCE_OPTIONS: BonusAppearanceSpec[] = [
     id: 'key',
     title: 'Ключ',
     hint: 'Ключ, печать или символ открытия',
-    promptSubject: 'выразительный декоративный ключ или древняя печать с узором',
+    promptSubject: 'выразительный декоративный ключ с красивым узором',
     samplePresetRef: 'preset:col:gold-key',
     recommendedThemes: ['desert', 'forest', 'cyber', 'ice'],
   },
   {
     id: 'artifact',
     title: 'Артефакт',
-    hint: 'Сундук, реликвия, чип или жемчужина',
-    promptSubject: 'ценный игровой артефакт или редкая реликвия со свечением',
-    samplePresetRef: 'preset:col:bonus-chest',
+    hint: 'Древняя реликвия, амулет или чип',
+    promptSubject: 'ценный игровой артефакт или загадочная реликвия с мягким свечением',
+    samplePresetRef: 'preset:col:desert-relic',
     recommendedThemes: ['desert', 'underwater', 'cyber', 'space'],
+  },
+  {
+    id: 'chest',
+    title: 'Сундук',
+    hint: 'Маленький сундучок с сокровищами',
+    promptSubject: 'очаровательный игровой сундучок сокровищ с золотой окантовкой',
+    samplePresetRef: 'preset:col:bonus-chest',
+    recommendedThemes: ['desert', 'forest', 'underwater'],
   },
   {
     id: 'custom',
@@ -1469,6 +1478,15 @@ export const BONUS_APPEARANCE_OPTIONS: BonusAppearanceSpec[] = [
     recommendedThemes: ['forest', 'space', 'desert', 'underwater', 'cyber', 'ice', 'clouds'],
   },
 ];
+
+/**
+ * Inspiration-only visual examples shown in Lesson 3 Step 4 Part 3.
+ * These are strictly visual examples and never lock gameplay mechanics or insert preset PNGs.
+ */
+export const BONUS_INSPIRATION_EXAMPLES: BonusAppearanceSpec[] =
+  BONUS_APPEARANCE_OPTIONS.filter((opt) =>
+    ['heart', 'star', 'crystal', 'berry', 'key', 'artifact', 'chest'].includes(opt.id),
+  );
 
 export const BONUS_DIRECTION_OPTIONS: CraftDirectionOption[] = BONUS_APPEARANCE_OPTIONS.map((a) => ({
   id: a.id,
@@ -1498,42 +1516,42 @@ export const SUPPORTED_BONUS_EFFECTS: SupportedBonusEffectMeta[] = [
     id: 'points',
     title: 'Очки',
     shortBadge: 'Очки',
-    description: 'Добавляет выбранное количество очков (+1, +5 или +10) и увеличивает счёт игрока.',
-    variantsHint: 'Монета, звезда, кристалл, сокровище',
+    description: 'Добавляет +1, +5 или +10 очков и увеличивает счёт игрока.',
+    variantsHint: 'Любой облик — например звезда, ягода, монета или артефакт',
     defaultPoints: 5,
-    defaultDirectionId: 'coin',
+    defaultDirectionId: 'star',
     promptActionVisualHint: 'награда за очки — яркий, радостный и сразу заметный собираемый трофей',
   },
   {
     id: 'life',
-    title: 'Восстановление жизни',
+    title: 'Жизнь',
     shortBadge: '+1 жизнь',
-    description: 'Восстанавливает 1 жизнь героя (не превышая установленный максимум в игре).',
-    variantsHint: 'Сердце, аптечка, эликсир',
+    description: 'Восстанавливает 1 жизнь героя в пределах установленного максимума.',
+    variantsHint: 'Например сердце, светящаяся ягода, зелье или звезда',
     defaultPoints: 5,
     defaultDirectionId: 'heart',
-    promptActionVisualHint: 'предмет исцеления и восстановления жизни — тёплое мягкое свечение',
+    promptActionVisualHint: 'предмет восстановления жизни — тёплое, доброе и заметное свечение',
   },
   {
     id: 'energy',
-    title: 'Ускорение (6 сек.)',
+    title: 'Ускорение',
     shortBadge: 'Ускорение 6с',
-    description: 'Временно повышает скорость и лёгкость прыжка на 6 секунд с ярким эффектом энергии.',
-    variantsHint: 'Молния ускорения, энергоядро, реактивный кристалл',
+    description: 'Временно увеличивает скорость бега и силу прыжка на 6 секунд.',
+    variantsHint: 'Например кристалл, молния, звезда или артефакт',
     defaultPoints: 5,
     defaultDirectionId: 'crystal',
     durationSec: 6,
-    promptActionVisualHint: 'энергетический заряд ускорения — динамичные искры или светящееся ядро энергии',
+    promptActionVisualHint: 'энергетический заряд ускорения — динамичные искры или сияющее ядро энергии',
   },
   {
     id: 'unlock_door',
-    title: 'Ключ от портала',
-    shortBadge: 'Ключ',
-    description: 'После подбора разрешает открытие финишного портала на уровне.',
-    variantsHint: 'Золотой ключ, древняя печать, магический символ',
+    title: 'Ключ',
+    shortBadge: 'Ключ портала',
+    description: 'Открывает возможность завершить уровень через финишный портал.',
+    variantsHint: 'Например ключ, кристалл, печать или сундучный замок',
     defaultPoints: 10,
     defaultDirectionId: 'key',
-    promptActionVisualHint: 'предмет для открытия финишного портала — благородный металлический или магический акцент',
+    promptActionVisualHint: 'предмет для открытия финишного портала — выразительный силуэт с благородным отблеском',
   },
   {
     id: 'bonus',
@@ -1542,10 +1560,16 @@ export const SUPPORTED_BONUS_EFFECTS: SupportedBonusEffectMeta[] = [
     description: 'Даёт удвоенные очки (+10 при базовых 5) и праздничную вспышку частиц.',
     variantsHint: 'Сундук сокровищ, редкий артефакт, корона',
     defaultPoints: 5,
-    defaultDirectionId: 'artifact',
+    defaultDirectionId: 'chest',
     promptActionVisualHint: 'особенный редкий трофей — выразительные грани, золотистый или магический отблеск',
   },
 ];
+
+/**
+ * The 4 distinct bonus mechanics presented in Lesson 3 Step 4 (no duplicate "rare ×2" option).
+ */
+export const LESSON3_STEP4_BONUS_EFFECTS: SupportedBonusEffectMeta[] =
+  SUPPORTED_BONUS_EFFECTS.filter((e) => e.id !== 'bonus');
 
 export function formatRussianPointsWord(points: number): string {
   const abs = Math.abs(Math.round(points)) % 100;
@@ -1566,7 +1590,7 @@ export function getBonusEffectSummarySentence(
     case 'life':
       return 'Твой бонус будет восстанавливать игроку 1 жизнь (не выше максимума).';
     case 'energy':
-      return 'Твой бонус будет давать герою ускорение на 6 секунд.';
+      return 'Твой бонус будет давать герою ускорение и высокий прыжок на 6 секунд.';
     case 'unlock_door':
       return 'Твой бонус будет ключом — после его подбора откроется финишный портал.';
     case 'bonus': {
@@ -1591,55 +1615,55 @@ export function getRecommendedBonusAppearances(
     return {
       worldGroupLabel: 'Космос',
       appearanceIds: ['crystal', 'star', 'artifact'],
-      suggestionText: 'Для космоса отлично подойдут энергетический кристалл, сияющая звезда или молния ускорения.',
+      suggestionText: 'Для космоса отлично подойдут энергетический кристалл, сияющая звезда или загадочный артефакт.',
     };
   }
   if (hay.includes('лес') || hay.includes('forest') || hay.includes('джунгл') || hay.includes('сказ')) {
     return {
       worldGroupLabel: 'Лесной мир',
       appearanceIds: ['berry', 'crystal', 'heart'],
-      suggestionText: 'Для лесного мира хорошо подходят магическая ягода, изумрудный самоцвет или лесное сердце.',
+      suggestionText: 'Для лесного мира хорошо подходят магическая ягода, изумрудный кристалл или лесное сердце.',
     };
   }
   if (hay.includes('пустын') || hay.includes('desert') || hay.includes('древн') || hay.includes('руин')) {
     return {
       worldGroupLabel: 'Древний мир',
-      appearanceIds: ['artifact', 'key', 'coin'],
-      suggestionText: 'Для древнего мира отлично подойдут золотой артефакт, древний ключ или солнечная монета.',
+      appearanceIds: ['artifact', 'key', 'chest'],
+      suggestionText: 'Для древнего мира отлично подойдут золотой артефакт, древний ключ или сундук сокровищ.',
     };
   }
   if (hay.includes('кибер') || hay.includes('cyber') || hay.includes('неон') || hay.includes('техно')) {
     return {
       worldGroupLabel: 'Кибергород',
       appearanceIds: ['crystal', 'artifact', 'star'],
-      suggestionText: 'Для кибер-мира круто смотрятся неоновый чип, энергокристалл или голографическая звезда.',
+      suggestionText: 'Для кибер-мира круто смотрятся неоновый артефакт, энергокристалл или цифровая звезда.',
     };
   }
   if (hay.includes('подвод') || hay.includes('океан') || hay.includes('underwater') || hay.includes('мор')) {
     return {
       worldGroupLabel: 'Подводный мир',
-      appearanceIds: ['artifact', 'crystal', 'heart'],
-      suggestionText: 'Для подводного мира подойдут морская жемчужина, коралловый кристалл или водный эликсир.',
+      appearanceIds: ['chest', 'artifact', 'heart'],
+      suggestionText: 'Для подводного мира подойдут морской сундучок, жемчужный артефакт или сердце океана.',
     };
   }
   if (hay.includes('лед') || hay.includes('лёд') || hay.includes('ice') || hay.includes('снег')) {
     return {
       worldGroupLabel: 'Ледяной мир',
-      appearanceIds: ['crystal', 'coin', 'star'],
-      suggestionText: 'Для ледяного мира подойдут сияющий самоцвет, серебряная монета или полярная звезда.',
+      appearanceIds: ['crystal', 'star', 'key'],
+      suggestionText: 'Для ледяного мира подойдут ледяной кристалл, полярная звезда или хрустальный ключ.',
     };
   }
   if (hay.includes('облак') || hay.includes('cloud') || hay.includes('неб')) {
     return {
       worldGroupLabel: 'Остров облаков',
       appearanceIds: ['star', 'heart', 'berry'],
-      suggestionText: 'Для облачного мира отлично подойдут крылатая звезда, мягкое сердце или небесный плод.',
+      suggestionText: 'Для облачного мира отлично подойдут небесная звезда, мягкое сердце или сказочная ягода.',
     };
   }
   return {
     worldGroupLabel: world?.trim() || 'Твой игровой мир',
-    appearanceIds: ['coin', 'crystal', 'star'],
-    suggestionText: 'Выбери форму, которая лучше всего сочетается с миром игры и подсказывает игроку награду.',
+    appearanceIds: ['star', 'crystal', 'chest'],
+    suggestionText: 'Выбери любую идею формы для вдохновения или придумай полностью свой предмет.',
   };
 }
 
@@ -1651,7 +1675,7 @@ export function buildLesson3BonusPrompt(params: {
   brief: Partial<GameBrief>;
   themeId?: ThemeId;
 }): string {
-  // Never allow unrelated decor/platform ids (e.g., 'grass') to leak into bonus prompts
+  // Never allow unrelated decor/platform ids (e.g., 'grass', 'trees', 'wood') to leak into bonus prompts
   const matchedAppearance = BONUS_APPEARANCE_OPTIONS.find((d) => d.id === params.directionId);
   const effectMeta =
     SUPPORTED_BONUS_EFFECTS.find((e) => e.id === params.effectId) ?? SUPPORTED_BONUS_EFFECTS[0];
@@ -1673,24 +1697,25 @@ export function buildLesson3BonusPrompt(params: {
   const paletteText = paletteParts.length > 0 ? paletteParts.join(', ') : 'яркие контрастные цвета';
 
   const subjectPhrase =
-    appearance.id === 'custom'
-      ? titleText || customDetail || appearance.promptSubject
+    !matchedAppearance || appearance.id === 'custom'
+      ? titleText || customDetail || fallbackAppearance.promptSubject
       : titleText && titleText.toLowerCase() !== appearance.title.toLowerCase()
         ? `${appearance.promptSubject} («${titleText}»)`
         : appearance.promptSubject;
 
   const detailSentence = customDetail
     ? `Особая деталь внешнего вида: ${customDetail}.`
-    : `Характер предмета: ${effectMeta.promptActionVisualHint}.`;
+    : `Настроение и эффект предмета (${effectMeta.title}): ${effectMeta.promptActionVisualHint}.`;
 
   return [
     `Создай отдельный 2D-спрайт собираемого игрового бонуса для 2D-платформера.`,
+    `Тип игрового бонуса: «${effectMeta.title}» (${effectMeta.description}).`,
     `Формат изображения: строго квадрат 1:1 («Профиль»).`,
     `Что изображено: ${subjectPhrase}.`,
     detailSentence,
-    `Мир игры: «${world}». Художественный стиль: ${visualStyle}. Палитра и цвета проекта: ${paletteText}.`,
-    `Композиция: ровно ОДИН изолированный предмет строго по центру кадра, занимает 75–85% площади с чистым свободным отступом ~10% от всех краёв, чёткий выразительный силуэт без обрезанных частей.`,
-    `Фон: чистый ровный контрастный однотонный белый фон (#FFFFFF) для мгновенного удаления фона.`,
+    `Мир игры: «${world}». Художественный стиль: ${visualStyle}. Палитра проекта: ${paletteText}.`,
+    `Композиция: ровно ОДИН изолированный предмет строго по центру кадра, занимает 75–85% площади с чистым отступом ~10% от всех краёв, ни одна деталь не обрезана.`,
+    `Фон: чистый ровный контрастный однотонный белый фон (#FFFFFF), чтобы легко удалить фон в прозрачный PNG.`,
     `Запрещено: никаких других объектов и украшений вокруг, никакой земли или пола, никаких рук или персонажей, никакого текста, цифр, рамок и логотипов.`,
   ].join(' ');
 }
@@ -1699,30 +1724,187 @@ export function buildLesson3BonusPrompt(params: {
 // Stage 4: Decorations Prompt (Non-Blocking Layer Only)
 // ============================================================
 
-export const DECOR_DIRECTION_OPTIONS: CraftDirectionOption[] = [
-  { id: 'grass', title: 'Трава / кустики', hint: 'Уютная зелень у дорожки' },
-  { id: 'flowers', title: 'Цветы / светящиеся бутоны', hint: 'Яркие акценты' },
-  { id: 'trees', title: 'Деревья / колонны', hint: 'Крупный фоновый объект' },
-  { id: 'mushrooms', title: 'Грибы / кристаллы', hint: 'Деталь сказочной среды' },
-  { id: 'stones', title: 'Камни / руины', hint: 'Природный рельеф фона' },
-  { id: 'lanterns', title: 'Фонари / огни', hint: 'Световая деталь атмосферы' },
-  { id: 'runes', title: 'Знаки / указатели', hint: 'Подсказка направления пути' },
+export type DecorFormatId = 'square' | 'vertical' | 'horizontal';
+
+export interface DecorFormatSpec {
+  id: DecorFormatId;
+  ratio: string;
+  flowFormatName: string;
+  title: string;
+  hint: string;
+  promptRule: string;
+}
+
+export const DECOR_FORMAT_OPTIONS: DecorFormatSpec[] = [
+  {
+    id: 'square',
+    ratio: '1:1',
+    flowFormatName: 'Профиль',
+    title: 'Квадрат 1:1',
+    hint: 'Для небольших предметов: цветы, грибы, фонарь, указатель, небольшой куст',
+    promptRule:
+      'Формат изображения: квадрат 1:1 («Профиль»). Один компактный объект строго по центру кадра (75–85% площади) с аккуратным отступом от краёв без обрезанных деталей.',
+  },
+  {
+    id: 'vertical',
+    ratio: '3:4',
+    flowFormatName: 'Портрет 3:4',
+    title: 'Вертикальный 3:4',
+    hint: 'Для высоких объектов: деревья, колонны, высокие столбы или тотемы',
+    promptRule:
+      'Формат изображения: вертикальный 3:4 («Портрет»). Один высокий стройный объект от основания до самой верхушки целиком внутри кадра без обрезанной кроны или верха.',
+  },
+  {
+    id: 'horizontal',
+    ratio: '16:9',
+    flowFormatName: 'Широкий 16:9',
+    title: 'Горизонтальный 16:9',
+    hint: 'Для широких объектов: широкие кусты, каменные руины, живые изгороди',
+    promptRule:
+      'Формат изображения: горизонтальный 16:9 («Широкий экран»). Один вытянутый по ширине объект целиком от левого до правого края (75–85% ширины) без обрезанных краёв.',
+  },
 ];
+
+export function getDecorFormatSpec(formatId?: DecorFormatId): DecorFormatSpec {
+  return (
+    DECOR_FORMAT_OPTIONS.find((f) => f.id === formatId) ?? DECOR_FORMAT_OPTIONS[0]
+  );
+}
+
+export type DecorCategoryId =
+  | 'grass'
+  | 'flowers'
+  | 'trees'
+  | 'mushrooms'
+  | 'stones'
+  | 'lanterns'
+  | 'runes';
+
+export interface DecorCategorySpec {
+  id: DecorCategoryId;
+  title: string;
+  hint: string;
+  promptSubject: string;
+  defaultFormat: DecorFormatId;
+  inspireSpriteKey: string;
+  recommendedThemes: ThemeId[];
+}
+
+export const DECOR_CATEGORY_OPTIONS: DecorCategorySpec[] = [
+  {
+    id: 'grass',
+    title: 'Кусты и трава',
+    hint: 'Пышные кустики, травинки, папоротник или водоросли',
+    promptSubject: 'уютный игровой кустик или пучок стилизованной травы',
+    defaultFormat: 'square',
+    inspireSpriteKey: 'decor-inspire-grass',
+    recommendedThemes: ['forest', 'clouds', 'underwater'],
+  },
+  {
+    id: 'flowers',
+    title: 'Цветы',
+    hint: 'Яркие бутоны, цветочные полянки или светящиеся растения',
+    promptSubject: 'яркие выразительные игровые цветы или светящиеся бутоны',
+    defaultFormat: 'square',
+    inspireSpriteKey: 'decor-inspire-flowers',
+    recommendedThemes: ['forest', 'clouds', 'underwater'],
+  },
+  {
+    id: 'trees',
+    title: 'Деревья и колонны',
+    hint: 'Высокие деревья, колонны, тотемы или арки фона',
+    promptSubject: 'высокое декоративное дерево или резная игровая колонна',
+    defaultFormat: 'vertical',
+    inspireSpriteKey: 'decor-inspire-trees',
+    recommendedThemes: ['forest', 'desert', 'ice', 'clouds'],
+  },
+  {
+    id: 'mushrooms',
+    title: 'Грибы и кристаллы',
+    hint: 'Сказочные грибочки, самоцветы и светящиеся наросты',
+    promptSubject: 'декоративные сказочные грибы или скопление мягко светящихся кристаллов',
+    defaultFormat: 'square',
+    inspireSpriteKey: 'decor-inspire-mushrooms',
+    recommendedThemes: ['forest', 'ice', 'space', 'underwater', 'cyber'],
+  },
+  {
+    id: 'stones',
+    title: 'Камни и руины',
+    hint: 'Широкие обломки стен, древние камни со мхом или глыбы',
+    promptSubject: 'декоративные древние камни или невысокие живописные руины для фона',
+    defaultFormat: 'horizontal',
+    inspireSpriteKey: 'decor-inspire-stones',
+    recommendedThemes: ['desert', 'forest', 'ice'],
+  },
+  {
+    id: 'lanterns',
+    title: 'Фонари и светящиеся объекты',
+    hint: 'Тёплые фонарики, маяки, парящие огоньки или неон-лампы',
+    promptSubject: 'атмосферный декоративный фонарь или мягкий светящийся объект окружения',
+    defaultFormat: 'square',
+    inspireSpriteKey: 'decor-inspire-lanterns',
+    recommendedThemes: ['forest', 'cyber', 'space', 'desert'],
+  },
+  {
+    id: 'runes',
+    title: 'Знаки и указатели',
+    hint: 'Деревянные таблички, стрелки пути, рунные камни',
+    promptSubject: 'декоративный игровой указатель пути или знак с символом без читаемых слов',
+    defaultFormat: 'square',
+    inspireSpriteKey: 'decor-inspire-signs',
+    recommendedThemes: ['forest', 'desert', 'cyber', 'clouds'],
+  },
+];
+
+export const DECOR_DIRECTION_OPTIONS: CraftDirectionOption[] = DECOR_CATEGORY_OPTIONS.map((d) => ({
+  id: d.id,
+  title: d.title,
+  hint: d.hint,
+}));
 
 export function buildLesson3DecorPrompt(params: {
   directionId: string;
+  formatId?: DecorFormatId;
+  decorTitle?: string;
   customIdea: string;
   brief: Partial<GameBrief>;
 }): string {
-  const dirTitle =
-    DECOR_DIRECTION_OPTIONS.find((d) => d.id === params.directionId)?.title || params.directionId;
-  const idea = params.customIdea.trim() || dirTitle;
-  const visualStyle = params.brief.visualStyle || 'яркий стилизованный 2D-арт';
+  // Never allow unrelated bonus/platform ids (e.g., 'heart', 'crystal', 'wood') to leak into decor prompts
+  const matchedCategory = DECOR_CATEGORY_OPTIONS.find((d) => d.id === params.directionId);
+  const category = matchedCategory ?? DECOR_CATEGORY_OPTIONS[0];
+  const formatSpec = getDecorFormatSpec(params.formatId ?? category.defaultFormat);
+
+  const titleText = params.decorTitle?.trim();
+  const customDetail = params.customIdea.trim();
+  const world = params.brief.world?.trim() || 'игровой мир';
+  const visualStyle = params.brief.visualStyle?.trim() || 'яркий стилизованный 2D-арт для игры';
+  const paletteParts = [
+    params.brief.moodPalette?.trim(),
+    params.brief.heroAppearance?.palette?.trim(),
+    params.brief.heroAppearance?.primaryColor?.trim(),
+    params.brief.heroAppearance?.secondaryColor?.trim(),
+  ].filter(Boolean);
+  const paletteText = paletteParts.length > 0 ? paletteParts.join(', ') : 'гармоничные цвета мира';
+
+  const subjectPhrase =
+    titleText && titleText.toLowerCase() !== category.title.toLowerCase()
+      ? `${category.promptSubject} («${titleText}»)`
+      : category.promptSubject;
+
+  const detailSentence = customDetail
+    ? `Особая идея от автора: ${customDetail}.`
+    : `Сделай деталь уютной и выразительной в атмосфере мира «${world}».`;
+
   return [
-    `Декоративный 2D-объект окружения для фона платформера (формат в генераторе: 1:1 «Профиль»): «${idea}» (${dirTitle}).`,
-    `Вид строго сбоку (2D side-view), один крупный чистый выразительный силуэт (занимает 75–85% кадра, с аккуратным отступом от краёв и ровным основанием), объект НЕ является преградой и НЕ мешает бегу героя.`,
-    `Стиль: ${visualStyle}, мир: ${params.brief.world || 'игровой мир'}.`,
-    `Один изолированный объект на чистом ровном однотонном белом фоне (#FFFFFF) без падающих теней, без куска земли снизу и без текста.`,
+    `Создай отдельный 2D-спрайт декора окружения для 2D-платформера.`,
+    `Категория декора: «${category.title}». Что изображено: ${subjectPhrase}.`,
+    detailSentence,
+    formatSpec.promptRule,
+    `Мир игры: «${world}». Художественный стиль: ${visualStyle}. Палитра проекта: ${paletteText}.`,
+    `Ракурс: строго прямой 2D вид сбоку (2D side-view) с ровной линией основания снизу.`,
+    `Назначение объекта: это ТОЛЬКО украшение фона и окружения — объект НЕ выглядит как твёрдая стена, блок-платформа или опасная ловушка и не мешает движению героя.`,
+    `Фон: чистый ровный контрастный однотонный белый фон (#FFFFFF) для лёгкого удаления фона в прозрачный PNG.`,
+    `Запрещено: без куска земли и травяного пола под объектом, без падающих теней, без персонажей, без текста, цифр и рамок.`,
   ].join(' ');
 }
 

@@ -769,12 +769,12 @@ export function evaluateStepRequirements(
       const items: DirectorChecklistItem[] = [
         {
           id: 'l3-craft-bonus',
-          label: 'Создан или выбран свой бонусный предмет (PNG)',
+          label: 'Создан и загружен свой бонусный предмет (PNG)',
           done: hasBonus,
         },
         {
           id: 'l3-craft-bonus-effect',
-          label: 'Выбрано игровое действие бонуса (очки, жизнь, энергия или ключ)',
+          label: 'Выбрано игровое действие бонуса (очки, жизнь, ускорение или ключ)',
           done: hasEffect,
         },
       ];
@@ -790,9 +790,9 @@ export function evaluateStepRequirements(
       canAdvance: hasDecor,
       missingItems: hasDecor
         ? []
-        : ['Загрузи свой декор PNG или выбери его из Библиотеки'],
+        : ['Создай и загрузи свой элемент декора (прозрачный PNG)'],
       checklistItems: [
-        { id: 'l3-craft-decor', label: 'Создан или выбран свой элемент декора', done: hasDecor },
+        { id: 'l3-craft-decor', label: 'Создан и загружен свой элемент декора (PNG)', done: hasDecor },
       ],
     };
   }

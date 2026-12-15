@@ -189,6 +189,7 @@ export function createRunnerEngineInstance(options: {
   showHitboxes?: boolean;
   allowPhysicsDiagnostics?: boolean;
   useExternalThemedHud?: boolean;
+  requireFocusForKeyboard?: boolean;
   onStateChange: (snap: RunnerEngineSnapshot) => void;
   onAssetStatusChange?: (status: RunnerAssetStatus) => void;
   onSfx?: (event: string) => void;

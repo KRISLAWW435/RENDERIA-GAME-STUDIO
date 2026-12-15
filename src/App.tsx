@@ -151,6 +151,15 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', syncFs);
   }, []);
 
+  const isStandaloneOpen = Boolean(standalonePlay);
+  const activeProfileId = activeProfile?.profileId ?? null;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    if (document.documentElement) document.documentElement.scrollTop = 0;
+    if (document.body) document.body.scrollTop = 0;
+  }, [section, isStandaloneOpen, activeProfileId]);
+
   const refreshHubState = useCallback(async () => {
     const [allProfiles, allProjects] = await Promise.all([
       listProfileRecords(),

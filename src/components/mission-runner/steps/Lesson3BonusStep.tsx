@@ -8,20 +8,15 @@ import {
   Copy,
   Eraser,
   ExternalLink,
-  FolderOpen,
   Heart,
   Info,
   KeyRound,
-  Search,
+  Lightbulb,
   Sparkles,
-  Trash2,
-  Trophy,
   Upload,
   Zap,
 } from 'lucide-react';
 import {
-  OBJECT_PRESETS,
-  THEME_PACKS,
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
@@ -31,25 +26,17 @@ import {
   upsertAssetRecord,
 } from '../../../storage/assetOriginalBackup';
 import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
-import {
-  attachLibraryEntryToProject,
-  deleteCustomLibraryAsset,
-  listProjectFallbackLibraryEntries,
-  listUnifiedLibraryEntries,
-  resolveLibraryEntryPreviewUrl,
-  saveCustomAssetToLibrary,
-  syncProjectAssetsToProfileLibrary,
-  type UnifiedLibraryEntry,
-} from '../../../storage/profileAssetLibrary';
+import { saveCustomAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import { appendBuildEvent } from '../../../storage/projectFactory';
 import {
   UNASSIGNED_PROFILE_ID,
-  type ThemeId,
   type Project,
 } from '../../../types/project';
 import { isJpegImageFile, runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import {
   BONUS_APPEARANCE_OPTIONS,
+  BONUS_INSPIRATION_EXAMPLES,
+  LESSON3_STEP4_BONUS_EFFECTS,
   SUPPORTED_BONUS_EFFECTS,
   buildLesson3BonusPrompt,
   getBonusEffectSummarySentence,
@@ -70,8 +57,8 @@ import {
   type UnifiedAssetTransformValue,
 } from '../../common/UnifiedAssetTransformEditor';
 import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
-import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 import {
+  BonusActionDemoPreview,
   BonusBgRemovalComparison,
   BonusConceptCompareCards,
   BonusTestMiniStage,
@@ -83,47 +70,12 @@ interface Lesson3BonusStepProps {
   showStepHeader?: boolean;
 }
 
-type BonusLibraryItem = UnifiedLibraryEntry & {
-  themeId?: ThemeId;
-  worldTitle?: string;
-};
+type Step4SelectableEffectId = 'points' | 'life' | 'energy' | 'unlock_door';
 
-export function findBonusUsageAcrossProject(
-  project: Project,
-  entry: UnifiedLibraryEntry,
-): string[] {
-  const candidateRefs = new Set<string>([entry.ref]);
-  if (entry.sourceKind === 'custom') {
-    candidateRefs.add(`blob:proj_${entry.id}`);
-    if (entry.profileAsset?.sourceAssetId) {
-      candidateRefs.add(`blob:${entry.profileAsset.sourceAssetId}`);
-    }
-  }
-  const usedIn: string[] = [];
-  const l3Ref = project.missions?.['mission-03']?.lesson3?.customBonusRef;
-  if (l3Ref && candidateRefs.has(l3Ref)) {
-    usedIn.push('Урок 3 · активный бонус');
-  }
-  for (const lvl of project.runnerGame.levels || []) {
-    const inRefs = (lvl.collectibleRefs || []).some((r) => candidateRefs.has(r));
-    const inCells = (lvl.tilemap?.cells || []).some((c) => candidateRefs.has(c.ref));
-    if (inRefs || inCells) {
-      usedIn.push(lvl.name || 'Уровень');
-    }
-  }
-  return usedIn;
+function normalizeStep4Effect(val: unknown): Step4SelectableEffectId {
+  if (val === 'life' || val === 'energy' || val === 'unlock_door') return val;
+  return 'points';
 }
-
-const EFFECT_BADGE_MAP: Record<
-  SupportedBonusEffectId,
-  { label: string; badgeClass: string }
-> = {
-  points: { label: 'Очки', badgeClass: 'bg-[#FFFDF4] text-[#8A6108] border-[#F3C54A]/70' },
-  life: { label: '+1 жизнь', badgeClass: 'bg-[#FFF2F4] text-[#BE123C] border-[#FDA4AF]/70' },
-  energy: { label: 'Ускорение 6с', badgeClass: 'bg-[#F0F9FF] text-[#0369A1] border-[#7DD3FC]/70' },
-  unlock_door: { label: 'Ключ портала', badgeClass: 'bg-[#EAF8F6] text-[#168E86] border-[#20B5A7]/50' },
-  bonus: { label: 'Редкая ×2', badgeClass: 'bg-[#F5F3FF] text-[#6D28D9] border-[#C4B5FD]/70' },
-};
 
 function normalizeBonusPointsValue(val: unknown): 1 | 5 | 10 {
   if (val === 1 || val === 5 || val === 10) return val;
@@ -151,10 +103,11 @@ export function Lesson3BonusStep({
     ? project.runnerGame.objectSettings?.[existingRef]
     : undefined;
 
-  const initialEffect: SupportedBonusEffectId =
+  const rawSavedEffect: SupportedBonusEffectId =
     (existingObjSettings?.effect as SupportedBonusEffectId | undefined) ||
     l3?.customBonusEffect ||
     'points';
+  const initialEffect = normalizeStep4Effect(rawSavedEffect);
 
   const initialPoints: 1 | 5 | 10 = normalizeBonusPointsValue(
     l3?.customBonusPoints ?? existingObjSettings?.points ?? 5,
@@ -165,11 +118,11 @@ export function Lesson3BonusStep({
     if (saved && BONUS_APPEARANCE_OPTIONS.some((a) => a.id === saved)) {
       return saved as BonusAppearanceId;
     }
-    const ef = SUPPORTED_BONUS_EFFECTS.find((e) => e.id === initialEffect);
-    return ef?.defaultDirectionId || 'coin';
+    const ef = LESSON3_STEP4_BONUS_EFFECTS.find((e) => e.id === initialEffect);
+    return ef?.defaultDirectionId || 'star';
   })();
 
-  const [bonusEffect, setBonusEffect] = useState<SupportedBonusEffectId>(initialEffect);
+  const [bonusEffect, setBonusEffect] = useState<Step4SelectableEffectId>(initialEffect);
   const [bonusPoints, setBonusPoints] = useState<1 | 5 | 10>(initialPoints);
   const [shapeId, setShapeId] = useState<BonusAppearanceId>(initialShapeId);
   const [itemTitle, setItemTitle] = useState<string>(
@@ -177,7 +130,7 @@ export function Lesson3BonusStep({
       existingObjSettings?.title ||
       existingAssetMeta?.label ||
       BONUS_APPEARANCE_OPTIONS.find((a) => a.id === initialShapeId)?.title ||
-      'Монета',
+      'Мой бонус',
   );
   const [customIdea, setCustomIdea] = useState<string>('');
   const [titleTouched, setTitleTouched] = useState<boolean>(
@@ -200,25 +153,8 @@ export function Lesson3BonusStep({
   const [platformSurfaceUrl, setPlatformSurfaceUrl] = useState('');
   const [appearanceSpriteUrls, setAppearanceSpriteUrls] = useState<Record<string, string>>({});
 
-  // Inline Bonus Library state
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [customLibEntries, setCustomLibEntries] = useState<BonusLibraryItem[]>([]);
-  const [libPreviewUrls, setLibPreviewUrls] = useState<Record<string, string>>({});
-  const [libSearch, setLibSearch] = useState('');
-  const [libEffectFilter, setLibEffectFilter] = useState<'all' | SupportedBonusEffectId>('all');
-  const [libWorldFilter, setLibWorldFilter] = useState<'all' | ThemeId>('all');
-  const [libLoading, setLibLoading] = useState(false);
-  const [attachingLibId, setAttachingLibId] = useState<string | null>(null);
-  const [deleteCandidate, setDeleteCandidate] = useState<{
-    entry: BonusLibraryItem;
-    usedIn: string[];
-  } | null>(null);
-  const [deletingLib, setDeletingLib] = useState(false);
-
   const fileInputRef = useRef<HTMLInputElement>(null);
   const rawUploadFileRef = useRef<File | null>(null);
-  const createSectionRef = useRef<HTMLElement>(null);
-  const librarySectionRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     return () => {
@@ -226,20 +162,23 @@ export function Lesson3BonusStep({
     };
   }, [stagedPreviewUrl]);
 
-  // Resolve appearance card illustrations once
+  // Resolve inspiration example thumbnails once (strictly for visual inspiration)
   useEffect(() => {
     let active = true;
     const init: Record<string, string> = {};
-    for (const opt of BONUS_APPEARANCE_OPTIONS) {
+    for (const opt of BONUS_INSPIRATION_EXAMPLES) {
       init[opt.id] = resolvePresetAssetDataUrl(opt.samplePresetRef);
     }
     setAppearanceSpriteUrls(init);
     Promise.all(
-      BONUS_APPEARANCE_OPTIONS.map(async (opt) => [
-        opt.id,
-        (await resolvePresetAssetDataUrlAsync(opt.samplePresetRef)) ||
-          resolvePresetAssetDataUrl(opt.samplePresetRef),
-      ] as const),
+      BONUS_INSPIRATION_EXAMPLES.map(
+        async (opt) =>
+          [
+            opt.id,
+            (await resolvePresetAssetDataUrlAsync(opt.samplePresetRef)) ||
+              resolvePresetAssetDataUrl(opt.samplePresetRef),
+          ] as const,
+      ),
     )
       .then((pairs) => {
         if (!active) return;
@@ -260,7 +199,7 @@ export function Lesson3BonusStep({
   const surfaceRef =
     project.runnerGame.levels[0]?.groundRef || firstSolidPlatformRef || 'preset:tile:forest-ground';
 
-  // Resolve active bonus, hero, and ground previews
+  // Resolve uploaded bonus, hero, and ground previews
   useEffect(() => {
     let cancelled = false;
     const objUrls: string[] = [];
@@ -306,146 +245,6 @@ export function Lesson3BonusStep({
     surfaceRef,
   ]);
 
-  // Standard collectible items assembled directly for Step 4 inline library
-  const standardBonusEntries = useMemo<BonusLibraryItem[]>(() => {
-    return OBJECT_PRESETS.filter((o) => o.kind === 'collectible').map((o) => {
-      const worldTitle = THEME_PACKS.find((t) => t.id === o.themeId)?.title || o.themeId;
-      const inferredEffect: SupportedBonusEffectId =
-        o.ref.includes('gold-key')
-          ? 'unlock_door'
-          : o.ref.includes('orb')
-            ? 'energy'
-            : (o.effect as SupportedBonusEffectId) || 'points';
-      const defaultPts =
-        inferredEffect === 'points'
-          ? 1
-          : inferredEffect === 'unlock_door'
-            ? 10
-            : 5;
-      return {
-        id: `std:${o.ref}`,
-        category: 'bonuses',
-        title: o.title,
-        tags: ['бонус', o.themeId, worldTitle.toLowerCase()],
-        sourceKind: 'standard',
-        ref: o.ref,
-        purpose: 'collectible',
-        materialRole: 'collectible',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        statusLabel: 'Стандартный',
-        canDelete: false,
-        collectibleEffect: inferredEffect,
-        collectiblePoints: defaultPts,
-        themeId: o.themeId,
-        worldTitle,
-      };
-    });
-  }, []);
-
-  const loadBonusLibrary = useCallback(async () => {
-    setLibLoading(true);
-    try {
-      let custom: BonusLibraryItem[] = [];
-      if (hasProfile) {
-        await syncProjectAssetsToProfileLibrary(project).catch(() => {});
-        const unified = await listUnifiedLibraryEntries(ownerProfileId);
-        custom = unified
-          .filter((e) => e.category === 'bonuses' && e.sourceKind === 'custom')
-          .map((e) => ({
-            ...e,
-            statusLabel: 'Мой',
-          }));
-      }
-      if (custom.length === 0) {
-        const fallback = await listProjectFallbackLibraryEntries(project);
-        custom = fallback
-          .filter((e) => e.category === 'bonuses')
-          .map((e) => ({
-            ...e,
-            statusLabel: 'Мой',
-          }));
-      }
-      setCustomLibEntries(custom);
-    } finally {
-      setLibLoading(false);
-    }
-  }, [hasProfile, ownerProfileId, project]);
-
-  useEffect(() => {
-    void loadBonusLibrary();
-  }, [loadBonusLibrary, project.assets.length]);
-
-  const allLibraryItems = useMemo<BonusLibraryItem[]>(
-    () => [...customLibEntries, ...standardBonusEntries],
-    [customLibEntries, standardBonusEntries],
-  );
-
-  // Resolve preview thumbnails for library items
-  useEffect(() => {
-    let active = true;
-    const createdUrls: string[] = [];
-    void (async () => {
-      const pairs = await Promise.all(
-        allLibraryItems.map(async (item) => {
-          if (item.sourceKind === 'standard') {
-            const url =
-              (await resolvePresetAssetDataUrlAsync(item.ref)) ||
-              resolvePresetAssetDataUrl(item.ref);
-            return [item.id, url] as const;
-          }
-          const url = await resolveLibraryEntryPreviewUrl(
-            item,
-            ownerProfileId,
-            project.projectId,
-          );
-          if (url && url.startsWith('blob:')) createdUrls.push(url);
-          return [item.id, url || ''] as const;
-        }),
-      );
-      if (!active) {
-        createdUrls.forEach((u) => URL.revokeObjectURL(u));
-        return;
-      }
-      const next: Record<string, string> = {};
-      for (const [id, u] of pairs) {
-        if (u) next[id] = u;
-      }
-      setLibPreviewUrls(next);
-    })();
-    return () => {
-      active = false;
-      createdUrls.forEach((u) => URL.revokeObjectURL(u));
-    };
-  }, [allLibraryItems, ownerProfileId, project.projectId]);
-
-  const filteredLibraryItems = useMemo(() => {
-    const q = libSearch.trim().toLowerCase();
-    return allLibraryItems.filter((item) => {
-      if (libEffectFilter !== 'all') {
-        const itemEff = item.collectibleEffect || 'points';
-        if (itemEff !== libEffectFilter) return false;
-      }
-      if (libWorldFilter !== 'all') {
-        if (item.sourceKind === 'standard' && item.themeId !== libWorldFilter) {
-          return false;
-        }
-        if (item.sourceKind === 'custom') {
-          const wTitle =
-            THEME_PACKS.find((t) => t.id === libWorldFilter)?.title.toLowerCase() || '';
-          const matchesWorld =
-            item.tags.some((t) => t.toLowerCase().includes(libWorldFilter)) ||
-            (wTitle && item.tags.some((t) => t.toLowerCase().includes(wTitle)));
-          if (!matchesWorld && item.themeId !== libWorldFilter) return false;
-        }
-      }
-      if (q) {
-        const hay = `${item.title} ${item.tags.join(' ')} ${item.worldTitle || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [allLibraryItems, libEffectFilter, libWorldFilter, libSearch]);
-
   const worldRecommendation = useMemo(
     () => getRecommendedBonusAppearances(project.gameBrief.world, activeThemeId),
     [project.gameBrief.world, activeThemeId],
@@ -453,8 +252,8 @@ export function Lesson3BonusStep({
 
   const activeBonusMeta = useMemo(
     () =>
-      SUPPORTED_BONUS_EFFECTS.find((e) => e.id === bonusEffect) ??
-      SUPPORTED_BONUS_EFFECTS[0],
+      LESSON3_STEP4_BONUS_EFFECTS.find((e) => e.id === bonusEffect) ??
+      LESSON3_STEP4_BONUS_EFFECTS[0],
     [bonusEffect],
   );
 
@@ -474,10 +273,10 @@ export function Lesson3BonusStep({
     [shapeId, bonusEffect, itemTitle, customIdea, project.gameBrief, activeThemeId],
   );
 
-  // Sync effect / points / shape / title into project state cleanly
+  // Sync effect / points / shape / title into project state without coupling shape <-> effect
   const syncBonusConfigToProject = useCallback(
     (patch: {
-      effect?: SupportedBonusEffectId;
+      effect?: Step4SelectableEffectId;
       points?: 1 | 5 | 10;
       shapeId?: BonusAppearanceId;
       title?: string;
@@ -492,7 +291,7 @@ export function Lesson3BonusStep({
         const nextEffect = patch.effect ?? bonusEffect;
         const nextMeta =
           SUPPORTED_BONUS_EFFECTS.find((e) => e.id === nextEffect) ??
-          SUPPORTED_BONUS_EFFECTS[0];
+          LESSON3_STEP4_BONUS_EFFECTS[0];
         const nextPoints =
           nextEffect === 'points'
             ? patch.points ?? bonusPoints
@@ -542,13 +341,14 @@ export function Lesson3BonusStep({
     [onUpdateProject, bonusEffect, bonusPoints, shapeId, itemTitle],
   );
 
-  const handleSelectEffect = (nextEffect: SupportedBonusEffectId) => {
+  const handleSelectEffect = (nextEffect: Step4SelectableEffectId) => {
     soundFx.playClick();
     setBonusEffect(nextEffect);
     const meta =
-      SUPPORTED_BONUS_EFFECTS.find((e) => e.id === nextEffect) ??
-      SUPPORTED_BONUS_EFFECTS[0];
+      LESSON3_STEP4_BONUS_EFFECTS.find((e) => e.id === nextEffect) ??
+      LESSON3_STEP4_BONUS_EFFECTS[0];
     const nextPts = nextEffect === 'points' ? bonusPoints : meta.defaultPoints;
+    // Independence: changing action never overwrites chosen visual shapeId or custom title
     syncBonusConfigToProject({ effect: nextEffect, points: nextPts });
   };
 
@@ -567,6 +367,7 @@ export function Lesson3BonusStep({
       nextTitle = shapeOpt.title;
       setItemTitle(shapeOpt.title);
     }
+    // Independence: inspiration selection never inserts a preset asset or changes bonusEffect
     syncBonusConfigToProject({ shapeId: nextShape, title: nextTitle });
   };
 
@@ -750,7 +551,6 @@ export function Lesson3BonusStep({
         `Бонус «${cleanTitle}» загружен! Теперь проверь его в мини-сцене внизу.`,
       );
       soundFx.playSuccess();
-      void loadBonusLibrary();
     } catch (err) {
       setUploadError(
         err instanceof Error ? err.message : 'Не удалось загрузить PNG',
@@ -758,111 +558,6 @@ export function Lesson3BonusStep({
       soundFx.playError();
     } finally {
       setBusy(false);
-    }
-  };
-
-  const applyLibraryEntryAsBonus = async (entry: BonusLibraryItem) => {
-    setAttachingLibId(entry.id);
-    setUploadError('');
-    setSavedNotice('');
-    try {
-      const attached = await attachLibraryEntryToProject({ project, entry });
-      const ref = attached.ref;
-      const assetRecord = attached.assetRecord;
-      const nextTitle = entry.title;
-      setItemTitle(nextTitle);
-      setTitleTouched(true);
-
-      // Apply the library card's advertised effect when present, syncing the UI selector
-      const appliedEffect =
-        (entry.collectibleEffect as SupportedBonusEffectId) || bonusEffect || 'points';
-      const appliedEffectMeta =
-        SUPPORTED_BONUS_EFFECTS.find((e) => e.id === appliedEffect) || activeBonusMeta;
-      const appliedPoints: 1 | 5 | 10 =
-        appliedEffect === 'points'
-          ? normalizeBonusPointsValue(entry.collectiblePoints ?? bonusPoints)
-          : appliedEffectMeta.defaultPoints;
-      setBonusEffect(appliedEffect);
-      if (appliedEffect === 'points') {
-        setBonusPoints(appliedPoints);
-      }
-      if (appliedEffectMeta.defaultDirectionId) {
-        setShapeId(appliedEffectMeta.defaultDirectionId);
-      }
-
-      onUpdateProject((prev) => {
-        const prevM3 = prev.missions['mission-03'] ?? {
-          missionId: 'mission-03',
-          status: 'in_progress' as const,
-          steps: {},
-        };
-        return {
-          ...prev,
-          runnerGame: {
-            ...prev.runnerGame,
-            objectSettings: {
-              ...(prev.runnerGame.objectSettings || {}),
-              [ref]: {
-                ...(prev.runnerGame.objectSettings?.[ref] || {}),
-                title: nextTitle,
-                visualScale: entry.visualScale ?? 1,
-                visualOffsetX: entry.visualOffsetX ?? 0,
-                visualOffsetY: entry.visualOffsetY ?? 0,
-                surfaceOffsetPx: entry.surfaceOffsetPx ?? 0,
-                effect: appliedEffect,
-                points: appliedPoints,
-                ...(appliedEffect === 'energy' ? { energyDurationSec: 6 } : {}),
-              },
-            },
-          },
-          assets: assetRecord
-            ? [
-                ...prev.assets.filter((a) => a.assetId !== assetRecord.assetId),
-                {
-                  ...assetRecord,
-                  userLevelMaterial: true,
-                  internalWorkshopOnly: false,
-                  materialRole: 'collectible',
-                },
-              ]
-            : prev.assets,
-          missions: {
-            ...prev.missions,
-            'mission-03': {
-              ...prevM3,
-              lesson3: {
-                ...(prevM3.lesson3 || {}),
-                customBonusRef: ref,
-                customBonusAssetId: assetRecord?.assetId || entry.id,
-                customBonusEffect: appliedEffect,
-                customBonusPoints: appliedPoints,
-                customBonusShapeId: shapeId,
-                customBonusTitle: nextTitle,
-              },
-            },
-          },
-        };
-      });
-
-      setSavedNotice(
-        `Выбран бонус «${nextTitle}» (${getBonusEffectSummarySentence(appliedEffect, appliedPoints)})`,
-      );
-      soundFx.playSuccess();
-    } finally {
-      setAttachingLibId(null);
-    }
-  };
-
-  const handleConfirmDeleteLibItem = async () => {
-    if (!deleteCandidate || !hasProfile) return;
-    setDeletingLib(true);
-    try {
-      await deleteCustomLibraryAsset(ownerProfileId, deleteCandidate.entry.id);
-      setDeleteCandidate(null);
-      soundFx.playClick();
-      await loadBonusLibrary();
-    } finally {
-      setDeletingLib(false);
     }
   };
 
@@ -978,7 +673,7 @@ export function Lesson3BonusStep({
       project.runnerGame.gameRules?.primaryGoal?.collectKey,
   );
 
-  const effectIcon = (id: SupportedBonusEffectId) => {
+  const effectIcon = (id: Step4SelectableEffectId) => {
     switch (id) {
       case 'points':
         return <Coins className="w-5 h-5 text-[#D98B14]" />;
@@ -988,8 +683,6 @@ export function Lesson3BonusStep({
         return <Zap className="w-5 h-5 text-[#0284C7]" />;
       case 'unlock_door':
         return <KeyRound className="w-5 h-5 text-[#168E86]" />;
-      case 'bonus':
-        return <Trophy className="w-5 h-5 text-[#7C3AED]" />;
     }
   };
 
@@ -1010,93 +703,104 @@ export function Lesson3BonusStep({
         </div>
       )}
 
-      {/* What is a bonus? (3 distinct cards + pedagogical check) */}
+      {/* PART 1: What is a bonus? */}
       <BonusConceptCompareCards />
 
-      {/* PART 1: Choose Bonus Action */}
+      {/* PART 2: Choose Bonus Action (strictly 4 distinct mechanics with live demonstrations) */}
       <section
-        data-testid="lesson3-bonus-part1-action"
+        data-testid="lesson3-bonus-part2-action"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
       >
         <div className="space-y-1">
           <div className="text-sm font-extrabold text-[#168E86]">
-            Часть 1 · Сначала механика
+            Часть 2 · Выбери действие бонуса
           </div>
           <h3 className="font-display font-extrabold text-xl text-[#263D45]">
             Что получит игрок, когда подберёт твой предмет?
           </h3>
+          <p className="text-[15px] text-[#4C656C] leading-snug">
+            Каждое из 4 действий работает в реальном движке игры — выбери нужное и посмотри на мини-пример.
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {SUPPORTED_BONUS_EFFECTS.map((ef) => {
-            const selected = bonusEffect === ef.id;
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {LESSON3_STEP4_BONUS_EFFECTS.map((ef) => {
+            const efId = ef.id as Step4SelectableEffectId;
+            const selected = bonusEffect === efId;
             return (
               <div
                 key={ef.id}
                 role="button"
                 tabIndex={0}
-                onClick={() => handleSelectEffect(ef.id)}
+                data-testid={`lesson3-bonus-effect-${ef.id}`}
+                onClick={() => handleSelectEffect(efId)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    handleSelectEffect(ef.id);
+                    handleSelectEffect(efId);
                   }
                 }}
-                className={`p-4 rounded-2xl border-2 text-left space-y-2.5 cursor-pointer transition-all ${
+                className={`p-4 rounded-2xl border-2 text-left flex flex-col justify-between gap-3 cursor-pointer transition-all ${
                   selected
                     ? 'bg-[#EAF8F6] border-[#20B5A7] shadow-xs'
                     : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="w-10 h-10 rounded-xl bg-white border border-[#DFE9E7] flex items-center justify-center shrink-0">
-                    {effectIcon(ef.id)}
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-10 h-10 rounded-xl bg-white border border-[#DFE9E7] flex items-center justify-center shrink-0">
+                        {effectIcon(efId)}
+                      </div>
+                      <div className="font-display font-extrabold text-[18px] text-[#263D45] leading-snug">
+                        {ef.title}
+                      </div>
+                    </div>
+                    {selected && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#20B5A7] text-white text-xs font-extrabold shrink-0">
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Выбрано</span>
+                      </span>
+                    )}
                   </div>
-                  {selected && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#20B5A7] text-white text-xs font-extrabold">
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Выбрано</span>
-                    </span>
-                  )}
-                </div>
 
-                <div className="space-y-1">
-                  <div className="font-display font-extrabold text-[17px] sm:text-[18px] text-[#263D45] leading-snug">
-                    {ef.title}
-                  </div>
                   <p className="text-[15px] text-[#4C656C] leading-snug">{ef.description}</p>
                 </div>
 
-                <div className="text-sm text-[#667D82]">
-                  <span className="font-bold text-[#263D45]">Идеи вида:</span> {ef.variantsHint}
-                </div>
+                <div className="space-y-2.5">
+                  <BonusActionDemoPreview
+                    effectId={efId}
+                    points={efId === 'points' ? bonusPoints : ef.defaultPoints}
+                    active={selected}
+                  />
 
-                {ef.id === 'points' && selected && (
-                  <div
-                    className="pt-2 border-t border-[#20B5A7]/25 space-y-1.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="text-sm font-bold text-[#135954]">
-                      Сколько очков даёт предмет:
+                  {ef.id === 'points' && selected && (
+                    <div
+                      className="pt-2 border-t border-[#20B5A7]/25 flex flex-wrap items-center justify-between gap-2"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="text-sm font-bold text-[#135954]">
+                        Сколько очков даёт:
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {([1, 5, 10] as const).map((pts) => (
+                          <button
+                            key={pts}
+                            type="button"
+                            onClick={() => handleSelectPoints(pts)}
+                            className={`min-h-[36px] px-3.5 py-1 rounded-xl border text-sm font-extrabold cursor-pointer transition-colors ${
+                              bonusPoints === pts
+                                ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                                : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                            }`}
+                          >
+                            +{pts}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {([1, 5, 10] as const).map((pts) => (
-                        <button
-                          key={pts}
-                          type="button"
-                          onClick={() => handleSelectPoints(pts)}
-                          className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-sm font-extrabold cursor-pointer transition-colors ${
-                            bonusPoints === pts
-                              ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                              : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                          }`}
-                        >
-                          +{pts}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             );
           })}
@@ -1113,7 +817,6 @@ export function Lesson3BonusStep({
           </div>
         )}
 
-        {/* Dynamic summary phrase */}
         <div
           data-testid="lesson3-bonus-effect-summary"
           className="p-4 rounded-2xl bg-[#F0FBF9] border border-[#20B5A7]/45 text-[15px] sm:text-base font-bold text-[#135954] flex items-center gap-2.5"
@@ -1123,36 +826,50 @@ export function Lesson3BonusStep({
         </div>
       </section>
 
-      {/* PART 2: Choose Visual Appearance */}
+      {/* PART 3: Inspiration Gallery (Strictly visual inspiration, never inserts presets or locks mechanic) */}
       <section
-        data-testid="lesson3-bonus-part2-appearance"
+        data-testid="lesson3-bonus-part3-appearance"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="text-sm font-extrabold text-[#168E86]">
-              Часть 2 · Внешний вид
+              Часть 3 · Придумай внешний вид
             </div>
             <h3 className="font-display font-extrabold text-xl text-[#263D45]">
-              Как будет выглядеть твоя награда?
+              Примеры форм для вдохновения
             </h3>
-            <p className="text-[15px] text-[#4C656C]">
-              Внешний вид можно выбрать любым — главное, чтобы он подходил к миру игры и радовал игрока.
+            <p className="text-[15px] text-[#4C656C] leading-snug">
+              Посмотри примеры предметов и выбери идею образа для своего промпта или придумай
+              полностью свой вариант.
             </p>
           </div>
         </div>
 
-        {/* World recommendation banner */}
+        <div className="p-3.5 rounded-2xl bg-[#F4F8F7] border border-[#DFE9E7] text-sm text-[#263D45] flex items-start gap-2.5">
+          <Lightbulb className="w-4 h-4 text-[#168E86] shrink-0 mt-0.5" />
+          <div className="space-y-0.5 leading-snug">
+            <div>
+              <strong>Только для вдохновения:</strong> эти картинки показывают идеи формы и не
+              подставляются в игру как готовые PNG — свой бонус ты создаёшь сам в части 4.
+            </div>
+            <div className="text-[#4C656C]">
+              Внешний вид не определяет механику: например, <strong>звезда</strong> может
+              восстанавливать жизнь, а <strong>сердце</strong> — давать очки.
+            </div>
+          </div>
+        </div>
+
         <div className="p-3.5 rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/80 text-sm text-[#5C4408] flex flex-wrap items-center gap-2">
           <Sparkles className="w-4 h-4 text-[#D98B14] shrink-0" />
           <span>
-            <strong>Совет для мира «{worldRecommendation.worldGroupLabel}»:</strong>{' '}
+            <strong>Идея для мира «{worldRecommendation.worldGroupLabel}»:</strong>{' '}
             {worldRecommendation.suggestionText}
           </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {BONUS_APPEARANCE_OPTIONS.map((opt) => {
+          {BONUS_INSPIRATION_EXAMPLES.map((opt) => {
             const active = shapeId === opt.id;
             const recommended = worldRecommendation.appearanceIds.includes(opt.id);
             const imgUrl = appearanceSpriteUrls[opt.id];
@@ -1160,6 +877,7 @@ export function Lesson3BonusStep({
               <button
                 key={opt.id}
                 type="button"
+                data-testid={`bonus-inspiration-${opt.id}`}
                 onClick={() => handleSelectShape(opt.id)}
                 className={`p-3.5 rounded-2xl border-2 text-left flex flex-col gap-2.5 cursor-pointer transition-all ${
                   active
@@ -1172,7 +890,7 @@ export function Lesson3BonusStep({
                     {imgUrl ? (
                       <img
                         src={imgUrl}
-                        alt={opt.title}
+                        alt={`Пример формы: ${opt.title}`}
                         className="w-full h-full object-contain"
                       />
                     ) : (
@@ -1181,7 +899,7 @@ export function Lesson3BonusStep({
                   </div>
                   {recommended && (
                     <span className="px-2 py-0.5 rounded-md bg-[#FFFDF4] border border-[#F3C54A]/80 text-xs font-bold text-[#8A6108]">
-                      К миру
+                      Идея к миру
                     </span>
                   )}
                 </div>
@@ -1194,49 +912,48 @@ export function Lesson3BonusStep({
               </button>
             );
           })}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
           <button
             type="button"
-            onClick={() =>
-              createSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-            }
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+            data-testid="bonus-inspiration-custom"
+            onClick={() => handleSelectShape('custom')}
+            className={`p-3.5 rounded-2xl border-2 text-left flex flex-col justify-between gap-2.5 cursor-pointer transition-all ${
+              shapeId === 'custom'
+                ? 'bg-[#EAF8F6] border-[#20B5A7] shadow-xs'
+                : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
+            }`}
           >
-            <Sparkles className="w-4 h-4" />
-            <span>Создать своё изображение</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              librarySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-            }
-            className="min-h-[42px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-sm font-bold text-[#263D45] inline-flex items-center gap-2 cursor-pointer"
-          >
-            <FolderOpen className="w-4 h-4 text-[#168E86]" />
-            <span>Выбрать готовый из библиотеки</span>
+            <div className="w-16 h-16 rounded-2xl bg-white border border-dashed border-[#B7D1CD] flex items-center justify-center shrink-0">
+              <Sparkles className="w-6 h-6 text-[#168E86]" />
+            </div>
+            <div className="space-y-0.5">
+              <div className="font-display font-extrabold text-[17px] text-[#263D45] leading-snug">
+                Своя идея
+              </div>
+              <p className="text-sm text-[#667D82] leading-snug">
+                Придумай полностью свой необычный предмет
+              </p>
+            </div>
           </button>
         </div>
       </section>
 
-      {/* PART 3: Create Custom Image & Upload PNG */}
+      {/* PART 4: Create Custom 1:1 Image & Upload Transparent PNG */}
       <section
-        ref={createSectionRef}
-        data-testid="lesson3-bonus-part3-create"
+        data-testid="lesson3-bonus-part4-create"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-5"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="text-sm font-extrabold text-[#168E86]">
-              Часть 3 · Создание и загрузка PNG
+              Часть 4 · Создай изображение
             </div>
             <h3 className="font-display font-extrabold text-xl text-[#263D45]">
-              Создай уникальную награду для своей игры
+              Сгенерируй свой уникальный бонус и загрузи прозрачный PNG
             </h3>
           </div>
           <div className="px-3.5 py-1.5 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/45 text-sm font-extrabold text-[#135954]">
-            Формат изображения: 1:1 — квадрат («Профиль»)
+            Формат: 1:1 квадрат · 1 предмет в центре
           </div>
         </div>
 
@@ -1244,7 +961,7 @@ export function Lesson3BonusStep({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <label className="block text-sm font-bold text-[#263D45] mb-1.5">
-              Название бонуса
+              Название твоего бонуса
             </label>
             <input
               type="text"
@@ -1260,13 +977,13 @@ export function Lesson3BonusStep({
           </div>
           <div>
             <label className="block text-sm font-bold text-[#263D45] mb-1.5">
-              Дополнительная деталь для промпта (по желанию)
+              Своё описание внешнего вида (по желанию)
             </label>
             <input
               type="text"
               value={customIdea}
               onChange={(e) => setCustomIdea(e.target.value)}
-              placeholder="Например: светящиеся крылья или золотой узор"
+              placeholder="Например: светящиеся крылья, золотая кайма и искры"
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-[15px] text-[#263D45]"
             />
           </div>
@@ -1315,16 +1032,16 @@ export function Lesson3BonusStep({
           </div>
         </div>
 
-        {/* Condensed 4-step workflow + Before/After Visual Example */}
+        {/* 4-step workflow + Before/After Visual Example */}
         <div className="rounded-2xl border border-[#9679DD]/35 bg-[#F7F4FD] p-4 sm:p-5 space-y-4">
           <div className="space-y-2">
             <div className="font-display font-extrabold text-base text-[#263D45]">
-              Как сделать чистый прозрачный PNG за 4 простых шага:
+              Как получить чистый прозрачный PNG 1:1 за 4 шага:
             </div>
             <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-sm text-[#263D45]">
               {[
                 '1. Скопируй промпт и создай картинку 1:1 в Google Flow.',
-                '2. Скачай картинку на компьютер.',
+                '2. Проверь, что предмет целиком в центре и без обрезанных краёв.',
                 '3. Удали белый фон в PhotoRoom (появится клеточка).',
                 '4. Скачай прозрачный PNG и загрузи его кнопкой ниже.',
               ].map((stepText, idx) => (
@@ -1338,7 +1055,7 @@ export function Lesson3BonusStep({
             </ol>
           </div>
 
-          <BonusBgRemovalComparison previewSrc={activePreviewImg} />
+          <BonusBgRemovalComparison previewSrc={activePreviewImg} objectLabel="бонус" />
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-sm text-[#4C656C]">
             <span>
@@ -1362,11 +1079,11 @@ export function Lesson3BonusStep({
           <div className="lg:col-span-7 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 sm:p-5 flex flex-col justify-between gap-4">
             <div className="space-y-1.5">
               <div className="font-display font-extrabold text-[17px] text-[#263D45]">
-                Загрузи готовый прозрачный PNG
+                Загрузи свой прозрачный PNG
               </div>
               <p className="text-[15px] text-[#4C656C] leading-snug">
-                После загрузки картинка автоматически выравнивается и подгоняется под размер
-                игровой клетки — ничего обрезать вручную не нужно.
+                После загрузки мы проверим прозрачность и аккуратно подгоним картинку под размер
+                игровой клетки 1:1.
               </p>
             </div>
 
@@ -1445,7 +1162,7 @@ export function Lesson3BonusStep({
           <div className="lg:col-span-5 rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 sm:p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between gap-2">
               <span className="font-display font-extrabold text-[17px] text-[#263D45]">
-                Твой выбранный бонус
+                Твой созданный бонус
               </span>
               {existingRef && (
                 <span className="text-sm font-bold text-[#168E86] inline-flex items-center gap-1">
@@ -1459,7 +1176,7 @@ export function Lesson3BonusStep({
               <div className="h-44 rounded-xl border border-dashed border-[#B7D1CD] bg-white flex flex-col items-center justify-center p-4 text-center gap-2">
                 <Sparkles className="w-7 h-7 text-[#20B5A7]" />
                 <p className="text-sm text-[#667D82]">
-                  Загрузи PNG или выбери готовый бонус ниже.
+                  Загрузи свой прозрачный PNG — предмет сразу появится здесь.
                 </p>
               </div>
             ) : (
@@ -1479,7 +1196,7 @@ export function Lesson3BonusStep({
           </div>
         </div>
 
-        {/* Optional collapsible Transform Editor (never mandatory) */}
+        {/* Collapsible Size & Position Transform Editor */}
         {activePreviewImg && (
           <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] overflow-hidden">
             <button
@@ -1509,198 +1226,6 @@ export function Lesson3BonusStep({
                 />
               </div>
             )}
-          </div>
-        )}
-      </section>
-
-      {/* PART 4: Inline Bonus Library */}
-      <section
-        ref={librarySectionRef}
-        data-testid="lesson3-bonus-part4-library"
-        className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
-      >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <div className="text-sm font-extrabold text-[#168E86]">
-              Часть 4 · Библиотека бонусов
-            </div>
-            <h3 className="font-display font-extrabold text-xl text-[#263D45]">
-              Готовые бонусы для твоей игры
-            </h3>
-            <p className="text-[15px] text-[#4C656C]">
-              Здесь собраны стандартные награды и все бонусы, которые ты создал сам. Можно выбрать любой и сразу проверить его в деле!
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/45 text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Загрузить PNG</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLibraryOpen(true)}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-sm font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <FolderOpen className="w-4 h-4 text-[#168E86]" />
-              <span>Вся библиотека</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Search & Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          <div className="sm:col-span-5 relative">
-            <Search className="w-4 h-4 text-[#667D82] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={libSearch}
-              onChange={(e) => setLibSearch(e.target.value)}
-              placeholder="Поиск по названию..."
-              className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm text-[#263D45]"
-            />
-          </div>
-          <div className="sm:col-span-4">
-            <select
-              aria-label="Фильтр по действию"
-              value={libEffectFilter}
-              onChange={(e) =>
-                setLibEffectFilter(e.target.value as 'all' | SupportedBonusEffectId)
-              }
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm font-semibold text-[#263D45]"
-            >
-              <option value="all">Все действия</option>
-              {SUPPORTED_BONUS_EFFECTS.map((ef) => (
-                <option key={ef.id} value={ef.id}>
-                  {ef.title}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="sm:col-span-3">
-            <select
-              aria-label="Фильтр по миру"
-              value={libWorldFilter}
-              onChange={(e) => setLibWorldFilter(e.target.value as 'all' | ThemeId)}
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm font-semibold text-[#263D45]"
-            >
-              <option value="all">Все миры</option>
-              {THEME_PACKS.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Grid */}
-        {libLoading && allLibraryItems.length === 0 ? (
-          <div className="p-6 text-center text-sm text-[#667D82]">Загружаем бонусы...</div>
-        ) : filteredLibraryItems.length === 0 ? (
-          <div className="p-6 rounded-2xl border border-dashed border-[#DFE9E7] bg-[#F8FBFA] text-center text-sm text-[#667D82]">
-            По твоему фильтру ничего не нашлось. Попробуй очистить поиск или выбери «Все действия».
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {filteredLibraryItems.map((entry) => {
-              const effId = (entry.collectibleEffect as SupportedBonusEffectId) || 'points';
-              const effBadge = EFFECT_BADGE_MAP[effId] || EFFECT_BADGE_MAP.points;
-              const thumb = libPreviewUrls[entry.id];
-              const isSelected =
-                existingRef === entry.ref ||
-                (entry.sourceKind === 'custom' &&
-                  (existingRef === `blob:proj_${entry.id}` ||
-                    (entry.profileAsset?.sourceAssetId &&
-                      existingRef === `blob:${entry.profileAsset.sourceAssetId}`)));
-
-              return (
-                <div
-                  key={entry.id}
-                  className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
-                    isSelected
-                      ? 'bg-[#EAF8F6] border-[#20B5A7]'
-                      : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
-                  }`}
-                >
-                  <div className="flex items-start gap-3">
-                    <div className="w-16 h-16 rounded-xl bg-white border border-[#DFE9E7] shrink-0 flex items-center justify-center p-1.5">
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt={entry.title}
-                          className="w-full h-full object-contain"
-                        />
-                      ) : (
-                        <Sparkles className="w-5 h-5 text-[#20B5A7]" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="font-display font-extrabold text-[15px] text-[#263D45] leading-snug line-clamp-2">
-                        {entry.title}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`px-2 py-0.5 rounded-md border text-xs font-bold ${effBadge.badgeClass}`}
-                        >
-                          {effBadge.label}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-xs font-bold ${
-                            entry.sourceKind === 'custom'
-                              ? 'bg-[#20B5A7] text-white'
-                              : 'bg-white border border-[#DFE9E7] text-[#4C656C]'
-                          }`}
-                        >
-                          {entry.sourceKind === 'custom' ? 'Мой' : 'Стандартный'}
-                        </span>
-                      </div>
-                      {entry.worldTitle && (
-                        <div className="text-xs text-[#667D82]">{entry.worldTitle}</div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={attachingLibId === entry.id}
-                      onClick={() => void applyLibraryEntryAsBonus(entry)}
-                      className={`flex-1 min-h-[38px] px-3 py-1.5 rounded-xl text-sm font-extrabold cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-[#168E86] text-white'
-                          : 'bg-[#20B5A7] hover:bg-[#168E86] text-white'
-                      }`}
-                    >
-                      {attachingLibId === entry.id
-                        ? 'Подключаем...'
-                        : isSelected
-                          ? 'Выбран'
-                          : 'Использовать'}
-                    </button>
-
-                    {entry.sourceKind === 'custom' && entry.canDelete && (
-                      <button
-                        type="button"
-                        aria-label={`Удалить ${entry.title}`}
-                        title="Удалить из библиотеки"
-                        onClick={() => {
-                          const usedIn = findBonusUsageAcrossProject(project, entry);
-                          setDeleteCandidate({ entry, usedIn });
-                        }}
-                        className="min-h-[38px] min-w-[38px] px-2.5 py-1.5 rounded-xl border border-[#F28C69]/60 bg-white hover:bg-[#FFF3EF] text-[#B54325] inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
           </div>
         )}
       </section>
@@ -1737,51 +1262,6 @@ export function Lesson3BonusStep({
         }}
       />
 
-      {/* Safe Delete Confirmation Modal for Custom "Мой" Bonus */}
-      {deleteCandidate && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white rounded-3xl border border-[#DFE9E7] max-w-md w-full p-5 sm:p-6 space-y-4 shadow-xl">
-            <div className="space-y-1.5">
-              <div className="font-display font-extrabold text-lg text-[#263D45]">
-                Удалить бонус «{deleteCandidate.entry.title}» из библиотеки?
-              </div>
-              <p className="text-sm text-[#4C656C] leading-relaxed">
-                Предмет исчезнет только из списка библиотеки. Если ты уже использовал его на
-                уровнях, его копия внутри проекта сохранится и ничего не сломается.
-              </p>
-            </div>
-
-            {deleteCandidate.usedIn.length > 0 && (
-              <div className="p-3 rounded-xl bg-[#FFFDF4] border border-[#F3C54A] text-sm text-[#5C4408]">
-                Сейчас используется: <strong>{deleteCandidate.usedIn.join(', ')}</strong>.
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setDeleteCandidate(null)}
-                className="min-h-[40px] px-4 py-2 rounded-xl border border-[#DFE9E7] text-sm font-bold text-[#263D45] cursor-pointer"
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                disabled={deletingLib}
-                onClick={() => void handleConfirmDeleteLibItem()}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#E1583E] hover:bg-[#C6452E] text-white text-sm font-extrabold cursor-pointer"
-              >
-                {deletingLib ? 'Удаляем...' : 'Удалить из библиотеки'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* White Background Remover Modal */}
       <WhiteBgRemoverModal
         isOpen={Boolean(bgModalFile)}
@@ -1791,83 +1271,6 @@ export function Lesson3BonusStep({
         onApply={async (cleaned) => {
           setBgModalFile(null);
           await handleUploadFile(cleaned, true);
-        }}
-      />
-
-      {/* Full Library Modal (optional shortcut) */}
-      <UnifiedAssetLibraryModal
-        isOpen={libraryOpen}
-        project={project}
-        initialCategory="bonuses"
-        selectionMode
-        selectionButtonLabel="Выбрать для Урока 3"
-        onClose={() => setLibraryOpen(false)}
-        onSelectEntry={({ ref, assetRecord, entry }) => {
-          setLibraryOpen(false);
-          const resolvedEffect =
-            (entry.collectibleEffect as SupportedBonusEffectId | undefined) || bonusEffect;
-          setBonusEffect(resolvedEffect);
-          setItemTitle(entry.title);
-          setTitleTouched(true);
-          const pts =
-            resolvedEffect === 'points'
-              ? normalizeBonusPointsValue(entry.collectiblePoints ?? bonusPoints)
-              : SUPPORTED_BONUS_EFFECTS.find((e) => e.id === resolvedEffect)?.defaultPoints ?? 5;
-          if (resolvedEffect === 'points') setBonusPoints(pts);
-
-          onUpdateProject((prev) => {
-            const prevM3 = prev.missions['mission-03'] ?? {
-              missionId: 'mission-03',
-              status: 'in_progress' as const,
-              steps: {},
-            };
-            return {
-              ...prev,
-              runnerGame: {
-                ...prev.runnerGame,
-                objectSettings: {
-                  ...(prev.runnerGame.objectSettings || {}),
-                  [ref]: {
-                    ...(prev.runnerGame.objectSettings?.[ref] || {}),
-                    title: entry.title,
-                    visualScale: entry.visualScale ?? 1,
-                    visualOffsetX: entry.visualOffsetX ?? 0,
-                    visualOffsetY: entry.visualOffsetY ?? 0,
-                    surfaceOffsetPx: entry.surfaceOffsetPx ?? 0,
-                    effect: resolvedEffect,
-                    points: pts,
-                    ...(resolvedEffect === 'energy' ? { energyDurationSec: 6 } : {}),
-                  },
-                },
-              },
-              assets: assetRecord
-                ? [
-                    ...prev.assets.filter((a) => a.assetId !== assetRecord.assetId),
-                    {
-                      ...assetRecord,
-                      userLevelMaterial: true,
-                      internalWorkshopOnly: false,
-                      materialRole: 'collectible',
-                    },
-                  ]
-                : prev.assets,
-              missions: {
-                ...prev.missions,
-                'mission-03': {
-                  ...prevM3,
-                  lesson3: {
-                    ...(prevM3.lesson3 || {}),
-                    customBonusRef: ref,
-                    customBonusAssetId: assetRecord?.assetId || entry.id,
-                    customBonusEffect: resolvedEffect,
-                    customBonusPoints: pts,
-                    customBonusShapeId: shapeId,
-                    customBonusTitle: entry.title,
-                  },
-                },
-              },
-            };
-          });
         }}
       />
     </div>

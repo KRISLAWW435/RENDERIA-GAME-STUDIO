@@ -1132,6 +1132,10 @@ export interface Lesson3ProgressState {
   customBonusTestedInSandbox?: boolean;
   customDecorAssetId?: string;
   customDecorRef?: string;
+  customDecorCategoryId?: string;
+  customDecorTitle?: string;
+  customDecorFormat?: 'square' | 'vertical' | 'horizontal';
+  customDecorTestedInGrid?: boolean;
   customPanoramaAssetId?: string;
   customPanoramaRef?: string;
   customPanoramaAspect?: '21:9' | '4:1' | '8:1';

@@ -397,6 +397,7 @@ export const STANDALONE_RUNNER_JS = `
     var onAssetStatusChange = options.onAssetStatusChange || function(){};
     var showHitboxes = Boolean(options.showHitboxes);
     var allowPhysicsDiagnostics = options.allowPhysicsDiagnostics !== false;
+    var requireFocusForKeyboard = Boolean(options.requireFocusForKeyboard);
     var startMode = options.initialState || 'menu';
     var initialLevelIndex = options.initialLevelIndex || 0;
 
@@ -2918,10 +2919,20 @@ export const STANDALONE_RUNNER_JS = `
 
     function handleCanvasPointerDown(e) {
       handleGestureUnlock();
+      if (canvas && typeof canvas.focus === 'function') {
+        try { canvas.focus({ preventScroll: true }); } catch (err) {}
+      }
       if (state.mode === 'playing') {
         if (e && e.preventDefault) e.preventDefault();
         triggerJump();
       }
+    }
+
+    function isTextEntryTarget(el) {
+      if (!el) return false;
+      var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      return Boolean(el.isContentEditable);
     }
 
     function isGameKeyContext() {
@@ -2930,12 +2941,22 @@ export const STANDALONE_RUNNER_JS = `
         global.document &&
         global.document.activeElement === canvas
       );
+      if (requireFocusForKeyboard) return hasCanvasFocus;
       return state.mode === 'playing' || state.mode === 'paused' || hasCanvasFocus;
     }
 
     function handleKeyDown(e) {
+      if (
+        isTextEntryTarget(e && e.target) ||
+        isTextEntryTarget(global.document && global.document.activeElement)
+      ) {
+        return;
+      }
       handleGestureUnlock();
       var gameCtx = isGameKeyContext();
+      if (requireFocusForKeyboard && !gameCtx) {
+        return;
+      }
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
         if (gameCtx && e.code === 'ArrowLeft' && e.preventDefault) {
           e.preventDefault();
@@ -2988,7 +3009,7 @@ export const STANDALONE_RUNNER_JS = `
       state.heldRight = false;
       state.touchLeft = false;
       state.touchRight = false;
-      if (state.mode === 'playing') {
+      if (!requireFocusForKeyboard && state.mode === 'playing') {
         state.mode = 'paused';
         audio.stopMusic();
         audio.stopAtmosphere();

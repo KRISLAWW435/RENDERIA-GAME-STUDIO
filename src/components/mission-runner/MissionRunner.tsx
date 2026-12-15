@@ -232,21 +232,41 @@ export function MissionRunner({
     if (!currentStep) return;
     setWhyOpen(true);
     setHelpOpen(false);
-    if (lastScrolledStepRef.current === null) {
-      lastScrolledStepRef.current = currentStep.id;
-      return;
-    }
-    if (lastScrolledStepRef.current !== currentStep.id) {
-      lastScrolledStepRef.current = currentStep.id;
+    const transitionKey = `${mission.id}:${currentStep.id}`;
+    const isInitialMount = lastScrolledStepRef.current === null;
+    const isDifferentStep = lastScrolledStepRef.current !== transitionKey;
+    if (!isInitialMount && !isDifferentStep) return;
+
+    lastScrolledStepRef.current = transitionKey;
+    if (!isInitialMount) {
       setNavWarning(null);
-      const reduced =
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
-      window.setTimeout(() => {
-        stepHeadingRef.current?.focus({ preventScroll: true });
-      }, 60);
     }
+
+    if (typeof window === 'undefined') return;
+    const reduced =
+      isInitialMount ||
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+    const scrollTopNow = (behavior: ScrollBehavior) => {
+      window.scrollTo({ top: 0, left: 0, behavior });
+      if (behavior === 'auto') {
+        if (document.documentElement) document.documentElement.scrollTop = 0;
+        if (document.body) document.body.scrollTop = 0;
+      }
+    };
+
+    scrollTopNow(reduced ? 'auto' : 'smooth');
+    const rafId = isInitialMount
+      ? window.requestAnimationFrame(() => scrollTopNow('auto'))
+      : 0;
+    const focusTimer = window.setTimeout(() => {
+      stepHeadingRef.current?.focus({ preventScroll: true });
+    }, 60);
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.clearTimeout(focusTimer);
+    };
   }, [currentStep?.id, mission.id]);
 
   if (!currentStep) {

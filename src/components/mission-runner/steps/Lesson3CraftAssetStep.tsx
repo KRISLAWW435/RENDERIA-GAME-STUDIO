@@ -8,7 +8,6 @@ import {
   FolderOpen,
   HelpCircle,
   Lightbulb,
-  Sparkles,
   Upload,
 } from 'lucide-react';
 import {
@@ -28,7 +27,6 @@ import {
 import { appendBuildEvent } from '../../../storage/projectFactory';
 import {
   UNASSIGNED_PROFILE_ID,
-  type DecorPlacementMode,
   type LibraryCategoryId,
   type PlatformMaterialId,
   type PlatformShapeId,
@@ -37,15 +35,9 @@ import {
 } from '../../../types/project';
 import { isJpegImageFile, runTechnicalImageCheck } from '../../../utils/imageTechnicalCheck';
 import {
-  BONUS_DIRECTION_OPTIONS,
-  DECOR_DIRECTION_OPTIONS,
   PLATFORM_MATERIAL_OPTIONS,
   PLATFORM_SHAPE_OPTIONS,
   PLATFORM_SIZE_OPTIONS,
-  SUPPORTED_BONUS_EFFECTS,
-  type SupportedBonusEffectId,
-  buildLesson3BonusPrompt,
-  buildLesson3DecorPrompt,
   buildLesson3PlatformPrompt,
   getPlatformSizeSpec,
   getRecommendedPlatformMaterials,
@@ -58,8 +50,6 @@ import {
 } from '../../../utils/platformVisuals';
 import {
   evaluatePlatformAspectMismatch,
-  inferDefaultDecorPlacement,
-  normalizeObjectSpriteFile,
   normalizePlatformImageFile,
 } from '../../../utils/platformNormalization';
 import { soundFx } from '../../../utils/soundFx';
@@ -74,6 +64,7 @@ import { WhiteBgRemoverModal } from '../../common/WhiteBgRemoverModal';
 import { PlatformPreviewPanel } from '../../game-builder/PlatformPreviewPanel';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 import { Lesson3BonusStep } from './Lesson3BonusStep';
+import { Lesson3DecorStep } from './Lesson3DecorStep';
 
 export type Lesson3CraftKind = 'platform' | 'bonus' | 'decor';
 
@@ -135,6 +126,16 @@ export function Lesson3CraftAssetStep(props: Lesson3CraftAssetStepProps) {
   if (props.craftKind === 'bonus') {
     return (
       <Lesson3BonusStep
+        key="bonus"
+        project={props.project}
+        onUpdateProject={props.onUpdateProject}
+      />
+    );
+  }
+  if (props.craftKind === 'decor') {
+    return (
+      <Lesson3DecorStep
+        key="decor"
         project={props.project}
         onUpdateProject={props.onUpdateProject}
       />
@@ -154,38 +155,17 @@ function Lesson3CraftAssetStepInner({
     project.runnerGame.levels[0]?.themeId ||
     inferThemeIdFromWorld(project.gameBrief.world || '');
 
-  const directions =
-    craftKind === 'bonus' ? BONUS_DIRECTION_OPTIONS : DECOR_DIRECTION_OPTIONS;
-
-  const existingRef =
-    craftKind === 'platform'
-      ? l3?.customPlatformRef
-      : craftKind === 'bonus'
-        ? l3?.customBonusRef
-        : l3?.customDecorRef;
+  const existingRef = l3?.customPlatformRef;
 
   const existingAssetMeta = useMemo(
     () => project.assets.find((a) => `blob:${a.assetId}` === existingRef),
     [project.assets, existingRef],
   );
 
-  const existingBonusEffect: SupportedBonusEffectId =
-    (existingRef &&
-      (project.runnerGame.objectSettings?.[existingRef]?.effect as
-        | SupportedBonusEffectId
-        | undefined)) ||
-    l3?.customBonusEffect ||
-    'points';
-
-  // Bonus / Decor state
-  const [directionId, setDirectionId] = useState<string>(directions[0].id);
   const [customIdea, setCustomIdea] = useState<string>('');
   const [itemTitle, setItemTitle] = useState<string>(
-    craftKind === 'platform'
-      ? existingAssetMeta?.label || 'Деревянный мостик'
-      : directions[0].title,
+    existingAssetMeta?.label || 'Деревянный мостик',
   );
-  const [bonusEffect, setBonusEffect] = useState<SupportedBonusEffectId>(existingBonusEffect);
 
   // Platform-specific state
   const [platformSize, setPlatformSize] = useState<PlatformSizeId>(
@@ -221,7 +201,6 @@ function Lesson3CraftAssetStepInner({
   const [aspectWarning, setAspectWarning] = useState('');
   const [resolvedExistingUrl, setResolvedExistingUrl] = useState('');
   const [heroReferenceUrl, setHeroReferenceUrl] = useState('');
-  const [platformSurfaceUrl, setPlatformSurfaceUrl] = useState('');
   const [revertingOriginal, setRevertingOriginal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const rawUploadFileRef = useRef<File | null>(null);
@@ -231,11 +210,6 @@ function Lesson3CraftAssetStepInner({
       if (stagedPreviewUrl) URL.revokeObjectURL(stagedPreviewUrl);
     };
   }, [stagedPreviewUrl]);
-
-  const firstSolidPlatformRef =
-    project.runnerGame.levels[0]?.tilemap?.cells.find((c) => c.kind === 'solid')?.ref || '';
-  const surfaceRef =
-    project.runnerGame.levels[0]?.groundRef || firstSolidPlatformRef || 'preset:tile:forest-ground';
 
   useEffect(() => {
     let cancelled = false;
@@ -256,10 +230,9 @@ function Lesson3CraftAssetStepInner({
     };
 
     void (async () => {
-      const [assetUrl, heroUrl, surfUrl] = await Promise.all([
+      const [assetUrl, heroUrl] = await Promise.all([
         resolveAny(existingRef),
         resolveAny(project.runnerGame.character.poses.idle),
-        resolveAny(surfaceRef),
       ]);
       if (cancelled) {
         objUrls.forEach((u) => URL.revokeObjectURL(u));
@@ -267,7 +240,6 @@ function Lesson3CraftAssetStepInner({
       }
       setResolvedExistingUrl(assetUrl);
       setHeroReferenceUrl(heroUrl);
-      setPlatformSurfaceUrl(surfUrl);
     })();
 
     return () => {
@@ -279,7 +251,6 @@ function Lesson3CraftAssetStepInner({
     project.assets.length,
     existingRef,
     project.runnerGame.character.poses.idle,
-    surfaceRef,
   ]);
 
   const sizeSpec = useMemo(() => getPlatformSizeSpec(platformSize), [platformSize]);
@@ -288,9 +259,9 @@ function Lesson3CraftAssetStepInner({
     [project.gameBrief.world, activeThemeId],
   );
 
-  const promptText = useMemo(() => {
-    if (craftKind === 'platform') {
-      return buildLesson3PlatformPrompt({
+  const promptText = useMemo(
+    () =>
+      buildLesson3PlatformPrompt({
         sizeId: platformSize,
         shapeId: platformShape,
         customShapeNote,
@@ -298,89 +269,17 @@ function Lesson3CraftAssetStepInner({
         customIdea,
         brief: project.gameBrief,
         themeId: activeThemeId,
-      });
-    }
-    if (craftKind === 'bonus') {
-      return buildLesson3BonusPrompt({
-        directionId,
-        customIdea,
-        brief: project.gameBrief,
-      });
-    }
-    return buildLesson3DecorPrompt({
-      directionId,
+      }),
+    [
+      platformSize,
+      platformShape,
+      customShapeNote,
+      platformMaterial,
       customIdea,
-      brief: project.gameBrief,
-    });
-  }, [
-    craftKind,
-    platformSize,
-    platformShape,
-    customShapeNote,
-    platformMaterial,
-    customIdea,
-    project.gameBrief,
-    activeThemeId,
-    directionId,
-  ]);
-
-  const activeBonusMeta = useMemo(
-    () =>
-      SUPPORTED_BONUS_EFFECTS.find((e) => e.id === bonusEffect) ??
-      SUPPORTED_BONUS_EFFECTS[0],
-    [bonusEffect],
+      project.gameBrief,
+      activeThemeId,
+    ],
   );
-
-  const applySelectedBonusEffect = (nextEffect: SupportedBonusEffectId) => {
-    soundFx.playClick();
-    setBonusEffect(nextEffect);
-    const meta =
-      SUPPORTED_BONUS_EFFECTS.find((e) => e.id === nextEffect) ??
-      SUPPORTED_BONUS_EFFECTS[0];
-    if (!customIdea.trim()) {
-      setDirectionId(meta.defaultDirectionId);
-    }
-    onUpdateProject((prev) => {
-      const prevM3 = prev.missions['mission-03'] ?? {
-        missionId: 'mission-03',
-        status: 'in_progress' as const,
-        steps: {},
-      };
-      const curRef = prevM3.lesson3?.customBonusRef;
-      return {
-        ...prev,
-        runnerGame: {
-          ...prev.runnerGame,
-          ...(curRef
-            ? {
-                objectSettings: {
-                  ...(prev.runnerGame.objectSettings || {}),
-                  [curRef]: {
-                    ...(prev.runnerGame.objectSettings?.[curRef] || {}),
-                    effect: nextEffect,
-                    points: meta.defaultPoints,
-                    title:
-                      prev.runnerGame.objectSettings?.[curRef]?.title ||
-                      itemTitle.trim() ||
-                      meta.title,
-                  },
-                },
-              }
-            : {}),
-        },
-        missions: {
-          ...prev.missions,
-          'mission-03': {
-            ...prevM3,
-            lesson3: {
-              ...(prevM3.lesson3 || {}),
-              customBonusEffect: nextEffect,
-            },
-          },
-        },
-      };
-    });
-  };
 
   const resolvePlatformTitle = () => {
     if (itemTitle.trim()) return itemTitle.trim();
@@ -397,11 +296,9 @@ function Lesson3CraftAssetStepInner({
     setUploadWarning('');
     setSavedNotice('');
     try {
-      const check = await runTechnicalImageCheck(
-        file,
-        craftKind === 'platform' ? 'platform' : 'object',
-        craftKind === 'platform' ? { expectedPlatformSize: platformSize } : undefined,
-      );
+      const check = await runTechnicalImageCheck(file, 'platform', {
+        expectedPlatformSize: platformSize,
+      });
 
       // Explicitly reject JPEG or corrupt files without touching existing asset
       if (
@@ -431,52 +328,26 @@ function Lesson3CraftAssetStepInner({
         setUploadWarning(check.warnings[0]);
       }
 
-      let storedFile = file;
-      let storedWidth = check.width;
-      let storedHeight = check.height;
-      let storedHasAlpha = check.hasAlpha;
-      let nextNormalizationNote = '';
-      let nextAspectWarning = check.qualityWarning || '';
-
-      if (craftKind === 'platform') {
-        const norm = await normalizePlatformImageFile(file, platformSize);
-        storedFile = norm.file;
-        storedWidth = norm.normalizedWidth;
-        storedHeight = norm.normalizedHeight;
-        storedHasAlpha = norm.hasAlpha || check.hasAlpha;
-        nextNormalizationNote =
-          norm.trimmedMarginPercent > 3
-            ? `Лишние прозрачные поля обрезаны (−${norm.trimmedMarginPercent}%), объект пропорционально нормализован до ${norm.normalizedWidth}×${norm.normalizedHeight} px под сетку ${sizeSpec.ratioLabel}.`
-            : `Платформа пропорционально нормализована до ${norm.normalizedWidth}×${norm.normalizedHeight} px под сетку ${sizeSpec.ratioLabel}.`;
-        nextAspectWarning = norm.aspectEvaluation.warning || check.qualityWarning || '';
-        if (nextAspectWarning) {
-          setUploadWarning(nextAspectWarning);
-        }
-      } else {
-        const normObj = await normalizeObjectSpriteFile(file);
-        storedFile = normObj.file;
-        storedWidth = normObj.normalizedWidth;
-        storedHeight = normObj.normalizedHeight;
-        storedHasAlpha = normObj.hasAlpha || check.hasAlpha;
-        if (normObj.trimmedMarginPercent > 3) {
-          nextNormalizationNote = `Лишние прозрачные поля аккуратно обрезаны (−${normObj.trimmedMarginPercent}%), размер приведён к ${normObj.normalizedWidth}×${normObj.normalizedHeight} px.`;
-        }
+      const norm = await normalizePlatformImageFile(file, platformSize);
+      const storedFile = norm.file;
+      const storedWidth = norm.normalizedWidth;
+      const storedHeight = norm.normalizedHeight;
+      const storedHasAlpha = norm.hasAlpha || check.hasAlpha;
+      const nextNormalizationNote =
+        norm.trimmedMarginPercent > 3
+          ? `Лишние прозрачные поля обрезаны (−${norm.trimmedMarginPercent}%), объект пропорционально нормализован до ${norm.normalizedWidth}×${norm.normalizedHeight} px под сетку ${sizeSpec.ratioLabel}.`
+          : `Платформа пропорционально нормализована до ${norm.normalizedWidth}×${norm.normalizedHeight} px под сетку ${sizeSpec.ratioLabel}.`;
+      const nextAspectWarning = norm.aspectEvaluation.warning || check.qualityWarning || '';
+      if (nextAspectWarning) {
+        setUploadWarning(nextAspectWarning);
       }
 
       setNormalizationNote(nextNormalizationNote);
       setAspectWarning(nextAspectWarning);
 
-      const id = `l3-${craftKind}-${Date.now()}`;
+      const id = `l3-platform-${Date.now()}`;
       const ref = `blob:${id}`;
-      const cleanTitle =
-        craftKind === 'platform'
-          ? resolvePlatformTitle()
-          : itemTitle.trim() ||
-            customIdea.trim() ||
-            directions.find((d) => d.id === directionId)?.title ||
-            'Мой предмет';
-      const defaultDecorPlacement: DecorPlacementMode | undefined =
-        craftKind === 'decor' ? inferDefaultDecorPlacement(cleanTitle || ref) : undefined;
+      const cleanTitle = resolvePlatformTitle();
 
       const rawOriginalFile = rawUploadFileRef.current || file;
       rawUploadFileRef.current = null;
@@ -491,17 +362,11 @@ function Lesson3CraftAssetStepInner({
         ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
         category: cfg.libraryCategory,
         title: cleanTitle,
-        tags:
-          craftKind === 'platform'
-            ? [
-                sizeSpec.ratioLabel,
-                PLATFORM_SHAPE_OPTIONS.find((s) => s.id === platformShape)?.title || '',
-                PLATFORM_MATERIAL_OPTIONS.find((m) => m.id === platformMaterial)?.title || '',
-              ].filter(Boolean)
-            : [
-                directions.find((d) => d.id === directionId)?.title || '',
-                craftKind === 'bonus' ? activeBonusMeta.title : '',
-              ].filter(Boolean),
+        tags: [
+          sizeSpec.ratioLabel,
+          PLATFORM_SHAPE_OPTIONS.find((s) => s.id === platformShape)?.title || '',
+          PLATFORM_MATERIAL_OPTIONS.find((m) => m.id === platformMaterial)?.title || '',
+        ].filter(Boolean),
         purpose: cfg.purpose,
         materialRole: cfg.materialRole,
         blob: storedFile,
@@ -515,25 +380,14 @@ function Lesson3CraftAssetStepInner({
         visualOffsetX: 0,
         visualOffsetY: 0,
         surfaceOffsetPx: 0,
-        ...(defaultDecorPlacement ? { decorPlacement: defaultDecorPlacement } : {}),
-        ...(craftKind === 'platform'
-          ? {
-              platformStyle: platformMaterial,
-              platformSize,
-              spanCols: sizeSpec.widthCells,
-              widthCells: sizeSpec.widthCells,
-              heightCells: sizeSpec.heightCells,
-              platformShape,
-              platformMaterial,
-              platformPlacementMode: sizeSpec.placementMode,
-            }
-          : {}),
-        ...(craftKind === 'bonus'
-          ? {
-              collectibleEffect: bonusEffect,
-              collectiblePoints: activeBonusMeta.defaultPoints,
-            }
-          : {}),
+        platformStyle: platformMaterial,
+        platformSize,
+        spanCols: sizeSpec.widthCells,
+        widthCells: sizeSpec.widthCells,
+        heightCells: sizeSpec.heightCells,
+        platformShape,
+        platformMaterial,
+        platformPlacementMode: sizeSpec.placementMode,
       });
 
       setLastFile(file);
@@ -556,21 +410,12 @@ function Lesson3CraftAssetStepInner({
           steps: {},
         };
         const nextL3 = { ...(prevM3.lesson3 || {}) };
-        if (craftKind === 'platform') {
-          nextL3.customPlatformAssetId = id;
-          nextL3.customPlatformRef = ref;
-          nextL3.customPlatformSize = platformSize;
-          nextL3.customPlatformShape = platformShape;
-          nextL3.customPlatformMaterial = platformMaterial;
-          nextL3.customPlatformPlacementMode = sizeSpec.placementMode;
-        } else if (craftKind === 'bonus') {
-          nextL3.customBonusAssetId = id;
-          nextL3.customBonusRef = ref;
-          nextL3.customBonusEffect = bonusEffect;
-        } else {
-          nextL3.customDecorAssetId = id;
-          nextL3.customDecorRef = ref;
-        }
+        nextL3.customPlatformAssetId = id;
+        nextL3.customPlatformRef = ref;
+        nextL3.customPlatformSize = platformSize;
+        nextL3.customPlatformShape = platformShape;
+        nextL3.customPlatformMaterial = platformMaterial;
+        nextL3.customPlatformPlacementMode = sizeSpec.placementMode;
         const nextAssets = upsertAssetRecord(
           [
             ...prev.assets.filter((a) => a.assetId !== id),
@@ -593,18 +438,13 @@ function Lesson3CraftAssetStepInner({
               visualOffsetX: 0,
               visualOffsetY: 0,
               surfaceOffsetPx: 0,
-              ...(defaultDecorPlacement ? { decorPlacement: defaultDecorPlacement } : {}),
-              ...(craftKind === 'platform'
-                ? {
-                    platformSize,
-                    spanCols: sizeSpec.widthCells,
-                    widthCells: sizeSpec.widthCells,
-                    heightCells: sizeSpec.heightCells,
-                    platformShape,
-                    platformMaterial,
-                    platformPlacementMode: sizeSpec.placementMode,
-                  }
-                : {}),
+              platformSize,
+              spanCols: sizeSpec.widthCells,
+              widthCells: sizeSpec.widthCells,
+              heightCells: sizeSpec.heightCells,
+              platformShape,
+              platformMaterial,
+              platformPlacementMode: sizeSpec.placementMode,
               createdAt: now,
             },
           ],
@@ -623,13 +463,6 @@ function Lesson3CraftAssetStepInner({
                 visualOffsetX: 0,
                 visualOffsetY: 0,
                 surfaceOffsetPx: 0,
-                ...(defaultDecorPlacement ? { decorPlacement: defaultDecorPlacement } : {}),
-                ...(craftKind === 'bonus'
-                  ? {
-                      effect: bonusEffect,
-                      points: activeBonusMeta.defaultPoints,
-                    }
-                  : {}),
               },
             },
           },
@@ -637,9 +470,7 @@ function Lesson3CraftAssetStepInner({
           buildEvents: appendBuildEvent(
             prev.buildEvents,
             `Создан свой ассет (${cleanTitle})`,
-            craftKind === 'platform'
-              ? `${sizeSpec.ratioLabel} · ${sizeSpec.placementLabel} · ${storedWidth}×${storedHeight} px`
-              : `${storedWidth}×${storedHeight} px`,
+            `${sizeSpec.ratioLabel} · ${sizeSpec.placementLabel} · ${storedWidth}×${storedHeight} px`,
           ),
           missions: {
             ...prev.missions,
@@ -650,11 +481,9 @@ function Lesson3CraftAssetStepInner({
           },
         };
       });
-      if (craftKind === 'platform') {
-        setSavedNotice(
-          `Платформа «${cleanTitle}» (${sizeSpec.ratioLabel} · ${sizeSpec.placementLabel}) добавлена в твою библиотеку и готова к сборке уровня!`,
-        );
-      }
+      setSavedNotice(
+        `Платформа «${cleanTitle}» (${sizeSpec.ratioLabel} · ${sizeSpec.placementLabel}) добавлена в твою библиотеку и готова к сборке уровня!`,
+      );
       soundFx.playSuccess();
     } catch (err) {
       setUploadError(
@@ -761,12 +590,6 @@ function Lesson3CraftAssetStepInner({
       (existingRef ? project.runnerGame.objectSettings?.[existingRef]?.surfaceOffsetPx : undefined) ??
       existingAssetMeta?.surfaceOffsetPx ??
       0,
-    decorPlacement:
-      craftKind === 'decor'
-        ? (existingRef ? project.runnerGame.objectSettings?.[existingRef]?.decorPlacement : undefined) ??
-          existingAssetMeta?.decorPlacement ??
-          inferDefaultDecorPlacement(itemTitle || existingRef)
-        : undefined,
   };
 
   const handleTransformChange = (next: UnifiedAssetTransformValue) => {
@@ -781,7 +604,6 @@ function Lesson3CraftAssetStepInner({
               visualOffsetX: next.visualOffsetX,
               visualOffsetY: next.visualOffsetY,
               surfaceOffsetPx: next.surfaceOffsetPx,
-              ...(next.decorPlacement ? { decorPlacement: next.decorPlacement } : {}),
             }
           : a,
       ),
@@ -795,33 +617,13 @@ function Lesson3CraftAssetStepInner({
               prev.runnerGame.objectSettings?.[existingRef]?.title ||
               itemTitle.trim() ||
               existingAssetMeta?.label ||
-              'Объект',
+              'Платформа',
             visualScale: next.visualScale,
             visualOffsetX: next.visualOffsetX,
             visualOffsetY: next.visualOffsetY,
             surfaceOffsetPx: next.surfaceOffsetPx,
-            ...(next.decorPlacement ? { decorPlacement: next.decorPlacement } : {}),
           },
         },
-        ...(craftKind === 'decor' && next.decorPlacement
-          ? {
-              levels: prev.runnerGame.levels.map((lvl) =>
-                lvl.tilemap
-                  ? {
-                      ...lvl,
-                      tilemap: {
-                        ...lvl.tilemap,
-                        decorCells: (lvl.tilemap.decorCells ?? []).map((dc) =>
-                          dc.ref === existingRef
-                            ? { ...dc, decorPlacement: next.decorPlacement }
-                            : dc,
-                        ),
-                      },
-                    }
-                  : lvl,
-              ),
-            }
-          : {}),
       },
     }));
   };
@@ -921,8 +723,7 @@ function Lesson3CraftAssetStepInner({
   // ============================================================================
   // REDESIGNED STEP 3 PLATFORM CREATOR (Parts 1-9)
   // ============================================================================
-  if (craftKind === 'platform') {
-    return (
+  return (
       <div className="space-y-5" data-testid="lesson3-craft-platform">
         {/* Intro & Why It Matters */}
         <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-3">
@@ -1579,375 +1380,4 @@ function Lesson3CraftAssetStepInner({
         />
       </div>
     );
-  }
-
-  // ============================================================================
-  // BONUS & DECOR FLOWS (with Unified Background Removal Help & JPG Guard)
-  // ============================================================================
-  return (
-    <div className="space-y-6" data-testid={`lesson3-craft-${craftKind}`}>
-      {/* Header & Style / Direction Selector */}
-      <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
-        <div className="space-y-1">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
-            {cfg.stepEyebrow}
-          </div>
-          <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-            {cfg.heading}
-          </h3>
-          <p className="text-xs sm:text-sm text-[#667D82]">{cfg.subtitle}</p>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          {directions.map((opt) => {
-            const active = directionId === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  soundFx.playClick();
-                  setDirectionId(opt.id);
-                  if (!customIdea.trim()) {
-                    setItemTitle(opt.title);
-                  }
-                }}
-                className={`p-3 rounded-2xl border text-left space-y-1 cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[#EAF8F6] border-[#20B5A7]'
-                    : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
-                }`}
-              >
-                <div className="font-display font-extrabold text-xs sm:text-sm text-[#263D45]">
-                  {opt.title}
-                </div>
-                <p className="text-[11px] text-[#667D82] leading-snug">{opt.hint}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-bold text-[#263D45] mb-1">
-              Название в твоей палитре
-            </label>
-            <input
-              type="text"
-              value={itemTitle}
-              onChange={(e) => setItemTitle(e.target.value)}
-              placeholder="Например: Звёздный кристалл"
-              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm text-[#263D45]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-[#263D45] mb-1">
-              Своя деталь для промпта (по желанию)
-            </label>
-            <input
-              type="text"
-              value={customIdea}
-              onChange={(e) => setCustomIdea(e.target.value)}
-              placeholder="Например: со светящимся мхом или золотым ободом"
-              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm text-[#263D45]"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Bonus Effect Selector (ONLY for bonus craft, ONLY real engine behaviors) */}
-      {craftKind === 'bonus' && (
-        <div className="rounded-3xl border border-[#F3C54A]/80 bg-[#FFFDF4] p-5 space-y-3">
-          <div>
-            <div className="text-xs font-extrabold uppercase tracking-wider text-[#8A6108]">
-              Что делает этот предмет в игре?
-            </div>
-            <p className="text-xs text-[#6E5109]">
-              Каждое свойство реально работает в движке Урока 3 и в твоей готовой игре.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {SUPPORTED_BONUS_EFFECTS.map((ef) => {
-              const selected = bonusEffect === ef.id;
-              return (
-                <button
-                  key={ef.id}
-                  type="button"
-                  onClick={() => applySelectedBonusEffect(ef.id)}
-                  className={`p-3.5 rounded-2xl border-2 text-left space-y-1 cursor-pointer transition-colors ${
-                    selected
-                      ? 'bg-white border-[#20B5A7] shadow-xs'
-                      : 'bg-white/75 border-[#F3C54A]/40 hover:border-[#20B5A7]'
-                  }`}
-                >
-                  <div className="font-display font-extrabold text-sm text-[#263D45]">
-                    {ef.title}
-                  </div>
-                  <p className="text-[11px] text-[#667D82] leading-snug">{ef.description}</p>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Prompt + Unified BG Help + Upload + Live Engine Alignment Preview */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-7 rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-display font-extrabold text-base text-[#263D45]">
-              Промпт и загрузка PNG
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleCopyPrompt()}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/50 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              <span>{copied ? 'Скопирован!' : 'Скопировать промпт'}</span>
-            </button>
-          </div>
-
-          <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 text-xs text-[#263D45] leading-relaxed select-all">
-            {promptText}
-          </div>
-
-          <AssetBackgroundHelp
-            variant="light"
-            compact
-            objectLabel={craftKind === 'bonus' ? 'твой бонус' : 'твоя декорация'}
-            onOpenBuiltInRemover={lastFile ? () => setBgModalFile(lastFile) : undefined}
-          />
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/png,image/webp,image/*"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (file) {
-                rawUploadFileRef.current = file;
-                void handleUploadFile(file);
-              }
-            }}
-          />
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={busy}
-              data-testid={`lesson3-upload-${craftKind}-btn`}
-              onClick={() => fileInputRef.current?.click()}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-display font-bold text-xs sm:text-sm inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>{existingRef ? 'Заменить PNG' : cfg.uploadLabel}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                setLibraryOpen(true);
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs sm:text-sm font-bold text-[#263D45] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <FolderOpen className="w-4 h-4 text-[#168E86]" />
-              <span>{cfg.libraryBtnLabel}</span>
-            </button>
-
-            {lastFile && (
-              <button
-                type="button"
-                onClick={() => setBgModalFile(lastFile)}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#F3C54A] bg-[#FFFDF4] text-xs font-bold text-[#8A6108] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Eraser className="w-4 h-4" />
-                <span>Убрать белый фон</span>
-              </button>
-            )}
-          </div>
-
-          {uploadError && (
-            <div className="p-3 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-xs font-bold text-[#B54325] flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{uploadError}</span>
-            </div>
-          )}
-
-          {uploadWarning && !uploadError && (
-            <div className="p-3 rounded-xl bg-[#FFFDF4] border border-[#F3C54A] text-xs font-semibold text-[#8A6108] flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{uploadWarning}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Live Cell / Alignment Preview */}
-        <div className="lg:col-span-5 rounded-3xl border border-[#DFE9E7] bg-[#F8FBFA] p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-display font-extrabold text-sm text-[#263D45]">
-              Как выглядит на сетке уровня
-            </span>
-            {existingRef && (
-              <span className="text-xs font-bold text-[#168E86] inline-flex items-center gap-1">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Готово</span>
-              </span>
-            )}
-          </div>
-
-          {!existingRef ? (
-            <div className="h-56 rounded-2xl border border-dashed border-[#B7D1CD] bg-white flex flex-col items-center justify-center p-5 text-center gap-2">
-              <Sparkles className="w-8 h-8 text-[#20B5A7]" />
-              <p className="text-xs text-[#667D82]">
-                Загрузи прозрачный PNG или выбери из Библиотеки — здесь сразу появится живое превью.
-              </p>
-            </div>
-          ) : craftKind === 'bonus' ? (
-            <div className="space-y-2.5">
-              <div className="h-56 rounded-2xl border border-[#DFE9E7] bg-gradient-to-b from-[#FFFDF4] to-white flex flex-col items-center justify-center gap-2.5 p-4">
-                <div className="w-28 h-28 rounded-2xl border border-[#F3C54A]/60 bg-white flex items-center justify-center p-2.5 shadow-xs">
-                  {renderAssetPreview(existingRef, 'w-full h-full object-contain')}
-                </div>
-                <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
-                  {activeBonusMeta.title}
-                </div>
-              </div>
-              <p className="text-[11px] text-[#667D82]">{activeBonusMeta.description}</p>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              <div className="h-56 rounded-2xl border border-[#DFE9E7] bg-gradient-to-b from-[#EEF8F6] to-white flex flex-col items-center justify-end p-4">
-                <div className="w-32 h-32 flex items-end justify-center mb-[-2px]">
-                  {renderAssetPreview(existingRef, 'max-h-full max-w-full object-contain')}
-                </div>
-                <div className="w-56 h-4 rounded-md bg-[#4E7E4C] border-t-2 border-[#7CC46B]" />
-              </div>
-              <p className="text-[11px] text-[#667D82]">
-                Слой декора · герой свободно пробегает сквозь этот объект и не задевает его.
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {(stagedPreviewUrl || resolvedExistingUrl) && (
-        <UnifiedAssetTransformEditor
-          mode={craftKind === 'bonus' ? 'collectible' : 'decor'}
-          title={
-            craftKind === 'bonus'
-              ? 'Настройка размера и положения бонуса на сетке'
-              : 'Настройка размера и точки привязки декора'
-          }
-          imageSrc={stagedPreviewUrl || resolvedExistingUrl}
-          imageAlt={itemTitle || 'Объект'}
-          heroReferenceSrc={heroReferenceUrl || undefined}
-          platformSurfaceSrc={platformSurfaceUrl || undefined}
-          value={currentTransformValue}
-          onChange={handleTransformChange}
-          canRevertOriginal={canRevertOriginal}
-          onRevertOriginal={() => void handleRevertOriginal()}
-          revertingOriginal={revertingOriginal}
-        />
-      )}
-
-      <WhiteBgRemoverModal
-        isOpen={Boolean(bgModalFile)}
-        sourceFile={bgModalFile}
-        title="Очистка белого фона"
-        onClose={() => setBgModalFile(null)}
-        onApply={async (cleaned) => {
-          setBgModalFile(null);
-          await handleUploadFile(cleaned, true);
-        }}
-      />
-
-      <UnifiedAssetLibraryModal
-        isOpen={libraryOpen}
-        project={project}
-        initialCategory={cfg.libraryCategory}
-        selectionMode
-        selectionButtonLabel="Выбрать для Урока 3"
-        onClose={() => setLibraryOpen(false)}
-        onSelectEntry={({ ref, assetRecord, entry }) => {
-          setLibraryOpen(false);
-          const resolvedEffect =
-            entry.collectibleEffect ||
-            (craftKind === 'bonus' ? bonusEffect : undefined);
-          if (resolvedEffect) {
-            setBonusEffect(resolvedEffect);
-          }
-          setItemTitle(entry.title);
-          onUpdateProject((prev) => {
-            const prevM3 = prev.missions['mission-03'] ?? {
-              missionId: 'mission-03',
-              status: 'in_progress' as const,
-              steps: {},
-            };
-            const nextL3 = { ...(prevM3.lesson3 || {}) };
-            if (craftKind === 'bonus') {
-              nextL3.customBonusRef = ref;
-              nextL3.customBonusAssetId = assetRecord?.assetId || entry.id;
-              nextL3.customBonusEffect = resolvedEffect || bonusEffect;
-            } else {
-              nextL3.customDecorRef = ref;
-              nextL3.customDecorAssetId = assetRecord?.assetId || entry.id;
-            }
-            return {
-              ...prev,
-              runnerGame: {
-                ...prev.runnerGame,
-                objectSettings: {
-                  ...(prev.runnerGame.objectSettings || {}),
-                  [ref]: {
-                    ...(prev.runnerGame.objectSettings?.[ref] || {}),
-                    title: entry.title,
-                    visualScale: entry.visualScale ?? 1,
-                    visualOffsetX: entry.visualOffsetX ?? 0,
-                    visualOffsetY: entry.visualOffsetY ?? 0,
-                    surfaceOffsetPx: entry.surfaceOffsetPx ?? 0,
-                    ...(craftKind === 'decor'
-                      ? {
-                          decorPlacement:
-                            entry.decorPlacement ||
-                            inferDefaultDecorPlacement(entry.title || ref),
-                        }
-                      : {}),
-                    ...(craftKind === 'bonus'
-                      ? {
-                          effect: resolvedEffect || bonusEffect,
-                          points:
-                            entry.collectiblePoints || activeBonusMeta.defaultPoints,
-                        }
-                      : {}),
-                  },
-                },
-              },
-              assets: assetRecord
-                ? [
-                    ...prev.assets.filter((a) => a.assetId !== assetRecord.assetId),
-                    {
-                      ...assetRecord,
-                      userLevelMaterial: true,
-                      internalWorkshopOnly: false,
-                      materialRole: cfg.materialRole,
-                    },
-                  ]
-                : prev.assets,
-              missions: {
-                ...prev.missions,
-                'mission-03': {
-                  ...prevM3,
-                  lesson3: nextL3,
-                },
-              },
-            };
-          });
-        }}
-      />
-    </div>
-  );
 }

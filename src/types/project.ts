@@ -1140,7 +1140,19 @@ export interface Lesson3ProgressState {
   customPanoramaAssetId?: string;
   customPanoramaRef?: string;
   customPanoramaAspect?: '21:9' | '4:1' | '8:1';
+  customPanoramaThemeId?: string;
+  customPanoramaCustomScene?: string;
+  customPanoramaOriginalAssetId?: string;
+  customPanoramaFraming?: {
+    zoom: number;
+    offsetX: number;
+    offsetY: number;
+  };
+  customPanoramaCameraChecked?: boolean;
   soundDesignConfigured?: boolean;
+  soundMusicMode?: 'single' | 'dual';
+  soundMusicSelected?: boolean;
+  soundDamageSelected?: boolean;
   soundMusicIdea?: Lesson3MusicIdeaState;
   soundAssignedEvents?: SfxEvent[];
   soundTestedInSandbox?: boolean;

@@ -1042,10 +1042,13 @@ test('Lesson 3 Melee Attack Customization: preserves visual effects (sparks/arc/
     'utf8',
   );
   assert.ok(soundStepSrc.includes('data-testid="lesson3-sound-step"'));
-  assert.ok(soundStepSrc.includes('melee-sound-'));
-  assert.ok(soundStepSrc.includes('projectile-sound-'));
-  assert.ok(soundStepSrc.includes('melee-test-sound-btn'));
-  assert.ok(soundStepSrc.includes('projectile-test-sound-btn'));
+  assert.ok(soundStepSrc.includes('data-testid="sound-mode-single"'));
+  assert.ok(soundStepSrc.includes('data-testid="sound-mode-dual"'));
+  assert.ok(soundStepSrc.includes('damage-crunch'));
+  assert.ok(soundStepSrc.includes('damage-zap'));
+  assert.ok(soundStepSrc.includes('damage-soft'));
+  assert.equal(soundStepSrc.includes('melee-sound-'), false);
+  assert.equal(soundStepSrc.includes('projectile-sound-'), false);
 });
 
 test('Lesson 3 Stage 1 Two-Page Rework: enforces 3 review challenges, persists reflection with custom answers, preserves contrast & backwards compatibility, and removes mode switcher', async () => {
@@ -1575,6 +1578,175 @@ test('Lesson 3 Intro Workshop Redesign: 3-stage UI, 5 directions without hero ap
   assert.ok(googleVidsSrc.includes('data-testid="google-vids-guide-modal"'));
   assert.equal(googleVidsSrc.includes('data-testid="google-vids-5-step-guide"'), false);
 });
+
+test('Lesson 3 Step 6 Panorama Rework: dynamic format math (21:9/4:1/8:1), themes, non-seamless prompt, dimension warnings, persistence & HTML export', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { MISSION_03_V3 } = await import('../src/data/missionsV3.ts');
+  const {
+    PANORAMA_FLOW_URL,
+    PANORAMA_THEME_IDEAS,
+    MARK_PANORAMA_ENDS_EARLY_MESSAGE,
+    buildLesson3PanoramaPrompt,
+  } = await import('../src/utils/lesson3Prompts.ts');
+
+  // 1. Step 6 header & copy in MISSION_03_V3
+  const panoStep = MISSION_03_V3.steps.find((s) => s.id === 'm3-s5-panorama')!;
+  assert.equal(panoStep.order, 6);
+  assert.equal(panoStep.title, 'Создай широкий фон для своего мира!');
+  assert.ok(panoStep.goalSummary.includes('Камера последует за ним'));
+
+  // 2. Dynamic format recommendation across short (28), standard (48), and long (96) levels
+  const baseProj = createNewProject('Алиса', 'Романова');
+  baseProj.runnerGame.levels = buildLesson1TestLevelForTheme('forest');
+  const baseLvl = baseProj.runnerGame.levels[0];
+
+  const shortLvl = {
+    ...baseLvl,
+    tilemap: { ...baseLvl.tilemap!, cols: 28, tileSize: 45 },
+  };
+  const mediumLvl = {
+    ...baseLvl,
+    tilemap: { ...baseLvl.tilemap!, cols: 48, tileSize: 45 },
+  };
+  const longLvl = {
+    ...baseLvl,
+    tilemap: { ...baseLvl.tilemap!, cols: 96, tileSize: 45 },
+  };
+
+  const shortSizing = calculatePanoramaSizing(shortLvl);
+  assert.equal(shortSizing.recommendedPresetId, '21:9');
+  assert.equal(shortSizing.recommendedWidthPx, 1260);
+  assert.equal(shortSizing.recommendedCols, 28);
+
+  const mediumSizing = calculatePanoramaSizing(mediumLvl);
+  assert.equal(mediumSizing.recommendedPresetId, '4:1');
+  assert.equal(mediumSizing.recommendedWidthPx, 2160);
+  assert.equal(mediumSizing.recommendedCols, 48);
+  assert.equal(mediumSizing.coveragePercent, 100);
+
+  const longSizing = calculatePanoramaSizing(longLvl);
+  assert.equal(longSizing.recommendedPresetId, '8:1');
+  assert.equal(longSizing.recommendedWidthPx, 4320);
+  assert.equal(longSizing.recommendedCols, 96);
+
+  // 3. Dimension evaluation: ends-early Mark warning, exact fit, and excessive width warning
+  const shortImgOnMedium = evaluatePanoramaDimensions(1260, 540, '4:1', mediumLvl);
+  assert.equal(shortImgOnMedium.isEndsEarlyWarning, true);
+  assert.equal(shortImgOnMedium.markMessage, MARK_PANORAMA_ENDS_EARLY_MESSAGE);
+
+  const exactFitOnMedium = evaluatePanoramaDimensions(2160, 540, '4:1', mediumLvl);
+  assert.equal(exactFitOnMedium.isEndsEarlyWarning, false);
+  assert.equal(exactFitOnMedium.isTooWideWarning, false);
+  assert.equal(exactFitOnMedium.routeCoveragePct, 100);
+
+  const tooWideOnMedium = evaluatePanoramaDimensions(4320, 540, '4:1', mediumLvl);
+  assert.equal(tooWideOnMedium.isTooWideWarning, true);
+
+  // 4. 7 illustrated theme cards + prompt without seamless wording + full restrictions
+  assert.equal(PANORAMA_THEME_IDEAS.length, 7);
+  assert.deepEqual(
+    PANORAMA_THEME_IDEAS.map((t) => t.title),
+    [
+      'Парящие острова',
+      'Волшебный лес',
+      'Космическая станция',
+      'Подводный мир',
+      'Древняя пустыня',
+      'Неоновый город',
+      'Своя идея',
+    ],
+  );
+  const prompt = buildLesson3PanoramaPrompt({
+    presetId: '4:1',
+    customScene: 'от золотой опушки к облачному замку',
+    brief: { world: 'Хрустальный лес', visualStyle: '2D мультфильм', moodPalette: 'бирюзовая и золотая' },
+    themeId: 'floating_islands',
+    sizing: mediumSizing,
+  });
+  assert.equal(/бесшовн/i.test(prompt), false);
+  assert.ok(prompt.includes('Одна цельная непрерывная панорама игрового мира'));
+  assert.ok(prompt.includes('без главного героя'));
+  assert.ok(prompt.includes('без врагов'));
+  assert.ok(prompt.includes('без отдельных игровых бонусов'));
+  assert.ok(prompt.includes('без игровых платформ переднего плана'));
+  assert.ok(prompt.includes('без текста и интерфейсов'));
+  assert.ok(prompt.includes('без повторяющихся одинаковых участков'));
+
+  // 5. Settings persistence across normalizeLoadedProject & HTML export compatibility
+  baseProj.runnerGame.levels = ensureLesson3Level2FromLevel1(baseProj.runnerGame, {
+    panoramaRef: 'blob:pano-test-4x1',
+    panoramaAspect: '4:1',
+  });
+  baseProj.runnerGame.levels[1].backgroundContrast = 'lighter';
+  baseProj.missions['mission-03'] = {
+    missionId: 'mission-03',
+    status: 'in_progress',
+    steps: {},
+    lesson3: {
+      customPanoramaAssetId: 'pano-test-4x1',
+      customPanoramaRef: 'blob:pano-test-4x1',
+      customPanoramaAspect: '4:1',
+      customPanoramaThemeId: 'magic_forest',
+      customPanoramaCustomScene: 'древний мост и светлячки',
+      customPanoramaOriginalAssetId: 'orig-pano-test-4x1',
+      customPanoramaFraming: { zoom: 1.15, offsetX: 40, offsetY: 55 },
+      customPanoramaCameraChecked: true,
+    },
+  };
+  const restored = normalizeLoadedProject(baseProj);
+  assert.equal(restored.runnerGame.levels[1].backgroundRef, 'blob:pano-test-4x1');
+  assert.equal(restored.runnerGame.levels[1].backgroundScrollMode, 'panorama');
+  assert.equal(restored.runnerGame.levels[1].panoramicAspectPreset, '4:1');
+  assert.equal(restored.runnerGame.levels[1].backgroundContrast, 'lighter');
+  assert.equal(restored.missions['mission-03']?.lesson3?.customPanoramaThemeId, 'magic_forest');
+  assert.equal(restored.missions['mission-03']?.lesson3?.customPanoramaFraming?.zoom, 1.15);
+
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  (globalThis as Record<string, unknown>).document = {
+    createElement: () => ({
+      width: 64,
+      height: 64,
+      toDataURL: () => 'data:image/png;base64,AA==',
+      getContext: () => ({
+        save: () => {}, restore: () => {}, clearRect: () => {}, fillRect: () => {},
+        strokeRect: () => {}, fillText: () => {}, beginPath: () => {}, closePath: () => {},
+        moveTo: () => {}, lineTo: () => {}, quadraticCurveTo: () => {}, arc: () => {},
+        ellipse: () => {}, fill: () => {}, stroke: () => {}, translate: () => {},
+        scale: () => {}, rotate: () => {}, clip: () => {}, rect: () => {}, drawImage: () => {},
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        measureText: (txt: string) => ({ width: (txt || '').length * 8 }),
+      }),
+    }),
+  };
+  try {
+    const htmlOut = await buildStandaloneGameHtml(restored);
+    assert.ok(htmlOut.html.includes('"backgroundScrollMode":"panorama"'));
+    assert.ok(htmlOut.html.includes('"panoramicAspectPreset":"4:1"'));
+    assert.ok(htmlOut.html.includes('"backgroundContrast":"lighter"'));
+    assert.ok(htmlOut.html.includes('panoDrawW = Math.max(W, Math.round(H * imgAspect))'));
+  } finally {
+    (globalThis as Record<string, unknown>).document = prevDoc;
+  }
+
+  // 6. UI contract: Google Flow link, 18+ notice, MissionRunner duplicate 'Почему это важно?' excluded
+  const panoStepSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3PanoramaStep.tsx'),
+    'utf8',
+  );
+  assert.ok(panoStepSrc.includes('PANORAMA_FLOW_URL'));
+  assert.equal(PANORAMA_FLOW_URL, 'https://labs.google/fx/tools/flow');
+  assert.ok(panoStepSrc.includes('18+'));
+  assert.ok(panoStepSrc.includes('Дополнительная справка'));
+
+  const missionRunnerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/MissionRunner.tsx'),
+    'utf8',
+  );
+  assert.ok(missionRunnerSrc.includes("currentStep.id !== 'm3-s5-panorama'"));
+});
+
 
 
 

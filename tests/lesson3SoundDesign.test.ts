@@ -128,6 +128,16 @@ test('Lesson 3 Sound Design: Audio file validation accepts MP3/WAV and rejects .
   assert.equal(mp3Res.valid, true);
   assert.equal(mp3Res.formatLabel, 'MP3');
   assert.ok(mp3Res.sizeBytes > 100);
+
+  const realOgg = new File([realMp3Bytes], 'forest.ogg', { type: 'audio/ogg' });
+  const oggRes = await validateUploadedAudioFile(realOgg);
+  assert.equal(oggRes.valid, true);
+  assert.equal(oggRes.formatLabel, 'OGG');
+
+  const realM4a = new File([realMp3Bytes], 'theme.m4a', { type: 'audio/mp4' });
+  const m4aRes = await validateUploadedAudioFile(realM4a);
+  assert.equal(m4aRes.valid, true);
+  assert.equal(m4aRes.formatLabel, 'M4A');
 });
 
 test('Lesson 3 Sound Design: Ready SFX catalog, atmosphere presets, and preserved melee/ranged attack sounds', () => {
@@ -145,6 +155,9 @@ test('Lesson 3 Sound Design: Ready SFX catalog, atmosphere presets, and preserve
   assert.ok(shootList.includes('shoot-laser'));
   assert.ok(shootList.includes('shoot-magic'));
   assert.ok(shootList.includes('shoot-fire'));
+
+  const damageList = SFX_ALTERNATIVES.player_damage.map((x) => x.id);
+  assert.deepEqual(damageList, ['damage-crunch', 'damage-zap', 'damage-soft']);
 });
 
 test('Lesson 3 Sound Design: Sequence, gating, backward compatibility for old saves, and untouched Lessons 1 & 2', () => {
@@ -190,14 +203,49 @@ test('Lesson 3 Sound Design: Sequence, gating, backward compatibility for old sa
     },
   };
   assert.equal(evaluateStepRequirements(normalized, MISSION_03_V3, soundStep).canAdvance, true);
+
+  // Simplified new sound flow gating: requires music choice + player_damage selection
+  const freshSoundProj = createNewProject('Тимур', 'Громов');
+  assert.equal(evaluateStepRequirements(freshSoundProj, MISSION_03_V3, soundStep).canAdvance, false);
+  freshSoundProj.missions['mission-03'] = {
+    missionId: 'mission-03',
+    status: 'in_progress',
+    steps: {},
+    lesson3: {
+      soundMusicMode: 'single',
+      soundMusicSelected: true,
+      soundDamageSelected: false,
+    },
+  };
+  assert.equal(evaluateStepRequirements(freshSoundProj, MISSION_03_V3, soundStep).canAdvance, false);
+  freshSoundProj.missions['mission-03'].lesson3!.soundDamageSelected = true;
+  assert.equal(evaluateStepRequirements(freshSoundProj, MISSION_03_V3, soundStep).canAdvance, true);
 });
 
-test('Lesson 3 Sound Design: Runtime audio controller includes atmosphere, musicLoop, pause/stop cleanup, and custom URL resolution', () => {
+test('Lesson 3 Sound Design: Runtime audio controller includes atmosphere, musicLoop, pause/stop cleanup, and all 3 damage presets', () => {
   assert.ok(STANDALONE_RUNNER_JS.includes('ATMOSPHERE_MAP'));
   assert.ok(STANDALONE_RUNNER_JS.includes('startAtmosphere'));
   assert.ok(STANDALONE_RUNNER_JS.includes('stopAtmosphere'));
   assert.ok(STANDALONE_RUNNER_JS.includes('musicLoop'));
   assert.ok(STANDALONE_RUNNER_JS.includes('atmosphereVolume'));
+  assert.ok(STANDALONE_RUNNER_JS.includes("preset === 'damage-zap'"));
+  assert.ok(STANDALONE_RUNNER_JS.includes("preset === 'damage-soft'"));
+
+  const soundStepSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3SoundStep.tsx'),
+    'utf8',
+  );
+  assert.ok(soundStepSrc.includes('Выбери музыку для своей игры'));
+  assert.ok(soundStepSrc.includes('Как будет звучать получение урона?'));
+  assert.ok(soundStepSrc.includes('Послушай свою игру'));
+  assert.ok(soundStepSrc.includes('Режим А. Одна композиция для всей игры'));
+  assert.ok(soundStepSrc.includes('Режим Б. Две композиции'));
+  assert.ok(soundStepSrc.includes('Резкий удар'));
+  assert.ok(soundStepSrc.includes('Магический импульс'));
+  assert.ok(soundStepSrc.includes('Мягкий сигнал'));
+  assert.equal(soundStepSrc.includes('SFX_LIBRARY_CATEGORIES'), false);
+  assert.equal(soundStepSrc.includes('Создать свой звук'), false);
+  assert.equal(soundStepSrc.includes('BINDING_EVENTS_ORDER'), false);
 });
 
 test('Lesson 3 Sound Design: Library audio category isolation, replace/delete protection, ZIP and offline HTML export embed custom audio', async () => {

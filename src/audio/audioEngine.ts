@@ -114,8 +114,9 @@ export const SFX_ALTERNATIVES: Record<SfxEvent, SfxOptionMeta[]> = {
     { id: 'hit-break', title: 'Треск платформы', event: 'obstacle_hit' },
   ],
   player_damage: [
-    { id: 'damage-crunch', title: 'Резкий урон', event: 'player_damage' },
-    { id: 'damage-zap', title: 'Импульс урона', event: 'player_damage' },
+    { id: 'damage-crunch', title: 'Резкий удар', event: 'player_damage' },
+    { id: 'damage-zap', title: 'Магический импульс', event: 'player_damage' },
+    { id: 'damage-soft', title: 'Мягкий сигнал', event: 'player_damage' },
   ],
   life_lost: [{ id: 'life-down', title: 'Минус сердце', event: 'life_lost' }],
   bomb_warning: [{ id: 'bomb-beep', title: 'Тревожный писк', event: 'bomb_warning' }],
@@ -643,7 +644,16 @@ class StudioAudioEngine {
         break;
       case 'player_damage':
       case 'life_lost':
-        this.playTone(preset === 'damage-zap' ? 240 : 190, 0.18, 0, v * 1.1, 'sawtooth', 85);
+        if (preset === 'damage-zap') {
+          this.playTone(340, 0.16, 0, v * 1.0, 'square', 110);
+          this.playTone(520, 0.12, 0.02, v * 0.65, 'triangle', 180);
+        } else if (preset === 'damage-soft') {
+          this.playTone(392, 0.13, 0, v * 0.85, 'sine', 294);
+          this.playTone(294, 0.18, 0.09, v * 0.75, 'triangle', 220);
+        } else {
+          this.playTone(185, 0.17, 0, v * 1.15, 'sawtooth', 75);
+          this.playNoise(0.08, 0, v * 0.65, 1100, 260, 'lowpass');
+        }
         break;
       case 'bomb_warning':
         this.playTone(880, 0.08, 0, v * 0.85, 'square', 660);

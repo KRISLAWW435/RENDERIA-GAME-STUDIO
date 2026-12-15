@@ -3,6 +3,12 @@ import storyDirEscapeImg from '../assets/images/story_dir_escape_1797253383539.j
 import storyDirExploreImg from '../assets/images/story_dir_explore_1797253381696.jpg';
 import storyDirRescueImg from '../assets/images/story_dir_rescue_1797253382822.jpg';
 import storyDirTreasureImg from '../assets/images/story_dir_treasure_1797253381286.jpg';
+import panoThemeFloatingIslandsImg from '../assets/images/pano_theme_floating_islands_1797327008261.jpg';
+import panoThemeMagicForestImg from '../assets/images/pano_theme_magic_forest_1797327009127.jpg';
+import panoThemeSpaceStationImg from '../assets/images/pano_theme_space_station_1797327010167.jpg';
+import panoThemeUnderwaterWorldImg from '../assets/images/pano_theme_underwater_world_1797327009375.jpg';
+import panoThemeAncientDesertImg from '../assets/images/pano_theme_ancient_desert_1797327010542.jpg';
+import panoThemeNeonCityImg from '../assets/images/pano_theme_neon_city_1797327010527.jpg';
 import { CHARACTER_PRESETS } from '../assets/starterLibrary';
 import type {
   DecorPlacementMode,
@@ -1974,42 +1980,136 @@ export function buildLesson3DecorPrompt(params: {
 }
 
 // ============================================================
-// Stage 5: Panoramic Background Calculator, Validator & Prompt
+// Stage 5: Panoramic Background Calculator, Themes, Validator & Prompt
 // ============================================================
+
+export const PANORAMA_FLOW_URL = 'https://labs.google/fx/tools/flow';
+export const PANORAMA_FLOW_HELP_URL = 'https://support.google/flow/answer/16353333';
 
 export type PanoramaAspectPreset = '21:9' | '4:1' | '8:1';
 
+export type PanoramaThemeId =
+  | 'floating_islands'
+  | 'magic_forest'
+  | 'space_station'
+  | 'underwater_world'
+  | 'ancient_desert'
+  | 'neon_city'
+  | 'custom';
+
+export interface PanoramaThemeIdea {
+  id: PanoramaThemeId;
+  title: string;
+  description: string;
+  promptSubject: string;
+  imageSrc?: string;
+}
+
+export const PANORAMA_THEME_IDEAS: PanoramaThemeIdea[] = [
+  {
+    id: 'floating_islands',
+    title: 'Парящие острова',
+    description: 'Небесные утёсы, облака, дальние водопады и светлые арки в небе.',
+    promptSubject:
+      'широкое небо с далёкими парящими островами, мягкими облаками, далёкими водопадами и каменными арками на горизонте',
+    imageSrc: panoThemeFloatingIslandsImg,
+  },
+  {
+    id: 'magic_forest',
+    title: 'Волшебный лес',
+    description: 'От солнечной опушки через древние деревья к светящейся поляне.',
+    promptSubject:
+      'переход от солнечной лесной опушки через таинственную чащу древних деревьев к светящейся сказочной долине вдалеке',
+    imageSrc: panoThemeMagicForestImg,
+  },
+  {
+    id: 'space_station',
+    title: 'Космическая станция',
+    description: 'Туманности, кольца планет и далёкие орбитальные купола.',
+    promptSubject:
+      'глубокий космос со звёздной туманностью, кольцами далёкой планеты и силуэтами орбитальной станции на дальнем плане',
+    imageSrc: panoThemeSpaceStationImg,
+  },
+  {
+    id: 'underwater_world',
+    title: 'Подводный мир',
+    description: 'Коралловые долины, лучи света сквозь воду и затонувшие руины.',
+    promptSubject:
+      'подводная панорама с солнечными лучами сквозь толщу воды, коралловыми рифами вдалеке и силуэтами затонувших колонн',
+    imageSrc: panoThemeUnderwaterWorldImg,
+  },
+  {
+    id: 'ancient_desert',
+    title: 'Древняя пустыня',
+    description: 'Золотые дюны, каньоны и пирамиды под тёплым небом заката.',
+    promptSubject:
+      'бескрайняя пустыня с плавными золотыми дюнами, скальными каньонами, оазисом вдалеке и силуэтами древних пирамид',
+    imageSrc: panoThemeAncientDesertImg,
+  },
+  {
+    id: 'neon_city',
+    title: 'Неоновый город',
+    description: 'Силуэты небоскрёбов, светящиеся вывески вдалеке и вечернее небо.',
+    promptSubject:
+      'панорама ночного футуристичного города с далёкими небоскрёбами, мягким неоновым свечением на горизонте и вечерним небом',
+    imageSrc: panoThemeNeonCityImg,
+  },
+  {
+    id: 'custom',
+    title: 'Своя идея',
+    description: 'Придумай уникальный пейзаж своего мира — студия добавит его в промпт.',
+    promptSubject: '',
+  },
+];
+
 export interface PanoramaAspectSpec {
   id: PanoramaAspectPreset;
+  shortTitle: string;
   label: string;
   ratio: number;
   recommendedColsRange: string;
   hint: string;
+  flowTip: string;
 }
 
 export const PANORAMA_ASPECT_PRESETS: PanoramaAspectSpec[] = [
   {
     id: '21:9',
-    label: '21:9 (Кинопанорама)',
+    shortTitle: 'Широкая кинопанорама',
+    label: '21:9 — широкая кинопанорама',
     ratio: 21 / 9,
-    recommendedColsRange: '24–48 колонок',
-    hint: 'Хорошо подходит для компактного или среднего уровня.',
+    recommendedColsRange: '~28 колонок',
+    hint: 'Компактная панорама — хорошо подходит для короткого уровня.',
+    flowTip: 'В настройках формата выбери 21:9 (широкоэкранный кадр).',
   },
   {
     id: '4:1',
-    label: '4:1 (Широкий мир)',
+    shortTitle: 'Длинная панорама',
+    label: '4:1 — длинная панорама',
     ratio: 4,
-    recommendedColsRange: '48–72 колонки',
-    hint: 'Оптимально для полноценного Уровня 2 — плавная прокрутка без повторов.',
+    recommendedColsRange: '~48 колонок',
+    hint: 'Оптимальная длина для стандартного Уровня 2 без повторов и обрывов.',
+    flowTip: 'В настройках выбери самый широкий формат (21:9 или шире) и опиши длинный непрерывный пейзаж слева направо.',
   },
   {
     id: '8:1',
-    label: '8:1 (Длинная панорама)',
+    shortTitle: 'Сверхширокий баннер',
+    label: '8:1 — сверхширокий баннер',
     ratio: 8,
-    recommendedColsRange: '72+ колонок',
-    hint: 'Для очень длинных уровней с разными пейзажами по ходу пути.',
+    recommendedColsRange: '~96 колонок',
+    hint: 'Для очень длинных уровней, где за время пути сменяются несколько зон мира.',
+    flowTip: 'Для 8:1 в генераторе выбирай самый широкий доступный формат и при необходимости аккуратно кадрируй по горизонту.',
   },
 ];
+
+export interface PanoramaPresetMetrics {
+  preset: PanoramaAspectSpec;
+  renderWidthPx: number;
+  renderHeightPx: number;
+  equivalentCols: number;
+  coverageRatio: number;
+  coveragePercent: number;
+}
 
 export interface PanoramaSizingInfo {
   preset: PanoramaAspectSpec;
@@ -2018,26 +2118,72 @@ export interface PanoramaSizingInfo {
   levelCols: number;
   tileSize: number;
   levelLengthPx: number;
+  levelTargetAspectRatio: number;
+  recommendedPresetId: PanoramaAspectPreset;
+  recommendedCols: number;
+  recommendedWidthPx: number;
   targetAspectRatio: number;
   minRecommendedWidthPx: number;
   idealRenderWidthPx: number;
   idealRenderHeightPx: number;
+  coverageRatio: number;
+  coveragePercent: number;
+  widthDiffPx: number;
+  isShorterThanLevel: boolean;
+  isWiderThanLevel: boolean;
+  presetsWithMetrics: PanoramaPresetMetrics[];
+}
+
+export function recommendPanoramaPresetForAspect(
+  levelTargetAspectRatio: number,
+): PanoramaAspectPreset {
+  const mid21to4 = (21 / 9 + 4) / 2; // ~3.167
+  const mid4to8 = (4 + 8) / 2; // 6.0
+  if (levelTargetAspectRatio < mid21to4) return '21:9';
+  if (levelTargetAspectRatio < mid4to8) return '4:1';
+  return '8:1';
 }
 
 export function calculatePanoramaSizing(
   level: RunnerLevelConfig | undefined,
-  presetId: PanoramaAspectPreset = '4:1',
+  presetId?: PanoramaAspectPreset,
 ): PanoramaSizingInfo {
-  const preset =
-    PANORAMA_ASPECT_PRESETS.find((p) => p.id === presetId) ?? PANORAMA_ASPECT_PRESETS[1];
   const viewportWidth = 960;
   const viewportHeight = 540;
-  const levelCols = level?.tilemap?.cols || 52;
-  const tileSize = level?.tilemap?.tileSize || 45;
+  const levelCols = Math.max(12, level?.tilemap?.cols || 48);
+  const tileSize = Math.max(16, level?.tilemap?.tileSize || 45);
   const levelLengthPx = levelCols * tileSize;
-  const idealRenderHeightPx = 540;
+  const levelTargetAspectRatio = Number((levelLengthPx / viewportHeight).toFixed(2));
+  const recommendedPresetId = recommendPanoramaPresetForAspect(levelTargetAspectRatio);
+  const effectivePresetId = presetId ?? recommendedPresetId;
+  const preset =
+    PANORAMA_ASPECT_PRESETS.find((p) => p.id === effectivePresetId) ??
+    PANORAMA_ASPECT_PRESETS[1];
+  const recommendedPreset =
+    PANORAMA_ASPECT_PRESETS.find((p) => p.id === recommendedPresetId) ??
+    PANORAMA_ASPECT_PRESETS[1];
+
+  const idealRenderHeightPx = viewportHeight;
   const idealRenderWidthPx = Math.round(idealRenderHeightPx * preset.ratio);
-  const minRecommendedWidthPx = Math.max(1280, idealRenderWidthPx);
+  const recommendedWidthPx = Math.round(idealRenderHeightPx * recommendedPreset.ratio);
+  const recommendedCols = Math.round(recommendedWidthPx / tileSize);
+  const minRecommendedWidthPx = Math.max(1260, idealRenderWidthPx);
+  const coverageRatio = Number((idealRenderWidthPx / Math.max(1, levelLengthPx)).toFixed(2));
+  const coveragePercent = Math.round(coverageRatio * 100);
+  const widthDiffPx = idealRenderWidthPx - levelLengthPx;
+
+  const presetsWithMetrics: PanoramaPresetMetrics[] = PANORAMA_ASPECT_PRESETS.map((p) => {
+    const rw = Math.round(viewportHeight * p.ratio);
+    const cov = Number((rw / Math.max(1, levelLengthPx)).toFixed(2));
+    return {
+      preset: p,
+      renderWidthPx: rw,
+      renderHeightPx: viewportHeight,
+      equivalentCols: Math.round(rw / tileSize),
+      coverageRatio: cov,
+      coveragePercent: Math.round(cov * 100),
+    };
+  });
 
   return {
     preset,
@@ -2046,57 +2192,122 @@ export function calculatePanoramaSizing(
     levelCols,
     tileSize,
     levelLengthPx,
+    levelTargetAspectRatio,
+    recommendedPresetId,
+    recommendedCols,
+    recommendedWidthPx,
     targetAspectRatio: preset.ratio,
     minRecommendedWidthPx,
     idealRenderWidthPx,
     idealRenderHeightPx,
+    coverageRatio,
+    coveragePercent,
+    widthDiffPx,
+    isShorterThanLevel: idealRenderWidthPx < levelLengthPx * 0.88,
+    isWiderThanLevel: idealRenderWidthPx > levelLengthPx * 1.45,
+    presetsWithMetrics,
   };
 }
 
 export interface PanoramaCheckFeedback {
   ok: boolean;
   isNarrowWarning: boolean;
+  isEndsEarlyWarning: boolean;
+  isTooWideWarning: boolean;
   aspectRatio: number;
+  renderedWidthAt540: number;
+  routeCoveragePct: number;
+  excessWidthPx: number;
   message: string;
+  markMessage?: string;
 }
+
+export const MARK_PANORAMA_ENDS_EARLY_MESSAGE =
+  'Пейзаж заканчивается раньше маршрута. Попробуй создать более широкую панораму или сократи её масштаб без искажения';
 
 export function evaluatePanoramaDimensions(
   width: number | undefined,
   height: number | undefined,
   presetId: PanoramaAspectPreset = '4:1',
+  level?: RunnerLevelConfig,
 ): PanoramaCheckFeedback {
   if (!width || !height || height <= 0) {
     return {
       ok: false,
       isNarrowWarning: false,
+      isEndsEarlyWarning: false,
+      isTooWideWarning: false,
       aspectRatio: 0,
+      renderedWidthAt540: 0,
+      routeCoveragePct: 0,
+      excessWidthPx: 0,
       message: 'Загрузи широкую панорамную картинку для Уровня 2.',
     };
   }
-  const ratio = Number((width / height).toFixed(2));
+  const exactRatio = width / height;
+  const ratio = Number(exactRatio.toFixed(2));
   const targetRatio =
     PANORAMA_ASPECT_PRESETS.find((p) => p.id === presetId)?.ratio ?? 4;
+  const sizing = calculatePanoramaSizing(level, presetId);
+  const renderedWidthAt540 = Math.round(sizing.viewportHeight * exactRatio);
+  const compareLengthPx = level ? sizing.levelLengthPx : sizing.idealRenderWidthPx;
+  const routeCoveragePct = Math.round((renderedWidthAt540 / Math.max(1, compareLengthPx)) * 100);
+  const excessWidthPx = renderedWidthAt540 - compareLengthPx;
+
   if (ratio < 1.85) {
     return {
       ok: true,
       isNarrowWarning: true,
+      isEndsEarlyWarning: true,
+      isTooWideWarning: false,
       aspectRatio: ratio,
-      message: `Размер ${width}×${height} (пропорция ${ratio}:1) слишком узкий для настоящей панорамы (нужно от 2.2:1, идеально ${presetId}). При движении камеры фон почти не будет двигаться.`,
+      renderedWidthAt540,
+      routeCoveragePct,
+      excessWidthPx,
+      message: `Размер ${width}×${height} (пропорция ${ratio}:1) слишком узкий для панорамы (нужно от 2.2:1, под уровень лучше ${sizing.recommendedPresetId}). При движении камеры фон почти не раскроет новый пейзаж.`,
+      markMessage: MARK_PANORAMA_ENDS_EARLY_MESSAGE,
     };
   }
-  if (ratio < targetRatio * 0.7) {
+
+  if (renderedWidthAt540 < compareLengthPx * 0.85 || ratio < targetRatio * 0.7) {
     return {
       ok: true,
       isNarrowWarning: true,
+      isEndsEarlyWarning: true,
+      isTooWideWarning: false,
       aspectRatio: ratio,
-      message: `Размер ${width}×${height} (${ratio}:1) уже выбранного формата ${presetId}, но панорамная прокрутка уже работает плавно.`,
+      renderedWidthAt540,
+      routeCoveragePct,
+      excessWidthPx,
+      message: `Изображение ${width}×${height} (${ratio}:1) покрывает около ${routeCoveragePct}% длины маршрута. Лучше подобрать более широкую панораму или аккуратно подогнать кадрирование без растяжения.`,
+      markMessage: MARK_PANORAMA_ENDS_EARLY_MESSAGE,
     };
   }
+
+  if (renderedWidthAt540 > compareLengthPx * 1.45) {
+    return {
+      ok: true,
+      isNarrowWarning: false,
+      isEndsEarlyWarning: false,
+      isTooWideWarning: true,
+      aspectRatio: ratio,
+      renderedWidthAt540,
+      routeCoveragePct,
+      excessWidthPx,
+      message: `Панорама ${width}×${height} (${ratio}:1) значительно длиннее маршрута (+${excessWidthPx} px). Проверь на предпросмотре, какая часть пейзажа останется в кадре, или подгони область без искажения.`,
+    };
+  }
+
   return {
     ok: true,
     isNarrowWarning: false,
+    isEndsEarlyWarning: false,
+    isTooWideWarning: false,
     aspectRatio: ratio,
-    message: `Отличная широкая панома ${width}×${height} (${ratio}:1)! Плавный обзор мира без склеек и растяжения.`.replace('панома', 'панорама'),
+    renderedWidthAt540,
+    routeCoveragePct,
+    excessWidthPx,
+    message: `Отличная широкая панорама ${width}×${height} (${ratio}:1)! Пейзаж плавно открывается по всему маршруту без повторов и искажения.`,
   };
 }
 
@@ -2104,18 +2315,47 @@ export function buildLesson3PanoramaPrompt(params: {
   presetId: PanoramaAspectPreset;
   customScene: string;
   brief: Partial<GameBrief>;
+  themeId?: PanoramaThemeId | string;
+  sizing?: Pick<PanoramaSizingInfo, 'levelCols' | 'idealRenderWidthPx' | 'idealRenderHeightPx'>;
 }): string {
   const spec =
     PANORAMA_ASPECT_PRESETS.find((p) => p.id === params.presetId) ?? PANORAMA_ASPECT_PRESETS[1];
-  const world = params.brief.world || 'игровой мир';
+  const theme = PANORAMA_THEME_IDEAS.find((t) => t.id === params.themeId);
+  const world = params.brief.world || 'оригинальный игровой мир';
   const style = params.brief.visualStyle || 'яркий стилизованный 2D-арт для игры';
-  const palette = params.brief.moodPalette || 'атмосферное дневное или сказочное освещение';
-  const scene = params.customScene.trim() || `панорамный пейзаж локации «${world}»`;
+  const paletteParts = [
+    params.brief.moodPalette,
+    params.brief.heroAppearance?.palette,
+  ].filter(Boolean);
+  const palette =
+    paletteParts.length > 0
+      ? paletteParts.join(', ')
+      : 'гармоничная атмосферная палитра с мягким контрастом для читаемости героя';
+
+  const customDetail = params.customScene.trim();
+  const sceneParts: string[] = [];
+  if (theme && theme.id !== 'custom') {
+    sceneParts.push(`тематика «${theme.title}»: ${theme.promptSubject}`);
+  }
+  if (customDetail) {
+    sceneParts.push(`идея автора: ${customDetail}`);
+  }
+  if (sceneParts.length === 0) {
+    sceneParts.push(`панорамный пейзаж мира «${world}»`);
+  }
+
+  const targetWidth = params.sizing?.idealRenderWidthPx ?? Math.round(540 * spec.ratio);
+  const targetHeight = params.sizing?.idealRenderHeightPx ?? 540;
+  const colsHint = params.sizing?.levelCols
+    ? `под маршрут длиной ${params.sizing.levelCols} клеток`
+    : 'под прохождение всего уровня';
+
   return [
-    `Создай ОДНУ цельную широкую бесшовную 2D-панораму фона для 2D-платформера: ${scene}.`,
-    `Формат кадра: сверхширокое полотно ${params.presetId} (соотношение сторон примерно ${spec.ratio.toFixed(1)}:1, например ${Math.round(540 * spec.ratio)}×540 px).`,
-    `Стиль: ${style}. Палитра: ${palette}.`,
-    `Изображение должно быть единым непрерывным пейзажем слева направо с мягкой глубиной фона (дальние силуэты, небо и свет, атмосфера), БЕЗ разрезов, БЕЗ коллажей, БЕЗ персонажей, БЕЗ платформ переднего плана и БЕЗ текста.`,
+    `Одна цельная непрерывная панорама игрового мира без коллажей, разрезов и видимых внутренних стыков. Изображение должно показывать последовательный пейзаж слева направо и использоваться как длинный фон, который открывается при движении камеры (${colsHint}).`,
+    `Сюжет пейзажа для мира «${world}»: ${sceneParts.join('; ')}.`,
+    `Формат кадра: широкое полотно ${params.presetId} (пропорции примерно ${spec.ratio.toFixed(1)}:1, ориентир размера ${targetWidth}×${targetHeight} px), 2D вид сбоку с дальним небом, средними планами и мягкой глубиной без перспективы «сверху».`,
+    `Художественный стиль: ${style}. Палитра проекта: ${palette}.`,
+    `Запрещено: без главного героя, без врагов, без отдельных игровых бонусов, без игровых платформ переднего плана, без текста и интерфейсов, без повторяющихся одинаковых участков.`,
   ].join(' ');
 }
 

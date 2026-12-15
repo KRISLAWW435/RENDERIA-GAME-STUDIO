@@ -820,34 +820,32 @@ export function evaluateStepRequirements(
   if (step.interactionType === 'lesson3-sound') {
     const l3 = project.missions?.['mission-03']?.lesson3;
     const audio = project.runnerGame.audio;
-    const hasCustomOrChosenMusic = Boolean(
-      audio.gameplayMusicId ||
+    const hasMusic = Boolean(
+      l3?.soundMusicSelected ||
+        l3?.soundMusicMode ||
+        audio.menuMusicId?.startsWith('blob:') ||
+        audio.gameplayMusicId?.startsWith('blob:') ||
         l3?.soundMusicIdea ||
         l3?.soundSkippedMusic ||
         l3?.soundDesignConfigured,
     );
-    const assignedEventsCount = Math.max(
-      l3?.soundAssignedEvents?.length ?? 0,
-      Object.values(audio.sfxPresets || {}).filter((val) => Boolean(val && val !== 'none')).length,
+    const hasDamageSound = Boolean(
+      l3?.soundDamageSelected ||
+        (l3?.soundAssignedEvents || []).includes('player_damage') ||
+        ((l3?.soundAssignedEvents?.length ?? 0) >= 3 && l3?.soundTestedInSandbox) ||
+        l3?.soundDesignConfigured,
     );
-    const hasEnoughEvents = assignedEventsCount >= 3 || Boolean(l3?.soundDesignConfigured);
-    const testedSound = Boolean(l3?.soundTestedInSandbox || l3?.soundDesignConfigured);
 
     const items: DirectorChecklistItem[] = [
       {
         id: 'l3-sound-music',
-        label: 'Придумана, выбрана или временно пропущена музыкальная тема',
-        done: hasCustomOrChosenMusic,
+        label: 'Выбрана фоновая музыка для игры',
+        done: hasMusic,
       },
       {
-        id: 'l3-sound-sfx',
-        label: 'Подобраны звуки минимум для 3 игровых событий',
-        done: hasEnoughEvents,
-      },
-      {
-        id: 'l3-sound-test',
-        label: 'Звучание проверено в разделе «Послушать, как звучит моя игра»',
-        done: testedSound,
+        id: 'l3-sound-damage',
+        label: 'Выбран звуковой эффект получения урона',
+        done: hasDamageSound,
       },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);

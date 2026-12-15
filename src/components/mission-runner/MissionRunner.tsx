@@ -1124,7 +1124,8 @@ export function MissionRunner({
                 className={`font-display font-extrabold focus:outline-none ${
                   isLesson3Intro ||
                   currentStep.id === 'm3-s3-bonus' ||
-                  currentStep.id === 'm3-s4-decor'
+                  currentStep.id === 'm3-s4-decor' ||
+                  currentStep.id === 'm3-s5-panorama'
                     ? 'text-[26px] sm:text-[28px] leading-tight text-[#1E2E35]'
                     : 'text-2xl text-[#263D45]'
                 }`}
@@ -1141,7 +1142,8 @@ export function MissionRunner({
                 className={
                   isLesson3Intro ||
                   currentStep.id === 'm3-s3-bonus' ||
-                  currentStep.id === 'm3-s4-decor'
+                  currentStep.id === 'm3-s4-decor' ||
+                  currentStep.id === 'm3-s5-panorama'
                     ? 'text-[15px] sm:text-base leading-relaxed text-[#384E57]'
                     : 'text-sm text-[#667D82]'
                 }
@@ -1178,7 +1180,9 @@ export function MissionRunner({
 
                 {!(isLesson3Intro && lesson3IntroPage === 'story') &&
                   currentStep.id !== 'm3-s3-bonus' &&
-                  currentStep.id !== 'm3-s4-decor' && (
+                  currentStep.id !== 'm3-s4-decor' &&
+                  currentStep.id !== 'm3-s5-panorama' &&
+                  currentStep.id !== 'm3-s5b-sound' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1216,7 +1220,9 @@ export function MissionRunner({
             whyOpen &&
             !(isLesson3Intro && lesson3IntroPage === 'story') &&
             currentStep.id !== 'm3-s3-bonus' &&
-            currentStep.id !== 'm3-s4-decor' && (
+            currentStep.id !== 'm3-s4-decor' &&
+            currentStep.id !== 'm3-s5-panorama' &&
+            currentStep.id !== 'm3-s5b-sound' && (
               <div className="p-3.5 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/30 text-xs sm:text-sm text-[#263D45] leading-relaxed">
                 {currentStep.whyNeeded}
               </div>

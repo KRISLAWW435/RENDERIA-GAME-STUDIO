@@ -1,16 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
+  Crop,
+  ExternalLink,
   FolderOpen,
-  Image as ImageIcon,
-  Play,
-  Square,
+  Info,
+  RotateCcw,
+  ShieldAlert,
+  Sparkles,
   Upload,
 } from 'lucide-react';
-import { resolvePresetAssetDataUrl } from '../../../assets/starterLibrary';
+import {
+  resolvePresetAssetDataUrl,
+  resolvePresetAssetDataUrlAsync,
+} from '../../../assets/starterLibrary';
+import {
+  restoreOriginalAssetFile,
+  saveOriginalAssetBackup,
+  upsertAssetRecord,
+} from '../../../storage/assetOriginalBackup';
 import { getAssetBlob, saveAssetBlob } from '../../../storage/indexeddb';
 import { saveCustomAssetToLibrary } from '../../../storage/profileAssetLibrary';
 import {
@@ -20,7 +32,10 @@ import {
 import { UNASSIGNED_PROFILE_ID, type Project } from '../../../types/project';
 import {
   PANORAMA_ASPECT_PRESETS,
+  PANORAMA_FLOW_URL,
+  PANORAMA_THEME_IDEAS,
   type PanoramaAspectPreset,
+  type PanoramaThemeId,
   buildLesson3PanoramaPrompt,
   calculatePanoramaSizing,
   evaluatePanoramaDimensions,
@@ -28,22 +43,128 @@ import {
 import { resolveLevelBackgroundContrastVeil } from '../../../utils/platformNormalization';
 import { soundFx } from '../../../utils/soundFx';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
+import {
+  PanoramaCameraChecker,
+  PanoramaCustomThemeArtwork,
+  PanoramaFormatExampleArt,
+  PanoramaPrincipleComparison,
+} from './Lesson3PanoramaVisuals';
 
 interface Lesson3PanoramaStepProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
 }
 
-async function readImageDimensions(file: File): Promise<{ width: number; height: number }> {
+async function readImageFileMetadata(
+  file: File,
+): Promise<{ width: number; height: number; img: HTMLImageElement }> {
   const url = URL.createObjectURL(file);
   try {
     return await new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () =>
-        resolve({ width: img.naturalWidth || 1280, height: img.naturalHeight || 540 });
+        resolve({
+          width: img.naturalWidth || 1280,
+          height: img.naturalHeight || 540,
+          img,
+        });
       img.onerror = () => reject(new Error('Файл не распознан как изображение'));
       img.src = url;
     });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+interface FramingCropBox {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  outW: number;
+  outH: number;
+}
+
+/**
+ * Computes a strictly proportional source crop rectangle inside (srcW × srcH)
+ * targeting `targetRatio` with uniform `zoom >= 1` and normalized `offsetX`, `offsetY` in [0, 100].
+ * Never stretches X and Y differently.
+ */
+function computeProportionalCropBox(
+  srcW: number,
+  srcH: number,
+  targetRatio: number,
+  zoom: number,
+  offsetX: number,
+  offsetY: number,
+): FramingCropBox {
+  const safeSrcW = Math.max(1, srcW);
+  const safeSrcH = Math.max(1, srcH);
+  const srcRatio = safeSrcW / safeSrcH;
+
+  let baseSw: number;
+  let baseSh: number;
+  if (srcRatio >= targetRatio) {
+    baseSh = safeSrcH;
+    baseSw = Math.min(safeSrcW, Math.round(baseSh * targetRatio));
+  } else {
+    baseSw = safeSrcW;
+    baseSh = Math.min(safeSrcH, Math.round(baseSw / Math.max(0.1, targetRatio)));
+  }
+
+  const safeZoom = Math.max(1, Math.min(2, zoom));
+  const sw = Math.max(32, Math.round(baseSw / safeZoom));
+  const sh = Math.max(32, Math.round(baseSh / safeZoom));
+
+  const maxOffsetX = Math.max(0, safeSrcW - sw);
+  const maxOffsetY = Math.max(0, safeSrcH - sh);
+  const sx = Math.round((Math.max(0, Math.min(100, offsetX)) / 100) * maxOffsetX);
+  const sy = Math.round((Math.max(0, Math.min(100, offsetY)) / 100) * maxOffsetY);
+
+  // Output preserves exact cropped proportions (scaled cleanly to target height >= 540 when large)
+  const outH = Math.max(540, Math.min(1080, sh));
+  const outW = Math.max(64, Math.round(outH * (sw / sh)));
+  return { sx, sy, sw, sh, outW, outH };
+}
+
+async function renderProportionallyFramedBlob(
+  sourceFile: File,
+  cropBox: FramingCropBox,
+): Promise<File> {
+  const url = URL.createObjectURL(sourceFile);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Не удалось прочитать исходник для кадрирования'));
+      el.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = cropBox.outW;
+    canvas.height = cropBox.outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D недоступен');
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(
+      img,
+      cropBox.sx,
+      cropBox.sy,
+      cropBox.sw,
+      cropBox.sh,
+      0,
+      0,
+      cropBox.outW,
+      cropBox.outH,
+    );
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Не удалось сохранить кадрированную панораму'))),
+        'image/png',
+      );
+    });
+    const baseName = sourceFile.name.replace(/\.[^.]+$/, '') || 'panorama';
+    return new File([blob], `${baseName}_framed.png`, { type: 'image/png' });
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -55,26 +176,67 @@ export function Lesson3PanoramaStep({
 }: Lesson3PanoramaStepProps) {
   const l3 = project.missions?.['mission-03']?.lesson3;
   const level2 = project.runnerGame.levels[1];
-  const [presetId, setPresetId] = useState<PanoramaAspectPreset>(
-    l3?.customPanoramaAspect || level2?.panoramicAspectPreset || '4:1',
+  const referenceLevel = level2 || project.runnerGame.levels[0];
+
+  const initialSizing = useMemo(
+    () => calculatePanoramaSizing(referenceLevel),
+    [referenceLevel],
   );
-  const [customScene, setCustomScene] = useState('');
+
+  const [presetId, setPresetId] = useState<PanoramaAspectPreset>(
+    l3?.customPanoramaAspect ||
+      level2?.panoramicAspectPreset ||
+      initialSizing.recommendedPresetId,
+  );
+  const [selectedThemeId, setSelectedThemeId] = useState<PanoramaThemeId>(
+    (l3?.customPanoramaThemeId as PanoramaThemeId) || 'floating_islands',
+  );
+  const [customScene, setCustomScene] = useState<string>(
+    l3?.customPanoramaCustomScene || '',
+  );
+  const [techHelpOpen, setTechHelpOpen] = useState(false);
+  const [framingOpen, setFramingOpen] = useState(false);
+  const [framingZoom, setFramingZoom] = useState<number>(
+    l3?.customPanoramaFraming?.zoom ?? 1,
+  );
+  const [framingOffsetX, setFramingOffsetX] = useState<number>(
+    l3?.customPanoramaFraming?.offsetX ?? 50,
+  );
+  const [framingOffsetY, setFramingOffsetY] = useState<number>(
+    l3?.customPanoramaFraming?.offsetY ?? 50,
+  );
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [framingNotice, setFramingNotice] = useState('');
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const [scrollPct, setScrollPct] = useState(0);
-  const [autoPan, setAutoPan] = useState(true);
   const [previewSrc, setPreviewSrc] = useState('');
   const [previewDims, setPreviewDims] = useState<{ width: number; height: number } | null>(
     null,
   );
+  const [originalSrc, setOriginalSrc] = useState('');
+  const [originalDims, setOriginalDims] = useState<{ width: number; height: number } | null>(
+    null,
+  );
+  const [heroUrl, setHeroUrl] = useState('');
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const framingSectionRef = useRef<HTMLDivElement>(null);
 
   const activePanoramaRef = l3?.customPanoramaRef || level2?.backgroundRef || '';
+  const activeAssetId =
+    l3?.customPanoramaAssetId ||
+    (activePanoramaRef.startsWith('blob:') ? activePanoramaRef.slice(5) : '');
+  const activeAssetRecord = useMemo(
+    () => project.assets.find((a) => a.assetId === activeAssetId),
+    [project.assets, activeAssetId],
+  );
+  const originalBackupId =
+    l3?.customPanoramaOriginalAssetId || activeAssetRecord?.originalAssetId || '';
+
   const sizing = useMemo(
-    () => calculatePanoramaSizing(level2 || project.runnerGame.levels[0], presetId),
-    [level2, project.runnerGame.levels, presetId],
+    () => calculatePanoramaSizing(referenceLevel, presetId),
+    [referenceLevel, presetId],
   );
   const promptText = useMemo(
     () =>
@@ -82,14 +244,63 @@ export function Lesson3PanoramaStep({
         presetId,
         customScene,
         brief: project.gameBrief,
+        themeId: selectedThemeId,
+        sizing,
       }),
-    [presetId, customScene, project.gameBrief],
+    [presetId, customScene, project.gameBrief, selectedThemeId, sizing],
   );
   const dimsFeedback = useMemo(
     () =>
-      evaluatePanoramaDimensions(previewDims?.width, previewDims?.height, presetId),
-    [previewDims, presetId],
+      evaluatePanoramaDimensions(
+        previewDims?.width,
+        previewDims?.height,
+        presetId,
+        referenceLevel,
+      ),
+    [previewDims, presetId, referenceLevel],
   );
+
+  // Resolve hero idle sprite for visual examples & live camera preview
+  useEffect(() => {
+    let cancelled = false;
+    let objUrl = '';
+    const heroRef =
+      project.runnerGame.character.poses.idle ||
+      project.runnerGame.character.lesson1HeroRef ||
+      '';
+    async function loadHero() {
+      if (!heroRef) {
+        setHeroUrl('');
+        return;
+      }
+      if (heroRef.startsWith('blob:')) {
+        const rec = await getAssetBlob(project.projectId, heroRef.slice(5));
+        if (cancelled) return;
+        if (rec?.blob) {
+          objUrl = URL.createObjectURL(rec.blob);
+          setHeroUrl(objUrl);
+          return;
+        }
+      }
+      if (heroRef.startsWith('preset:')) {
+        const resolved =
+          (await resolvePresetAssetDataUrlAsync(heroRef)) ||
+          resolvePresetAssetDataUrl(heroRef);
+        if (!cancelled) setHeroUrl(resolved || '');
+        return;
+      }
+      if (!cancelled) setHeroUrl(heroRef);
+    }
+    void loadHero();
+    return () => {
+      cancelled = true;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [
+    project.projectId,
+    project.runnerGame.character.poses.idle,
+    project.runnerGame.character.lesson1HeroRef,
+  ]);
 
   // Resolve active panorama preview URL & dimensions
   useEffect(() => {
@@ -125,8 +336,10 @@ export function Lesson3PanoramaStep({
         }
       }
       const presetUrl = activePanoramaRef.startsWith('preset:')
-        ? resolvePresetAssetDataUrl(activePanoramaRef)
+        ? (await resolvePresetAssetDataUrlAsync(activePanoramaRef)) ||
+          resolvePresetAssetDataUrl(activePanoramaRef)
         : activePanoramaRef;
+      if (cancelled) return;
       setPreviewSrc(presetUrl || '');
       if (presetUrl) {
         const img = new Image();
@@ -146,27 +359,96 @@ export function Lesson3PanoramaStep({
     };
   }, [activePanoramaRef, project.projectId, project.assets]);
 
-  // Smooth auto-pan animation
+  // Resolve untouched original backup URL & dimensions for non-destructive framing
   useEffect(() => {
-    if (!autoPan || !previewSrc) return;
-    let raf = 0;
-    let start = performance.now();
-    const tick = (now: number) => {
-      const elapsed = (now - start) / 1000;
-      const cycle = (elapsed * 14) % 200;
-      const pct = cycle <= 100 ? cycle : 200 - cycle;
-      setScrollPct(pct);
-      raf = requestAnimationFrame(tick);
+    let cancelled = false;
+    let origUrl = '';
+    async function loadOriginal() {
+      if (!originalBackupId) {
+        setOriginalSrc('');
+        setOriginalDims(null);
+        return;
+      }
+      const rec = await getAssetBlob(project.projectId, originalBackupId);
+      if (cancelled || !rec?.blob) {
+        if (!cancelled) {
+          setOriginalSrc('');
+          setOriginalDims(null);
+        }
+        return;
+      }
+      origUrl = URL.createObjectURL(rec.blob);
+      setOriginalSrc(origUrl);
+      const img = new Image();
+      img.onload = () => {
+        if (!cancelled) {
+          setOriginalDims({ width: img.naturalWidth, height: img.naturalHeight });
+        }
+      };
+      img.src = origUrl;
+    }
+    void loadOriginal();
+    return () => {
+      cancelled = true;
+      if (origUrl) URL.revokeObjectURL(origUrl);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [autoPan, previewSrc]);
+  }, [originalBackupId, project.projectId]);
+
+  const syncPanoramaMeta = useCallback(
+    (patch: {
+      aspect?: PanoramaAspectPreset;
+      themeId?: PanoramaThemeId;
+      customScene?: string;
+      cameraChecked?: boolean;
+    }) => {
+      onUpdateProject((prev) => {
+        const prevM3 = prev.missions['mission-03'] ?? {
+          missionId: 'mission-03',
+          status: 'in_progress' as const,
+          steps: {},
+        };
+        const nextLevels =
+          patch.aspect && prev.runnerGame.levels[1]
+            ? prev.runnerGame.levels.map((lvl, idx) =>
+                idx === 1 ? { ...lvl, panoramicAspectPreset: patch.aspect } : lvl,
+              )
+            : prev.runnerGame.levels;
+        return {
+          ...prev,
+          runnerGame: {
+            ...prev.runnerGame,
+            levels: nextLevels,
+          },
+          missions: {
+            ...prev.missions,
+            'mission-03': {
+              ...prevM3,
+              lesson3: {
+                ...(prevM3.lesson3 || {}),
+                ...(patch.aspect ? { customPanoramaAspect: patch.aspect } : {}),
+                ...(patch.themeId ? { customPanoramaThemeId: patch.themeId } : {}),
+                ...(patch.customScene !== undefined
+                  ? { customPanoramaCustomScene: patch.customScene }
+                  : {}),
+                ...(patch.cameraChecked ? { customPanoramaCameraChecked: true } : {}),
+              },
+            },
+          },
+        };
+      });
+    },
+    [onUpdateProject],
+  );
 
   const applyPanoramaToProject = (
     ref: string,
     assetId: string,
     nextPreset: PanoramaAspectPreset,
-    newAssetRecord?: Project['assets'][number],
+    newAssetRecords?: Project['assets'],
+    extraLesson3?: {
+      originalAssetId?: string;
+      framing?: { zoom: number; offsetX: number; offsetY: number };
+    },
   ) => {
     onUpdateProject((prev) => {
       const prevM3 = prev.missions['mission-03'] ?? {
@@ -178,15 +460,17 @@ export function Lesson3PanoramaStep({
         panoramaRef: ref,
         panoramaAspect: nextPreset,
       });
+      let nextAssets = prev.assets;
+      for (const rec of newAssetRecords || []) {
+        nextAssets = upsertAssetRecord(nextAssets, rec);
+      }
       return {
         ...prev,
         runnerGame: {
           ...prev.runnerGame,
           levels: ensuredLevels,
         },
-        assets: newAssetRecord
-          ? [...prev.assets.filter((a) => a.assetId !== newAssetRecord.assetId), newAssetRecord]
-          : prev.assets,
+        assets: nextAssets,
         missions: {
           ...prev.missions,
           'mission-03': {
@@ -196,6 +480,14 @@ export function Lesson3PanoramaStep({
               customPanoramaAssetId: assetId,
               customPanoramaRef: ref,
               customPanoramaAspect: nextPreset,
+              customPanoramaThemeId: selectedThemeId,
+              customPanoramaCustomScene: customScene,
+              ...(extraLesson3?.originalAssetId !== undefined
+                ? { customPanoramaOriginalAssetId: extraLesson3.originalAssetId }
+                : {}),
+              ...(extraLesson3?.framing
+                ? { customPanoramaFraming: extraLesson3.framing }
+                : {}),
               level2Created: true,
             },
           },
@@ -207,10 +499,19 @@ export function Lesson3PanoramaStep({
   const handleUploadPanorama = async (file: File) => {
     setBusy(true);
     setUploadError('');
+    setFramingNotice('');
     try {
-      const dims = await readImageDimensions(file);
+      const dims = await readImageFileMetadata(file);
       const id = `l3-panorama-${Date.now()}`;
       const ref = `blob:${id}`;
+
+      const { originalAssetId, backupRecord } = await saveOriginalAssetBackup({
+        projectId: project.projectId,
+        targetAssetId: id,
+        originalFile: file,
+        label: customScene.trim() || `Панорама Уровня 2 (${presetId})`,
+      });
+
       await saveAssetBlob(project.projectId, id, file, file.name);
       await saveCustomAssetToLibrary({
         ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
@@ -229,19 +530,37 @@ export function Lesson3PanoramaStep({
       });
 
       const now = new Date().toISOString();
-      setPreviewDims(dims);
-      applyPanoramaToProject(ref, id, presetId, {
-        assetId: id,
-        fileName: file.name,
-        mimeType: file.type || 'image/png',
-        size: file.size,
-        width: dims.width,
-        height: dims.height,
-        hasAlpha: false,
-        purpose: 'background',
-        label: customScene.trim() || `Панорама Уровня 2 (${presetId})`,
-        createdAt: now,
-      });
+      setPreviewDims({ width: dims.width, height: dims.height });
+      setFramingZoom(1);
+      setFramingOffsetX(50);
+      setFramingOffsetY(50);
+
+      applyPanoramaToProject(
+        ref,
+        id,
+        presetId,
+        [
+          {
+            assetId: id,
+            fileName: file.name,
+            mimeType: file.type || 'image/png',
+            size: file.size,
+            width: dims.width,
+            height: dims.height,
+            hasAlpha: false,
+            purpose: 'background',
+            label: customScene.trim() || `Панорама Уровня 2 (${presetId})`,
+            originalAssetId,
+            createdAt: now,
+          },
+          backupRecord,
+        ],
+        {
+          originalAssetId,
+          framing: { zoom: 1, offsetX: 50, offsetY: 50 },
+        },
+      );
+
       onUpdateProject((prev) => ({
         ...prev,
         buildEvents: appendBuildEvent(
@@ -250,10 +569,174 @@ export function Lesson3PanoramaStep({
           `${dims.width}×${dims.height} px · ${presetId}`,
         ),
       }));
+
+      // Automatically open framing helper when uploaded aspect differs markedly from chosen target
+      const check = evaluatePanoramaDimensions(dims.width, dims.height, presetId, referenceLevel);
+      if (check.isTooWideWarning || check.isNarrowWarning) {
+        setFramingOpen(true);
+      }
       soundFx.playSuccess();
     } catch (err) {
       setUploadError(
         err instanceof Error ? err.message : 'Не удалось загрузить панораму',
+      );
+      soundFx.playError();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const framingSourceDims = originalDims || previewDims;
+  const framingSourceUrl = originalSrc || previewSrc;
+  const cropPreviewBox = useMemo(() => {
+    if (!framingSourceDims) return null;
+    return computeProportionalCropBox(
+      framingSourceDims.width,
+      framingSourceDims.height,
+      sizing.targetAspectRatio,
+      framingZoom,
+      framingOffsetX,
+      framingOffsetY,
+    );
+  }, [framingSourceDims, sizing.targetAspectRatio, framingZoom, framingOffsetX, framingOffsetY]);
+
+  const handleApplyProportionalFraming = async () => {
+    if (!cropPreviewBox || !activeAssetId) return;
+    setBusy(true);
+    setUploadError('');
+    setFramingNotice('');
+    try {
+      let sourceFile = await restoreOriginalAssetFile({
+        projectId: project.projectId,
+        originalAssetId: originalBackupId || activeAssetId,
+        fallbackAssetId: activeAssetId,
+      });
+      if (!sourceFile && previewSrc) {
+        const res = await fetch(previewSrc);
+        const blob = await res.blob();
+        sourceFile = new File([blob], 'panorama.png', { type: blob.type || 'image/png' });
+      }
+      if (!sourceFile) {
+        throw new Error('Исходный файл панорамы не найден');
+      }
+
+      // Ensure backup exists before replacing active blob
+      let ensuredOriginalId = originalBackupId;
+      let backupRecord: Project['assets'][number] | undefined;
+      if (!ensuredOriginalId) {
+        const saved = await saveOriginalAssetBackup({
+          projectId: project.projectId,
+          targetAssetId: activeAssetId,
+          originalFile: sourceFile,
+          label: activeAssetRecord?.label || `Панорама Уровня 2 (${presetId})`,
+        });
+        ensuredOriginalId = saved.originalAssetId;
+        backupRecord = saved.backupRecord;
+      }
+
+      const framedFile = await renderProportionallyFramedBlob(sourceFile, cropPreviewBox);
+      await saveAssetBlob(project.projectId, activeAssetId, framedFile, framedFile.name);
+      await saveCustomAssetToLibrary({
+        ownerProfileId: project.ownerProfileId || UNASSIGNED_PROFILE_ID,
+        category: 'backgrounds',
+        title: `${customScene.trim() || 'Панорама Уровня 2'} (${presetId})`,
+        tags: [presetId, 'Панорама'],
+        purpose: 'background',
+        materialRole: 'background',
+        blob: framedFile,
+        fileName: framedFile.name,
+        width: cropPreviewBox.outW,
+        height: cropPreviewBox.outH,
+        hasAlpha: false,
+        source: 'lesson3-wizard',
+        aspectPreset: presetId,
+      });
+
+      const updatedRecord: Project['assets'][number] = {
+        ...(activeAssetRecord || {
+          assetId: activeAssetId,
+          purpose: 'background' as const,
+          label: `Панорама Уровня 2 (${presetId})`,
+          createdAt: new Date().toISOString(),
+        }),
+        fileName: framedFile.name,
+        mimeType: 'image/png',
+        size: framedFile.size,
+        width: cropPreviewBox.outW,
+        height: cropPreviewBox.outH,
+        originalAssetId: ensuredOriginalId,
+      };
+      setPreviewDims({ width: cropPreviewBox.outW, height: cropPreviewBox.outH });
+      applyPanoramaToProject(
+        `blob:${activeAssetId}`,
+        activeAssetId,
+        presetId,
+        backupRecord ? [updatedRecord, backupRecord] : [updatedRecord],
+        {
+          originalAssetId: ensuredOriginalId,
+          framing: {
+            zoom: framingZoom,
+            offsetX: framingOffsetX,
+            offsetY: framingOffsetY,
+          },
+        },
+      );
+      setFramingNotice(
+        `Применено пропорциональное кадрирование: ${cropPreviewBox.outW}×${cropPreviewBox.outH} px (без искажения).`,
+      );
+      soundFx.playSuccess();
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Не удалось применить кадрирование',
+      );
+      soundFx.playError();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreOriginal = async () => {
+    if (!originalBackupId || !activeAssetId) return;
+    setBusy(true);
+    setUploadError('');
+    setFramingNotice('');
+    try {
+      const origFile = await restoreOriginalAssetFile({
+        projectId: project.projectId,
+        originalAssetId: originalBackupId,
+      });
+      if (!origFile) {
+        throw new Error('Резервный оригинал панорамы не найден');
+      }
+      const dims = await readImageFileMetadata(origFile);
+      await saveAssetBlob(project.projectId, activeAssetId, origFile, origFile.name);
+      const restoredRecord: Project['assets'][number] = {
+        ...(activeAssetRecord || {
+          assetId: activeAssetId,
+          purpose: 'background' as const,
+          label: `Панорама Уровня 2 (${presetId})`,
+          createdAt: new Date().toISOString(),
+        }),
+        fileName: origFile.name,
+        mimeType: origFile.type || 'image/png',
+        size: origFile.size,
+        width: dims.width,
+        height: dims.height,
+        originalAssetId: originalBackupId,
+      };
+      setPreviewDims({ width: dims.width, height: dims.height });
+      setFramingZoom(1);
+      setFramingOffsetX(50);
+      setFramingOffsetY(50);
+      applyPanoramaToProject(`blob:${activeAssetId}`, activeAssetId, presetId, [restoredRecord], {
+        originalAssetId: originalBackupId,
+        framing: { zoom: 1, offsetX: 50, offsetY: 50 },
+      });
+      setFramingNotice(`Восстановлен исходник ${dims.width}×${dims.height} px.`);
+      soundFx.playClick();
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Не удалось восстановить оригинал',
       );
       soundFx.playError();
     } finally {
@@ -294,103 +777,386 @@ export function Lesson3PanoramaStep({
     });
   };
 
-  const containerAspect = previewDims && previewDims.height > 0 ? previewDims.width / previewDims.height : 4;
-  const maxTravelFactor = Math.max(0, 1 - 1.777 / Math.max(1.777, containerAspect));
+  const activePresetSpec =
+    PANORAMA_ASPECT_PRESETS.find((p) => p.id === presetId) ?? PANORAMA_ASPECT_PRESETS[1];
+  const recommendedMetrics =
+    sizing.presetsWithMetrics.find((m) => m.preset.id === sizing.recommendedPresetId) ??
+    sizing.presetsWithMetrics[1];
+  const isNonRecommendedFormat = presetId !== sizing.recommendedPresetId;
 
   return (
     <div className="space-y-6" data-testid="lesson3-panorama-step">
-      {/* Aspect Preset + Sizing Calculator */}
-      <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
-        <div className="space-y-1">
-          <div className="text-xs font-extrabold text-[#168E86]">
-            Шаг 6 · Широкий фон без растяжения
+      {/* PART 1: Principle Comparison (two visually distinct landscapes) */}
+      <PanoramaPrincipleComparison heroImageSrc={heroUrl} />
+
+      {/* PART 2: Smart Recommendation + Format Selector */}
+      <section
+        data-testid="lesson3-panorama-format-section"
+        className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
+      >
+        <div className="space-y-1.5">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8]">
+            Часть 2 · Формат панорамы
           </div>
-          <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-            Выбери ширину фона для Уровня 2
+          <h3 className="font-display font-extrabold text-xl text-[#1E2E35]">
+            Выбери пропорцию широкого фона для Уровня 2
           </h3>
-          <p className="text-xs text-[#667D82]">
-            Фон сохраняет высоту игрового экрана и плавно движется за героем на всём пути до портала. Можно загрузить свою панораму или выбрать готовую в Библиотеке.
+          <p className="text-sm text-[#384E57] leading-relaxed">
+            <strong>Соотношение сторон</strong> — это то, во сколько раз ширина картинки больше её
+            высоты. Чем длиннее твой уровень, тем шире нужна панорама, чтобы пейзаж не
+            заканчивался раньше времени.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {PANORAMA_ASPECT_PRESETS.map((p) => {
+        {/* Smart Recommendation Banner */}
+        <div
+          data-testid="panorama-smart-recommendation"
+          className="rounded-2xl border border-[#20B5A7]/40 bg-[#EAF8F6] p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm sm:text-base font-extrabold text-[#135954]">
+              <Sparkles className="w-4 h-4 text-[#168E86] shrink-0" />
+              <span>
+                Твой Уровень 2 сейчас занимает {sizing.levelCols} клеток. Мы рекомендуем формат{' '}
+                {sizing.recommendedPresetId}
+              </span>
+            </div>
+            {presetId !== sizing.recommendedPresetId && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setPresetId(sizing.recommendedPresetId);
+                  syncPanoramaMeta({ aspect: sizing.recommendedPresetId });
+                }}
+                className="min-h-[34px] px-3 py-1 rounded-xl bg-white border border-[#20B5A7] text-xs font-extrabold text-[#137972] hover:bg-[#D7F4EF] cursor-pointer"
+              >
+                Выбрать {sizing.recommendedPresetId}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="rounded-xl bg-white/90 border border-[#BFE7E2] px-3.5 py-2.5">
+              <div className="text-[11px] font-bold text-[#667D82]">Длина твоего Уровня 2</div>
+              <div className="font-display font-extrabold text-sm text-[#1E2E35] tabular-nums">
+                {sizing.levelCols} клеток
+              </div>
+            </div>
+            <div className="rounded-xl bg-white/90 border border-[#BFE7E2] px-3.5 py-2.5">
+              <div className="text-[11px] font-bold text-[#667D82]">Рекомендуемый размер</div>
+              <div className="font-display font-extrabold text-sm text-[#137972] tabular-nums">
+                {sizing.recommendedPresetId} · {sizing.recommendedWidthPx}×{sizing.viewportHeight} px
+              </div>
+            </div>
+            <div className="rounded-xl bg-white/90 border border-[#BFE7E2] px-3.5 py-2.5">
+              <div className="text-[11px] font-bold text-[#667D82]">Ожидаемое покрытие маршрута</div>
+              <div className="font-display font-extrabold text-sm text-[#1E2E35] tabular-nums">
+                ~{recommendedMetrics.coveragePercent}% пути (1:1 без обрыва)
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 3 Real Proportional Visual Format Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          {sizing.presetsWithMetrics.map((m) => {
+            const p = m.preset;
             const active = presetId === p.id;
+            const isRecommended = sizing.recommendedPresetId === p.id;
             return (
               <button
                 key={p.id}
                 type="button"
+                data-testid={`panorama-preset-card-${p.id}`}
                 onClick={() => {
                   soundFx.playClick();
                   setPresetId(p.id);
+                  syncPanoramaMeta({ aspect: p.id });
                 }}
-                className={`p-3.5 rounded-2xl border-2 text-left space-y-1 cursor-pointer transition-colors ${
+                className={`p-3.5 rounded-2xl border-2 text-left flex flex-col gap-2.5 cursor-pointer transition-colors ${
                   active
                     ? 'bg-[#F5F2FC] border-[#9679DD]'
                     : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#9679DD]'
                 }`}
               >
-                <div className="font-display font-extrabold text-sm text-[#263D45]">
-                  {p.label}
+                <PanoramaFormatExampleArt presetId={p.id} selected={active} />
+
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-display font-extrabold text-sm text-[#1E2E35]">
+                      {p.label}
+                    </span>
+                    {isRecommended && (
+                      <span className="text-[11px] font-extrabold text-[#137972] bg-[#EAF8F6] px-2 py-0.5 rounded-lg border border-[#20B5A7]/30">
+                        Рекомендуем
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-bold text-[#6E52B8] tabular-nums">
+                    Около {m.equivalentCols} клеток · {m.renderWidthPx}×{m.renderHeightPx} px
+                  </div>
+                  <p className="text-xs text-[#384E57] leading-snug">{p.hint}</p>
                 </div>
-                <div className="text-[11px] font-bold text-[#6E52B8]">
-                  {p.recommendedColsRange}
-                </div>
-                <p className="text-[11px] text-[#667D82] leading-snug">{p.hint}</p>
               </button>
             );
           })}
         </div>
 
-        {/* Calculator Readout */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4">
-          <div>
-            <div className="text-[11px] font-bold text-[#667D82]">Окно игры (камера)</div>
-            <div className="font-display font-extrabold text-base text-[#263D45] tabular-nums">
-              {sizing.viewportWidth}×{sizing.viewportHeight} px
+        {/* Consequence warning if child picks a different format */}
+        {isNonRecommendedFormat && (
+          <div className="rounded-2xl border border-[#F3C54A] bg-[#FFFDF4] p-3.5 space-y-2">
+            <div className="flex items-start gap-2.5 text-xs sm:text-sm text-[#5C4408]">
+              <AlertTriangle className="w-4 h-4 text-[#D99B16] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-extrabold text-[#4C3A0D]">
+                  {sizing.isShorterThanLevel
+                    ? `Формат ${presetId} короче твоего уровня (~${sizing.coveragePercent}% маршрута)`
+                    : sizing.isWiderThanLevel
+                      ? `Формат ${presetId} намного шире твоего уровня (${sizing.coveragePercent}% маршрута)`
+                      : `Выбран формат ${presetId} вместо рекомендованного ${sizing.recommendedPresetId}`}
+                </div>
+                <p className="text-xs leading-relaxed">
+                  {sizing.isShorterThanLevel
+                    ? 'Камера пойдёт по уровню медленнее, и пейзаж раскроется не так широко. Изображение при этом НЕ растягивается.'
+                    : sizing.isWiderThanLevel
+                      ? 'В игре будет видна только часть сверхширокого пейзажа или камера пролистает его быстрее. После загрузки ты сможешь выбрать нужную область без искажения.'
+                      : 'Ты можешь свободно использовать этот формат — мы сохраним правильные пропорции и покажем покрытие на проверке камеры.'}
+                </p>
+              </div>
             </div>
           </div>
-          <div>
-            <div className="text-[11px] font-bold text-[#667D82]">Длина Уровня 2</div>
-            <div className="font-display font-extrabold text-base text-[#263D45] tabular-nums">
-              {sizing.levelCols} кол. · {sizing.levelLengthPx} px
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] font-bold text-[#168E86]">Идеальный размер фона</div>
-            <div className="font-display font-extrabold text-base text-[#168E86] tabular-nums">
-              {sizing.idealRenderWidthPx}×{sizing.idealRenderHeightPx} px
-            </div>
-          </div>
-        </div>
-      </div>
+        )}
 
-      {/* Prompt & Upload */}
-      <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-display font-extrabold text-base text-[#263D45]">
-            Промпт широкой панорамы
-          </div>
+        {/* Secondary Collapsible Technical Reference */}
+        <div className="pt-1">
           <button
             type="button"
-            onClick={() => void handleCopyPrompt()}
-            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/50 text-xs font-extrabold text-[#168E86] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => {
+              soundFx.playClick();
+              setTechHelpOpen((v) => !v);
+            }}
+            className="text-xs font-bold text-[#667D82] hover:text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
           >
-            {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-            <span>{copied ? 'Скопирован!' : 'Скопировать промпт'}</span>
+            <Info className="w-3.5 h-3.5" />
+            <span>Дополнительная справка (точные размеры в пикселях)</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform ${techHelpOpen ? 'rotate-180' : ''}`}
+            />
           </button>
+
+          {techHelpOpen && (
+            <div className="mt-2.5 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div>
+                <div className="font-bold text-[#667D82]">Окно камеры игры</div>
+                <div className="font-display font-extrabold text-sm text-[#263D45] tabular-nums">
+                  {sizing.viewportWidth}×{sizing.viewportHeight} px
+                </div>
+              </div>
+              <div>
+                <div className="font-bold text-[#667D82]">
+                  Длина Уровня 2 ({sizing.levelCols} × {sizing.tileSize} px)
+                </div>
+                <div className="font-display font-extrabold text-sm text-[#263D45] tabular-nums">
+                  {sizing.levelLengthPx} px (пропорция {sizing.levelTargetAspectRatio}:1)
+                </div>
+              </div>
+              <div>
+                <div className="font-bold text-[#168E86]">Расчёт для {presetId}</div>
+                <div className="font-display font-extrabold text-sm text-[#168E86] tabular-nums">
+                  {sizing.idealRenderWidthPx}×{sizing.idealRenderHeightPx} px
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* PART 3: 7-Card Illustrated Themes Gallery */}
+      <section
+        data-testid="lesson3-panorama-themes"
+        className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
+      >
+        <div className="space-y-1">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-[#137972]">
+            Часть 3 · Идеи для пейзажа
+          </div>
+          <h3 className="font-display font-extrabold text-xl text-[#1E2E35]">
+            Выбери тематику панорамы или опиши свой мир
+          </h3>
+          <p className="text-xs sm:text-sm text-[#384E57] leading-relaxed">
+            Это <strong>примеры для вдохновения</strong> — не готовые фоны для вставки, а сюжеты,
+            которые автоматически обновят промпт под твой мир и палитру.
+          </p>
         </div>
 
-        <input
-          type="text"
-          value={customScene}
-          onChange={(e) => setCustomScene(e.target.value)}
-          placeholder="Что видно на панораме? Например: от древних руин через мост к светящейся башне"
-          className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm text-[#263D45]"
-        />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {PANORAMA_THEME_IDEAS.map((idea) => {
+            const active = selectedThemeId === idea.id;
+            return (
+              <button
+                key={idea.id}
+                type="button"
+                data-testid={`panorama-theme-card-${idea.id}`}
+                onClick={() => {
+                  soundFx.playClick();
+                  setSelectedThemeId(idea.id);
+                  syncPanoramaMeta({ themeId: idea.id });
+                }}
+                className={`p-3 rounded-2xl border-2 text-left flex flex-col gap-2.5 cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[#EAF8F6] border-[#20B5A7]'
+                    : 'bg-[#F8FBFA] border-[#DFE9E7] hover:border-[#20B5A7]'
+                }`}
+              >
+                {idea.imageSrc ? (
+                  <div className="w-full aspect-video rounded-xl overflow-hidden border border-[#DFE9E7] bg-[#162B31]">
+                    <img
+                      src={idea.imageSrc}
+                      alt={idea.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <PanoramaCustomThemeArtwork />
+                )}
 
-        <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 text-xs text-[#263D45] leading-relaxed select-all">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-display font-extrabold text-sm text-[#1E2E35]">
+                      {idea.title}
+                    </span>
+                    {active && <CheckCircle2 className="w-4 h-4 text-[#168E86] shrink-0" />}
+                  </div>
+                  <p className="text-xs text-[#384E57] leading-snug">{idea.description}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="panorama-custom-scene-input"
+            className="block text-xs font-extrabold text-[#263D45]"
+          >
+            Свои детали пейзажа (необязательно):
+          </label>
+          <input
+            id="panorama-custom-scene-input"
+            type="text"
+            value={customScene}
+            onChange={(e) => {
+              const val = e.target.value;
+              setCustomScene(val);
+              syncPanoramaMeta({ customScene: val });
+            }}
+            placeholder="Например: от тихой берёзовой опушки через старый акведук к светящемуся кристаллу на горизонте"
+            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm text-[#263D45] focus:outline-none focus:border-[#20B5A7]"
+          />
+        </div>
+      </section>
+
+      {/* PART 4: Prompt Builder & Google Flow */}
+      <section
+        data-testid="lesson3-panorama-prompt-section"
+        className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#137972]">
+              Часть 4 · Генерация панорамы
+            </div>
+            <h3 className="font-display font-extrabold text-xl text-[#1E2E35]">
+              Готовый промпт для Google Flow
+            </h3>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="copy-panorama-prompt-btn"
+              onClick={() => void handleCopyPrompt()}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/50 text-xs sm:text-sm font-extrabold text-[#137972] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              <span>{copied ? 'Промпт скопирован!' : 'Скопировать промпт'}</span>
+            </button>
+
+            <a
+              href={PANORAMA_FLOW_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="open-google-flow-panorama-btn"
+              onClick={() => soundFx.playClick()}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#9679DD] hover:bg-[#7E5FD0] text-white text-xs sm:text-sm font-display font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <span>Открыть Google Flow</span>
+              <ExternalLink className="w-4 h-4" />
+            </a>
+          </div>
+        </div>
+
+        <div
+          data-testid="panorama-prompt-box"
+          className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 text-xs sm:text-sm text-[#263D45] leading-relaxed select-all"
+        >
           {promptText}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-2 text-xs text-[#2D434C]">
+            <div className="font-display font-extrabold text-sm text-[#1E2E35]">
+              Как быстро сгенерировать фон:
+            </div>
+            <ol className="list-decimal pl-4 space-y-1.5 leading-relaxed">
+              <li>Нажми «Скопировать промпт» и перейди в Google Flow.</li>
+              <li>{activePresetSpec.flowTip}</li>
+              <li>
+                Проверь, чтобы на картинке был только дальний пейзаж без платформ, героя, врагов и
+                текста.
+              </li>
+              <li>Сохрани картинку и загрузи её в следующем блоке.</li>
+            </ol>
+          </div>
+
+          <div
+            data-testid="panorama-age-restriction-notice"
+            className="rounded-2xl border border-[#F3C54A]/80 bg-[#FFFDF4] p-4 flex items-start gap-2.5 text-xs text-[#5C4408]"
+          >
+            <ShieldAlert className="w-5 h-5 text-[#D99B16] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-display font-extrabold text-sm text-[#4C3A0D]">
+                Возрастное ограничение 18+
+              </div>
+              <p className="leading-relaxed">
+                В сервисе Google Flow действует возрастное ограничение <strong>18+</strong>. Если
+                тебе меньше 18 лет, генерацию изображения по твоему промпту выполняет наставник или
+                взрослый в рамках разрешённого использования.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* PART 5: Upload, Dimension Check & Proportional Framing */}
+      <section
+        ref={framingSectionRef}
+        data-testid="lesson3-panorama-upload-section"
+        className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
+      >
+        <div className="space-y-1">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-[#137972]">
+            Часть 5 · Загрузка и подготовка панорамы
+          </div>
+          <h3 className="font-display font-extrabold text-xl text-[#1E2E35]">
+            Загрузи готовую панораму или выбери из библиотеки
+          </h3>
+          <p className="text-xs sm:text-sm text-[#384E57]">
+            Студия проверит реальные размеры изображения, сохранит резервный оригинал и никогда не
+            растянет картинку непропорционально.
+          </p>
         </div>
 
         <input
@@ -414,7 +1180,7 @@ export function Lesson3PanoramaStep({
             className="min-h-[44px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white font-display font-bold text-xs sm:text-sm inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Upload className="w-4 h-4" />
-            <span>{l3?.customPanoramaRef ? 'Заменить панораму' : 'Загрузить панораму'}</span>
+            <span>{activePanoramaRef ? 'Заменить панораму' : 'Загрузить панораму'}</span>
           </button>
 
           <button
@@ -428,6 +1194,24 @@ export function Lesson3PanoramaStep({
             <FolderOpen className="w-4 h-4 text-[#168E86]" />
             <span>Выбрать из библиотеки</span>
           </button>
+
+          {previewSrc && activeAssetId && (
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setFramingOpen((v) => !v);
+              }}
+              className={`min-h-[44px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                framingOpen
+                  ? 'bg-[#F5F2FC] border-[#9679DD] text-[#5B40A4]'
+                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
+              }`}
+            >
+              <Crop className="w-4 h-4" />
+              <span>{framingOpen ? 'Скрыть подгонку области' : 'Подогнать область без искажения'}</span>
+            </button>
+          )}
         </div>
 
         {uploadError && (
@@ -437,124 +1221,172 @@ export function Lesson3PanoramaStep({
           </div>
         )}
 
-        {previewSrc && (
-          <div
-            className={`p-3 rounded-2xl border text-xs font-semibold flex items-center gap-2 ${
-              dimsFeedback.isNarrowWarning
-                ? 'bg-[#FFF9E8] border-[#F3C54A] text-[#6E5109]'
-                : 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#168E86]'
-            }`}
-          >
-            {dimsFeedback.isNarrowWarning ? (
-              <AlertTriangle className="w-4 h-4 shrink-0 text-[#D99B16]" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-            )}
-            <span>{dimsFeedback.message}</span>
+        {framingNotice && (
+          <div className="p-3 rounded-xl bg-[#EAF8F6] border border-[#20B5A7]/50 text-xs font-bold text-[#135954] flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#168E86]" />
+            <span>{framingNotice}</span>
           </div>
         )}
-      </div>
 
-      {/* Live Aspect-Preserving Scroll Preview */}
-      <div className="rounded-3xl border border-[#DFE9E7] bg-[#F8FBFA] p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-display font-extrabold text-sm text-[#263D45]">
-            Живой просмотр прокрутки камеры (16:9 без растяжения)
-          </div>
-          {previewSrc && (
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                setAutoPan((v) => !v);
-              }}
-              className="min-h-[36px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              {autoPan ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>{autoPan ? 'Пауза обзора' : 'Автопрокрутка'}</span>
-            </button>
-          )}
-        </div>
-
-        <div className="space-y-1.5" data-testid="lesson3-panorama-contrast">
-          <div className="text-xs font-extrabold text-[#263D45]">
-            Выразительность фона (влияет только на задний фон, персонаж и платформы остаются яркими)
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            {(
-              [
-                { id: 'natural', label: 'Естественный', hint: 'Как нарисовано' },
-                { id: 'softer', label: 'Мягче', hint: 'Спокойнее для глаз' },
-                { id: 'lighter', label: 'Светлее', hint: 'Чётче читается герой' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                data-testid={`panorama-contrast-${opt.id}`}
-                onClick={() => updatePanoramaContrast(opt.id)}
-                className={`p-2.5 rounded-xl border text-left cursor-pointer transition-colors ${
-                  activeContrast === opt.id
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                    : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                }`}
-              >
-                <div className="text-xs font-extrabold">{opt.label}</div>
-                <div className="text-[10px] text-[#667D82]">{opt.hint}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {previewSrc ? (
+        {previewSrc && previewDims && (
           <div className="space-y-3">
-            <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-[#DFE9E7] bg-[#162B31]">
-              <img
-                src={previewSrc}
-                alt="Превью панорамы Уровня 2"
-                className="absolute top-0 left-0 h-full w-auto max-w-none select-none pointer-events-none"
-                style={{
-                  transform: `translateX(-${(scrollPct * maxTravelFactor).toFixed(2)}%)`,
-                }}
-              />
-              {contrastVeil.alpha > 0 && (
-                <div
-                  data-testid="panorama-contrast-veil"
-                  className="absolute inset-0 pointer-events-none"
-                  style={{ backgroundColor: contrastVeil.color }}
-                />
+            <div
+              className={`p-3.5 rounded-2xl border text-xs sm:text-sm font-semibold flex items-start gap-2.5 ${
+                dimsFeedback.isNarrowWarning
+                  ? 'bg-[#FFF9E8] border-[#F3C54A] text-[#6E5109]'
+                  : dimsFeedback.isTooWideWarning
+                    ? 'bg-[#F5F2FC] border-[#9679DD]/50 text-[#43346D]'
+                    : 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#135954]'
+              }`}
+            >
+              {dimsFeedback.isNarrowWarning || dimsFeedback.isTooWideWarning ? (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#D99B16]" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#168E86]" />
               )}
+              <div className="space-y-1">
+                <div>{dimsFeedback.message}</div>
+                <div className="text-[11px] font-bold opacity-85 tabular-nums">
+                  Загружено: {previewDims.width}×{previewDims.height} px ({dimsFeedback.aspectRatio}:1) ·
+                  На экране 540 px: ширина {dimsFeedback.renderedWidthAt540} px (уровень{' '}
+                  {sizing.levelLengthPx} px)
+                </div>
+              </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <span className="text-[11px] font-bold text-[#667D82] whitespace-nowrap">
-                Позиция камеры:
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(scrollPct)}
-                onChange={(e) => {
-                  setAutoPan(false);
-                  setScrollPct(Number(e.target.value));
-                }}
-                className="flex-1 accent-[#20B5A7]"
-              />
-              <span className="text-[11px] font-bold text-[#263D45] tabular-nums w-10 text-right">
-                {Math.round(scrollPct)}%
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="aspect-video rounded-2xl border border-dashed border-[#B7D1CD] bg-white flex flex-col items-center justify-center gap-2 p-6 text-center">
-            <ImageIcon className="w-8 h-8 text-[#20B5A7]" />
-            <p className="text-xs text-[#667D82] max-w-md">
-              Загрузи широкую панораму или выбери фон из Библиотеки — здесь сразу появится плавная горизонтальная прокрутка.
-            </p>
+            {/* Proportional Framing / Cropping Preview (visible on demand) */}
+            {framingOpen && framingSourceUrl && framingSourceDims && cropPreviewBox && (
+              <div
+                data-testid="panorama-proportional-framing"
+                className="rounded-2xl border border-[#9679DD]/40 bg-[#FAF8FE] p-4 space-y-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-display font-extrabold text-sm text-[#263D45]">
+                      Подгонка области под формат {presetId} (пропорции сохраняются)
+                    </div>
+                    <p className="text-xs text-[#667D82]">
+                      Зелёная рамка — область, которая останется в игре. Затемнённые края не
+                      обрежутся без твоего подтверждения.
+                    </p>
+                  </div>
+                  {originalBackupId && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRestoreOriginal()}
+                      className="min-h-[36px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Восстановить оригинал</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Visual crop rectangle overlay on source image */}
+                <div className="relative w-full max-w-2xl mx-auto rounded-xl overflow-hidden border border-[#DFE9E7] bg-[#162B31]">
+                  <img
+                    src={framingSourceUrl}
+                    alt="Исходная панорама для кадрирования"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-auto block select-none"
+                  />
+                  {/* Dim overlay outside crop box using box-shadow trick */}
+                  <div
+                    className="absolute border-2 border-[#20B5A7] pointer-events-none"
+                    style={{
+                      left: `${(cropPreviewBox.sx / framingSourceDims.width) * 100}%`,
+                      top: `${(cropPreviewBox.sy / framingSourceDims.height) * 100}%`,
+                      width: `${(cropPreviewBox.sw / framingSourceDims.width) * 100}%`,
+                      height: `${(cropPreviewBox.sh / framingSourceDims.height) * 100}%`,
+                      boxShadow: '0 0 0 9999px rgba(22, 43, 49, 0.58)',
+                    }}
+                  >
+                    <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-[#20B5A7] text-white text-[10px] font-extrabold">
+                      Активная область {cropPreviewBox.outW}×{cropPreviewBox.outH}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <label className="space-y-1 block">
+                    <span className="font-bold text-[#263D45] flex justify-between">
+                      <span>Масштаб (без растяжения)</span>
+                      <span className="tabular-nums">{framingZoom.toFixed(2)}×</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={1.8}
+                      step={0.05}
+                      value={framingZoom}
+                      onChange={(e) => setFramingZoom(Number(e.target.value))}
+                      className="w-full accent-[#9679DD]"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold text-[#263D45] flex justify-between">
+                      <span>Сдвиг по горизонтали</span>
+                      <span className="tabular-nums">{framingOffsetX}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={framingOffsetX}
+                      onChange={(e) => setFramingOffsetX(Number(e.target.value))}
+                      className="w-full accent-[#9679DD]"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold text-[#263D45] flex justify-between">
+                      <span>Высота горизонта</span>
+                      <span className="tabular-nums">{framingOffsetY}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={framingOffsetY}
+                      onChange={(e) => setFramingOffsetY(Number(e.target.value))}
+                      className="w-full accent-[#9679DD]"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleApplyProportionalFraming()}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#9679DD] hover:bg-[#7E5FD0] text-white font-display font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Crop className="w-4 h-4" />
+                    <span>Применить область без искажения</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
-      </div>
+      </section>
+
+      {/* PART 6: Live Camera Movement Check & Contrast Modes */}
+      <PanoramaCameraChecker
+        previewSrc={previewSrc}
+        previewDims={previewDims}
+        sizing={sizing}
+        dimsFeedback={dimsFeedback}
+        contrastVeil={contrastVeil}
+        activeContrast={activeContrast}
+        onChangeContrast={updatePanoramaContrast}
+        heroImageSrc={heroUrl}
+        onScrollVerified={() => syncPanoramaMeta({ cameraChecked: true })}
+        onRequestFramingFocus={() => {
+          setFramingOpen(true);
+          framingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }}
+      />
 
       <UnifiedAssetLibraryModal
         isOpen={libraryOpen}
@@ -567,11 +1399,14 @@ export function Lesson3PanoramaStep({
           setLibraryOpen(false);
           const nextPreset = entry.aspectPreset || presetId;
           setPresetId(nextPreset);
+          setFramingZoom(1);
+          setFramingOffsetX(50);
+          setFramingOffsetY(50);
           applyPanoramaToProject(
             ref,
             assetRecord?.assetId || entry.id,
             nextPreset,
-            assetRecord,
+            assetRecord ? [assetRecord] : undefined,
           );
         }}
       />

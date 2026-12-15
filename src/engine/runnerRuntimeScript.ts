@@ -236,7 +236,9 @@ export const STANDALONE_RUNNER_JS = `
       }
       else if (eventName === 'obstacle_hit' || eventName === 'player_damage' || eventName === 'life_lost') {
         if (preset === 'hit-break') { playNoise(0.14, 0, v * 1.05, 1600, 260, 'bandpass'); playTone(210, 0.14, 0, v * 0.9, 'square', 85); }
-        else playTone(preset === 'damage-zap' ? 240 : 190, 0.18, 0, v * 1.1, 'sawtooth', 85);
+        else if (preset === 'damage-zap') { playTone(340, 0.16, 0, v * 1.0, 'square', 110); playTone(520, 0.12, 0.02, v * 0.65, 'triangle', 180); }
+        else if (preset === 'damage-soft') { playTone(392, 0.13, 0, v * 0.85, 'sine', 294); playTone(294, 0.18, 0.09, v * 0.75, 'triangle', 220); }
+        else { playTone(185, 0.17, 0, v * 1.15, 'sawtooth', 75); playNoise(0.08, 0, v * 0.65, 1100, 260, 'lowpass'); }
       }
       else if (eventName === 'bomb_warning') {
         playTone(880, 0.08, 0, v * 0.85, 'square', 660);

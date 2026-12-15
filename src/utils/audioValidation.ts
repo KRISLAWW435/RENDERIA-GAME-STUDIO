@@ -3,7 +3,7 @@ export interface AudioValidationResult {
   error?: string;
   fileName: string;
   mimeType: string;
-  formatLabel: 'MP3' | 'WAV' | 'AUDIO';
+  formatLabel: 'MP3' | 'WAV' | 'OGG' | 'M4A' | 'AUDIO';
   sizeBytes: number;
   durationSec: number;
   loopSmooth: boolean;
@@ -14,7 +14,7 @@ export const MAX_AUDIO_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
 
 export function isSupportedMusicOrSfxFile(file: Pick<File, 'name' | 'type'>): {
   supported: boolean;
-  formatLabel: 'MP3' | 'WAV' | 'AUDIO';
+  formatLabel: 'MP3' | 'WAV' | 'OGG' | 'M4A' | 'AUDIO';
 } {
   const name = (file.name || '').toLowerCase();
   const mime = (file.type || '').toLowerCase();
@@ -28,6 +28,23 @@ export function isSupportedMusicOrSfxFile(file: Pick<File, 'name' | 'type'>): {
     mime === 'audio/wave'
   ) {
     return { supported: true, formatLabel: 'WAV' };
+  }
+  if (
+    name.endsWith('.ogg') ||
+    name.endsWith('.oga') ||
+    mime === 'audio/ogg' ||
+    mime === 'application/ogg'
+  ) {
+    return { supported: true, formatLabel: 'OGG' };
+  }
+  if (
+    name.endsWith('.m4a') ||
+    mime === 'audio/mp4' ||
+    mime === 'audio/x-m4a' ||
+    mime === 'audio/m4a' ||
+    mime === 'audio/aac'
+  ) {
+    return { supported: true, formatLabel: 'M4A' };
   }
   return { supported: false, formatLabel: 'AUDIO' };
 }
@@ -96,7 +113,7 @@ export async function validateUploadedAudioFile(file: File): Promise<AudioValida
   if (!supported) {
     return {
       valid: false,
-      error: 'Поддерживаются только аудиофайлы формата MP3 или WAV (не загружай плагины .fmx).',
+      error: 'Поддерживаются только аудиофайлы формата MP3, WAV, OGG или M4A (не загружай плагины .fmx).',
       fileName: file.name,
       mimeType: file.type || '',
       formatLabel,
@@ -143,12 +160,20 @@ export async function validateUploadedAudioFile(file: File): Promise<AudioValida
         const arrayBuffer = await file.arrayBuffer();
         ctx = new AudioCtxCtor();
         const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+        const fallbackMime =
+          formatLabel === 'WAV'
+            ? 'audio/wav'
+            : formatLabel === 'OGG'
+              ? 'audio/ogg'
+              : formatLabel === 'M4A'
+                ? 'audio/mp4'
+                : 'audio/mpeg';
         if (!decoded || decoded.length === 0 || decoded.duration <= 0.03) {
           return {
             valid: false,
             error: 'В файле не обнаружена корректная звуковая дорожка.',
             fileName: file.name,
-            mimeType: file.type || (formatLabel === 'WAV' ? 'audio/wav' : 'audio/mpeg'),
+            mimeType: file.type || fallbackMime,
             formatLabel,
             sizeBytes: file.size,
             durationSec: 0,
@@ -159,7 +184,7 @@ export async function validateUploadedAudioFile(file: File): Promise<AudioValida
         return {
           valid: true,
           fileName: file.name,
-          mimeType: file.type || (formatLabel === 'WAV' ? 'audio/wav' : 'audio/mpeg'),
+          mimeType: file.type || fallbackMime,
           formatLabel,
           sizeBytes: file.size,
           durationSec: Number(decoded.duration.toFixed(2)),
@@ -169,7 +194,7 @@ export async function validateUploadedAudioFile(file: File): Promise<AudioValida
       } catch {
         return {
           valid: false,
-          error: 'Не удалось расшифровать аудиофайл. Проверь, что это настоящий MP3 или WAV.',
+          error: 'Не удалось расшифровать аудиофайл. Проверь, что это настоящий MP3, WAV, OGG или M4A.',
           fileName: file.name,
           mimeType: file.type || '',
           formatLabel,
@@ -185,10 +210,19 @@ export async function validateUploadedAudioFile(file: File): Promise<AudioValida
     }
   }
 
+  const fallbackMime =
+    formatLabel === 'WAV'
+      ? 'audio/wav'
+      : formatLabel === 'OGG'
+        ? 'audio/ogg'
+        : formatLabel === 'M4A'
+          ? 'audio/mp4'
+          : 'audio/mpeg';
+
   return {
     valid: true,
     fileName: file.name,
-    mimeType: file.type || (formatLabel === 'WAV' ? 'audio/wav' : 'audio/mpeg'),
+    mimeType: file.type || fallbackMime,
     formatLabel,
     sizeBytes: file.size,
     durationSec: 1,

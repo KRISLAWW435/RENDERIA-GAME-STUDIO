@@ -9,7 +9,6 @@ import {
   Eraser,
   Eye,
   Flag,
-  FolderOpen,
   Grid3x3,
   Hand,
   Heart,
@@ -169,6 +168,7 @@ interface TilemapEditorProps {
   project: Project;
   level: RunnerLevelConfig;
   levelIndex: number;
+  onSelectLevelIndex?: (idx: number) => void;
   onUpdateLevel: (
     patch: Partial<RunnerLevelConfig>,
     eventLabel?: string,
@@ -347,6 +347,7 @@ export function TilemapEditor({
   project,
   level,
   levelIndex,
+  onSelectLevelIndex,
   onUpdateLevel,
   onUpdateLives,
   onUpdateHeroConfig,
@@ -366,7 +367,6 @@ export function TilemapEditor({
   onExitFullscreen,
   onLevelCompleted,
   onPlayProgressExtra,
-  onOpenAssetLibrary,
   saveStatus = 'saved',
   onSaveRequest,
   onUpdateProject,
@@ -687,6 +687,13 @@ export function TilemapEditor({
   const [selectedPlaced, setSelectedPlaced] = useState<SelectedPlacedTarget | null>(null);
   const [dragMoveTarget, setDragMoveTarget] = useState<{ col: number; row: number } | null>(null);
   const [hoverCell, setHoverCell] = useState<{ col: number; row: number } | null>(null);
+
+  useEffect(() => {
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedPlaced(null);
+    setDragMoveTarget(null);
+  }, [levelIndex]);
   const [spacePanHeld, setSpacePanHeld] = useState(false);
   const [viewportScroll, setViewportScroll] = useState({
     scrollLeft: 0,
@@ -3885,6 +3892,37 @@ export function TilemapEditor({
                 {level.name || `Уровень ${levelIndex + 1}`} · {currentWorldName}
               </span>
             </div>
+
+            {project.runnerGame.levels.length > 1 && onSelectLevelIndex && (
+              <div
+                data-testid="editor-level-switcher"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] shrink-0"
+              >
+                {project.runnerGame.levels.map((lvlItem, idx) => {
+                  const isActiveLvl = idx === levelIndex;
+                  return (
+                    <button
+                      key={lvlItem.id || `lvl-${idx}`}
+                      type="button"
+                      data-testid={`editor-level-switch-${idx}`}
+                      title={`Переключиться на ${lvlItem.name || `Уровень ${idx + 1}`}`}
+                      onClick={() => {
+                        if (isActiveLvl) return;
+                        soundFx.playClick();
+                        onSelectLevelIndex(idx);
+                      }}
+                      className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[11px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-all ${
+                        isActiveLvl
+                          ? 'bg-[#20B5A7] text-white shadow-2xs'
+                          : 'text-[#4C656C] hover:bg-white hover:text-[#263D45]'
+                      }`}
+                    >
+                      Ур. {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Zone 2 (Center): Core Tools + Undo/Redo + Zoom/Grid/Fit + Rules/HUD + Overflow Menu */}
@@ -4084,19 +4122,6 @@ export function TilemapEditor({
                     <SlidersHorizontal className="w-3.5 h-3.5 text-[#168E86]" />
                     <span>Настройки, яркость фона и сброс</span>
                   </button>
-                  {onOpenAssetLibrary && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onOpenAssetLibrary('backgrounds');
-                      }}
-                      className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5 text-[#168E86]" />
-                      <span>Библиотека ассетов</span>
-                    </button>
-                  )}
 
                   <div className="my-1 border-t border-[#EDF3F2]" />
                   <div className="px-2.5 pt-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#667D82]">
@@ -5287,37 +5312,13 @@ export function TilemapEditor({
                               }
                               onOpenCustomCreator(cfg.category);
                             }}
-                            className={`${onOpenAssetLibrary ? '' : 'col-span-2'} min-h-[34px] px-2.5 py-1.5 rounded-xl border border-dashed border-[#20B5A7] bg-[#EAF8F6]/80 hover:bg-[#EAF8F6] text-[#116E67] text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors`}
+                            className="col-span-2 min-h-[34px] px-2.5 py-1.5 rounded-xl border border-dashed border-[#20B5A7] bg-[#EAF8F6]/80 hover:bg-[#EAF8F6] text-[#116E67] text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
                           >
                             <Plus className="w-3.5 h-3.5 shrink-0" />
                             <span>{cfg.label.replace(/^\+\s*/, '')}</span>
                           </button>
                         );
                       })()}
-
-                    {onOpenAssetLibrary && (
-                      <button
-                        type="button"
-                        data-testid="palette-open-library-btn"
-                        title="Выбрать объект из общей библиотеки"
-                        onClick={() => {
-                          soundFx.playClick();
-                          const catMap: Record<LevelEditorLibraryTab, LibraryCategoryId> = {
-                            blocks: 'platforms',
-                            decor: 'decorations',
-                            bonuses: 'bonuses',
-                            hazards: 'platforms',
-                            enemies: 'enemies',
-                            'my-materials': 'platforms',
-                          };
-                          onOpenAssetLibrary(catMap[effectiveCatalogTab] ?? 'platforms');
-                        }}
-                        className={`${onOpenCustomCreator ? '' : 'col-span-2'} min-h-[34px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#20B5A7] hover:bg-[#EAF8F6]/50 text-[#116E67] text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors`}
-                      >
-                        <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                        <span>Библиотека</span>
-                      </button>
-                    )}
 
                     {currentTabItems.map((item) => {
                       const selected = activeTool === 'brush' && selectedBrush.ref === item.ref;

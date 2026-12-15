@@ -20,8 +20,8 @@ import {
   Wand2,
   Zap,
 } from 'lucide-react';
-import menuWorldImg from '../../../assets/images/sound_menu_world_scene_1797329422461.jpg';
-import levelWorldImg from '../../../assets/images/sound_level_adventure_scene_1797329421102.jpg';
+import menuWorldImg from '../../../assets/images/casual_game_splash_scene_1796057915451.jpg';
+import levelWorldImg from '../../../assets/images/pano_theme_magic_forest_1797327009127.jpg';
 import { resolvePresetAssetDataUrlAsync } from '../../../assets/starterLibrary';
 import {
   MUSIC_PRESETS,
@@ -50,6 +50,7 @@ import { clampHeroGameplayConfig } from '../../../utils/heroConfig';
 import {
   MUSIC_MOOD_OPTIONS,
   MUSIC_STYLE_OPTIONS,
+  MUSIC_TARGET_OPTIONS,
   MUSIC_TEMPO_OPTIONS,
   buildMusicGenerationPrompt,
 } from '../../../utils/soundPromptBuilder';
@@ -614,6 +615,10 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
         studioAudio.startMusic(scenePhase === 'menu' ? nextMenu : nextGame);
       }
     }
+  };
+
+  const handleSelectMusicMode = (mode: 'single' | 'dual') => {
+    handleSelectMusicRole(mode === 'single' ? 'both' : focusedDualSlot);
   };
 
   const handleAssignTrack = (slot: MusicSlotTarget, trackId: string, label?: string) => {
@@ -1503,7 +1508,42 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="space-y-1.5 text-xs">
+              <span className="font-extrabold text-[#263D45] block">
+                Для чего создаёшь музыку (можно сделать для меню и уровня отдельно):
+              </span>
+              <div
+                data-testid="music-role-buttons"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+              >
+                {MUSIC_TARGET_OPTIONS.map((tg) => {
+                  const active = selectedMusicChoice === tg.id;
+                  return (
+                    <button
+                      key={tg.id}
+                      type="button"
+                      data-testid={`music-role-btn-${tg.id}`}
+                      onClick={() => handleSelectMusicRole(tg.id)}
+                      className={`p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer space-y-0.5 ${
+                        active
+                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] ring-2 ring-[#20B5A7]/20'
+                          : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5 font-extrabold text-xs">
+                        <span>{tg.label}</span>
+                        {active && <CheckCircle2 className="w-3.5 h-3.5 text-[#168E86] shrink-0" />}
+                      </div>
+                      <div className="text-[11px] font-medium text-[#597278] leading-snug">
+                        {tg.hint}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="block space-y-1 text-xs">
                 <span className="font-extrabold text-[#263D45]">Стиль музыки</span>
                 <select
@@ -1529,25 +1569,6 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
                   {MUSIC_TEMPO_OPTIONS.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="block space-y-1 text-xs">
-                <span className="font-extrabold text-[#263D45]">Для какого экрана</span>
-                <select
-                  value={musicIdea.target}
-                  onChange={(e) =>
-                    commitMusicIdea({
-                      target: e.target.value as Lesson3MusicIdeaState['target'],
-                    })
-                  }
-                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-white font-bold text-[#263D45]"
-                >
-                  {MUSIC_TARGET_OPTIONS.map((tg) => (
-                    <option key={tg.id} value={tg.id}>
-                      {tg.label}
                     </option>
                   ))}
                 </select>
@@ -1613,30 +1634,46 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
             </p>
           </div>
 
-          {/* Step-by-step instructions on how to generate & upload music */}
+          {/* Step-by-step instructions on how to generate & download MP3 music */}
           <div
             data-testid="music-generation-instructions"
-            className="rounded-2xl bg-white/90 border border-[#DFE9E7] p-3.5 space-y-2"
+            className="rounded-2xl bg-white/90 border border-[#DFE9E7] p-3.5 space-y-3"
           >
             <div className="text-xs font-extrabold text-[#263D45]">
-              Как создать свою музыку и добавить её в игру:
+              Как создать свою музыку в Google Flow Music и скачать её в MP3:
             </div>
-            <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs text-[#4C656C]">
-              {FLOW_MUSIC_GUIDE_STEPS.map((st) => (
-                <li
-                  key={st.stepNumber}
-                  className="rounded-xl bg-[#F8FBFA] border border-[#EDF3F2] p-2.5 flex items-start gap-2"
-                >
-                  <span className="w-5 h-5 rounded-full bg-[#20B5A7] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
-                    {st.stepNumber}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="font-extrabold text-[#263D45]">{st.title}</div>
-                    <div className="leading-snug mt-0.5">{st.description}</div>
-                  </div>
-                </li>
-              ))}
-            </ol>
+            <div className="grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-3 items-start">
+              <ol className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[#4C656C]">
+                {FLOW_MUSIC_GUIDE_STEPS.map((st) => (
+                  <li
+                    key={st.stepNumber}
+                    className="rounded-xl bg-[#F8FBFA] border border-[#EDF3F2] p-2.5 flex items-start gap-2"
+                  >
+                    <span className="w-5 h-5 rounded-full bg-[#20B5A7] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                      {st.stepNumber}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-[#263D45]">{st.title}</div>
+                      <div className="leading-snug mt-0.5">{st.description}</div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+
+              <div className="rounded-xl border border-[#DFE9E7] bg-[#131922] overflow-hidden shadow-xs">
+                <img
+                  src={flowScreenshotSrc}
+                  alt="Как скачать MP3 в Google Flow Music: нажми на три точки (•••) → Download → MP3"
+                  data-testid="flow-music-download-screenshot"
+                  className="w-full h-auto max-h-56 object-cover object-center"
+                />
+                <div className="px-3 py-2 bg-[#1D2733] text-[11px] font-bold text-[#D7ECE9] leading-snug">
+                  Когда трек будет готов: нажми на три точки (<strong className="text-white">•••</strong>) →{' '}
+                  <strong className="text-[#4AE0D2]">Download</strong> → выбери{' '}
+                  <strong className="text-[#F3C54A]">MP3</strong>.
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1773,24 +1810,37 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
         )}
       </section>
 
-      {/* PART 2: Звук атаки персонажа (все доступные звуки ближней и дальней атаки) */}
+      {/* PART 2: Звук атаки персонажа (синхронизировано с типом атаки из Шага 2 + живое превью) */}
       <section
         data-testid="lesson3-sound-attack-section"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-5"
       >
-        <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-5 items-center">
-          <div className="space-y-2">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8]">
-              Шаг 2 · Звуковой эффект атаки
+        <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] gap-5 items-center">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8]">
+                Шаг 2 · Звуковой эффект атаки
+              </span>
+              <span
+                data-testid="step2-attack-sync-badge"
+                className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-lg ${
+                  heroUsesRanged
+                    ? 'bg-[#F5F1FD] text-[#5C41A8] border border-[#9679DD]/40'
+                    : 'bg-[#EAF8F6] text-[#116E67] border border-[#20B5A7]/40'
+                }`}
+              >
+                {heroUsesRanged ? 'Выбрано в Шаге 2: Дальний выстрел' : 'Выбрано в Шаге 2: Ближний удар'}
+              </span>
             </div>
             <h3 className="font-display font-extrabold text-2xl text-[#263D45]">
               Выбери звук атаки персонажа
             </h3>
             <p className="text-sm sm:text-base text-[#4C656C] leading-relaxed">
-              Когда герой наносит ближний удар или стреляет на расстоянии, в игре звучит выбранный
-              эффект. Послушай все варианты и выбери звук, который лучше всего подходит твоему герою!
+              {heroUsesRanged
+                ? 'На предыдущих шагах ты выбрал дальнюю атаку. Послушай варианты выстрела и проверь, как твой герой атакует со звуком на живом превью!'
+                : 'На предыдущих шагах ты выбрал ближнюю атаку. Послушай варианты удара и проверь, как твой герой атакует со звуком на живом превью!'}
             </p>
-            <div className="pt-1">
+            <div className="pt-1 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 data-testid="upload-custom-attack-sfx-btn"
@@ -1803,52 +1853,235 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
                 <Upload className="w-3.5 h-3.5" />
                 <span>Загрузить свой звук атаки (MP3 / WAV)</span>
               </button>
+              <button
+                type="button"
+                data-testid="attack-live-preview-btn"
+                onClick={() => {
+                  studioAudio.updateConfig({ ...audio, enabled: true }, customAudioUrlsRef.current);
+                  if (activeAttackPresetId !== 'none') {
+                    studioAudio.playSfx(activeAttackEvent, activeAttackPresetId);
+                  } else {
+                    soundFx.playClick();
+                  }
+                  triggerAttackPreviewVisual(activeAttackSlot);
+                }}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-xs"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Проверить атаку со звуком</span>
+              </button>
             </div>
           </div>
 
-          <div className="rounded-2xl overflow-hidden border border-[#DFE9E7] h-40 sm:h-44 relative bg-[#1D2D35]">
+          {/* Live Animated Hero Attack Preview Stage */}
+          <div
+            data-testid="lesson3-attack-live-preview"
+            onClick={() => {
+              studioAudio.updateConfig({ ...audio, enabled: true }, customAudioUrlsRef.current);
+              if (activeAttackPresetId !== 'none') {
+                studioAudio.playSfx(activeAttackEvent, activeAttackPresetId);
+              } else {
+                soundFx.playClick();
+              }
+              triggerAttackPreviewVisual(activeAttackSlot);
+            }}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                studioAudio.updateConfig({ ...audio, enabled: true }, customAudioUrlsRef.current);
+                if (activeAttackPresetId !== 'none') {
+                  studioAudio.playSfx(activeAttackEvent, activeAttackPresetId);
+                }
+                triggerAttackPreviewVisual(activeAttackSlot);
+              }
+            }}
+            className="rounded-2xl overflow-hidden border-2 border-[#20B5A7]/40 h-44 sm:h-48 relative bg-[#162730] cursor-pointer group select-none"
+          >
             <img
-              src={attackSparkImg}
-              alt="Момент атаки персонажа"
-              className="w-full h-full object-cover"
+              src={levelBgUrl || levelWorldImg}
+              alt="Игровая сцена атаки"
+              className="w-full h-full object-cover opacity-80"
             />
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#132128]/85 to-transparent px-3.5 py-2.5 flex items-center gap-2 text-white text-xs font-bold">
-              <Swords className="w-4 h-4 text-[#4AE0D2] shrink-0" />
-              <span>Выбрано: {activeAttackTitle}</span>
+            <div
+              className={`absolute inset-0 transition-colors duration-300 ${
+                attackPreviewAnimating ? 'bg-[#20B5A7]/25' : 'bg-[#132128]/35'
+              }`}
+            />
+            <div className="absolute inset-x-0 bottom-0 h-7 bg-[#1F4A44]/90 border-t border-[#4AE0D2]/50" />
+
+            {/* Hero sprite */}
+            <div
+              className={`absolute left-6 bottom-5 z-10 transition-transform duration-300 ${
+                attackPreviewAnimating
+                  ? previewDisplaySlot === 'melee'
+                    ? 'translate-x-8 scale-105'
+                    : 'scale-105'
+                  : 'translate-x-0'
+              }`}
+            >
+              {(attackPreviewAnimating ? heroAttackImgUrl || heroImgUrl : heroImgUrl) ? (
+                <img
+                  src={attackPreviewAnimating ? heroAttackImgUrl || heroImgUrl : heroImgUrl}
+                  alt="Герой атакует"
+                  className="h-24 w-auto object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.5)]"
+                />
+              ) : (
+                <div className="w-14 h-20 rounded-2xl bg-[#20B5A7] border-2 border-white flex items-center justify-center text-white font-extrabold text-xs shadow-md">
+                  Герой
+                </div>
+              )}
+
+              {/* Melee arc FX */}
+              {attackPreviewAnimating && previewDisplaySlot === 'melee' && (
+                <div
+                  className="pointer-events-none absolute -right-10 top-2 w-14 h-14 flex items-center justify-center"
+                  style={{ color: meleeFxColor }}
+                >
+                  <svg viewBox="0 0 64 64" className="w-14 h-14 drop-shadow-[0_0_10px_currentColor]">
+                    <path
+                      d="M14 10 Q48 32 14 54"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="6"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M22 16 Q50 32 22 48"
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth="3"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </div>
+              )}
+            </div>
+
+            {/* Ranged projectile FX */}
+            {previewDisplaySlot === 'ranged' && (
+              <div
+                className="pointer-events-none absolute left-20 right-16 bottom-12 h-8 flex items-center z-20"
+                aria-hidden="true"
+              >
+                <div
+                  className={`w-9 h-9 flex items-center justify-center ${
+                    attackPreviewAnimating
+                      ? 'transition-all duration-500 ease-out opacity-100 translate-x-[135px] sm:translate-x-[170px]'
+                      : 'opacity-0 translate-x-0'
+                  }`}
+                  style={{ color: projectileFxColor }}
+                >
+                  {projectileImgUrl ? (
+                    <img
+                      src={projectileImgUrl}
+                      alt="Снаряд"
+                      className="w-8 h-8 object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.85)]"
+                    />
+                  ) : (
+                    <div
+                      className="w-6 h-6 rounded-full border-2 border-white shadow-[0_0_12px_currentColor]"
+                      style={{ backgroundColor: projectileFxColor }}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Target */}
+            <div
+              className={`absolute right-6 bottom-7 z-10 w-12 h-12 rounded-2xl border-2 flex items-center justify-center transition-all ${
+                attackPreviewAnimating
+                  ? 'bg-[#F28C69]/50 border-[#FFD2C2] scale-90 rotate-6'
+                  : 'bg-[#1D283A]/85 border-[#4AE0D2]'
+              }`}
+            >
+              {previewDisplaySlot === 'ranged' ? (
+                <Zap className="w-6 h-6 text-[#38BDF8]" />
+              ) : (
+                <Swords className="w-6 h-6 text-[#4AE0D2]" />
+              )}
+            </div>
+
+            <div className="absolute inset-x-0 top-2.5 px-3 flex items-center justify-between gap-2 text-white text-[11px] font-bold">
+              <span className="px-2.5 py-1 rounded-lg bg-[#132128]/80 border border-white/15 inline-flex items-center gap-1.5">
+                {previewDisplaySlot === 'ranged' ? (
+                  <Zap className="w-3.5 h-3.5 text-[#38BDF8]" />
+                ) : (
+                  <Swords className="w-3.5 h-3.5 text-[#4AE0D2]" />
+                )}
+                <span>{activeAttackTitle}</span>
+              </span>
+              <span className="px-2 py-1 rounded-lg bg-[#20B5A7]/90 text-white font-extrabold group-hover:scale-105 transition-transform">
+                Нажми для теста
+              </span>
             </div>
           </div>
         </div>
 
-        {/* All Melee Attack Sounds */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="font-display font-extrabold text-base text-[#263D45] flex items-center gap-2">
-              <Swords className="w-4 h-4 text-[#168E86]" />
-              <span>Ближний удар (все звуки)</span>
-            </h4>
-            <span className="text-xs font-bold text-[#667D82]">
-              {ATTACK_MELEE_OPTIONS.length} вариантов
-            </span>
+        {/* Primary Attack Sound Group matching Step 2 */}
+        {heroUsesRanged ? (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-display font-extrabold text-base text-[#263D45] flex items-center gap-2">
+                <Zap className="w-4 h-4 text-[#6E52B8]" />
+                <span>Дальний выстрел (твой тип атаки из Шага 2)</span>
+              </h4>
+              <span className="text-xs font-bold text-[#667D82]">
+                {ATTACK_RANGED_OPTIONS.length} вариантов
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {ATTACK_RANGED_OPTIONS.map((opt) => renderAttackCard(opt))}
+            </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {ATTACK_MELEE_OPTIONS.map((opt) => renderAttackCard(opt))}
+        ) : (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-display font-extrabold text-base text-[#263D45] flex items-center gap-2">
+                <Swords className="w-4 h-4 text-[#168E86]" />
+                <span>Ближний удар (твой тип атаки из Шага 2)</span>
+              </h4>
+              <span className="text-xs font-bold text-[#667D82]">
+                {ATTACK_MELEE_OPTIONS.length} вариантов
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {ATTACK_MELEE_OPTIONS.map((opt) => renderAttackCard(opt))}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* All Ranged / Shoot Attack Sounds */}
-        <div className="space-y-2.5 pt-2 border-t border-[#EDF3F2]">
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="font-display font-extrabold text-base text-[#263D45] flex items-center gap-2">
-              <Zap className="w-4 h-4 text-[#6E52B8]" />
-              <span>Дальний выстрел (все звуки)</span>
-            </h4>
-            <span className="text-xs font-bold text-[#667D82]">
-              {ATTACK_RANGED_OPTIONS.length} вариантов
+        {/* Collapsible secondary attack group for reference */}
+        <div className="pt-2 border-t border-[#EDF3F2] space-y-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              soundFx.playClick();
+              setShowOtherAttackGroup((v) => !v);
+            }}
+            className="text-xs font-extrabold text-[#4C656C] hover:text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>
+              {showOtherAttackGroup
+                ? 'Скрыть звуки другого типа атаки'
+                : heroUsesRanged
+                  ? 'Посмотреть также звуки ближнего удара'
+                  : 'Посмотреть также звуки дальнего выстрела'}
             </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {ATTACK_RANGED_OPTIONS.map((opt) => renderAttackCard(opt))}
-          </div>
+          </button>
+          {showOtherAttackGroup && (
+            heroUsesRanged ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {ATTACK_MELEE_OPTIONS.map((opt) => renderAttackCard(opt))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {ATTACK_RANGED_OPTIONS.map((opt) => renderAttackCard(opt))}
+              </div>
+            )
+          )}
         </div>
       </section>
 

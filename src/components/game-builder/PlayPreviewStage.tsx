@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Eye,
+  Layers,
   Loader2,
   Maximize2,
   Minimize2,
@@ -9,6 +10,7 @@ import {
   Play,
   RotateCcw,
   Smartphone,
+  X,
 } from 'lucide-react';
 import {
   resolvePresetAssetDataUrl,
@@ -31,6 +33,8 @@ import { getAllProjectBlobs } from '../../storage/indexeddb';
 import type { Project } from '../../types/project';
 import { introVoice } from '../../audio/introVoiceEngine';
 import { getBuiltinMeleeAudioMap, getBuiltinShootAudioMap } from '../../audio/audioEngine';
+import { normalizeGameUiConfig, resolveGameUiTokens } from '../../utils/gameUiThemes';
+import { describeLevelGoalForChild, resolveLevelPrimaryGoal } from '../../utils/lesson2MarkQuests';
 import { GameIntroOverlay } from './GameIntroOverlay';
 import { GameUiStageOverlay } from './GameUiStageOverlay';
 import { MissionBriefingOverlay } from './MissionBriefingOverlay';
@@ -122,6 +126,8 @@ export function PlayPreviewStage({
   const [introScreenOpen, setIntroScreenOpen] = useState(false);
   const [missionBriefingOpen, setMissionBriefingOpen] = useState(false);
   const [briefingLevelIndex, setBriefingLevelIndex] = useState(0);
+  const [levelSelectOpen, setLevelSelectOpen] = useState(false);
+  const [levelSelectContext, setLevelSelectContext] = useState<'menu' | 'ingame'>('menu');
 
   const [stageScale, setStageScale] = useState(1);
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(fullscreenOnly);
@@ -570,6 +576,7 @@ export function PlayPreviewStage({
       introVoice.stop();
       setIntroScreenOpen(false);
       setMissionBriefingOpen(false);
+      setLevelSelectOpen(false);
       launchInProgressRef.current = false;
       if (snap.mode !== 'menu') {
         engineRef.current?.returnToMenu();
@@ -579,6 +586,7 @@ export function PlayPreviewStage({
     if (previewPhaseCommand.phase === 'intro') {
       launchInProgressRef.current = false;
       setMissionBriefingOpen(false);
+      setLevelSelectOpen(false);
       if (snap.mode !== 'menu') {
         engineRef.current?.returnToMenu();
       }
@@ -589,6 +597,7 @@ export function PlayPreviewStage({
       introVoice.stop();
       setIntroScreenOpen(false);
       setMissionBriefingOpen(false);
+      setLevelSelectOpen(false);
       launchInProgressRef.current = false;
       engineRef.current?.startGame(0);
     }
@@ -598,6 +607,11 @@ export function PlayPreviewStage({
   const cfg = project.runnerGame;
   const sc = cfg.startScreen;
   const activeLevel = cfg.levels[activeLevelIndex] || cfg.levels[0];
+  const hasMultipleLevels = cfg.levels.length > 1 && !neutralTestMode;
+  const uiTokens = useMemo(
+    () => resolveGameUiTokens(normalizeGameUiConfig(cfg.uiConfig)),
+    [cfg.uiConfig],
+  );
   const isPlatformerMode =
     snap.mode === 'menu'
       ? activeLevel?.gameplayMode === 'platformer'
@@ -637,6 +651,7 @@ export function PlayPreviewStage({
     introVoice.stop();
     setIntroScreenOpen(false);
     setMissionBriefingOpen(false);
+    setLevelSelectOpen(false);
     tryLockLandscapeOrientation();
     onPlayTested?.();
     engineRef.current?.startGame(levelIdx);
@@ -644,6 +659,7 @@ export function PlayPreviewStage({
   };
 
   const openMissionBriefingOrStart = (levelIdx = 0) => {
+    setLevelSelectOpen(false);
     if (!neutralTestMode && !autoStartLevel && cfg.levels[levelIdx]) {
       setIntroScreenOpen(false);
       setBriefingLevelIndex(levelIdx);
@@ -817,11 +833,29 @@ export function PlayPreviewStage({
           {snap.mode !== 'menu' && !neutralTestMode && (
             <button
               type="button"
-              onClick={() => engineRef.current?.returnToMenu()}
+              onClick={() => {
+                setLevelSelectOpen(false);
+                engineRef.current?.returnToMenu();
+              }}
               className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:bg-[#F4F8F7] text-[#4C656C] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Вернуться на стартовый экран</span>
+            </button>
+          )}
+
+          {hasMultipleLevels && (
+            <button
+              type="button"
+              data-testid="stage-level-select-btn"
+              onClick={() => {
+                setLevelSelectContext(snap.mode === 'menu' ? 'menu' : 'ingame');
+                setLevelSelectOpen(true);
+              }}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D8F2EE] text-[#116E67] font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Выбор уровня</span>
             </button>
           )}
         </div>
@@ -872,6 +906,20 @@ export function PlayPreviewStage({
       >
         {editorPlaytestMinimal && onExitEditorPlaytest && (snap.mode === 'playing' || snap.mode === 'paused') && (
           <div className="absolute bottom-3 right-3 z-25 flex items-center gap-1.5">
+            {hasMultipleLevels && (
+              <button
+                type="button"
+                data-testid="playtest-level-select-btn"
+                onClick={() => {
+                  setLevelSelectContext('ingame');
+                  setLevelSelectOpen(true);
+                }}
+                className="min-h-[34px] px-3 py-1.5 rounded-xl bg-slate-950/78 hover:bg-slate-900/95 border border-white/25 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer backdrop-blur-xs shadow-lg"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Уровни</span>
+              </button>
+            )}
             {allowDebugToggles && (
               <button
                 type="button"
@@ -1010,6 +1058,33 @@ export function PlayPreviewStage({
                 </button>
               </div>
             </div>
+
+            {hasMultipleLevels && !introScreenOpen && !missionBriefingOpen && !levelSelectOpen && (
+              <div
+                className="pointer-events-auto"
+                style={{ position: 'absolute', top: '16px', right: '20px' }}
+              >
+                <button
+                  type="button"
+                  data-testid="menu-level-select-btn"
+                  onClick={() => {
+                    setLevelSelectContext('menu');
+                    setLevelSelectOpen(true);
+                  }}
+                  style={{
+                    background: uiTokens.panelBg,
+                    color: uiTokens.panelText,
+                    border: `2px solid ${uiTokens.accentColor}`,
+                    boxShadow: '0 8px 22px rgba(0,0,0,0.32)',
+                    fontFamily: 'Rubik, Onest, sans-serif',
+                  }}
+                  className="px-4 py-2 rounded-2xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                >
+                  <Layers className="w-3.5 h-3.5" style={{ color: uiTokens.accentColor }} />
+                  <span>Выбор уровня ({cfg.levels.length})</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -1039,7 +1114,15 @@ export function PlayPreviewStage({
             uiConfig={project.runnerGame.uiConfig}
             snap={snap}
             stageScale={stageScale}
-            suppressPauseOverlay={introScreenOpen || missionBriefingOpen}
+            levels={
+              hasMultipleLevels
+                ? cfg.levels.map((lvl, idx) => ({
+                    id: lvl.id,
+                    name: lvl.name || `Уровень ${idx + 1}`,
+                  }))
+                : undefined
+            }
+            suppressPauseOverlay={introScreenOpen || missionBriefingOpen || levelSelectOpen}
             onTogglePause={() => {
               engineRef.current?.togglePause();
               canvasRef.current?.focus({ preventScroll: true });
@@ -1068,9 +1151,18 @@ export function PlayPreviewStage({
               introVoice.stop();
               setIntroScreenOpen(false);
               setMissionBriefingOpen(false);
+              setLevelSelectOpen(false);
               launchInProgressRef.current = false;
               engineRef.current?.returnToMenu();
             }}
+            onOpenLevelSelect={
+              hasMultipleLevels
+                ? () => {
+                    setLevelSelectContext(snap.mode === 'menu' ? 'menu' : 'ingame');
+                    setLevelSelectOpen(true);
+                  }
+                : undefined
+            }
             onExitEditorPlaytest={onExitEditorPlaytest}
           />
         )}
@@ -1096,6 +1188,131 @@ export function PlayPreviewStage({
             onStart={() => commitStartLevel(briefingLevelIndex)}
             onSkip={() => commitStartLevel(briefingLevelIndex)}
           />
+        )}
+
+        {/* Level Select Modal inside 960x540 Scaled Layer */}
+        {hasMultipleLevels && levelSelectOpen && (
+          <div
+            data-testid="level-select-modal"
+            className="absolute top-0 left-0 z-35 pointer-events-auto flex items-center justify-center p-6"
+            style={{
+              width: `${LOGICAL_STAGE_WIDTH}px`,
+              height: `${LOGICAL_STAGE_HEIGHT}px`,
+              transform: `scale(${stageScale})`,
+              transformOrigin: 'top left',
+              background:
+                'radial-gradient(circle at 50% 35%, rgba(16,44,52,0.74) 0%, rgba(10,22,28,0.9) 100%)',
+            }}
+          >
+            <div
+              className="w-full max-w-[680px] max-h-[470px] rounded-3xl p-5 flex flex-col gap-3.5 shadow-2xl"
+              style={{
+                background: uiTokens.panelBg,
+                color: uiTokens.panelText,
+                border: `2px solid ${uiTokens.accentColor}`,
+              }}
+            >
+              <div
+                className="flex items-start justify-between gap-3 pb-3"
+                style={{ borderBottom: `1px solid ${uiTokens.secondaryBorder}` }}
+              >
+                <div>
+                  <div
+                    className="text-[11px] font-extrabold uppercase tracking-wider"
+                    style={{ color: uiTokens.accentColor }}
+                  >
+                    Карта приключения
+                  </div>
+                  <h3 className="font-display font-extrabold text-2xl leading-tight mt-0.5">
+                    Выбор уровня
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  data-testid="close-level-select-btn"
+                  onClick={() => setLevelSelectOpen(false)}
+                  aria-label="Закрыть выбор уровня"
+                  className="min-h-[34px] px-3 py-1 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    background: 'rgba(255,255,255,0.12)',
+                    color: uiTokens.panelText,
+                    border: `1px solid ${uiTokens.secondaryBorder}`,
+                  }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Закрыть</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto pr-1">
+                {cfg.levels.map((lvl, idx) => {
+                  const goalLabel = describeLevelGoalForChild(
+                    resolveLevelPrimaryGoal(lvl, cfg.gameRules),
+                  );
+                  const isCurrent = snap.mode !== 'menu' && snap.levelIndex === idx;
+                  return (
+                    <div
+                      key={lvl.id || `level-opt-${idx}`}
+                      data-testid={`level-select-item-${idx}`}
+                      className="rounded-2xl p-3.5 flex flex-col justify-between gap-2.5"
+                      style={{
+                        background: isCurrent
+                          ? 'rgba(32,181,167,0.16)'
+                          : 'rgba(15,23,42,0.28)',
+                        border: `1.5px solid ${isCurrent ? uiTokens.accentColor : uiTokens.secondaryBorder}`,
+                      }}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-[11px] font-extrabold uppercase tracking-wider"
+                            style={{ color: uiTokens.accentColor }}
+                          >
+                            Уровень {idx + 1}
+                          </span>
+                          {isCurrent && (
+                            <span
+                              className="px-2 py-0.5 rounded-full text-[10px] font-extrabold"
+                              style={{
+                                background: uiTokens.accentColor,
+                                color: uiTokens.accentText,
+                              }}
+                            >
+                              Сейчас открыт
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-display font-extrabold text-base leading-snug">
+                          {lvl.name || `Уровень ${idx + 1}`}
+                        </div>
+                        <p className="text-xs opacity-85 leading-snug">{goalLabel}</p>
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid={`level-select-play-${idx}`}
+                        onClick={() => {
+                          if (levelSelectContext === 'menu') {
+                            openMissionBriefingOrStart(idx);
+                          } else {
+                            commitStartLevel(idx);
+                          }
+                        }}
+                        className="w-full min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-transform hover:scale-[1.01]"
+                        style={{
+                          background: uiTokens.accentColor,
+                          color: uiTokens.accentText,
+                        }}
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>{isCurrent ? 'Пройти ещё раз' : 'Играть уровень'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         )}
       </div>
 

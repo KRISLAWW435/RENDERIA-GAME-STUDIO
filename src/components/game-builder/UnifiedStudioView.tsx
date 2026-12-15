@@ -349,6 +349,7 @@ export function UnifiedStudioView({
           project={project}
           level={currentLevel}
           levelIndex={safeLevelIdx}
+          onSelectLevelIndex={onActiveLevelChange}
           onUpdateLevel={(patch, label, detail) => updateCurrentLevel(patch, label, detail)}
           onUpdateLives={(lives) =>
             onUpdateProject((prev) => ({

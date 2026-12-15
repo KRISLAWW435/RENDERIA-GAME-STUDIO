@@ -79,6 +79,7 @@ interface GameUiStageOverlayProps {
   uiConfig?: Partial<GameUiConfig> | null;
   snap: RunnerEngineSnapshot;
   stageScale: number;
+  levels?: Array<{ id: string; name: string }>;
   previewAllowNextOnVictory?: boolean;
   suppressPauseOverlay?: boolean;
   onTogglePause: () => void;
@@ -87,6 +88,7 @@ interface GameUiStageOverlayProps {
   onNextLevel: () => void;
   onRestartGame: () => void;
   onReturnToMenu: () => void;
+  onOpenLevelSelect?: () => void;
   onExitEditorPlaytest?: () => void;
 }
 
@@ -94,6 +96,7 @@ export function GameUiStageOverlay({
   uiConfig,
   snap,
   stageScale,
+  levels,
   previewAllowNextOnVictory = false,
   suppressPauseOverlay = false,
   onTogglePause,
@@ -102,6 +105,7 @@ export function GameUiStageOverlay({
   onNextLevel,
   onRestartGame,
   onReturnToMenu,
+  onOpenLevelSelect,
   onExitEditorPlaytest,
 }: GameUiStageOverlayProps) {
   const cfg = useMemo(() => normalizeGameUiConfig(uiConfig), [uiConfig]);
@@ -779,6 +783,17 @@ export function GameUiStageOverlay({
                     <span>Вернуться в меню</span>
                   </button>
                 </>
+              )}
+
+              {levels && levels.length > 1 && onOpenLevelSelect && (
+                <button
+                  type="button"
+                  data-testid="overlay-level-select-btn"
+                  onClick={onOpenLevelSelect}
+                  className="rgs-btn-secondary"
+                >
+                  <span>Выбор уровня</span>
+                </button>
               )}
 
               {onExitEditorPlaytest && (

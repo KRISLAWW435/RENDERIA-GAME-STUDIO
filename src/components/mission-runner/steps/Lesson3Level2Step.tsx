@@ -5,12 +5,8 @@ import {
   CheckCircle2,
   Coins,
   Crown,
-  FolderOpen,
-  Layers,
   Maximize2,
-  Play,
   Ruler,
-  Save,
   ShieldCheck,
   Sparkles,
   Target,
@@ -23,7 +19,6 @@ import {
 } from '../../../storage/projectFactory';
 import type {
   Lesson3QuestId,
-  LibraryCategoryId,
   Project,
   RunnerLevelConfig,
   SaveStatus,
@@ -51,7 +46,6 @@ import {
 } from '../../game-builder/CustomObjectCreatorModal';
 import { MissionConstructorPanel } from '../../game-builder/MissionConstructorPanel';
 import { TilemapEditor } from '../../game-builder/TilemapEditor';
-import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 
 interface Lesson3Level2StepProps {
   project: Project;
@@ -84,8 +78,8 @@ export function Lesson3Level2Step({
 }: Lesson3Level2StepProps) {
   const l3 = project.missions?.['mission-03']?.lesson3;
   const level2 = project.runnerGame.levels[1];
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [libraryCategory, setLibraryCategory] = useState<LibraryCategoryId>('platforms');
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingLevelIdx, setEditingLevelIdx] = useState(1);
   const [customCreatorOpen, setCustomCreatorOpen] = useState(false);
   const [customCreatorCategory, setCustomCreatorCategory] =
     useState<CustomMaterialCategory>('block');
@@ -301,7 +295,8 @@ export function Lesson3Level2Step({
     return { coins: wallet, awarded };
   };
 
-  const handleUpdateLevel2 = (
+  const handleUpdateLevelAt = (
+    targetIdx: number,
     patch: Partial<RunnerLevelConfig>,
     eventLabel?: string,
     eventDetail?: string,
@@ -309,8 +304,20 @@ export function Lesson3Level2Step({
     let gainedReward = 0;
     onUpdateProject((prev) => {
       const nextLevels = prev.runnerGame.levels.map((lvl, idx) =>
-        idx === 1 ? { ...lvl, ...patch } : lvl,
+        idx === targetIdx ? { ...lvl, ...patch } : lvl,
       );
+      if (targetIdx !== 1) {
+        return {
+          ...prev,
+          runnerGame: {
+            ...prev.runnerGame,
+            levels: nextLevels,
+          },
+          ...(eventLabel
+            ? { buildEvents: appendBuildEvent(prev.buildEvents, eventLabel, eventDetail || '') }
+            : {}),
+        };
+      }
       const prevM3 = prev.missions['mission-03'] ?? {
         missionId: 'mission-03',
         status: 'in_progress' as const,
@@ -353,6 +360,12 @@ export function Lesson3Level2Step({
       showToast(`+${gainedReward} ReCoins за настройку цели Уровня 2!`);
     }
   };
+
+  const handleUpdateLevel2 = (
+    patch: Partial<RunnerLevelConfig>,
+    eventLabel?: string,
+    eventDetail?: string,
+  ) => handleUpdateLevelAt(1, patch, eventLabel, eventDetail);
 
   const handleSelectLengthPreset = (presetId: 'short' | 'standard' | 'long') => {
     const preset = LEVEL2_LENGTH_PRESETS.find((p) => p.id === presetId);
@@ -488,6 +501,10 @@ export function Lesson3Level2Step({
     } catch {
       // Saving best-effort before opening fullscreen editor
     }
+    setEditingLevelIdx((prev) =>
+      prev >= 0 && prev < project.runnerGame.levels.length ? prev : 1,
+    );
+    setEditorOpen(true);
     setFullscreenRequestNonce((n) => n + 1);
   };
 
@@ -932,32 +949,6 @@ export function Lesson3Level2Step({
               </span>
               <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
-
-            <button
-              type="button"
-              data-testid="save-level2-inline-btn"
-              onClick={async () => {
-                await onSaveProjectNow?.();
-                handleMarkLevel2Saved();
-              }}
-              className="min-h-[42px] px-3.5 py-1.5 rounded-xl border border-[#20B5A7]/60 bg-[#EAF8F6] hover:bg-[#D8F2EE] text-xs font-extrabold text-[#116E67] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>Сохранить Уровень 2</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                soundFx.playClick();
-                setLibraryCategory('platforms');
-                setLibraryOpen(true);
-              }}
-              className="min-h-[42px] px-3.5 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-xs font-bold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <FolderOpen className="w-3.5 h-3.5 text-[#168E86]" />
-              <span>Библиотека</span>
-            </button>
           </div>
         </div>
       </div>
@@ -1124,44 +1115,29 @@ export function Lesson3Level2Step({
         </div>
       )}
 
-      {/* 6. Reused Full-Featured TilemapEditor Locked to Level 2 (preserves Level 1) */}
-      <div className="rounded-3xl border border-[#DFE9E7] bg-white p-2 sm:p-3">
-        <div className="px-2 pb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#667D82]">
-          <span className="inline-flex items-center gap-1.5 font-bold text-[#263D45]">
-            <Layers className="w-4 h-4 text-[#168E86]" />
-            <span>
-              Редактор: {level2.name} · {level2.tilemap?.cols ?? 48} кл. (Уровень 1 надёжно сохранён)
-            </span>
-          </span>
-          {l3?.level2PlaytestCompleted ? (
-            <span className="inline-flex items-center gap-1 font-bold text-[#168E86]">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Проверено в игре</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-[#667D82]">
-              <Play className="w-3.5 h-3.5 text-[#168E86]" />
-              <span>Нажми «Начать строительство» или строй прямо здесь и проверь уровень в игре</span>
-            </span>
-          )}
-        </div>
-
+      {/* 6. Fullscreen TilemapEditor Modal (opened only via CTA button, no inline preview) */}
+      {editorOpen && (
         <TilemapEditor
           project={project}
-          level={level2}
-          levelIndex={1}
+          level={project.runnerGame.levels[editingLevelIdx] ?? level2}
+          levelIndex={editingLevelIdx}
+          onSelectLevelIndex={(nextIdx) => {
+            if (nextIdx >= 0 && nextIdx < project.runnerGame.levels.length) {
+              setEditingLevelIdx(nextIdx);
+            }
+          }}
           lesson3Level2Mode
+          defaultFullscreen
           fullscreenRequestNonce={fullscreenRequestNonce}
-          onUpdateLevel={handleUpdateLevel2}
+          onExitFullscreen={() => setEditorOpen(false)}
+          onUpdateLevel={(patch, label, detail) =>
+            handleUpdateLevelAt(editingLevelIdx, patch, label, detail)
+          }
           onUpdateProject={onUpdateProject}
           saveStatus={saveStatus}
           onSaveRequest={onSaveProjectNow}
           onLevelSaved={handleMarkLevel2Saved}
           externalBrushSelection={externalBrush}
-          onOpenAssetLibrary={(cat) => {
-            setLibraryCategory(cat);
-            setLibraryOpen(true);
-          }}
           onOpenCustomCreator={(cat) => {
             setCustomCreatorCategory(cat || 'block');
             setCustomCreatorOpen(true);
@@ -1227,7 +1203,7 @@ export function Lesson3Level2Step({
             });
           }}
         />
-      </div>
+      )}
 
       <CustomObjectCreatorModal
         isOpen={customCreatorOpen}
@@ -1288,83 +1264,6 @@ export function Lesson3Level2Step({
                 : undefined,
             nonce: Date.now(),
           });
-        }}
-      />
-
-      <UnifiedAssetLibraryModal
-        isOpen={libraryOpen}
-        project={project}
-        initialCategory={libraryCategory}
-        selectionMode
-        selectionButtonLabel="Взять на Уровень 2"
-        onClose={() => setLibraryOpen(false)}
-        onSelectEntry={({ ref, assetRecord, entry }) => {
-          setLibraryOpen(false);
-          if (entry.category === 'backgrounds') {
-            handleUpdateLevel2({
-              backgroundRef: ref,
-              backgroundScrollMode: entry.aspectPreset ? 'panorama' : level2.backgroundScrollMode,
-              ...(entry.aspectPreset ? { panoramicAspectPreset: entry.aspectPreset } : {}),
-            });
-            return;
-          }
-          onUpdateProject((prev) => ({
-            ...prev,
-            assets: assetRecord
-              ? [assetRecord, ...prev.assets.filter((a) => a.assetId !== assetRecord.assetId)]
-              : prev.assets,
-            runnerGame: {
-              ...prev.runnerGame,
-              objectSettings: {
-                ...(prev.runnerGame.objectSettings ?? {}),
-                [ref]: {
-                  ...(prev.runnerGame.objectSettings?.[ref] ?? {}),
-                  title: entry.title,
-                  ...(entry.collectibleEffect ? { effect: entry.collectibleEffect } : {}),
-                },
-              },
-            },
-          }));
-          if (entry.category === 'platforms') {
-            const spanCols =
-              entry.spanCols ||
-              entry.widthCells ||
-              assetRecord?.spanCols ||
-              assetRecord?.widthCells ||
-              (entry.platformSize === '3x1' ? 3 : entry.platformSize === '2x1' ? 2 : 1);
-            setExternalBrush({
-              ref,
-              category: 'platform',
-              kind: 'solid',
-              title: entry.title,
-              brushSpanCols: spanCols,
-              nonce: Date.now(),
-            });
-          } else if (entry.category === 'bonuses') {
-            setExternalBrush({
-              ref,
-              category: 'object',
-              kind: 'collectible',
-              title: entry.title,
-              nonce: Date.now(),
-            });
-          } else if (entry.category === 'decorations') {
-            setExternalBrush({
-              ref,
-              category: 'decor',
-              kind: 'decor',
-              title: entry.title,
-              nonce: Date.now(),
-            });
-          } else if (entry.category === 'enemies') {
-            setExternalBrush({
-              ref,
-              category: 'object',
-              kind: 'enemy',
-              title: entry.title,
-              nonce: Date.now(),
-            });
-          }
         }}
       />
     </div>

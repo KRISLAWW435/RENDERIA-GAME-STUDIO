@@ -18,6 +18,10 @@ import { resolveGameIntroVisualStyle } from '../utils/gameIntroTheme';
 import { buildExportedGameUiBundle } from '../utils/gameUiExportHtml';
 import { resolveEffectiveHeroConfig } from '../utils/heroConfig';
 import {
+  describeLevelGoalForChild,
+  resolveLevelPrimaryGoal,
+} from '../utils/lesson2MarkQuests';
+import {
   buildMissionBriefingItems,
   inspectLevelMissionCapabilities,
   resolveNormalizedMissionConfig,
@@ -248,9 +252,11 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     const caps = inspectLevelMissionCapabilities(lvl.tilemap, cfg.objectSettings, project.assets);
     return {
       levelName: lvl.name?.trim() || `Уровень ${idx + 1}`,
+      goalLabel: describeLevelGoalForChild(resolveLevelPrimaryGoal(lvl, cfg.gameRules)),
       tasks: buildMissionBriefingItems(normalized, cfg.objectSettings, project.assets, caps),
     };
   });
+  const hasMultipleLevels = cfg.levels.length > 1;
   const resolvedPanelContrast =
     cfg.introStory?.panelContrast ||
     project.missions?.['mission-03']?.lesson3?.storyPanelContrast ||
@@ -473,6 +479,13 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             <button id="menuPlayBtn" class="btn-start" type="button">${escapeHtml(cfg.startScreen.buttonText || 'Начать игру')}</button>
           </div>
         </div>
+        ${
+          hasMultipleLevels
+            ? `<div id="menuLevelSelectWrap" style="position:absolute;top:16px;right:20px;pointer-events:auto;">
+          <button id="menuLevelSelectBtn" type="button" style="min-height:36px;padding:7px 14px;border-radius:14px;background:${escapeHtml(uiTokens.panelBg)};color:${escapeHtml(uiTokens.panelText)};border:2px solid ${escapeHtml(uiTokens.accentColor)};box-shadow:0 8px 22px rgba(0,0,0,0.32);font-family:'Rubik','Onest',sans-serif;font-size:12px;font-weight:800;">Выбор уровня (${cfg.levels.length})</button>
+        </div>`
+            : ''
+        }
         ${exportedUi.markupHtml}
       </div>
           <div id="storyIntroModal" role="dialog" aria-modal="true" style="display:none;position:absolute;inset:0;z-index:35;overflow:hidden;font-family:${escapeHtml(introVisual.fontFamilyCss)};">
@@ -535,6 +548,20 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           </div>
         </div>
       </div>
+      <div id="levelSelectModal" role="dialog" aria-modal="true" style="display:none;position:absolute;inset:0;z-index:36;overflow:hidden;">
+        <div class="logical-layer" style="pointer-events:auto;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 35%, rgba(16,44,52,0.74) 0%, rgba(10,22,28,0.9) 100%);">
+          <div style="width:100%;max-width:680px;max-height:470px;border-radius:24px;padding:20px;display:flex;flex-direction:column;gap:14px;background:${escapeHtml(uiTokens.panelBg)};color:${escapeHtml(uiTokens.panelText)};border:2px solid ${escapeHtml(uiTokens.accentColor)};box-shadow:0 22px 55px rgba(0,0,0,0.45);text-align:left;">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid ${escapeHtml(uiTokens.secondaryBorder)};">
+              <div>
+                <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:${escapeHtml(uiTokens.accentColor)};">Карта приключения</div>
+                <h2 style="margin:4px 0 0 0;font-size:22px;line-height:1.15;font-weight:800;">Выбор уровня</h2>
+              </div>
+              <button id="levelSelectCloseBtn" type="button" style="min-height:34px;padding:6px 12px;border-radius:12px;background:rgba(255,255,255,0.12);color:${escapeHtml(uiTokens.panelText)};border:1px solid ${escapeHtml(uiTokens.secondaryBorder)};font-size:12px;font-weight:800;">Закрыть</button>
+            </div>
+            <div id="levelSelectList" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;overflow-y:auto;"></div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="touch-bar">
@@ -575,9 +602,12 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var canvas = document.getElementById('gameCanvas');
       var menuSlot = document.getElementById('menuStartSlot');
       var menuPlayBtn = document.getElementById('menuPlayBtn');
+      var menuLevelSelectWrap = document.getElementById('menuLevelSelectWrap');
+      var menuLevelSelectBtn = document.getElementById('menuLevelSelectBtn');
       var rgsUiRoot = document.getElementById('rgsUiRoot');
       var rgsHealthPanel = document.getElementById('rgsHealthPanel');
       var MISSION_BRIEFINGS = ${JSON.stringify(missionBriefings).replace(/</g, '\\u003c')};
+      var HAS_MULTIPLE_LEVELS = ${JSON.stringify(hasMultipleLevels)};
       var rgsGoalPanel = document.getElementById('rgsGoalPanel');
       var rgsGoalText = document.getElementById('rgsGoalText');
       var rgsMissionSubtasks = document.getElementById('rgsMissionSubtasks');
@@ -670,9 +700,16 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var missionBriefingList = document.getElementById('missionBriefingList');
       var missionBriefingSkipBtn = document.getElementById('missionBriefingSkipBtn');
       var missionBriefingStartBtn = document.getElementById('missionBriefingStartBtn');
+      var levelSelectModal = document.getElementById('levelSelectModal');
+      var levelSelectList = document.getElementById('levelSelectList');
+      var levelSelectCloseBtn = document.getElementById('levelSelectCloseBtn');
       var INTRO_BG_REF = ${JSON.stringify(resolvedIntroBgRef).replace(/</g, '\\u003c')};
       var storyOpen = false;
       var briefingOpen = false;
+      var levelSelectOpen = false;
+      var levelSelectFromMenu = true;
+      var selectedStartLevelIdx = 0;
+      var lastSnapRef = null;
       var launchLocked = false;
       var introVoiceMuted = false;
       var introVoiceAudio = null;
@@ -763,6 +800,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         allowPhysicsDiagnostics: false,
         useExternalThemedHud: true,
         onStateChange: function(snap) {
+          lastSnapRef = snap;
           if (dpadWrap && controlsHint) {
             var isPlat = snap.gameplayMode === 'platformer';
             dpadWrap.style.display = isPlat ? 'flex' : 'none';
@@ -774,6 +812,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
               : 'Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P';
           }
           menuSlot.style.display = snap.mode === 'menu' ? 'block' : 'none';
+          if (menuLevelSelectWrap) {
+            menuLevelSelectWrap.style.display = snap.mode === 'menu' ? 'block' : 'none';
+          }
           if (rgsUiRoot) {
             rgsUiRoot.style.display = (snap.mode === 'menu' || snap.mode === 'ready') ? 'none' : 'block';
           }
@@ -1066,6 +1107,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
                 if (engine.restartCurrentLevel) engine.restartCurrentLevel();
                 else engine.startGame(snap.levelIndex || 0);
               }));
+              if (HAS_MULTIPLE_LEVELS) {
+                ovActions.appendChild(makeOvBtn('rgs-btn-secondary', '', 'Выбор уровня', function() { openLevelSelectModal(false); }));
+              }
               ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.menu, 'Вернуться в меню', function() { engine.returnToMenu(); }));
             } else if (snap.mode === 'levelComplete') {
               ovTitle.textContent = 'Уровень пройден!';
@@ -1075,6 +1119,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
                 if (engine.restartCurrentLevel) engine.restartCurrentLevel();
                 else engine.startGame(snap.levelIndex || 0);
               }));
+              if (HAS_MULTIPLE_LEVELS) {
+                ovActions.appendChild(makeOvBtn('rgs-btn-secondary', '', 'Выбор уровня', function() { openLevelSelectModal(false); }));
+              }
               ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.menu, 'Вернуться в меню', function() { engine.returnToMenu(); }));
             } else if (snap.mode === 'gameOver') {
               ovTitle.textContent = snap.timeUp ? 'Время вышло!' : 'Поражение!';
@@ -1085,11 +1132,17 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
                 if (engine.restartCurrentLevel) engine.restartCurrentLevel();
                 else engine.startGame(snap.levelIndex || 0);
               }));
+              if (HAS_MULTIPLE_LEVELS) {
+                ovActions.appendChild(makeOvBtn('rgs-btn-secondary', '', 'Выбор уровня', function() { openLevelSelectModal(false); }));
+              }
               ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.menu, 'Вернуться в меню', function() { engine.returnToMenu(); }));
             } else {
               ovTitle.textContent = 'Победа! Все уровни пройдены!';
               ovSub.textContent = snap.levelCompleteReason || 'Ты успешно прошёл всю игру!';
               ovActions.appendChild(makeOvBtn('rgs-btn-primary', UI_ICONS.restart, 'Пройти заново', function() { engine.startGame(0); }));
+              if (HAS_MULTIPLE_LEVELS) {
+                ovActions.appendChild(makeOvBtn('rgs-btn-secondary', '', 'Выбор уровня', function() { openLevelSelectModal(false); }));
+              }
               ovActions.appendChild(makeOvBtn('rgs-btn-secondary', UI_ICONS.menu, 'Вернуться в меню', function() { engine.returnToMenu(); }));
             }
           } else {
@@ -1098,25 +1151,95 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         }
       });
 
+      function closeLevelSelectModal() {
+        levelSelectOpen = false;
+        if (levelSelectModal) levelSelectModal.style.display = 'none';
+      }
+
+      function openLevelSelectModal(fromMenu) {
+        if (!HAS_MULTIPLE_LEVELS || !levelSelectModal || !levelSelectList) return;
+        levelSelectFromMenu = Boolean(fromMenu);
+        levelSelectOpen = true;
+        levelSelectList.innerHTML = '';
+        var currentIdx = lastSnapRef && lastSnapRef.mode !== 'menu' ? (lastSnapRef.levelIndex || 0) : -1;
+        GAME_CONFIG.levels.forEach(function(lvl, idx) {
+          var mb = (MISSION_BRIEFINGS && MISSION_BRIEFINGS[idx]) || null;
+          var isCur = currentIdx === idx;
+          var card = document.createElement('div');
+          card.style.cssText = 'border-radius:16px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;background:' +
+            (isCur ? 'rgba(32,181,167,0.16)' : 'rgba(15,23,42,0.28)') +
+            ';border:1.5px solid ' + (isCur ? '${escapeHtml(uiTokens.accentColor)}' : '${escapeHtml(uiTokens.secondaryBorder)}') + ';';
+          var top = document.createElement('div');
+          var badge = document.createElement('div');
+          badge.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:${escapeHtml(uiTokens.accentColor)};';
+          badge.textContent = 'Уровень ' + (idx + 1) + (isCur ? ' · Сейчас' : '');
+          var nameEl = document.createElement('div');
+          nameEl.style.cssText = 'font-size:16px;font-weight:800;margin-top:4px;';
+          nameEl.textContent = (mb && mb.levelName) || lvl.name || ('Уровень ' + (idx + 1));
+          var goalEl = document.createElement('div');
+          goalEl.style.cssText = 'font-size:12px;opacity:0.86;margin-top:4px;line-height:1.35;';
+          goalEl.textContent = (mb && mb.goalLabel) || 'Доберись до финиша';
+          top.appendChild(badge);
+          top.appendChild(nameEl);
+          top.appendChild(goalEl);
+          var playLevelBtn = document.createElement('button');
+          playLevelBtn.type = 'button';
+          playLevelBtn.style.cssText = 'width:100%;min-height:38px;padding:8px 14px;border-radius:12px;background:${escapeHtml(uiTokens.accentColor)};color:${escapeHtml(uiTokens.accentText)};font-size:12px;font-weight:800;';
+          playLevelBtn.textContent = isCur ? 'Пройти ещё раз' : 'Играть уровень';
+          playLevelBtn.addEventListener('click', function() {
+            closeLevelSelectModal();
+            if (levelSelectFromMenu) {
+              openMissionBriefingModal(idx);
+            } else {
+              launchLocked = false;
+              storyOpen = false;
+              briefingOpen = false;
+              if (overlay) overlay.style.display = 'none';
+              engine.startGame(idx);
+            }
+          });
+          card.appendChild(top);
+          card.appendChild(playLevelBtn);
+          levelSelectList.appendChild(card);
+        });
+        levelSelectModal.style.display = 'block';
+        syncStageScale();
+      }
+
+      if (menuLevelSelectBtn) {
+        menuLevelSelectBtn.addEventListener('click', function() {
+          openLevelSelectModal(true);
+        });
+      }
+      if (levelSelectCloseBtn) {
+        levelSelectCloseBtn.addEventListener('click', closeLevelSelectModal);
+      }
+
       function commitStartFromBriefing() {
         if (launchLocked) return;
         launchLocked = true;
         storyOpen = false;
         briefingOpen = false;
+        closeLevelSelectModal();
         stopIntroVoice();
         if (storyIntroModal) storyIntroModal.style.display = 'none';
         if (missionBriefingModal) missionBriefingModal.style.display = 'none';
-        engine.startGame(0);
+        engine.startGame(selectedStartLevelIdx || 0);
       }
 
-      function openMissionBriefingModal() {
-        var mb = (MISSION_BRIEFINGS && MISSION_BRIEFINGS[0]) || null;
+      function openMissionBriefingModal(levelIdx) {
+        if (typeof levelIdx === 'number' && levelIdx >= 0) {
+          selectedStartLevelIdx = levelIdx;
+        }
+        var idx = selectedStartLevelIdx || 0;
+        var mb = (MISSION_BRIEFINGS && MISSION_BRIEFINGS[idx]) || (MISSION_BRIEFINGS && MISSION_BRIEFINGS[0]) || null;
         if (!mb || !missionBriefingModal || !missionBriefingList) {
           commitStartFromBriefing();
           return;
         }
         storyOpen = false;
         briefingOpen = true;
+        closeLevelSelectModal();
         stopIntroVoice();
         if (storyIntroModal) storyIntroModal.style.display = 'none';
         if (missionBriefingMeta) {
@@ -1143,6 +1266,8 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       }
 
       menuPlayBtn.addEventListener('click', function() {
+        selectedStartLevelIdx = 0;
+        closeLevelSelectModal();
         try {
           if (screen.orientation && typeof screen.orientation.lock === 'function') {
             screen.orientation.lock('landscape').catch(function(){});

@@ -366,7 +366,7 @@ export function PromptBuilder({
                 <ExternalLink className="w-4 h-4 shrink-0" />
               </div>
               <p className="text-[11px] text-[#263D45] mt-1">
-                Основной сервис · запускает наставник (18+).
+                Основной сервис · работает на аккаунте студии или наставника.
               </p>
             </div>
           </a>

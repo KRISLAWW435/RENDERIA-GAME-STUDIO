@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -88,10 +88,12 @@ import { StartScreenPipelineStep } from './steps/StartScreenPipelineStep';
 import { Lesson3AttackStep } from './steps/Lesson3AttackStep';
 import { Lesson3CompleteStep } from './steps/Lesson3CompleteStep';
 import { Lesson3CraftAssetStep } from './steps/Lesson3CraftAssetStep';
+import { Lesson3StepFeedbackBar } from './steps/Lesson3StepFeedbackBar';
 import { Lesson3IntroStep } from './steps/Lesson3IntroStep';
 import { Lesson3Level2Step } from './steps/Lesson3Level2Step';
 import { Lesson3PanoramaStep } from './steps/Lesson3PanoramaStep';
 import { Lesson3SoundStep } from './steps/Lesson3SoundStep';
+import { isLesson3StepFeedbackComplete } from '../../data/lesson3Pedagogy';
 
 type ContextualToolId =
   | 'start-screen'
@@ -289,6 +291,16 @@ export function MissionRunner({
   const missionProgress = project.missions[mission.id];
   const stepState = missionProgress?.steps?.[currentStep.id];
   const gating = evaluateStepRequirements(project, mission, currentStep);
+  const isCurrentMissionCompleted =
+    (mission.id === 'mission-02' && isLesson2Completed(project)) ||
+    isMissionCompleted(project, mission.id);
+  const isLesson3 = mission.id === 'mission-03';
+  const lesson3FeedbackComplete =
+    !isLesson3 ||
+    isCurrentMissionCompleted ||
+    currentStep.interactionType === 'lesson3-complete' ||
+    isLesson3StepFeedbackComplete(project, currentStep.id);
+  const canAdvanceStep = gating.canAdvance && lesson3FeedbackComplete;
 
   const goToStep = (targetStep: MissionStepConfig) => {
     soundFx.playClick();
@@ -328,7 +340,12 @@ export function MissionRunner({
   };
 
   const handleNext = () => {
-    if (!gating.canAdvance) {
+    if (
+      !gating.canAdvance ||
+      (isLesson3 &&
+        !isCurrentMissionCompleted &&
+        !isLesson3StepFeedbackComplete(project, currentStep.id))
+    ) {
       soundFx.playError();
       return;
     }
@@ -864,14 +881,10 @@ export function MissionRunner({
     setTimeout(() => setPlaytestSaved(false), 3000);
   };
 
-  const isCurrentMissionCompleted =
-    (mission.id === 'mission-02' && isLesson2Completed(project)) ||
-    isMissionCompleted(project, mission.id);
   const pct = isCurrentMissionCompleted
     ? 100
     : Math.round(((activeIndex + 1) / steps.length) * 100);
   const isStartScreenPipeline = currentStep.interactionType === 'start-screen-pipeline';
-  const isLesson3 = mission.id === 'mission-03';
   const hideMoodboardSidebar = isStartScreenPipeline || isLesson3;
   const lesson2Stage = currentStep.content.lesson2Stage as
     | 'intro-hero'
@@ -1057,36 +1070,47 @@ export function MissionRunner({
                   idx <= activeIndex ||
                   Boolean(missionProgress?.steps?.[s.id]);
                 return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    aria-disabled={!canJumpToStep}
-                    onClick={() => {
-                      if (canJumpToStep) {
-                        setNavWarning(null);
-                        goToStep(s);
-                      } else {
-                        soundFx.playError();
-                        const reason =
-                          gating.missingItems.length > 0
-                            ? `Сначала выполни: ${gating.missingItems.join(', ')}`
-                            : 'Сначала заверши текущий шаг и нажми «Далее»';
-                        setNavWarning(`Шаг ${idx + 1} («${s.title}») пока закрыт. ${reason}.`);
-                      }
-                    }}
-                    title={canJumpToStep ? s.title : 'Сначала заверши текущий шаг'}
-                    className={`min-w-[36px] h-9 px-2.5 rounded-lg text-xs font-bold tabular-nums transition-colors shrink-0 cursor-pointer ${
-                      isCurrent
-                        ? 'bg-[#20B5A7] text-white'
-                        : isDone
-                          ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40'
-                          : canJumpToStep
-                            ? 'bg-[#F4F8F7] text-[#667D82] hover:bg-[#E7EFEF]'
-                            : 'bg-[#F4F8F7] text-[#9EB2B6] border border-dashed border-[#D3E0DE] hover:border-[#F3C54A]'
-                    }`}
-                  >
-                    {idx + 1}
-                  </button>
+                  <Fragment key={s.id}>
+                    <button
+                      type="button"
+                      aria-disabled={!canJumpToStep}
+                      onClick={() => {
+                        if (canJumpToStep) {
+                          setNavWarning(null);
+                          goToStep(s);
+                        } else {
+                          soundFx.playError();
+                          const reason =
+                            gating.missingItems.length > 0
+                              ? `Сначала выполни: ${gating.missingItems.join(', ')}`
+                              : 'Сначала заверши текущий шаг и нажми «Далее»';
+                          setNavWarning(`Шаг ${idx + 1} («${s.title}») пока закрыт. ${reason}.`);
+                        }
+                      }}
+                      title={canJumpToStep ? s.title : 'Сначала заверши текущий шаг'}
+                      className={`min-w-[36px] h-9 px-2.5 rounded-lg text-xs font-bold tabular-nums transition-colors shrink-0 cursor-pointer ${
+                        isCurrent
+                          ? 'bg-[#20B5A7] text-white'
+                          : isDone
+                            ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40'
+                            : canJumpToStep
+                              ? 'bg-[#F4F8F7] text-[#667D82] hover:bg-[#E7EFEF]'
+                              : 'bg-[#F4F8F7] text-[#9EB2B6] border border-dashed border-[#D3E0DE] hover:border-[#F3C54A]'
+                      }`}
+                    >
+                      {idx + 1}
+                    </button>
+                    {mission.id === 'mission-03' && s.id === 'm3-s2-platform' && (
+                      <span
+                        data-testid="lesson3-break-badge"
+                        title="Примерно середина двухчасового урока — можно сделать 15-минутный перерыв"
+                        className="h-9 px-2.5 rounded-lg border border-dashed border-[#CBD8D7] bg-[#F8FBFA] text-[11px] font-bold text-[#52616B] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                      >
+                        <span aria-hidden="true">⏸</span>
+                        <span>Перерыв 15 мин</span>
+                      </span>
+                    )}
+                  </Fragment>
                 );
               })}
             </div>
@@ -2508,6 +2532,19 @@ export function MissionRunner({
             </div>
           )}
 
+        {/* Per-Step Mood / Difficulty Feedback Bar (Lesson 3 Steps 2–9; Step 1 renders above its own CTA) */}
+        {isLesson3 &&
+          currentStep.id.startsWith('m3-') &&
+          currentStep.interactionType !== 'lesson3-intro' && (
+            <Lesson3StepFeedbackBar
+              project={project}
+              stepId={currentStep.id}
+              onUpdateProject={onUpdateProject}
+              locked={!isCurrentMissionCompleted && !gating.canAdvance}
+              lockHint="Сначала выполни задания этого шага выше — потом выбери настроение и сложность."
+            />
+          )}
+
         {/* Strict Step Gating Feedback (GameBriefBuilder, Lesson 2 linear workshop, Step 6 setup, Step 8 finish, and Lesson 3 intro/complete own their feedback) */}
         {!isCurrentMissionCompleted &&
           !gating.canAdvance &&
@@ -2529,6 +2566,18 @@ export function MissionRunner({
                   <li key={m}>{m}</li>
                 ))}
               </ul>
+            </div>
+          )}
+
+        {isLesson3 &&
+          !isCurrentMissionCompleted &&
+          gating.canAdvance &&
+          !lesson3FeedbackComplete &&
+          currentStep.interactionType !== 'lesson3-intro' &&
+          currentStep.interactionType !== 'lesson3-complete' && (
+            <div className="rounded-2xl bg-[#FFF9E8] border border-[#F3C54A]/70 p-3.5 flex items-center gap-2 text-xs font-bold text-[#6E5109]">
+              <AlertCircle className="w-4 h-4 text-[#D99B16] shrink-0" />
+              <span>Выбери настроение и сложность шага выше, чтобы кнопка «Я готов перейти» открылась.</span>
             </div>
           )}
 
@@ -2560,11 +2609,11 @@ export function MissionRunner({
               ) : activeIndex < steps.length - 1 ? (
                 <button
                   type="button"
-                  disabled={!gating.canAdvance}
+                  disabled={!canAdvanceStep}
                   onClick={handleNext}
                   className="btn-game btn-game-primary min-h-[46px] px-5 py-2 text-sm disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <span>Далее</span>
+                  <span>{isLesson3 ? 'Я готов перейти' : 'Далее'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (

@@ -1,14 +1,21 @@
 import { useEffect, useState } from 'react';
 import {
+  Brain,
   CheckCircle2,
   Coins,
   Gamepad2,
   Home,
+  MessageSquareHeart,
   Play,
   Sparkles,
+  Star,
   Trophy,
   Wrench,
 } from 'lucide-react';
+import {
+  LESSON3_FINAL_BLITZ_QUESTIONS,
+  recordQuizAttempt,
+} from '../../../data/lesson3Pedagogy';
 import { unlockAchievementOnce } from '../../../storage/projectFactory';
 import type { Project } from '../../../types/project';
 import {
@@ -20,6 +27,8 @@ import { getMarkSpriteKey } from '../../../utils/spriteAssets';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
 import { MarkReflectionCard } from '../MarkReflectionCard';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
+import { Lesson3TeacherSummaryCard } from './Lesson3TeacherSummaryCard';
 
 interface Lesson3CompleteStepProps {
   project: Project;
@@ -75,6 +84,12 @@ export function Lesson3CompleteStep({
   const [reflectionDismissed, setReflectionDismissed] = useState(false);
   const l3 = project.missions?.['mission-03']?.lesson3;
   const level2 = project.runnerGame.levels[1];
+  const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5>(
+    l3?.finalLessonFeedback?.rating ?? 5,
+  );
+  const [likedMost, setLikedMost] = useState(l3?.finalLessonFeedback?.likedMost || '');
+  const [hardestPart, setHardestPart] = useState(l3?.finalLessonFeedback?.hardestPart || '');
+  const [feedbackSavedToast, setFeedbackSavedToast] = useState(false);
 
   // Idempotently finalize Lesson 3 completion + level-master badge + CP05 (ReCoins are capped at 15 during Lesson 3 stages)
   useEffect(() => {
@@ -132,6 +147,80 @@ export function Lesson3CompleteStep({
       };
     });
   }, [onUpdateProject]);
+
+  const handleAnswerBlitz = (questionId: string, optionId: string, correctId: string) => {
+    if (optionId === correctId) {
+      soundFx.playSuccess();
+    } else {
+      soundFx.playClick();
+    }
+    onUpdateProject((prev) => {
+      const m3 = prev.missions['mission-03'] ?? {
+        missionId: 'mission-03',
+        status: 'completed' as const,
+        steps: {},
+      };
+      const prevBlitz = m3.lesson3?.finalKnowledgeBlitz || {};
+      return {
+        ...prev,
+        missions: {
+          ...prev.missions,
+          'mission-03': {
+            ...m3,
+            lesson3: {
+              ...(m3.lesson3 || {}),
+              finalKnowledgeBlitz: {
+                ...prevBlitz,
+                [questionId]: recordQuizAttempt(prevBlitz[questionId], optionId, correctId),
+              },
+            },
+          },
+        },
+      };
+    });
+  };
+
+  const handleSaveFinalFeedback = (
+    nextRating = rating,
+    nextLiked = likedMost,
+    nextHardest = hardestPart,
+  ) => {
+    soundFx.playSuccess();
+    onUpdateProject((prev) => {
+      const m3 = prev.missions['mission-03'] ?? {
+        missionId: 'mission-03',
+        status: 'completed' as const,
+        steps: {},
+      };
+      return {
+        ...prev,
+        missions: {
+          ...prev.missions,
+          'mission-03': {
+            ...m3,
+            lesson3: {
+              ...(m3.lesson3 || {}),
+              finalLessonFeedback: {
+                rating: nextRating,
+                likedMost: nextLiked.trim() || undefined,
+                hardestPart: nextHardest.trim() || undefined,
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          },
+        },
+      };
+    });
+    setFeedbackSavedToast(true);
+    window.setTimeout(() => setFeedbackSavedToast(false), 2400);
+  };
+
+  const blitzMap = l3?.finalKnowledgeBlitz || {};
+  const blitzSolvedCount = LESSON3_FINAL_BLITZ_QUESTIONS.filter(
+    (q) => blitzMap[q.id]?.solved,
+  ).length;
+  const allBlitzSolved = blitzSolvedCount >= LESSON3_FINAL_BLITZ_QUESTIONS.length;
+  const hasFinalFeedback = Boolean(l3?.finalLessonFeedback?.updatedAt);
 
   const bonusEffectLabel =
     SUPPORTED_BONUS_EFFECTS.find((e) => e.id === (l3?.customBonusEffect || 'points'))
@@ -274,7 +363,255 @@ export function Lesson3CompleteStep({
         </div>
       </div>
 
-      {/* Non-blocking Lesson 3 Designer Reflection */}
+      {/* Final Exact-Knowledge Blitz (5 Questions) */}
+      <section
+        data-testid="lesson3-final-blitz"
+        className="rounded-2xl bg-white border border-[#9679DD]/40 p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Brain className="w-5 h-5 text-[#6E52B8] shrink-0" aria-hidden="true" />
+            <div>
+              <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                Финальная проверка знаний от Марка (5 вопросов)
+              </h3>
+              <p className="text-xs text-[#4C656C]">
+                Закрепи главное из Уроков 1–3! Если ошибёшься — Марк сразу подскажет верную мысль.
+              </p>
+            </div>
+          </div>
+          <span className="px-3 py-1 rounded-xl bg-[#F5F2FC] text-xs font-extrabold text-[#4B3687] tabular-nums">
+            Отвечено: {blitzSolvedCount}/{LESSON3_FINAL_BLITZ_QUESTIONS.length}
+          </span>
+        </div>
+
+        <div className="space-y-3">
+          {LESSON3_FINAL_BLITZ_QUESTIONS.map((q) => {
+            const rec = blitzMap[q.id];
+            const isSolved = Boolean(rec?.solved);
+            const hasTriedWrong = Boolean(rec && !rec.solved);
+            return (
+              <div
+                key={q.id}
+                data-testid={`final-blitz-q-${q.id}`}
+                className={`rounded-2xl border p-3.5 space-y-2.5 ${
+                  isSolved
+                    ? 'bg-[#F4FBF9] border-[#20B5A7]/50'
+                    : hasTriedWrong
+                      ? 'bg-[#FFFDF4] border-[#F3C54A]'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                    {q.question}
+                  </div>
+                  <span className="text-[11px] font-bold text-[#6E52B8]">{q.lessonRef}</span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-1.5">
+                  {q.options.map((opt) => {
+                    const isSelected = rec?.selectedId === opt.id;
+                    const isCorrectOpt = opt.id === q.correctId;
+                    const showRight = isSolved && isCorrectOpt;
+                    const showHintSelected = isSelected && !isCorrectOpt && !isSolved;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`final-blitz-opt-${q.id}-${opt.id}`}
+                        onClick={() => handleAnswerBlitz(q.id, opt.id, q.correctId)}
+                        className={`w-full min-h-[40px] px-3 py-2 rounded-xl border text-left text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+                          showRight
+                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                            : showHintSelected
+                              ? 'bg-[#FFF8EB] border-[#D98B14] text-[#6E5109]'
+                              : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
+                        }`}
+                      >
+                        <span className="w-5 h-5 rounded-md bg-[#F2F6F6] text-[11px] font-extrabold text-[#52616B] inline-flex items-center justify-center shrink-0 uppercase">
+                          {opt.id}
+                        </span>
+                        <span className="leading-snug">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {(isSolved || hasTriedWrong) && (
+                  <p
+                    className={`text-xs font-semibold leading-snug ${
+                      isSolved ? 'text-[#116E67]' : 'text-[#8A5B06]'
+                    }`}
+                  >
+                    {isSolved ? q.markSuccessText : q.markHintText}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Final Student Lesson Review */}
+      <Lesson3SequentialStage
+        unlocked={allBlitzSolved || hasFinalFeedback}
+        completed={hasFinalFeedback}
+        testId="lesson3-complete-feedback-stage"
+        lockHint={`Сначала ответь на все 5 вопросов от Марка выше (решено ${blitzSolvedCount} из ${LESSON3_FINAL_BLITZ_QUESTIONS.length}).`}
+      >
+      <section
+        data-testid="lesson3-final-feedback-card"
+        className="rounded-2xl bg-white border border-[#DFE9E7] p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MessageSquareHeart className="w-5 h-5 text-[#168E86] shrink-0" aria-hidden="true" />
+            <div>
+              <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                Твоя итоговая оценка Урока 3
+              </h3>
+              <p className="text-xs text-[#4C656C]">
+                Расскажи честно, как прошло занятие — это поможет сделать уроки ещё круче!
+              </p>
+            </div>
+          </div>
+          {(l3?.finalLessonFeedback?.updatedAt || feedbackSavedToast) && (
+            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#116E67]">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Отзыв сохранён</span>
+            </span>
+          )}
+        </div>
+
+        {/* 1-5 Star Rating */}
+        <div className="space-y-1.5">
+          <div className="text-xs font-bold text-[#263D45]">
+            Насколько понравился Урок 3 (от 1 до 5)?
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {([1, 2, 3, 4, 5] as const).map((starVal) => {
+              const active = rating >= starVal;
+              return (
+                <button
+                  key={starVal}
+                  type="button"
+                  data-testid={`final-rating-${starVal}`}
+                  onClick={() => {
+                    setRating(starVal);
+                    handleSaveFinalFeedback(starVal, likedMost, hardestPart);
+                  }}
+                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#FFFDF4] border-[#F3C54A] text-[#7D5700]'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#667D82]'
+                  }`}
+                >
+                  <Star
+                    className={`w-4 h-4 ${
+                      active ? 'text-[#D97706] fill-[#F3C54A]' : 'text-[#9EB2B6]'
+                    }`}
+                  />
+                  <span className="tabular-nums">{starVal}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
+          <div className="space-y-2">
+            <label className="block font-extrabold text-[#263D45]">
+              Что больше всего понравилось?
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {['Атака героя', 'Бонусы и декор', 'Панорама и музыка', 'Сборка Уровня 2'].map(
+                (chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => {
+                      setLikedMost(chip);
+                      handleSaveFinalFeedback(rating, chip, hardestPart);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                      likedMost === chip
+                        ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C]'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ),
+              )}
+            </div>
+            <input
+              type="text"
+              value={likedMost}
+              onChange={(e) => setLikedMost(e.target.value)}
+              onBlur={() => handleSaveFinalFeedback(rating, likedMost, hardestPart)}
+              placeholder="Или напиши своими словами..."
+              className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45]"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="block font-extrabold text-[#263D45]">
+              Что было самым трудным?
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {['Всё было понятно!', 'Убирать фон в PNG', 'Промпты и генерация', 'Сборка Уровня 2'].map(
+                (chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => {
+                      setHardestPart(chip);
+                      handleSaveFinalFeedback(rating, likedMost, chip);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                      hardestPart === chip
+                        ? 'bg-[#F5F2FC] border-[#6E52B8] text-[#4B3687]'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C]'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ),
+              )}
+            </div>
+            <input
+              type="text"
+              value={hardestPart}
+              onChange={(e) => setHardestPart(e.target.value)}
+              onBlur={() => handleSaveFinalFeedback(rating, likedMost, hardestPart)}
+              placeholder="Если всё легко — так и напиши..."
+              className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs text-[#263D45]"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            data-testid="save-final-lesson-feedback-btn"
+            onClick={() => handleSaveFinalFeedback(rating, likedMost, hardestPart)}
+            className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
+          >
+            Сохранить итоговую оценку
+          </button>
+        </div>
+      </section>
+      </Lesson3SequentialStage>
+
+      {/* Non-blocking Lesson 3 Designer Reflection, Teacher Summary & Actions */}
+      <Lesson3SequentialStage
+        unlocked={hasFinalFeedback}
+        completed={hasFinalFeedback}
+        testId="lesson3-complete-summary-stage"
+        lockHint="Сначала поставь оценку Уроку 3 выше и нажми «Сохранить итоговую оценку» — тогда откроется сводка урока и запуск игры."
+      >
+      <div className="space-y-5">
       {!reflectionDismissed && (
         <MarkReflectionCard
           project={project}
@@ -284,6 +621,9 @@ export function Lesson3CompleteStep({
           onDismiss={() => setReflectionDismissed(true)}
         />
       )}
+
+      {/* Teacher Summary Accordion */}
+      <Lesson3TeacherSummaryCard project={project} />
 
       {/* Actions */}
       <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-between gap-3">
@@ -330,6 +670,8 @@ export function Lesson3CompleteStep({
           </button>
         </div>
       </div>
+      </div>
+      </Lesson3SequentialStage>
 
       {playModalOpen && (
         <div className="rounded-2xl border border-[#DFE9E7] bg-white p-4">

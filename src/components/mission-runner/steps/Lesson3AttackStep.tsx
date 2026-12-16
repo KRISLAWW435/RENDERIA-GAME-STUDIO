@@ -91,6 +91,10 @@ import {
   compareIdleAndAttackImages,
   sampleHeroColorsFromImageUrl,
 } from './Lesson3AttackVisuals';
+import { Lesson3PromptGuideCard } from './Lesson3PromptGuideCard';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
+import { Lesson3WarmupCard } from './Lesson3WarmupCard';
+import { PngTransparencyMiniLesson } from './PngTransparencyMiniLesson';
 
 interface Lesson3AttackStepProps {
   project: Project;
@@ -376,7 +380,7 @@ export function Lesson3AttackStep({
   }, [creatureIdeas]);
 
   const [projectileIdea, setProjectileIdea] = useState(
-    char.gameplay?.projectileTitle || 'энергетический заряд',
+    lesson3State?.projectileCustomIdea || char.gameplay?.projectileTitle || 'энергетический заряд',
   );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState('');
@@ -525,14 +529,61 @@ export function Lesson3AttackStep({
 
   const handleCopyPrompt = async (key: string, text: string) => {
     if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
+    let copiedOk = false;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copiedOk = true;
+      } catch {
+        // Fallback below for iframe clipboard policies
+      }
+    }
+    if (!copiedOk && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        copiedOk = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copiedOk = false;
+      }
+    }
+    if (copiedOk) {
       setCopiedKey(key);
       soundFx.playClick();
       setTimeout(() => setCopiedKey(null), 2000);
-    } catch {
+    } else {
       soundFx.playError();
     }
+  };
+
+  const handleChangeProjectileIdea = (nextIdea: string) => {
+    setProjectileIdea(nextIdea);
+    onUpdateProject((prev) => {
+      const prevM3 = prev.missions['mission-03'] ?? {
+        missionId: 'mission-03',
+        status: 'in_progress' as const,
+        steps: {},
+      };
+      return {
+        ...prev,
+        missions: {
+          ...prev.missions,
+          'mission-03': {
+            ...prevM3,
+            lesson3: {
+              ...(prevM3.lesson3 || {}),
+              projectileCustomIdea: nextIdea,
+            },
+          },
+        },
+      };
+    });
   };
 
   const updateAttackConfig = (
@@ -1268,6 +1319,21 @@ export function Lesson3AttackStep({
   const hasAttackPose = Boolean(char.poses.attack);
   const testedAttack = Boolean(lesson3State?.attackTestedInSandbox);
   const enemyHit = Boolean(lesson3State?.attackEnemyHitInSandbox);
+  const [attackModeConfirmed, setAttackModeConfirmed] = useState<boolean>(() =>
+    Boolean(lesson3State?.attackType || hasAttackPose || testedAttack),
+  );
+  const warmupSolved = Boolean(
+    lesson3State?.warmupAnswers?.['m3-s1-attack']?.solved ||
+      hasAttackPose ||
+      testedAttack,
+  );
+  const locomotionDone = Boolean(activeCardId || hasAttackPose || testedAttack);
+  const attackModeDone = Boolean(
+    attackModeConfirmed || lesson3State?.attackType || hasAttackPose || testedAttack,
+  );
+  const pngCheckDone = Boolean(
+    lesson3State?.pngMiniQuiz?.solved || hasAttackPose || testedAttack,
+  );
   const idleMissingOrBroken = idleCheckDone && !resolvedIdleUrl;
   const rawCreatureType = heroPassport.creatureType?.trim() || '';
   const showCreatureSuffix =
@@ -1306,6 +1372,13 @@ export function Lesson3AttackStep({
             void startSpriteNormalization(file, 'attack');
           }
         }}
+      />
+
+      {/* Inter-task Theory Warmup from Mark (L1-3 AI Literacy & PNG) */}
+      <Lesson3WarmupCard
+        project={project}
+        stepId="m3-s1-attack"
+        onUpdateProject={onUpdateProject}
       />
 
       {/* Idle Missing / Corrupted Recovery Banner */}
@@ -1357,6 +1430,11 @@ export function Lesson3AttackStep({
       )}
 
       {/* 1. Locomotion Selection (6 Kid-Friendly Cards + Bespoke Illustrations) */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved}
+        completed={locomotionDone}
+        lockHint="Сначала ответь на короткий вопрос разминки выше — откроется настройка движения героя."
+      >
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
@@ -1447,8 +1525,14 @@ export function Lesson3AttackStep({
             : 'Выбери подходящий способ движения выше — от него зависит подсказка для позы атаки.'}
         </div>
       </div>
+      </Lesson3SequentialStage>
 
       {/* 2. Attack Mode Selection + Creature-Specific Ideas */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && locomotionDone}
+        completed={attackModeDone}
+        lockHint="Сначала выбери, как передвигается твой герой, на этапе 1 выше."
+      >
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
         <div className="space-y-1">
           <div className="text-xs font-extrabold text-[#168E86]">
@@ -1464,6 +1548,7 @@ export function Lesson3AttackStep({
             type="button"
             onClick={() => {
               soundFx.playClick();
+              setAttackModeConfirmed(true);
               updateAttackConfig(locomotionProfile, 'melee');
             }}
             className={`p-4 rounded-2xl border-2 text-left flex items-start gap-3 cursor-pointer transition-colors ${
@@ -1489,6 +1574,7 @@ export function Lesson3AttackStep({
             type="button"
             onClick={() => {
               soundFx.playClick();
+              setAttackModeConfirmed(true);
               updateAttackConfig(locomotionProfile, 'ranged');
             }}
             className={`p-4 rounded-2xl border-2 text-left flex items-start gap-3 cursor-pointer transition-colors ${
@@ -1543,9 +1629,41 @@ export function Lesson3AttackStep({
             className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-xs sm:text-sm text-[#263D45]"
           />
         </div>
-      </div>
 
-      {/* 3. Prompt + Normalized Upload + Side-by-Side Comparison */}
+        {!attackModeDone && (
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              data-testid="confirm-attack-mode-btn"
+              onClick={() => {
+                soundFx.playSuccess();
+                setAttackModeConfirmed(true);
+                updateAttackConfig(locomotionProfile, activeAttackType);
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
+            >
+              Подтвердить: «{activeAttackType === 'ranged' ? 'Атака на расстоянии' : 'Атака вблизи'}» →
+            </button>
+          </div>
+        )}
+      </div>
+      </Lesson3SequentialStage>
+
+      {/* 3a. PNG Transparency Mini-Lesson (teach & check right before image creation) */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && locomotionDone && attackModeDone}
+        completed={pngCheckDone}
+        lockHint="Сначала выбери или подтверди тип атаки героя на этапе 2 выше."
+      >
+        <PngTransparencyMiniLesson project={project} onUpdateProject={onUpdateProject} />
+      </Lesson3SequentialStage>
+
+      {/* 3b. Prompt + Normalized Upload + Side-by-Side Comparison */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && locomotionDone && attackModeDone && pngCheckDone}
+        completed={hasAttackPose}
+        lockHint="Прочитай памятку про прозрачный PNG выше и ответь на короткий вопрос — откроется создание позы атаки."
+      >
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1598,9 +1716,33 @@ export function Lesson3AttackStep({
                 Фон в подсказке: <strong>{bgRecommendation.recommended.label}</strong> ({bgRecommendation.reason})
               </span>
             </div>
-            <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 text-xs text-[#263D45] leading-relaxed select-all">
-              {attackPrompt}
-            </div>
+
+            <Lesson3PromptGuideCard
+              project={project}
+              onUpdateProject={onUpdateProject}
+              promptKey="attack"
+              title="1. Прочитай и скопируй промпт для позы атаки"
+              promptText={attackPrompt}
+              promptReadChecklist={[
+                'В промпте описан именно твой герой (внешний вид, лапы/крылья/колёса)',
+                'Указан однотонный фон, чтобы потом легко убрать его в PhotoRoom',
+                'Действие в промпте совпадает с твоим выбором («вблизи» или «на расстоянии»)',
+              ]}
+              whatToDoBeforeLink={[
+                'Нажми «Скачать позу (PNG)» под обычной позой слева — её можно прикрепить в Google Flow как образец героя.',
+                'Прочитай промпт и скопируй его, затем открой Google Flow.',
+                'Скачай готовую позу, убери фон в PhotoRoom (чтобы была клеточка PNG) и загрузи её справа!',
+              ]}
+              aiQualityChecks={[
+                'Герой остался похож на себя',
+                'Фон полностью прозрачный (PNG без белого квадрата)',
+                'Поза атаки заметно отличается от спокойной стойки',
+              ]}
+              onCopyPrompt={() => handleCopyPrompt('attack', attackPrompt)}
+              copied={copiedKey === 'attack'}
+              hideExternalLinks
+            />
+
             <AssetBackgroundHelp variant="light" objectLabel="поза атаки" />
           </div>
         ) : (
@@ -1647,93 +1789,127 @@ export function Lesson3AttackStep({
 
         {/* Side-by-Side Comparison: Idle vs Attack inside identical virtual frame */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold text-[#4C656C]">
-                Обычная поза (Idle)
-              </span>
-              {resolvedIdleRef && (
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    data-testid="lesson3-card-edit-idle-btn"
-                    onClick={() => {
-                      soundFx.playClick();
-                      void reopenPoseNormalizationModal('idle');
-                    }}
-                    className="text-[11px] font-bold text-[#168E86] hover:underline cursor-pointer disabled:opacity-50"
-                  >
-                    Настроить
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => idleRecoveryInputRef.current?.click()}
-                    className="text-[11px] font-bold text-[#4C656C] hover:text-[#168E86] hover:underline cursor-pointer"
-                  >
-                    Заменить
-                  </button>
+          <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#4C656C]">
+                  Обычная поза (Idle)
+                </span>
+                {resolvedIdleRef && (
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid="lesson3-card-edit-idle-btn"
+                      onClick={() => {
+                        soundFx.playClick();
+                        void reopenPoseNormalizationModal('idle');
+                      }}
+                      className="text-[11px] font-bold text-[#168E86] hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      Настроить
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => idleRecoveryInputRef.current?.click()}
+                      className="text-[11px] font-bold text-[#4C656C] hover:text-[#168E86] hover:underline cursor-pointer"
+                    >
+                      Заменить
+                    </button>
+                  </div>
+                )}
+              </div>
+              {resolvedIdleUrl ? (
+                <NormalizedPoseStageCanvas
+                  imageUrl={resolvedIdleUrl}
+                  animState="idle"
+                  normMeta={effectiveIdleMeta}
+                  virtualSize={virtualSize}
+                />
+              ) : (
+                <div className="h-[220px] rounded-xl bg-white border border-dashed border-[#B7D1CD] flex flex-col items-center justify-center p-4 text-center gap-2">
+                  <span className="text-xs text-[#667D82]">
+                    {idleCheckDone ? 'Базовый спрайт не выбран' : 'Загружаем базовый спрайт...'}
+                  </span>
+                  {idleCheckDone && (
+                    <button
+                      type="button"
+                      onClick={() => idleRecoveryInputRef.current?.click()}
+                      className="px-3 py-1.5 rounded-lg bg-[#EAF8F6] text-xs font-bold text-[#168E86] cursor-pointer"
+                    >
+                      Загрузить Idle
+                    </button>
+                  )}
                 </div>
               )}
             </div>
-            {resolvedIdleUrl ? (
-              <NormalizedPoseStageCanvas
-                imageUrl={resolvedIdleUrl}
-                animState="idle"
-                normMeta={effectiveIdleMeta}
-                virtualSize={virtualSize}
-              />
-            ) : (
-              <div className="h-[220px] rounded-xl bg-white border border-dashed border-[#B7D1CD] flex flex-col items-center justify-center p-4 text-center gap-2">
-                <span className="text-xs text-[#667D82]">
-                  {idleCheckDone ? 'Базовый спрайт не выбран' : 'Загружаем базовый спрайт...'}
-                </span>
-                {idleCheckDone && (
-                  <button
-                    type="button"
-                    onClick={() => idleRecoveryInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg bg-[#EAF8F6] text-xs font-bold text-[#168E86] cursor-pointer"
-                  >
-                    Загрузить Idle
-                  </button>
-                )}
-              </div>
+
+            {resolvedIdleRef && (
+              <button
+                type="button"
+                data-testid="lesson3-card-download-idle-btn"
+                onClick={() => {
+                  soundFx.playClick();
+                  void downloadCharacterSpriteRef(
+                    project.projectId,
+                    resolvedIdleRef,
+                    `${sanitizeDownloadBaseName(heroDisplayName)}_idle.png`,
+                  );
+                }}
+                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-[#EAF8F6] border-2 border-[#CBD8D7] hover:border-[#20B5A7] text-xs sm:text-sm font-extrabold text-[#263D45] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Download className="w-4 h-4 text-[#168E86]" />
+                <span>Скачать позу (PNG)</span>
+              </button>
             )}
           </div>
 
-          <div className="rounded-2xl border border-[#20B5A7]/50 bg-[#F4FBF9] p-4 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold text-[#168E86]">
-                {pendingCandidate ? 'Новый вариант позы атаки' : 'Поза атаки (Attack)'}
-              </span>
-              <div className="flex items-center gap-2">
-                {pendingCandidate ? (
-                  <span className="text-[11px] font-extrabold text-[#8A6108]">
-                    Ожидает подтверждения
-                  </span>
-                ) : hasAttackPose ? (
-                  <span className="text-[11px] font-bold text-[#168E86] inline-flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Подключена</span>
-                  </span>
-                ) : null}
-              </div>
-            </div>
-            {displayedAttackUrl ? (
-              <NormalizedPoseStageCanvas
-                imageUrl={displayedAttackUrl}
-                animState="attack"
-                normMeta={effectiveAttackMeta}
-                virtualSize={virtualSize}
-              />
-            ) : (
-              <div className="h-[220px] rounded-xl bg-white border border-dashed border-[#20B5A7]/40 flex flex-col items-center justify-center p-4 text-center gap-1.5">
-                <Sparkles className="w-6 h-6 text-[#20B5A7]" />
-                <div className="text-xs font-bold text-[#4C656C]">
-                  Загрузи картинку позы атаки (PNG)
+          <div className="rounded-2xl border border-[#20B5A7]/50 bg-[#F4FBF9] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#168E86]">
+                  {pendingCandidate ? 'Новый вариант позы атаки' : 'Поза атаки (Attack)'}
+                </span>
+                <div className="flex items-center gap-2">
+                  {pendingCandidate ? (
+                    <span className="text-[11px] font-extrabold text-[#8A6108]">
+                      Ожидает подтверждения
+                    </span>
+                  ) : hasAttackPose ? (
+                    <span className="text-[11px] font-bold text-[#168E86] inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Подключена</span>
+                    </span>
+                  ) : null}
                 </div>
               </div>
-            )}
+              {displayedAttackUrl ? (
+                <NormalizedPoseStageCanvas
+                  imageUrl={displayedAttackUrl}
+                  animState="attack"
+                  normMeta={effectiveAttackMeta}
+                  virtualSize={virtualSize}
+                />
+              ) : (
+                <div className="h-[220px] rounded-xl bg-white border border-dashed border-[#20B5A7]/40 flex flex-col items-center justify-center p-4 text-center gap-1.5">
+                  <Sparkles className="w-6 h-6 text-[#20B5A7]" />
+                  <div className="text-xs font-bold text-[#4C656C]">
+                    Загрузи картинку позы атаки (PNG)
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              data-testid="lesson3-card-upload-attack-btn"
+              onClick={() => attackFileInputRef.current?.click()}
+              className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Загрузить вариант позы атаки</span>
+            </button>
           </div>
         </div>
 
@@ -2245,97 +2421,94 @@ export function Lesson3AttackStep({
             { id: 'rose', label: 'Розовое', hex: '#FB7185' },
           ];
 
+          const PROJECTILE_IDEA_PRESETS = [
+            'огненная искра',
+            'ледяная звезда',
+            'энергетическая молния',
+            'магический шар',
+            'светящееся перо',
+          ];
+
           return (
             <div
               data-testid="lesson3-projectile-card"
               className="rounded-3xl border border-[#9679DD]/45 bg-[#F9F7FE] p-5 space-y-4"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-extrabold text-[#6E52B8]">
-                    Картинка снаряда для выстрела (по желанию)
-                  </div>
-                  <p className="text-xs text-[#43346D]">
-                    Можешь загрузить свой PNG снаряда или оставить встроенный энергетический заряд, настроить размер и сияние. Звук выстрела настроишь на этапе «Создай звуковой мир своей игры!».
-                  </p>
+              <div className="space-y-1">
+                <div className="text-xs font-extrabold text-[#6E52B8]">
+                  Дополнительно для дальнего боя · 4 шага создания снаряда
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPrompt('projectile', projectilePrompt)}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#9679DD]/40 text-xs font-bold text-[#6E52B8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {copiedKey === 'projectile' ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>{copiedKey === 'projectile' ? 'Скопировано' : 'Подсказка для снаряда'}</span>
-                </button>
+                <h4 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                  Картинка снаряда для выстрела (по желанию)
+                </h4>
+                <p className="text-xs sm:text-sm text-[#43346D]">
+                  Можешь создать свой прозрачный PNG снаряда по инструкции ниже или оставить встроенный энергетический заряд и настроить размер с сиянием.
+                </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              {/* Шаг 1. Придумай снаряд */}
+              <div className="rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-2.5">
+                <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                  1. Придумай, чем стреляет герой (выбери идею или напиши свою):
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {PROJECTILE_IDEA_PRESETS.map((presetLabel) => {
+                    const active = projectileIdea.trim().toLowerCase() === presetLabel;
+                    return (
+                      <button
+                        key={presetLabel}
+                        type="button"
+                        data-testid={`projectile-preset-${presetLabel}`}
+                        onClick={() => {
+                          soundFx.playClick();
+                          handleChangeProjectileIdea(presetLabel);
+                        }}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#6E52B8] border-[#6E52B8] text-white'
+                            : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#6E52B8]'
+                        }`}
+                      >
+                        {presetLabel}
+                      </button>
+                    );
+                  })}
+                </div>
                 <input
                   type="text"
+                  data-testid="projectile-idea-input"
                   value={projectileIdea}
-                  onChange={(e) => setProjectileIdea(e.target.value)}
+                  onChange={(e) => handleChangeProjectileIdea(e.target.value)}
                   placeholder="Например: огненная искра или ледяная звезда"
-                  className="flex-1 min-w-[220px] min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-white text-xs sm:text-sm text-[#263D45]"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] focus:bg-white text-xs sm:text-sm text-[#263D45]"
                 />
-
-                <input
-                  ref={projectileFileInputRef}
-                  type="file"
-                  accept="image/png,image/webp,image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    if (file) void persistProjectileFile(file);
-                  }}
-                />
-
-                <button
-                  type="button"
-                  onClick={() => projectileFileInputRef.current?.click()}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#6E52B8] hover:bg-[#5B40A0] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>
-                    {char.gameplay?.projectileSpriteRef
-                      ? 'Заменить снаряд PNG'
-                      : 'Загрузить снаряд PNG'}
-                  </span>
-                </button>
-
-                {lastProjectileFile && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBgModalFile(lastProjectileFile);
-                      setBgModalTarget('projectile');
-                    }}
-                    className="min-h-[42px] px-3 py-2 rounded-xl border border-[#F3C54A] bg-white text-xs font-bold text-[#8A6108] inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Eraser className="w-4 h-4" />
-                    <span>Убрать фон</span>
-                  </button>
-                )}
-
-                {char.gameplay?.projectileSpriteRef && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFx.playClick();
-                      setLastProjectileFile(null);
-                      updateProjectileGameplay({ projectileSpriteRef: undefined });
-                    }}
-                    className="min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#D95D39] text-xs font-bold text-[#667D82] hover:text-[#8E351B] inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Обычный заряд</span>
-                  </button>
-                )}
               </div>
+
+              {/* Шаг 2 и 3. Видимый промпт + проверка перед копированием + Google Flow / PhotoRoom */}
+              <Lesson3PromptGuideCard
+                project={project}
+                onUpdateProject={onUpdateProject}
+                promptKey="projectile"
+                title="2. Прочитай промпт снаряда и скопируй его"
+                promptText={projectilePrompt}
+                promptReadChecklist={[
+                  'В промпте написано, какой именно снаряд нужен (например: ' + (projectileIdea.trim() || 'заряд') + ')',
+                  'Снаряд летит вправо в 2D-игре на чистом однотонном фоне',
+                ]}
+                whatToDoBeforeLink={[
+                  'Нажми большую кнопку Google Flow и сгенерируй картинку снаряда.',
+                  'Убери фон в PhotoRoom и скачай чистый PNG (без белого квадрата).',
+                  'Вернись сюда и загрузи PNG кнопкой ниже.',
+                ]}
+                aiQualityChecks={[
+                  'Снаряд получился один и по центру',
+                  'Хорошо заметен и летит вправо',
+                  'Фон полностью прозрачный (PNG)',
+                ]}
+                onCopyPrompt={() => handleCopyPrompt('projectile', projectilePrompt)}
+                copied={copiedKey === 'projectile'}
+                hideExternalLinks
+              />
 
               <AssetBackgroundHelp
                 variant="light"
@@ -2350,6 +2523,69 @@ export function Lesson3AttackStep({
                     : undefined
                 }
               />
+
+              {/* Шаг 4. Загрузка готового PNG */}
+              <div className="rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-3">
+                <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                  3. Загрузи готовый прозрачный PNG снаряда (или оставь встроенный):
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    ref={projectileFileInputRef}
+                    type="file"
+                    accept="image/png,image/webp,image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void persistProjectileFile(file);
+                    }}
+                  />
+
+                  <button
+                    type="button"
+                    data-testid="upload-projectile-png-btn"
+                    onClick={() => projectileFileInputRef.current?.click()}
+                    className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#6E52B8] hover:bg-[#5B40A0] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>
+                      {char.gameplay?.projectileSpriteRef
+                        ? 'Заменить снаряд PNG'
+                        : 'Загрузить снаряд PNG'}
+                    </span>
+                  </button>
+
+                  {lastProjectileFile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBgModalFile(lastProjectileFile);
+                        setBgModalTarget('projectile');
+                      }}
+                      className="min-h-[46px] px-4 py-2 rounded-xl border border-[#F3C54A] bg-white text-xs font-bold text-[#8A6108] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Eraser className="w-4 h-4" />
+                      <span>Убрать фон</span>
+                    </button>
+                  )}
+
+                  {char.gameplay?.projectileSpriteRef && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setLastProjectileFile(null);
+                        updateProjectileGameplay({ projectileSpriteRef: undefined });
+                      }}
+                      className="min-h-[46px] px-4 py-2 rounded-xl border border-[#DFE9E7] bg-white hover:border-[#D95D39] text-xs font-bold text-[#667D82] hover:text-[#8E351B] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Обычный заряд</span>
+                    </button>
+                  )}
+                </div>
+              </div>
 
               {/* Live Projectile Preview + Size & Glow Controls */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
@@ -2537,8 +2773,14 @@ export function Lesson3AttackStep({
             </div>
           );
         })()}
+      </Lesson3SequentialStage>
 
       {/* 4. Live Attack Verification */}
+      <Lesson3SequentialStage
+        unlocked={hasAttackPose}
+        completed={testedAttack && enemyHit}
+        lockHint="Сначала загрузи позу атаки PNG выше — после этого откроется тренировка в игре."
+      >
       <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-3.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="space-y-1">
@@ -2629,6 +2871,7 @@ export function Lesson3AttackStep({
           </div>
         )}
       </div>
+      </Lesson3SequentialStage>
 
       {/* Existing SpriteNormalizationPreviewModal (single unified normalization flow) */}
       <SpriteNormalizationPreviewModal

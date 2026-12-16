@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BookOpen,
   CheckCircle2,
+  CheckSquare,
   Copy,
   ExternalLink,
   FileAudio,
@@ -19,6 +20,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { Square as UncheckedSquare } from 'lucide-react';
 import {
   introVoice,
   type IntroVoiceProgressSnapshot,
@@ -149,6 +151,8 @@ export function GoogleVidsVoiceSection({
   const [guideModalOpen, setGuideModalOpen] = useState(false);
   const [guideStepIdx, setGuideStepIdx] = useState(0);
   const [copiedNotice, setCopiedNotice] = useState(false);
+  const [storyReadChecked, setStoryReadChecked] = useState(false);
+  const [copyReadHint, setCopyReadHint] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState<Mp4AudioExtractionProgress | null>(null);
@@ -546,21 +550,68 @@ export function GoogleVidsVoiceSection({
       {/* Main Google Vids Creation Workflow + Visual 5-Step Guide + MP4 Upload */}
       {!textOnlyChosen && (!hasSavedAudio || showReplaceUploader) && (
         <div className="space-y-5">
-          {/* Section 3: Compact Google Vids Launch Card + Guide Modal Trigger */}
+          {/* Section 3: Clear Pre-Action Plan + LARGE Google Vids Launch Card + Guide Modal Trigger */}
           <div
             data-testid="google-vids-cta-card"
-            className="rounded-2xl border-2 border-[#6E52B8]/35 bg-[#F5F2FC] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+            className="rounded-2xl border-2 border-[#6E52B8]/40 bg-[#F5F2FC] p-5 space-y-4"
           >
-            <div className="space-y-1 max-w-xl">
-              <h5 className="font-display font-extrabold text-base text-[#263D45]">
-                Создать озвучку в Google Vids
+            <div className="space-y-2">
+              <h5 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                Создать озвучку в Google Vids — сначала прочитай план действий!
               </h5>
-              <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-                Скопируй текст, открой Google Vids, озвучь историю и загрузи скачанный MP4-файл ниже.
-              </p>
+              <ol className="space-y-1.5 text-xs sm:text-sm font-semibold text-[#263D45]">
+                <li className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                    1
+                  </span>
+                  <span>Проверь свой текст истории выше и отметь галочку, что прочитал(а) его перед копированием.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                    2
+                  </span>
+                  <span>Нажми большую кнопку <strong>«Открыть инструкцию»</strong> — там пошагово показано, куда нажимать.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                    3
+                  </span>
+                  <span>Нажми <strong>«Нажми, чтобы открыть Google Vids»</strong>, озвучь историю и скачай видео MP4, затем загрузи его ниже.</span>
+                </li>
+              </ol>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {/* Soft Read-Before-Copy Check */}
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                data-testid="vids-story-read-check"
+                onClick={() => {
+                  soundFx.playClick();
+                  setCopyReadHint(false);
+                  setStoryReadChecked((v) => !v);
+                }}
+                className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border text-left text-xs sm:text-sm font-bold flex items-center gap-2.5 cursor-pointer transition-colors ${
+                  storyReadChecked
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                    : 'bg-white border-[#9679DD]/45 text-[#263D45] hover:border-[#6E52B8]'
+                }`}
+              >
+                {storyReadChecked ? (
+                  <CheckSquare className="w-4 h-4 text-[#168E86] shrink-0" aria-hidden="true" />
+                ) : (
+                  <UncheckedSquare className="w-4 h-4 text-[#6E52B8] shrink-0" aria-hidden="true" />
+                )}
+                <span>Я прочитал(а) текст истории и проверил(а), что в нём нет ошибок</span>
+              </button>
+              {copyReadHint && !storyReadChecked && (
+                <p className="text-xs font-bold text-[#9A6300]">
+                  Текст скопирован! Не забудь перечитать его, чтобы озвучка звучала без опечаток.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-stretch gap-3">
               <button
                 type="button"
                 data-testid="open-google-vids-guide-btn"
@@ -569,17 +620,24 @@ export function GoogleVidsVoiceSection({
                   setGuideStepIdx(0);
                   setGuideModalOpen(true);
                 }}
-                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#6E52B8]/45 bg-white hover:bg-[#FAF8FE] text-xs font-extrabold text-[#4B3687] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                className="min-h-[50px] px-5 py-3 rounded-xl border-2 border-[#6E52B8] bg-white hover:bg-[#FAF8FE] text-sm font-extrabold text-[#4B3687] inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
               >
-                <BookOpen className="w-4 h-4 shrink-0 text-[#6E52B8]" aria-hidden="true" />
+                <BookOpen className="w-5 h-5 shrink-0 text-[#6E52B8]" aria-hidden="true" />
                 <span>Открыть инструкцию</span>
               </button>
 
               <button
                 type="button"
                 data-testid="copy-story-for-vids-top-btn"
-                onClick={() => void handleCopyStory()}
-                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#9679DD]/50 bg-white hover:bg-[#FAF8FE] text-xs font-extrabold text-[#4B3687] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+                onClick={() => {
+                  if (!storyReadChecked) setCopyReadHint(true);
+                  void handleCopyStory();
+                }}
+                className={`min-h-[50px] px-5 py-3 rounded-xl border-2 text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
+                  storyReadChecked
+                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white hover:bg-[#168E86]'
+                    : 'border-[#9679DD]/60 bg-white hover:bg-[#FAF8FE] text-[#4B3687]'
+                }`}
               >
                 <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{copiedNotice ? 'Текст скопирован!' : 'Скопировать текст'}</span>
@@ -591,9 +649,9 @@ export function GoogleVidsVoiceSection({
                 rel="noopener noreferrer"
                 data-testid="open-google-vids-btn"
                 onClick={() => soundFx.playClick()}
-                className="min-h-[42px] px-4.5 py-2 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap shadow-xs"
+                className="min-h-[50px] px-5 py-3 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-xs"
               >
-                <span>Открыть Google Vids</span>
+                <span>Нажми, чтобы открыть Google Vids</span>
                 <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
               </a>
             </div>

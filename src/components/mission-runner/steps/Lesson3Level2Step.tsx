@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   Coins,
   Crown,
   Maximize2,
+  Pencil,
   Ruler,
   ShieldCheck,
   Sparkles,
@@ -46,6 +48,8 @@ import {
 } from '../../game-builder/CustomObjectCreatorModal';
 import { MissionConstructorPanel } from '../../game-builder/MissionConstructorPanel';
 import { TilemapEditor } from '../../game-builder/TilemapEditor';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
+import { Lesson3WarmupCard } from './Lesson3WarmupCard';
 
 interface Lesson3Level2StepProps {
   project: Project;
@@ -96,6 +100,7 @@ export function Lesson3Level2Step({
   const [diffAnswer, setDiffAnswer] = useState(l3?.level2Reflection?.diffFromLevel1 || '');
   const [passedAnswer, setPassedAnswer] = useState(l3?.level2Reflection?.passedAsPlanned || '');
   const [improveAnswer, setImproveAnswer] = useState(l3?.level2Reflection?.nextImprovement || '');
+  const [editingReflection, setEditingReflection] = useState(false);
   const rewardTimerRef = useRef<number | null>(null);
 
   const showToast = (msg: string) => {
@@ -636,6 +641,7 @@ export function Lesson3Level2Step({
         },
       };
     });
+    setEditingReflection(false);
     showToast(skipped ? 'Вопросы скрыты — можешь продолжить работу.' : 'Ответы сохранены в проект!');
   };
 
@@ -666,16 +672,81 @@ export function Lesson3Level2Step({
   const primaryGoalSummary = describeLevelGoalForChild(
     resolveLevelPrimaryGoal(level2, project.runnerGame.gameRules),
   );
+  const hasSavedReflection = Boolean(
+    l3?.level2Reflection?.savedAt && !l3?.level2Reflection?.skipped,
+  );
   const reflectionVisible = Boolean(
     l3?.level2PlaytestCompleted &&
-      !l3?.level2Reflection?.savedAt &&
-      !l3?.level2Reflection?.skipped,
+      !l3?.level2Reflection?.skipped &&
+      (!l3?.level2Reflection?.savedAt || editingReflection),
   );
   const freeBuildUnlocked = Boolean(l3?.level2FreeBuildUnlocked);
+  const warmupSolved = Boolean(
+    l3?.warmupAnswers?.['m3-s6-level2']?.solved ||
+      l3?.level2Edited ||
+      l3?.level2PlaytestCompleted ||
+      freeBuildUnlocked,
+  );
+  const setupConfirmed = Boolean(
+    l3?.level2GoalConfigured ||
+      l3?.level2LengthPreset ||
+      l3?.level2Edited ||
+      freeBuildUnlocked,
+  );
+
+  const customAssetReadiness = [
+    {
+      id: 'attack',
+      label: 'Атака героя',
+      ready: Boolean(project.runnerGame.character.poses.attack),
+    },
+    {
+      id: 'platform',
+      label: 'Своя платформа',
+      ready: Boolean(l3?.customPlatformRef),
+    },
+    {
+      id: 'bonus',
+      label: 'Свой бонус',
+      ready: Boolean(l3?.customBonusRef),
+    },
+    {
+      id: 'decor',
+      label: 'Свой декор',
+      ready: Boolean(l3?.customDecorRef),
+    },
+    {
+      id: 'panorama',
+      label: 'Панорама',
+      ready: Boolean(l3?.customPanoramaRef || level2?.backgroundRef),
+    },
+    {
+      id: 'sound',
+      label: 'Музыка и атака SFX',
+      ready: Boolean(
+        l3?.soundMusicSelected ||
+          l3?.soundAttackSelected ||
+          project.runnerGame.audio.gameplayMusicId,
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-5" data-testid="lesson3-level2-step">
-      {/* 1. Mark Intro + 3-Level Progression Diagram */}
+      <Lesson3WarmupCard
+        project={project}
+        stepId="m3-s6-level2"
+        onUpdateProject={onUpdateProject}
+      />
+
+      {/* 1. Mark Intro + 3-Level Progression Diagram + Length & Goal Setup */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved}
+        completed={setupConfirmed}
+        testId="lesson3-level2-setup-stage"
+        lockHint="Сначала ответь на вопрос разминки вверху — и откроется настройка длины и цели Уровня 2."
+      >
+      <div className="space-y-5">
       <div className="rounded-3xl border border-[#20B5A7]/45 bg-gradient-to-br from-[#F4FBF9] via-white to-[#F7F4FD] p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
           <div className="w-20 h-20 rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 overflow-hidden shrink-0 flex items-end justify-center">
@@ -877,7 +948,67 @@ export function Lesson3Level2Step({
         </div>
       </div>
 
+      {/* 2B. Lesson 3 Custom Assets Readiness Strip */}
+      <div
+        data-testid="lesson3-assets-readiness-strip"
+        className="rounded-2xl border border-[#DFE9E7] bg-white p-4 space-y-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
+            Твои заготовки Урока 3 для Уровня 2
+          </div>
+          <span className="text-[11px] font-bold text-[#4C656C]">
+            Готово: {customAssetReadiness.filter((i) => i.ready).length} из{' '}
+            {customAssetReadiness.length}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {customAssetReadiness.map((item) => (
+            <span
+              key={item.id}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 ${
+                item.ready
+                  ? 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#116E67]'
+                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#667D82]'
+              }`}
+            >
+              {item.ready ? (
+                <Check className="w-3.5 h-3.5 text-[#168E86] shrink-0" />
+              ) : (
+                <span className="w-1.5 h-1.5 rounded-full bg-[#9EB2B6]" />
+              )}
+              <span>{item.label}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {!setupConfirmed && (
+        <div className="rounded-2xl border border-[#20B5A7]/40 bg-[#F4FBF9] p-4 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs sm:text-sm font-bold text-[#116E67]">
+            Выбери длину уровня или подтверди текущие настройки, чтобы открыть строительство:
+          </span>
+          <button
+            type="button"
+            data-testid="level2-confirm-setup-btn"
+            onClick={handleConfirmGoalAndParams}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-xs"
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>Подтвердить длину и цель Уровня 2</span>
+          </button>
+        </div>
+      )}
+      </div>
+      </Lesson3SequentialStage>
+
       {/* 3. 5 Non-Blocking Quests + Primary CTA "Начать строительство" */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && setupConfirmed}
+        completed={Boolean(freeBuildUnlocked)}
+        testId="lesson3-level2-build-stage"
+        lockHint="Сначала выбери длину карты или нажми кнопку подтверждения параметров выше — тогда откроется кнопка строительства Уровня 2."
+      >
       <div className="rounded-3xl border border-[#20B5A7]/45 bg-gradient-to-r from-[#F4FBF9] via-white to-[#F7F4FD] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-extrabold text-[#168E86]">
@@ -952,6 +1083,7 @@ export function Lesson3Level2Step({
           </div>
         </div>
       </div>
+      </Lesson3SequentialStage>
 
       {/* 4. Free Building Celebration & Optional Level 3 Unlock (ONLY after Playtest completes) */}
       {freeBuildUnlocked && (
@@ -1111,6 +1243,50 @@ export function Lesson3Level2Step({
             >
               Сохранить ответ
             </button>
+          </div>
+        </div>
+      )}
+
+      {!reflectionVisible && hasSavedReflection && (
+        <div
+          data-testid="level2-reflection-summary"
+          className="rounded-2xl border border-[#9679DD]/40 bg-[#F8F5FE] p-4 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8]">
+              Твоя заметка после проверки Уровня 2
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setEditingReflection(true);
+              }}
+              className="min-h-[32px] px-3 py-1 rounded-xl border border-[#9679DD]/50 bg-white hover:bg-[#F5F2FC] text-xs font-extrabold text-[#4B3687] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Изменить ответ</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs text-[#263D45]">
+            <div className="rounded-xl bg-white border border-[#DFE9E7] p-2.5">
+              <div className="font-bold text-[#667D82]">Отличие от Уровня 1:</div>
+              <div className="font-semibold mt-0.5">
+                {l3?.level2Reflection?.diffFromLevel1 || 'Не заполнено'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-white border border-[#DFE9E7] p-2.5">
+              <div className="font-bold text-[#667D82]">Прохождение по плану:</div>
+              <div className="font-semibold mt-0.5">
+                {l3?.level2Reflection?.passedAsPlanned || 'Не заполнено'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-white border border-[#DFE9E7] p-2.5">
+              <div className="font-bold text-[#667D82]">План на улучшение:</div>
+              <div className="font-semibold mt-0.5">
+                {l3?.level2Reflection?.nextImprovement || 'Не заполнено'}
+              </div>
+            </div>
           </div>
         </div>
       )}

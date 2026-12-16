@@ -439,7 +439,7 @@ export const MISSION_03_V3: MissionConfig = {
   childTitle: 'Создаём свой игровой мир',
   subtitle:
     'Атака героя, своя платформа, бонус, декор, новый фон, звуковой мир и второй уровень',
-  durationLabel: '90 минут',
+  durationLabel: '120 минут (перерыв 15 мин)',
   statusInV1: 'active',
   steps: [
     {

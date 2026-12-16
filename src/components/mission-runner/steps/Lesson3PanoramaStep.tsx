@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   Copy,
   Crop,
@@ -10,8 +12,8 @@ import {
   FolderOpen,
   Info,
   RotateCcw,
-  ShieldAlert,
   Sparkles,
+  Square,
   Upload,
 } from 'lucide-react';
 import {
@@ -49,6 +51,8 @@ import {
   PanoramaFormatExampleArt,
   PanoramaPrincipleComparison,
 } from './Lesson3PanoramaVisuals';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
+import { Lesson3WarmupCard } from './Lesson3WarmupCard';
 
 interface Lesson3PanoramaStepProps {
   project: Project;
@@ -219,11 +223,22 @@ export function Lesson3PanoramaStep({
     null,
   );
   const [heroUrl, setHeroUrl] = useState('');
+  const [aspectConfirmedLocal, setAspectConfirmedLocal] = useState(false);
+  const [themeConfirmedLocal, setThemeConfirmedLocal] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const framingSectionRef = useRef<HTMLDivElement>(null);
 
   const activePanoramaRef = l3?.customPanoramaRef || level2?.backgroundRef || '';
+  const warmupSolved = Boolean(
+    l3?.warmupAnswers?.['m3-s5-panorama']?.solved || activePanoramaRef,
+  );
+  const aspectDone = Boolean(
+    aspectConfirmedLocal || l3?.customPanoramaAspect || activePanoramaRef,
+  );
+  const themeDone = Boolean(
+    themeConfirmedLocal || l3?.customPanoramaThemeId || activePanoramaRef,
+  );
   const activeAssetId =
     l3?.customPanoramaAssetId ||
     (activePanoramaRef.startsWith('blob:') ? activePanoramaRef.slice(5) : '');
@@ -784,16 +799,107 @@ export function Lesson3PanoramaStep({
     sizing.presetsWithMetrics[1];
   const isNonRecommendedFormat = presetId !== sizing.recommendedPresetId;
 
+  const [panoPromptChecks, setPanoPromptChecks] = useState<number[]>(() =>
+    project.missions?.['mission-03']?.lesson3?.promptChecklistConfirmed?.panorama
+      ? [0, 1, 2]
+      : [],
+  );
+  const [panoAiChecks, setPanoAiChecks] = useState<number[]>(() =>
+    project.missions?.['mission-03']?.lesson3?.aiSelfCheckConfirmed?.panorama
+      ? [0, 1, 2]
+      : [],
+  );
+  const [panoGuideOpen, setPanoGuideOpen] = useState(false);
+
+  const togglePanoPromptCheck = (idx: number) => {
+    soundFx.playClick();
+    const next = panoPromptChecks.includes(idx)
+      ? panoPromptChecks.filter((i) => i !== idx)
+      : [...panoPromptChecks, idx];
+    setPanoPromptChecks(next);
+    if (next.length >= 3) {
+      onUpdateProject((prev) => {
+        const m3 = prev.missions['mission-03'] ?? {
+          missionId: 'mission-03',
+          status: 'in_progress' as const,
+          steps: {},
+        };
+        return {
+          ...prev,
+          missions: {
+            ...prev.missions,
+            'mission-03': {
+              ...m3,
+              lesson3: {
+                ...(m3.lesson3 || {}),
+                promptChecklistConfirmed: {
+                  ...(m3.lesson3?.promptChecklistConfirmed || {}),
+                  panorama: true,
+                },
+              },
+            },
+          },
+        };
+      });
+    }
+  };
+
+  const togglePanoAiCheck = (idx: number) => {
+    soundFx.playClick();
+    const next = panoAiChecks.includes(idx)
+      ? panoAiChecks.filter((i) => i !== idx)
+      : [...panoAiChecks, idx];
+    setPanoAiChecks(next);
+    if (next.length >= 3) {
+      onUpdateProject((prev) => {
+        const m3 = prev.missions['mission-03'] ?? {
+          missionId: 'mission-03',
+          status: 'in_progress' as const,
+          steps: {},
+        };
+        return {
+          ...prev,
+          missions: {
+            ...prev.missions,
+            'mission-03': {
+              ...m3,
+              lesson3: {
+                ...(m3.lesson3 || {}),
+                aiSelfCheckConfirmed: {
+                  ...(m3.lesson3?.aiSelfCheckConfirmed || {}),
+                  panorama: true,
+                },
+              },
+            },
+          },
+        };
+      });
+    }
+  };
+
   return (
     <div className="space-y-6" data-testid="lesson3-panorama-step">
-      {/* PART 1: Principle Comparison (two visually distinct landscapes) */}
-      <PanoramaPrincipleComparison heroImageSrc={heroUrl} />
+      <Lesson3WarmupCard
+        project={project}
+        stepId="m3-s5-panorama"
+        onUpdateProject={onUpdateProject}
+      />
 
-      {/* PART 2: Smart Recommendation + Format Selector */}
-      <section
-        data-testid="lesson3-panorama-format-section"
-        className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
+      <Lesson3SequentialStage
+        unlocked={warmupSolved}
+        completed={aspectDone}
+        testId="lesson3-panorama-aspect-stage"
+        lockHint="Сначала ответь на вопрос разминки вверху про широкий фон — и откроется выбор пропорции панорамы."
       >
+        <div className="space-y-6">
+          {/* PART 1: Principle Comparison (two visually distinct landscapes) */}
+          <PanoramaPrincipleComparison heroImageSrc={heroUrl} />
+
+          {/* PART 2: Smart Recommendation + Format Selector */}
+          <section
+            data-testid="lesson3-panorama-format-section"
+            className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
+          >
         <div className="space-y-1.5">
           <div className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8]">
             Часть 2 · Формат панорамы
@@ -827,6 +933,7 @@ export function Lesson3PanoramaStep({
                 onClick={() => {
                   soundFx.playClick();
                   setPresetId(sizing.recommendedPresetId);
+                  setAspectConfirmedLocal(true);
                   syncPanoramaMeta({ aspect: sizing.recommendedPresetId });
                 }}
                 className="min-h-[34px] px-3 py-1 rounded-xl bg-white border border-[#20B5A7] text-xs font-extrabold text-[#137972] hover:bg-[#D7F4EF] cursor-pointer"
@@ -872,6 +979,7 @@ export function Lesson3PanoramaStep({
                 onClick={() => {
                   soundFx.playClick();
                   setPresetId(p.id);
+                  setAspectConfirmedLocal(true);
                   syncPanoramaMeta({ aspect: p.id });
                 }}
                 className={`p-3.5 rounded-2xl border-2 text-left flex flex-col gap-2.5 cursor-pointer transition-colors ${
@@ -929,7 +1037,7 @@ export function Lesson3PanoramaStep({
         )}
 
         {/* Secondary Collapsible Technical Reference */}
-        <div className="pt-1">
+        <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => {
@@ -944,6 +1052,23 @@ export function Lesson3PanoramaStep({
               className={`w-3.5 h-3.5 transition-transform ${techHelpOpen ? 'rotate-180' : ''}`}
             />
           </button>
+
+          {!aspectDone && (
+            <button
+              type="button"
+              data-testid="panorama-confirm-aspect-btn"
+              onClick={() => {
+                soundFx.playSuccess();
+                setAspectConfirmedLocal(true);
+                syncPanoramaMeta({ aspect: presetId });
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-xs"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Подтвердить формат ({presetId}) и перейти дальше</span>
+            </button>
+          )}
+        </div>
 
           {techHelpOpen && (
             <div className="mt-2.5 rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
@@ -969,10 +1094,17 @@ export function Lesson3PanoramaStep({
               </div>
             </div>
           )}
+          </section>
         </div>
-      </section>
+      </Lesson3SequentialStage>
 
       {/* PART 3: 7-Card Illustrated Themes Gallery */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && aspectDone}
+        completed={themeDone}
+        testId="lesson3-panorama-theme-stage"
+        lockHint="Сначала выбери формат панорамы или подтверди рекомендованный размер выше — тогда откроется выбор тематики пейзажа."
+      >
       <section
         data-testid="lesson3-panorama-themes"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
@@ -1001,6 +1133,7 @@ export function Lesson3PanoramaStep({
                 onClick={() => {
                   soundFx.playClick();
                   setSelectedThemeId(idea.id);
+                  setThemeConfirmedLocal(true);
                   syncPanoramaMeta({ themeId: idea.id });
                 }}
                 className={`p-3 rounded-2xl border-2 text-left flex flex-col gap-2.5 cursor-pointer transition-colors ${
@@ -1056,46 +1189,48 @@ export function Lesson3PanoramaStep({
             className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] text-sm text-[#263D45] focus:outline-none focus:border-[#20B5A7]"
           />
         </div>
+        {!themeDone && (
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              data-testid="panorama-confirm-theme-btn"
+              onClick={() => {
+                soundFx.playSuccess();
+                setThemeConfirmedLocal(true);
+                syncPanoramaMeta({ themeId: selectedThemeId });
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-xs"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Подтвердить тематику и открыть генерацию</span>
+            </button>
+          </div>
+        )}
       </section>
+      </Lesson3SequentialStage>
 
-      {/* PART 4: Prompt Builder & Google Flow */}
+      {/* PART 4: Prompt Builder & Google Flow (read-first + large buttons) */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && aspectDone && themeDone}
+        completed={Boolean(activePanoramaRef)}
+        testId="lesson3-panorama-prompt-stage"
+        lockHint="Сначала выбери тематику пейзажа или подтверди выбор выше — тогда откроется промпт и загрузка панорамы."
+      >
+      <div className="space-y-6">
       <section
         data-testid="lesson3-panorama-prompt-section"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-[#137972]">
-              Часть 4 · Генерация панорамы
-            </div>
-            <h3 className="font-display font-extrabold text-xl text-[#1E2E35]">
-              Готовый промпт для Google Flow
-            </h3>
+        <div className="space-y-1">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-[#137972]">
+            Часть 4 · Генерация панорамы
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="copy-panorama-prompt-btn"
-              onClick={() => void handleCopyPrompt()}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/50 text-xs sm:text-sm font-extrabold text-[#137972] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              <span>{copied ? 'Промпт скопирован!' : 'Скопировать промпт'}</span>
-            </button>
-
-            <a
-              href={PANORAMA_FLOW_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="open-google-flow-panorama-btn"
-              onClick={() => soundFx.playClick()}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#9679DD] hover:bg-[#7E5FD0] text-white text-xs sm:text-sm font-display font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <span>Открыть Google Flow</span>
-              <ExternalLink className="w-4 h-4" />
-            </a>
-          </div>
+          <h3 className="font-display font-extrabold text-xl text-[#1E2E35]">
+            Сначала прочитай промпт для панорамы, потом открой Google Flow
+          </h3>
+          <p className="text-xs sm:text-sm text-[#4C656C]">
+            Убедись, что промпт описывает широкий дальний пейзаж без платформ и героя, и только после этого копируй.
+          </p>
         </div>
 
         <div
@@ -1105,37 +1240,149 @@ export function Lesson3PanoramaStep({
           {promptText}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-2 text-xs text-[#2D434C]">
-            <div className="font-display font-extrabold text-sm text-[#1E2E35]">
-              Как быстро сгенерировать фон:
+        {/* Soft read-first micro-checklist */}
+        <div className="rounded-2xl border border-[#9679DD]/35 bg-[#F8F5FE] p-3.5 space-y-2">
+          <div className="text-xs sm:text-sm font-extrabold text-[#4B3687]">
+            Проверь промпт перед копированием:
+          </div>
+          <div className="space-y-1.5">
+            {[
+              `Выбран широкий формат ${presetId} без текста и рамок`,
+              'В промпте описан только дальний фон — БЕЗ платформ, героя и врагов',
+              'Цвета спокойнее, чтобы герой и бонусы потом не потерялись на фоне',
+            ].map((item, idx) => {
+              const checked =
+                Boolean(project.missions?.['mission-03']?.lesson3?.promptChecklistConfirmed?.panorama) ||
+                panoPromptChecks.includes(idx);
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => togglePanoPromptCheck(idx)}
+                  className={`w-full min-h-[40px] px-3 py-2 rounded-xl border text-left text-xs sm:text-sm font-bold flex items-center gap-2.5 cursor-pointer transition-colors ${
+                    checked
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                      : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
+                  }`}
+                >
+                  {checked ? (
+                    <CheckSquare className="w-4 h-4 text-[#168E86] shrink-0" />
+                  ) : (
+                    <Square className="w-4 h-4 text-[#8DA2A6] shrink-0" />
+                  )}
+                  <span>{item}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          data-testid="copy-panorama-prompt-btn"
+          onClick={() => void handleCopyPrompt()}
+          className="min-h-[48px] px-5 py-2.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer shadow-xs"
+        >
+          {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+          <span>{copied ? 'Промпт скопирован!' : 'Скопировать промпт'}</span>
+        </button>
+
+        {/* Pre-link clear steps + LARGE buttons */}
+        <div className="rounded-2xl border-2 border-[#20B5A7]/35 bg-[#F4FBF9] p-4 space-y-3.5">
+          <div className="space-y-1.5">
+            <div className="text-sm sm:text-base font-extrabold text-[#116E67]">
+              Что нужно сделать дальше — прочитай перед нажатием кнопок:
             </div>
-            <ol className="list-decimal pl-4 space-y-1.5 leading-relaxed">
-              <li>Нажми «Скопировать промпт» и перейди в Google Flow.</li>
-              <li>{activePresetSpec.flowTip}</li>
-              <li>
-                Проверь, чтобы на картинке был только дальний пейзаж без платформ, героя, врагов и
-                текста.
-              </li>
-              <li>Сохрани картинку и загрузи её в следующем блоке.</li>
+            <ol className="space-y-1.5 text-xs sm:text-sm text-[#263D45] font-semibold">
+              {[
+                'Нажми большую фиолетовую кнопку «Нажми, чтобы открыть Google Flow».',
+                activePresetSpec.flowTip,
+                'Скачай панораму (удалять фон НЕ нужно — это сплошной пейзаж) и загрузи ниже.',
+              ].map((line, idx) => (
+                <li key={line} className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#20B5A7] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                    {idx + 1}
+                  </span>
+                  <span className="leading-snug">{line}</span>
+                </li>
+              ))}
             </ol>
           </div>
 
-          <div
-            data-testid="panorama-age-restriction-notice"
-            className="rounded-2xl border border-[#F3C54A]/80 bg-[#FFFDF4] p-4 flex items-start gap-2.5 text-xs text-[#5C4408]"
-          >
-            <ShieldAlert className="w-5 h-5 text-[#D99B16] shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <div className="font-display font-extrabold text-sm text-[#4C3A0D]">
-                Возрастное ограничение 18+
-              </div>
-              <p className="leading-relaxed">
-                В сервисе Google Flow действует возрастное ограничение <strong>18+</strong>. Если
-                тебе меньше 18 лет, генерацию изображения по твоему промпту выполняет наставник или
-                взрослый в рамках разрешённого использования.
-              </p>
+          <div className="flex flex-wrap items-stretch gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setPanoGuideOpen((prev) => !prev);
+              }}
+              className="min-h-[50px] px-5 py-3 rounded-xl border-2 border-[#6E52B8] bg-white hover:bg-[#F5F2FC] text-sm font-extrabold text-[#4B3687] inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4 text-[#6E52B8]" />
+              <span>{panoGuideOpen ? 'Скрыть инструкцию' : 'Открыть инструкцию'}</span>
+            </button>
+
+            <a
+              href={PANORAMA_FLOW_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="open-google-flow-panorama-btn"
+              onClick={() => soundFx.playClick()}
+              className="min-h-[50px] px-5 py-3 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-sm font-display font-extrabold inline-flex items-center justify-center gap-2 shadow-xs"
+            >
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>Нажми, чтобы открыть Google Flow</span>
+              <ExternalLink className="w-4 h-4 shrink-0" />
+            </a>
+          </div>
+
+          {panoGuideOpen && (
+            <div className="rounded-xl border border-[#9679DD]/35 bg-white p-3.5 space-y-1.5 text-xs sm:text-sm text-[#263D45]">
+              <div className="font-extrabold text-[#4B3687]">Как создать панораму без ошибок:</div>
+              <ol className="list-decimal pl-5 space-y-1 leading-snug">
+                <li>Нажми «Скопировать промпт» и перейди в Google Flow.</li>
+                <li>{activePresetSpec.flowTip}</li>
+                <li>Проверь, чтобы на картинке был только дальний пейзаж без платформ, героя, врагов и текста.</li>
+                <li>Сохрани картинку на компьютер и загрузи её в Части 5 ниже.</li>
+              </ol>
             </div>
+          )}
+        </div>
+
+        {/* AI Quality Self-Check */}
+        <div className="rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] p-3.5 space-y-2">
+          <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+            Нейросеть предлагает картинку, а проверяешь её ты! Отметь после генерации:
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {[
+              'На фоне нет лишних платформ и героя',
+              'Цвета спокойные и не спорят с бонусами',
+              'Широкая сцена без надписей и обрезов',
+            ].map((label, idx) => {
+              const checked =
+                Boolean(project.missions?.['mission-03']?.lesson3?.aiSelfCheckConfirmed?.panorama) ||
+                panoAiChecks.includes(idx);
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => togglePanoAiCheck(idx)}
+                  className={`min-h-[40px] px-3 py-2 rounded-xl border text-left text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+                    checked
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                      : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]'
+                  }`}
+                >
+                  {checked ? (
+                    <CheckSquare className="w-4 h-4 text-[#168E86] shrink-0" />
+                  ) : (
+                    <Square className="w-4 h-4 text-[#8DA2A6] shrink-0" />
+                  )}
+                  <span className="leading-snug">{label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -1370,8 +1617,16 @@ export function Lesson3PanoramaStep({
           </div>
         )}
       </section>
+      </div>
+      </Lesson3SequentialStage>
 
       {/* PART 6: Live Camera Movement Check & Contrast Modes */}
+      <Lesson3SequentialStage
+        unlocked={Boolean(activePanoramaRef)}
+        completed={Boolean(l3?.customPanoramaCameraChecked)}
+        testId="lesson3-panorama-camera-stage"
+        lockHint="Сначала загрузи панораму или выбери фон из библиотеки выше — тогда откроется проверка движения камеры."
+      >
       <PanoramaCameraChecker
         previewSrc={previewSrc}
         previewDims={previewDims}
@@ -1387,6 +1642,7 @@ export function Lesson3PanoramaStep({
           framingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }}
       />
+      </Lesson3SequentialStage>
 
       <UnifiedAssetLibraryModal
         isOpen={libraryOpen}

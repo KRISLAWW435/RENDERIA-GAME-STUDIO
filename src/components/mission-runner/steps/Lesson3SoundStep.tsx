@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   Check,
   CheckCircle2,
+  CheckSquare,
   Copy,
   ExternalLink,
   FolderOpen,
@@ -58,6 +60,8 @@ import { soundFx } from '../../../utils/soundFx';
 import { getMarkSpriteKey } from '../../../utils/spriteAssets';
 import { SpriteImage } from '../../common/SpriteImage';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
+import { Lesson3WarmupCard } from './Lesson3WarmupCard';
 
 interface Lesson3SoundStepProps {
   project: Project;
@@ -434,6 +438,11 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
       (l3?.soundAssignedEvents || []).includes('melee_attack') ||
       (l3?.soundAssignedEvents || []).includes('shoot') ||
       l3?.soundDesignConfigured,
+  );
+  const warmupSolved = Boolean(
+    l3?.warmupAnswers?.['m3-s5b-sound']?.solved ||
+      l3?.soundDesignConfigured ||
+      (musicSelectedDone && attackSelectedDone),
   );
 
   const singleTrackId = audio.gameplayMusicId || audio.menuMusicId || 'adventure';
@@ -1296,8 +1305,63 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
     );
   };
 
+  const [musicPromptChecks, setMusicPromptChecks] = useState<number[]>(() =>
+    project.missions?.['mission-03']?.lesson3?.promptChecklistConfirmed?.music
+      ? [0, 1, 2]
+      : [],
+  );
+  const [musicAiChecks, setMusicAiChecks] = useState<number[]>(() =>
+    project.missions?.['mission-03']?.lesson3?.aiSelfCheckConfirmed?.music
+      ? [0, 1, 2]
+      : [],
+  );
+  const [musicGuideExpanded, setMusicGuideExpanded] = useState(true);
+
+  const toggleMusicPromptCheck = (idx: number) => {
+    soundFx.playClick();
+    const next = musicPromptChecks.includes(idx)
+      ? musicPromptChecks.filter((i) => i !== idx)
+      : [...musicPromptChecks, idx];
+    setMusicPromptChecks(next);
+    if (next.length >= 3) {
+      updateSoundState(
+        {
+          promptChecklistConfirmed: {
+            ...(project.missions?.['mission-03']?.lesson3?.promptChecklistConfirmed || {}),
+            music: true,
+          },
+        },
+        { ...audio },
+      );
+    }
+  };
+
+  const toggleMusicAiCheck = (idx: number) => {
+    soundFx.playClick();
+    const next = musicAiChecks.includes(idx)
+      ? musicAiChecks.filter((i) => i !== idx)
+      : [...musicAiChecks, idx];
+    setMusicAiChecks(next);
+    if (next.length >= 3) {
+      updateSoundState(
+        {
+          aiSelfCheckConfirmed: {
+            ...(project.missions?.['mission-03']?.lesson3?.aiSelfCheckConfirmed || {}),
+            music: true,
+          },
+        },
+        { ...audio },
+      );
+    }
+  };
+
   return (
     <div data-testid="lesson3-sound-step" className="space-y-7">
+      <Lesson3WarmupCard
+        project={project}
+        stepId="m3-s5b-sound"
+        onUpdateProject={onUpdateProject}
+      />
       {/* Hidden audio inputs supporting MP3, WAV, OGG, M4A */}
       <input
         ref={uploadInputRef}
@@ -1325,6 +1389,13 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
       />
 
       {/* INTRO: Single concise methodological explanation */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved}
+        completed={musicSelectedDone}
+        testId="lesson3-sound-music-stage"
+        lockHint="Сначала ответь на вопрос разминки вверху — и откроется выбор саундтрека."
+      >
+      <div className="space-y-6">
       <section className="rounded-3xl border-2 border-[#20B5A7]/35 bg-gradient-to-br from-[#EAF8F6] via-white to-[#F6F3FD] p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
           <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-white border border-[#DFE9E7] overflow-hidden shrink-0 flex items-end justify-center shadow-xs">
@@ -1456,28 +1527,16 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
           data-testid="music-prompt-generator"
           className="rounded-2xl border-2 border-[#9679DD]/35 bg-gradient-to-br from-[#F7F4FD] via-white to-[#EAF8F6] p-4 sm:p-5 space-y-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Wand2 className="w-5 h-5 text-[#6E52B8] shrink-0" />
-              <div>
-                <h4 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
-                  Генератор описания (промпта) для своей музыки
-                </h4>
-                <p className="text-xs text-[#4C656C]">
-                  Работает всегда: настраивай параметры и создавай сколько угодно новых вариантов
-                </p>
-              </div>
+          <div className="flex items-center gap-2">
+            <Wand2 className="w-5 h-5 text-[#6E52B8] shrink-0" />
+            <div>
+              <h4 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                Генератор описания (промпта) для своей музыки
+              </h4>
+              <p className="text-xs text-[#4C656C]">
+                Сначала настрой параметры, прочитай промпт и проверь его, а затем открывай Google Flow Music по большой кнопке ниже
+              </p>
             </div>
-            <a
-              href={FLOW_MUSIC_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="open-flow-music-link"
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#6E52B8] hover:bg-[#593FA1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0"
-            >
-              <span>Открыть Google Flow Music</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
           </div>
 
           {/* Mood, Style, Tempo, Target controls */}
@@ -1632,49 +1691,181 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
             >
               {musicIdea.generatedPrompt}
             </p>
-          </div>
 
-          {/* Step-by-step instructions on how to generate & download MP3 music */}
-          <div
-            data-testid="music-generation-instructions"
-            className="rounded-2xl bg-white/90 border border-[#DFE9E7] p-3.5 space-y-3"
-          >
-            <div className="text-xs font-extrabold text-[#263D45]">
-              Как создать свою музыку в Google Flow Music и скачать её в MP3:
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-3 items-start">
-              <ol className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[#4C656C]">
-                {FLOW_MUSIC_GUIDE_STEPS.map((st) => (
-                  <li
-                    key={st.stepNumber}
-                    className="rounded-xl bg-[#F8FBFA] border border-[#EDF3F2] p-2.5 flex items-start gap-2"
-                  >
-                    <span className="w-5 h-5 rounded-full bg-[#20B5A7] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
-                      {st.stepNumber}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="font-extrabold text-[#263D45]">{st.title}</div>
-                      <div className="leading-snug mt-0.5">{st.description}</div>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-
-              <div className="rounded-xl border border-[#DFE9E7] bg-[#131922] overflow-hidden shadow-xs">
-                <img
-                  src={flowScreenshotSrc}
-                  alt="Как скачать MP3 в Google Flow Music: нажми на три точки (•••) → Download → MP3"
-                  data-testid="flow-music-download-screenshot"
-                  className="w-full h-auto max-h-56 object-cover object-center"
-                />
-                <div className="px-3 py-2 bg-[#1D2733] text-[11px] font-bold text-[#D7ECE9] leading-snug">
-                  Когда трек будет готов: нажми на три точки (<strong className="text-white">•••</strong>) →{' '}
-                  <strong className="text-[#4AE0D2]">Download</strong> → выбери{' '}
-                  <strong className="text-[#F3C54A]">MP3</strong>.
-                </div>
+            {/* Read-first prompt check */}
+            <div className="rounded-xl border border-[#9679DD]/35 bg-[#F8F5FE] p-3 space-y-1.5">
+              <div className="text-xs font-extrabold text-[#4B3687]">
+                Сначала прочитай промпт и отметь:
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                {[
+                  'Настроение и темп подходят игре',
+                  'Есть фраза «Без вокала», чтобы голос не мешал',
+                  'Понятно, это трек для меню или для уровня',
+                ].map((label, idx) => {
+                  const checked =
+                    Boolean(project.missions?.['mission-03']?.lesson3?.promptChecklistConfirmed?.music) ||
+                    musicPromptChecks.includes(idx);
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => toggleMusicPromptCheck(idx)}
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
+                        checked
+                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                          : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
+                      }`}
+                    >
+                      {checked ? (
+                        <CheckSquare className="w-3.5 h-3.5 text-[#168E86] shrink-0" />
+                      ) : (
+                        <Square className="w-3.5 h-3.5 text-[#8DA2A6] shrink-0" />
+                      )}
+                      <span className="leading-snug">{label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
+
+          {/* Pre-link Action Plan + LARGE Action Buttons below prompt */}
+          <div className="rounded-2xl border-2 border-[#20B5A7]/35 bg-white p-4 space-y-3.5">
+            <div className="space-y-1">
+              <div className="text-sm sm:text-base font-extrabold text-[#116E67]">
+                Что нужно сделать дальше — прочитай перед открытием Google Flow Music:
+              </div>
+              <ol className="space-y-1 text-xs sm:text-sm text-[#263D45] font-semibold">
+                <li className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#20B5A7] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                    1
+                  </span>
+                  <span>Нажми «Скопировать промпт» чуть выше и открой Google Flow Music большой фиолетовой кнопкой.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#20B5A7] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                    2
+                  </span>
+                  <span>Послушай 2–3 варианта от нейросети и выбери тот, который не мешает играть.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-md bg-[#20B5A7] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                    3
+                  </span>
+                  <span>Скачай трек именно в формате MP3 или WAV (не .fmx!) и загрузи его в слот ниже.</span>
+                </li>
+              </ol>
+            </div>
+
+            <div className="flex flex-wrap items-stretch gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playClick();
+                  setMusicGuideExpanded((prev) => !prev);
+                }}
+                className="min-h-[50px] px-5 py-3 rounded-xl border-2 border-[#6E52B8] bg-white hover:bg-[#F5F2FC] text-sm font-extrabold text-[#4B3687] inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 text-[#6E52B8]" />
+                <span>{musicGuideExpanded ? 'Скрыть инструкцию' : 'Открыть инструкцию'}</span>
+              </button>
+
+              <a
+                href={FLOW_MUSIC_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="open-flow-music-link"
+                onClick={() => soundFx.playClick()}
+                className="min-h-[50px] px-5 py-3 rounded-xl bg-[#6E52B8] hover:bg-[#593FA1] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-xs"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>Нажми, чтобы открыть Google Flow Music</span>
+                <ExternalLink className="w-4 h-4 shrink-0" />
+              </a>
+            </div>
+          </div>
+
+          {/* Step-by-step instructions on how to generate & download MP3 music */}
+          {musicGuideExpanded && (
+            <div
+              data-testid="music-generation-instructions"
+              className="rounded-2xl bg-white/90 border border-[#DFE9E7] p-3.5 space-y-3"
+            >
+              <div className="text-xs font-extrabold text-[#263D45]">
+                Как создать свою музыку в Google Flow Music и скачать её в MP3:
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-3 items-start">
+                <ol className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[#4C656C]">
+                  {FLOW_MUSIC_GUIDE_STEPS.map((st) => (
+                    <li
+                      key={st.stepNumber}
+                      className="rounded-xl bg-[#F8FBFA] border border-[#EDF3F2] p-2.5 flex items-start gap-2"
+                    >
+                      <span className="w-5 h-5 rounded-full bg-[#20B5A7] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                        {st.stepNumber}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-[#263D45]">{st.title}</div>
+                        <div className="leading-snug mt-0.5">{st.description}</div>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+
+                <div className="rounded-xl border border-[#DFE9E7] bg-[#131922] overflow-hidden shadow-xs">
+                  <img
+                    src={flowScreenshotSrc}
+                    alt="Как скачать MP3 в Google Flow Music: нажми на три точки (•••) → Download → MP3"
+                    data-testid="flow-music-download-screenshot"
+                    className="w-full h-auto max-h-56 object-cover object-center"
+                  />
+                  <div className="px-3 py-2 bg-[#1D2733] text-[11px] font-bold text-[#D7ECE9] leading-snug">
+                    Когда трек будет готов: нажми на три точки (<strong className="text-white">•••</strong>) →{' '}
+                    <strong className="text-[#4AE0D2]">Download</strong> → выбери{' '}
+                    <strong className="text-[#F3C54A]">MP3</strong>.
+                  </div>
+                </div>
+              </div>
+
+              {/* AI Audio Quality Self-Check */}
+              <div className="rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] p-3 space-y-2">
+                <div className="text-xs font-extrabold text-[#263D45]">
+                  Проверь скачанный трек перед загрузкой (нейросеть предлагает, решаешь ты):
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    'Подходит по настроению миру',
+                    'Длительность ровная, без резких обрывов',
+                    'Не глушит звуковые эффекты',
+                  ].map((label, idx) => {
+                    const checked =
+                      Boolean(project.missions?.['mission-03']?.lesson3?.aiSelfCheckConfirmed?.music) ||
+                      musicAiChecks.includes(idx);
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => toggleMusicAiCheck(idx)}
+                        className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
+                          checked
+                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                            : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]'
+                        }`}
+                      >
+                        {checked ? (
+                          <CheckSquare className="w-3.5 h-3.5 text-[#168E86] shrink-0" />
+                        ) : (
+                          <Square className="w-3.5 h-3.5 text-[#8DA2A6] shrink-0" />
+                        )}
+                        <span className="leading-snug">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Mode A vs Mode B Selector */}
@@ -1808,9 +1999,44 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
             )}
           </div>
         )}
+
+        {!musicSelectedDone && (
+          <div className="pt-2 border-t border-[#EDF3F2] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#4C656C]">
+              Выбери режим/мелодию выше или подтверди текущую музыку, чтобы открыть выбор звука атаки:
+            </span>
+            <button
+              type="button"
+              data-testid="sound-confirm-music-btn"
+              onClick={() => {
+                soundFx.playSuccess();
+                updateSoundState(
+                  {
+                    soundMusicSelected: true,
+                    soundMusicMode: musicMode,
+                  },
+                  { ...audio, enabled: true },
+                  'Выбрана музыка игры',
+                );
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-xs"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Подтвердить музыку и перейти к звуку атаки</span>
+            </button>
+          </div>
+        )}
       </section>
+      </div>
+      </Lesson3SequentialStage>
 
       {/* PART 2: Звук атаки персонажа (синхронизировано с типом атаки из Шага 2 + живое превью) */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && musicSelectedDone}
+        completed={attackSelectedDone}
+        testId="lesson3-sound-attack-stage"
+        lockHint="Сначала выбери режим и музыку для игры выше (или нажми кнопку подтверждения музыки) — тогда откроется звук атаки."
+      >
       <section
         data-testid="lesson3-sound-attack-section"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-5"
@@ -2083,9 +2309,52 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
             )
           )}
         </div>
+
+        {!attackSelectedDone && (
+          <div className="pt-2 border-t border-[#EDF3F2] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#4C656C]">
+              Нажми на карточку звука выше или подтверди текущий ({activeAttackTitle}):
+            </span>
+            <button
+              type="button"
+              data-testid="sound-confirm-attack-btn"
+              onClick={() => {
+                soundFx.playSuccess();
+                updateSoundState(
+                  {
+                    soundAttackSelected: true,
+                    soundAssignedEvents: Array.from(
+                      new Set([...(l3?.soundAssignedEvents || []), activeAttackEvent]),
+                    ),
+                  },
+                  {
+                    ...audio,
+                    enabled: true,
+                    sfxPresets: {
+                      ...(audio.sfxPresets || {}),
+                      [activeAttackEvent]: activeAttackPresetId,
+                    },
+                  },
+                  `Выбран звук атаки: ${activeAttackTitle}`,
+                );
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-xs"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Оставить «{activeAttackTitle}» и открыть проверку</span>
+            </button>
+          </div>
+        )}
       </section>
+      </Lesson3SequentialStage>
 
       {/* PART 3: Послушай свою игру (Interactive Stage) */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && musicSelectedDone && attackSelectedDone}
+        completed={Boolean(scenePlaying || l3?.soundDesignConfigured)}
+        testId="lesson3-sound-sandbox-stage"
+        lockHint="Сначала выбери музыку и звук атаки выше — тогда откроется живая сцена для проверки."
+      >
       <section
         data-testid="lesson3-sound-sandbox"
         className="rounded-3xl border-2 border-[#20B5A7]/40 bg-white p-5 sm:p-6 space-y-5"
@@ -2378,6 +2647,7 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
           </div>
         )}
       </section>
+      </Lesson3SequentialStage>
 
       {/* Audio Library Modal (music tracks only) */}
       <UnifiedAssetLibraryModal

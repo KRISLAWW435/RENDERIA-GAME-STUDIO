@@ -7,6 +7,8 @@ import {
   Film,
   GripVertical,
   Layers,
+  Layout,
+  Lock,
   MessageSquareHeart,
   Music,
   Pause,
@@ -15,7 +17,17 @@ import {
   Sparkles,
   Swords,
 } from 'lucide-react';
-import type { Lesson3ReviewReflectionRecord, Project } from '../../../types/project';
+import type {
+  Lesson3QuizAnswerRecord,
+  Lesson3ReviewReflectionRecord,
+  Project,
+} from '../../../types/project';
+import {
+  LESSON3_TERM_RECALL_QUESTIONS,
+  isLesson3StepFeedbackComplete,
+} from '../../../data/lesson3Pedagogy';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
+import { Lesson3StepFeedbackBar } from './Lesson3StepFeedbackBar';
 import {
   CHALLENGE1_LABELS,
   CHALLENGE1_TARGETS,
@@ -62,8 +74,15 @@ interface Lesson3ReviewPageProps {
   challenge3Answers: string[];
   allChallengesDone: boolean;
   reflection: Lesson3ReviewReflectionRecord;
+  termRecallQuiz?: Record<string, Lesson3QuizAnswerRecord>;
+  onAnswerTermRecall?: (
+    questionId: string,
+    selectedId: 'a' | 'b' | 'c',
+    correctId: 'a' | 'b' | 'c',
+  ) => void;
   onUpdateChallenges: (patch: Lesson3ReviewChallengesPatch) => void;
   onUpdateReflection: (next: Lesson3ReviewReflectionRecord) => void;
+  onUpdateProject: (updater: (prev: Project) => Project) => void;
   onProceedToStory: () => void;
 }
 
@@ -250,12 +269,26 @@ export function Lesson3ReviewPage({
   challenge3Answers,
   allChallengesDone,
   reflection,
+  termRecallQuiz = {},
+  onAnswerTermRecall,
   onUpdateChallenges,
   onUpdateReflection,
+  onUpdateProject,
   onProceedToStory,
 }: Lesson3ReviewPageProps) {
   const challengesSectionRef = useRef<HTMLDivElement>(null);
   const [continueReminder, setContinueReminder] = useState(false);
+  const allRecallSolved = LESSON3_TERM_RECALL_QUESTIONS.every((q) =>
+    Boolean(termRecallQuiz[q.id]?.solved),
+  );
+  const recallAttemptedCount = Object.keys(termRecallQuiz).length;
+  const [cheatSheetVisible, setCheatSheetVisible] = useState<boolean>(
+    !allRecallSolved && recallAttemptedCount === 0,
+  );
+  const recallUnlocked = !cheatSheetVisible;
+  const challengesStageUnlocked = recallUnlocked && allRecallSolved;
+  const feedbackComplete = isLesson3StepFeedbackComplete(project, 'm3-s0-intro');
+  const canProceedReview = challengesStageUnlocked && allChallengesDone && feedbackComplete;
 
   // Drag / Tap state for Challenge 1 and Challenge 2
   const [c1SelectedCard, setC1SelectedCard] = useState<Challenge1ItemId | null>(null);
@@ -494,7 +527,7 @@ export function Lesson3ReviewPage({
     (challenge1Done ? 1 : 0) + (challenge2Done ? 1 : 0) + (challenge3Done ? 1 : 0);
 
   const handleContinueClick = () => {
-    if (!allChallengesDone) {
+    if (!canProceedReview) {
       soundFx.playClick();
       setContinueReminder(true);
       challengesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -867,15 +900,15 @@ export function Lesson3ReviewPage({
           </div>
           <p className="text-[15px] sm:text-base text-[#263746] leading-relaxed max-w-4xl">
             В игре персонаж — это не одно видео, а набор отдельных картинок без фона. Эти картинки называются{' '}
-            <strong>спрайтами</strong>. Когда герой бежит, игра очень быстро переключает кадры один за другим, и нам кажется, что персонаж ожил.
+            <strong>спрайтами</strong>. Когда герой бежит, игра очень быстро переключает кадры один за другим, и нам кажется, что персонаж ожил. А ещё поверх мира всегда работает <strong>игровой интерфейс (HUD)</strong> — сердечки, очки, таймер и кнопки управления.
           </p>
         </div>
 
-        {/* Visual Comparison: Static PNG -> Poses -> Rapid Frame Switch -> Running Animation */}
+        {/* Visual Comparison: Static Sprite -> Poses -> Rapid Frame Switch -> Running Animation */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {/* Stage 1: Single static PNG */}
+          {/* Stage 1: Single static sprite */}
           <div className="h-full rounded-2xl border border-[#CBD8D7] bg-white p-3.5 space-y-2.5 flex flex-col justify-between">
-            <div className="text-sm font-extrabold text-[#52616B]">1. Одна картинка (PNG)</div>
+            <div className="text-sm font-extrabold text-[#52616B]">1. Одна картинка</div>
             <div className="h-24 rounded-xl bg-[#F4F8F7] border border-[#E4ECEB] flex items-center justify-center">
               <ChallengeRefMedia
                 projectId={project.projectId}
@@ -1008,41 +1041,213 @@ export function Lesson3ReviewPage({
           </div>
         </div>
 
-        {/* 3 Clear Definitions */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-1">
-          <div className="h-full rounded-2xl bg-white border border-[#CBD8D7] p-4 space-y-1.5">
-            <div className="flex items-center gap-2 font-display font-extrabold text-[17px] text-[#263746]">
-              <Layers className="w-5 h-5 text-[#20B5A7]" aria-hidden="true" />
-              <span>Спрайт</span>
+        {/* 4 Clear Definitions (Strict Seesaw: Study vs Memory Check) */}
+        <div className="space-y-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-extrabold text-[#263746]">
+              {cheatSheetVisible
+                ? 'Запомни 4 главных понятия (при нажатии проверки подсказки скроются!):'
+                : 'Подсказки спрятаны — ответь по памяти и открой задания ниже!'}
             </div>
-            <p className="text-[15px] text-[#263746] leading-relaxed">
-              Отдельная картинка персонажа, предмета или врага без фона (PNG).
-            </p>
+            <button
+              type="button"
+              data-testid="toggle-term-cheatsheet-btn"
+              onClick={() => {
+                soundFx.playClick();
+                setCheatSheetVisible((v) => !v);
+              }}
+              className={`min-h-[40px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-extrabold cursor-pointer transition-colors ${
+                cheatSheetVisible
+                  ? 'border-[#6E52B8] bg-[#6E52B8] hover:bg-[#5A42A0] text-white shadow-xs'
+                  : 'border-[#CBD8D7] bg-white hover:border-[#6E52B8] text-[#4B3687]'
+              }`}
+            >
+              {cheatSheetVisible
+                ? recallAttemptedCount > 0
+                  ? 'Вернуться к проверке'
+                  : 'Я запомнил — начать проверку!'
+                : 'Посмотреть подсказки'}
+            </button>
           </div>
 
-          <div className="h-full rounded-2xl bg-white border border-[#CBD8D7] p-4 space-y-1.5">
-            <div className="flex items-center gap-2 font-display font-extrabold text-[17px] text-[#263746]">
-              <Film className="w-5 h-5 text-[#6E52B8]" aria-hidden="true" />
-              <span>Кадр анимации</span>
+          {cheatSheetVisible && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="h-full rounded-2xl bg-white border border-[#CBD8D7] p-4 space-y-2">
+                <div className="flex items-center gap-2 font-display font-extrabold text-[17px] text-[#263746]">
+                  <Layers className="w-5 h-5 text-[#20B5A7] shrink-0" aria-hidden="true" />
+                  <span>Спрайт</span>
+                </div>
+                <p className="text-[14px] text-[#263746] leading-relaxed">
+                  Отдельная картинка персонажа, предмета или врага без фона, которую двигает игра.
+                </p>
+              </div>
+
+              <div className="h-full rounded-2xl bg-white border border-[#CBD8D7] p-4 space-y-2">
+                <div className="flex items-center gap-2 font-display font-extrabold text-[17px] text-[#263746]">
+                  <Film className="w-5 h-5 text-[#6E52B8] shrink-0" aria-hidden="true" />
+                  <span>Кадр анимации</span>
+                </div>
+                <p className="text-[14px] text-[#263746] leading-relaxed">
+                  Одна конкретная поза движения: шаг, замах, прыжок или стойка.
+                </p>
+              </div>
+
+              <div className="h-full rounded-2xl bg-white border border-[#CBD8D7] p-4 space-y-2">
+                <div className="flex items-center gap-2 font-display font-extrabold text-[17px] text-[#263746]">
+                  <Sparkles className="w-5 h-5 text-[#D98B14] shrink-0" aria-hidden="true" />
+                  <span>Анимация</span>
+                </div>
+                <p className="text-[14px] text-[#263746] leading-relaxed">
+                  Быстрая смена кадров один за другим, из-за которой герой оживает.
+                </p>
+              </div>
+
+              <div
+                data-testid="hud-cheat-card"
+                className="h-full rounded-2xl bg-white border border-[#CBD8D7] p-4 space-y-2.5 flex flex-col justify-between"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 font-display font-extrabold text-[17px] text-[#263746]">
+                    <Layout className="w-5 h-5 text-[#147D76] shrink-0" aria-hidden="true" />
+                    <span>Интерфейс (HUD)</span>
+                  </div>
+                  <p className="text-[14px] text-[#263746] leading-relaxed">
+                    Сердечки, очки, время и кнопки по краям экрана: они подсказывают игроку, как идут дела.
+                  </p>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="rounded-xl border border-[#DFE9E7] bg-[#1D3238] px-2.5 py-2 flex items-center justify-between text-[11px] font-extrabold text-white"
+                >
+                  <span className="px-1.5 py-0.5 rounded bg-white/15 text-[#FF8CA3]">♥♥♥</span>
+                  <span className="px-1.5 py-0.5 rounded bg-white/15 text-[#F8D66D] tabular-nums">
+                    ★ 12 · 00:45
+                  </span>
+                </div>
+              </div>
             </div>
-            <p className="text-[15px] text-[#263746] leading-relaxed">
-              Одна конкретная поза движения: шаг, замах, прыжок или стойка.
-            </p>
+          )}
+        </div>
+
+        {/* Active Recall Mini-Quiz (hidden & locked while cheat-sheet is visible) */}
+        <div
+          data-testid="lesson3-term-recall-quiz"
+          className={`rounded-2xl border-2 p-4 sm:p-5 space-y-4 transition-all ${
+            cheatSheetVisible
+              ? 'border-[#CBD8D7] bg-[#F4F8F7] opacity-60 pointer-events-none select-none'
+              : 'border-[#9679DD]/40 bg-white'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <h3 className="font-display font-extrabold text-[17px] sm:text-[18px] text-[#263746] flex items-center gap-2">
+                {cheatSheetVisible && <Lock className="w-4 h-4 text-[#667D82]" aria-hidden="true" />}
+                <span>Быстрая проверка по памяти: что ты запомнил?</span>
+              </h3>
+              <p className="text-xs sm:text-sm text-[#52616B]">
+                {cheatSheetVisible
+                  ? 'Варианты ответов скрыты, пока открыта шпаргалка выше.'
+                  : 'Нажми на правильный вариант — Марк сразу подскажет, если перепутал.'}
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded-xl bg-[#F5F2FC] border border-[#9679DD]/35 text-xs font-extrabold text-[#4B3687] tabular-nums">
+              Отвечено:{' '}
+              {LESSON3_TERM_RECALL_QUESTIONS.filter((q) => termRecallQuiz[q.id]?.solved).length} /{' '}
+              {LESSON3_TERM_RECALL_QUESTIONS.length}
+            </span>
           </div>
 
-          <div className="h-full rounded-2xl bg-white border border-[#CBD8D7] p-4 space-y-1.5">
-            <div className="flex items-center gap-2 font-display font-extrabold text-[17px] text-[#263746]">
-              <Sparkles className="w-5 h-5 text-[#D98B14]" aria-hidden="true" />
-              <span>Анимация</span>
+          {cheatSheetVisible ? (
+            <div
+              data-testid="term-recall-locked-notice"
+              className="rounded-xl border border-dashed border-[#CBD8D7] bg-white/80 p-5 text-center space-y-1.5"
+            >
+              <div className="text-sm font-extrabold text-[#263746]">
+                Тест закрыт на время просмотра подсказок
+              </div>
+              <p className="text-xs sm:text-sm text-[#52616B]">
+                Внимательно прочитай 4 карточки выше и нажми «Я запомнил — начать проверку!», чтобы открыть вопросы.
+              </p>
             </div>
-            <p className="text-[15px] text-[#263746] leading-relaxed">
-              Быстрая смена кадров один за другим, из-за которой герой оживает.
-            </p>
-          </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {LESSON3_TERM_RECALL_QUESTIONS.map((q) => {
+                const saved = termRecallQuiz[q.id];
+                const selectedId = saved?.selectedId;
+                const isSolved = Boolean(saved?.solved);
+                return (
+                  <div
+                    key={q.id}
+                    data-testid={`term-recall-${q.id}`}
+                    className={`rounded-2xl border p-3.5 space-y-2.5 ${
+                      isSolved
+                        ? 'bg-[#F4FBF9] border-[#20B5A7]/50'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold text-[#6E52B8]">{q.topicLabel}</div>
+                    <div className="text-sm font-extrabold text-[#263746] leading-snug">
+                      {q.question}
+                    </div>
+                    <div className="space-y-1.5">
+                      {q.options.map((opt) => {
+                        const chosen = selectedId === opt.id;
+                        const isRight = chosen && opt.id === q.correctId;
+                        const isWrong = chosen && opt.id !== q.correctId;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`term-recall-${q.id}-${opt.id}`}
+                            onClick={() => {
+                              setCheatSheetVisible(false);
+                              if (opt.id === q.correctId) {
+                                soundFx.playSuccess();
+                              } else {
+                                soundFx.playError();
+                              }
+                              onAnswerTermRecall?.(q.id, opt.id, q.correctId);
+                            }}
+                            className={`w-full min-h-[40px] px-3 py-2 rounded-xl border text-left text-xs sm:text-[13px] font-bold flex items-start gap-2 cursor-pointer transition-colors ${
+                              isRight
+                                ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                                : isWrong
+                                  ? 'bg-[#FFF8EB] border-[#F3C54A] text-[#6E5109]'
+                                  : 'bg-white border-[#CBD8D7] text-[#263746] hover:border-[#9679DD]'
+                            }`}
+                          >
+                            <span className="uppercase font-extrabold shrink-0">{opt.id}.</span>
+                            <span className="leading-snug">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {selectedId && (
+                      <div
+                        className={`rounded-xl p-2.5 text-xs font-semibold leading-snug ${
+                          selectedId === q.correctId
+                            ? 'bg-[#EAF8F6] text-[#116E67]'
+                            : 'bg-[#FFF8EB] text-[#6E5109]'
+                        }`}
+                      >
+                        {selectedId === q.correctId ? q.markSuccessText : q.markHintText}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
 
       {/* 3. Проверь, что ты запомнил! — 3 интерактивных испытания */}
+      <Lesson3SequentialStage
+        unlocked={challengesStageUnlocked}
+        completed={allChallengesDone}
+        lockHint="Спрячь подсказки и правильно ответь на все 4 вопроса по памяти выше — тогда откроются 3 испытания."
+        testId="lesson3-challenges-stage"
+      >
       <section
         ref={challengesSectionRef}
         id="lesson3-challenges-section"
@@ -1278,6 +1483,11 @@ export function Lesson3ReviewPage({
         </article>
 
         {/* Испытание 2. Как оживает герой? (Урок 2) */}
+        <Lesson3SequentialStage
+          unlocked={challengesStageUnlocked && challenge1Done}
+          completed={challenge2Done}
+          lockHint="Сначала заверши Испытание 1 выше — и откроется Испытание 2."
+        >
         <article
           data-testid="review-challenge-2"
           className="rounded-2xl border border-[#CBD8D7] bg-white p-4 sm:p-5 space-y-5"
@@ -1534,8 +1744,14 @@ export function Lesson3ReviewPage({
             </div>
           )}
         </article>
+        </Lesson3SequentialStage>
 
         {/* Испытание 3. Найди ошибку на игровом уровне (Урок 2) */}
+        <Lesson3SequentialStage
+          unlocked={challengesStageUnlocked && challenge1Done && challenge2Done}
+          completed={challenge3Done}
+          lockHint="Сначала заверши Испытание 2 выше — и откроется Испытание 3."
+        >
         <article
           data-testid="review-challenge-3"
           className="rounded-2xl border border-[#CBD8D7] bg-white p-4 sm:p-5 space-y-4"
@@ -1661,13 +1877,14 @@ export function Lesson3ReviewPage({
             </div>
           )}
         </article>
+        </Lesson3SequentialStage>
 
         {continueReminder && !allChallengesDone && (
           <div
             data-testid="challenges-incomplete-reminder"
             className="rounded-xl bg-[#FFF8EB] border border-[#F3C54A] p-3.5 flex items-center gap-2.5 text-[15px] text-[#6E5109]"
           >
-            <AlertCircle className="w-5 h-5 shrink-0 text-[#D98B14]" aria-hidden="true" />
+            <AlertCircle className="w-5 h-5 shrink-0 text-[#D99B14]" aria-hidden="true" />
             <span>
               Осталось пройти: {!challenge1Done ? 'Испытание 1' : ''}
               {!challenge1Done && (!challenge2Done || !challenge3Done) ? ', ' : ''}
@@ -1678,8 +1895,13 @@ export function Lesson3ReviewPage({
           </div>
         )}
       </section>
+      </Lesson3SequentialStage>
 
       {/* 4. Рефлексия: Оглянись назад: что ты уже умеешь? */}
+      <Lesson3SequentialStage
+        unlocked={challengesStageUnlocked && allChallengesDone}
+        lockHint="Заверши все 3 испытания выше, чтобы открыть рефлексию и план урока."
+      >
       <section
         data-testid="lesson3-reflection-block"
         className="rounded-3xl border border-[#CBD8D7] bg-white p-5 sm:p-6 space-y-6"
@@ -1945,23 +2167,36 @@ export function Lesson3ReviewPage({
           ))}
         </div>
       </section>
+      </Lesson3SequentialStage>
 
-      {/* 6. Переход на страницу 2 */}
+      {/* 6. Как прошёл шаг (строго над кнопкой перехода) */}
+      <Lesson3StepFeedbackBar
+        project={project}
+        stepId="m3-s0-intro"
+        onUpdateProject={onUpdateProject}
+        locked={!(challengesStageUnlocked && allChallengesDone)}
+        lockHint="Сначала закончи проверку понятий и все 3 испытания выше — потом оцени, как прошёл этот шаг."
+      />
+
+      {/* 7. Переход на страницу 2 */}
       <div className="pt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-[#E4ECEB]">
         <p className="text-sm sm:text-[15px] text-[#52616B]">
-          {allChallengesDone
+          {canProceedReview
             ? 'Отлично, повторение пройдено! На следующей странице придумаем вступление к твоей игре.'
-            : 'Пройди все 3 испытания выше, чтобы открыть создание вступления.'}
+            : challengesStageUnlocked && allChallengesDone
+              ? 'Выбери настроение и сложность выше, чтобы перейти к следующему экрану.'
+              : 'Пройди проверку понятий и все 3 испытания выше, чтобы открыть создание вступления.'}
         </p>
         <button
           type="button"
           data-testid="lesson3-review-continue-btn"
+          disabled={!canProceedReview}
           onClick={handleContinueClick}
-          className={`btn-game min-h-[48px] px-6 py-3 text-[15px] sm:text-base whitespace-nowrap shrink-0 ${
-            allChallengesDone ? 'btn-game-primary' : 'bg-[#DFE9E7] text-[#263746] hover:bg-[#D1DFDC]'
+          className={`btn-game min-h-[48px] px-6 py-3 text-[15px] sm:text-base whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
+            canProceedReview ? 'btn-game-primary' : 'bg-[#DFE9E7] text-[#263746]'
           }`}
         >
-          <span>Я готов! Перейти к созданию вступления</span>
+          <span>Я готов перейти</span>
           <ArrowRight className="w-5 h-5" aria-hidden="true" />
         </button>
       </div>

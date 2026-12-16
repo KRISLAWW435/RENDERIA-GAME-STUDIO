@@ -1165,7 +1165,7 @@ test('Lesson 3 Stage 1 Two-Page Rework: enforces 3 review challenges, persists r
   assert.ok(reviewSrc.includes('Напиши, что именно тебе понравилось'));
   assert.ok(reviewSrc.includes('Создай позу атаки и научи героя побеждать противников'));
   assert.ok(reviewSrc.includes('Собери новое приключение из созданных материалов'));
-  assert.ok(reviewSrc.includes('Я готов! Перейти к созданию вступления'));
+  assert.ok(reviewSrc.includes('Я готов перейти'));
   assert.equal(reviewSrc.includes('GoogleVidsVoiceSection'), false);
   assert.equal(reviewSrc.includes('PlayPreviewStage'), false);
 
@@ -1178,7 +1178,7 @@ test('Lesson 3 Stage 1 Two-Page Rework: enforces 3 review challenges, persists r
   assert.equal(introSrc.includes('intro-preview-tab-menu'), false);
   assert.equal(introSrc.includes('Лёгкая'), false);
   assert.ok(introSrc.includes('Контрастность текстовой панели'));
-  assert.ok(introSrc.includes('Сохранить и перейти к атаке героя'));
+  assert.ok(introSrc.includes('Я готов перейти'));
 
   // Verify Базовый / PRO UI switcher is completely removed from MissionRunner, PromptBuilder, and HeroPoseWorkshopStep
   const missionRunnerSrc = fs.readFileSync(
@@ -1729,14 +1729,15 @@ test('Lesson 3 Step 6 Panorama Rework: dynamic format math (21:9/4:1/8:1), theme
     (globalThis as Record<string, unknown>).document = prevDoc;
   }
 
-  // 6. UI contract: Google Flow link, 18+ notice, MissionRunner duplicate 'Почему это важно?' excluded
+  // 6. UI contract: Google Flow link, zero 18+ notice, MissionRunner duplicate 'Почему это важно?' excluded
   const panoStepSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/mission-runner/steps/Lesson3PanoramaStep.tsx'),
     'utf8',
   );
   assert.ok(panoStepSrc.includes('PANORAMA_FLOW_URL'));
   assert.equal(PANORAMA_FLOW_URL, 'https://labs.google/fx/tools/flow');
-  assert.ok(panoStepSrc.includes('18+'));
+  assert.equal(panoStepSrc.includes('Возрастное ограничение'), false);
+  assert.equal(panoStepSrc.includes('panorama-age-restriction-notice'), false);
   assert.ok(panoStepSrc.includes('Дополнительная справка'));
 
   const missionRunnerSrc = fs.readFileSync(

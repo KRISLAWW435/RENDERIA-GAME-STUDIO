@@ -5,9 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Coins,
-  Copy,
   Eraser,
-  ExternalLink,
   Heart,
   Info,
   KeyRound,
@@ -48,11 +46,6 @@ import { inferThemeIdFromWorld } from '../../../utils/levelEditorLibrary';
 import { normalizeObjectSpriteFile } from '../../../utils/platformNormalization';
 import { soundFx } from '../../../utils/soundFx';
 import {
-  GOOGLE_FLOW_HELP_URL,
-  GOOGLE_FLOW_URL,
-  PHOTOROOM_REMOVER_URL,
-} from '../../common/AssetBackgroundHelp';
-import {
   UnifiedAssetTransformEditor,
   type UnifiedAssetTransformValue,
 } from '../../common/UnifiedAssetTransformEditor';
@@ -63,6 +56,9 @@ import {
   BonusConceptCompareCards,
   BonusTestMiniStage,
 } from './Lesson3BonusVisuals';
+import { Lesson3PromptGuideCard } from './Lesson3PromptGuideCard';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
+import { Lesson3WarmupCard } from './Lesson3WarmupCard';
 
 interface Lesson3BonusStepProps {
   project: Project;
@@ -136,6 +132,17 @@ export function Lesson3BonusStep({
   const [titleTouched, setTitleTouched] = useState<boolean>(
     Boolean(l3?.customBonusTitle || existingObjSettings?.title),
   );
+  const [actionConfirmed, setActionConfirmed] = useState<boolean>(() =>
+    Boolean(l3?.customBonusEffect || existingRef),
+  );
+  const [shapeConfirmed, setShapeConfirmed] = useState<boolean>(() =>
+    Boolean(l3?.customBonusShapeId || existingRef),
+  );
+  const warmupSolved = Boolean(
+    l3?.warmupAnswers?.['m3-s3-bonus']?.solved || existingRef,
+  );
+  const actionDone = Boolean(actionConfirmed || l3?.customBonusEffect || existingRef);
+  const shapeDone = Boolean(shapeConfirmed || l3?.customBonusShapeId || existingRef);
 
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -343,6 +350,7 @@ export function Lesson3BonusStep({
 
   const handleSelectEffect = (nextEffect: Step4SelectableEffectId) => {
     soundFx.playClick();
+    setActionConfirmed(true);
     setBonusEffect(nextEffect);
     const meta =
       LESSON3_STEP4_BONUS_EFFECTS.find((e) => e.id === nextEffect) ??
@@ -354,12 +362,14 @@ export function Lesson3BonusStep({
 
   const handleSelectPoints = (pts: 1 | 5 | 10) => {
     soundFx.playClick();
+    setActionConfirmed(true);
     setBonusPoints(pts);
     syncBonusConfigToProject({ effect: 'points', points: pts });
   };
 
   const handleSelectShape = (nextShape: BonusAppearanceId) => {
     soundFx.playClick();
+    setShapeConfirmed(true);
     setShapeId(nextShape);
     const shapeOpt = BONUS_APPEARANCE_OPTIONS.find((a) => a.id === nextShape);
     let nextTitle = itemTitle;
@@ -703,7 +713,19 @@ export function Lesson3BonusStep({
         </div>
       )}
 
-      {/* PART 1: What is a bonus? */}
+      <Lesson3WarmupCard
+        project={project}
+        stepId="m3-s3-bonus"
+        onUpdateProject={onUpdateProject}
+      />
+
+      {/* PART 1 & PART 2: Concept + Choose Bonus Action */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved}
+        completed={actionDone}
+        lockHint="Сначала ответь на короткий вопрос разминки выше — откроется выбор действия бонуса."
+      >
+      <div className="space-y-6">
       <BonusConceptCompareCards />
 
       {/* PART 2: Choose Bonus Action (strictly 4 distinct mechanics with live demonstrations) */}
@@ -824,9 +846,31 @@ export function Lesson3BonusStep({
           <CheckCircle2 className="w-5 h-5 text-[#168E86] shrink-0" />
           <span>{getBonusEffectSummarySentence(bonusEffect, effectiveBonusPoints)}</span>
         </div>
+        {!actionDone && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playSuccess();
+                setActionConfirmed(true);
+                syncBonusConfigToProject({ effect: bonusEffect, points: effectiveBonusPoints });
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
+            >
+              Подтвердить выбранное действие →
+            </button>
+          </div>
+        )}
       </section>
+      </div>
+      </Lesson3SequentialStage>
 
       {/* PART 3: Inspiration Gallery (Strictly visual inspiration, never inserts presets or locks mechanic) */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && actionDone}
+        completed={shapeDone}
+        lockHint="Сначала выбери или подтверди действие бонуса на этапе выше."
+      >
       <section
         data-testid="lesson3-bonus-part3-appearance"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4"
@@ -936,9 +980,30 @@ export function Lesson3BonusStep({
             </div>
           </button>
         </div>
+        {!shapeDone && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playSuccess();
+                setShapeConfirmed(true);
+                syncBonusConfigToProject({ shapeId });
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
+            >
+              Подтвердить внешний вид →
+            </button>
+          </div>
+        )}
       </section>
+      </Lesson3SequentialStage>
 
       {/* PART 4: Create Custom 1:1 Image & Upload Transparent PNG */}
+      <Lesson3SequentialStage
+        unlocked={warmupSolved && actionDone && shapeDone}
+        completed={Boolean(existingRef)}
+        lockHint="Сначала выбери или подтверди внешний вид бонуса на этапе 3 выше."
+      >
       <section
         data-testid="lesson3-bonus-part4-create"
         className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-5"
@@ -989,90 +1054,44 @@ export function Lesson3BonusStep({
           </div>
         </div>
 
-        {/* Prompt box + primary action buttons */}
-        <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-display font-extrabold text-base text-[#263D45]">
-              Готовый промпт для генератора изображений
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleCopyPrompt()}
-              className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/50 text-sm font-extrabold text-[#168E86] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              <span>{copied ? 'Промпт скопирован!' : 'Скопировать промпт'}</span>
-            </button>
-          </div>
-          <div
-            data-testid="lesson3-bonus-prompt-text"
-            className="rounded-xl border border-[#DFE9E7] bg-white p-3.5 text-[15px] text-[#263D45] leading-relaxed select-all"
-          >
-            {promptText}
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <a
-              href={GOOGLE_FLOW_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#9679DD] hover:bg-[#7E5FD1] text-white text-sm font-extrabold inline-flex items-center gap-2"
-            >
-              <span>Создать изображение в Google Flow</span>
-              <ExternalLink className="w-4 h-4" />
-            </a>
-            <a
-              href={PHOTOROOM_REMOVER_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-extrabold inline-flex items-center gap-2"
-            >
-              <span>Удалить фон в PhotoRoom</span>
-              <ExternalLink className="w-4 h-4" />
-            </a>
-          </div>
-        </div>
-
-        {/* 4-step workflow + Before/After Visual Example */}
-        <div className="rounded-2xl border border-[#9679DD]/35 bg-[#F7F4FD] p-4 sm:p-5 space-y-4">
-          <div className="space-y-2">
-            <div className="font-display font-extrabold text-base text-[#263D45]">
-              Как получить чистый прозрачный PNG 1:1 за 4 шага:
-            </div>
-            <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-sm text-[#263D45]">
-              {[
-                '1. Скопируй промпт и создай картинку 1:1 в Google Flow.',
-                '2. Проверь, что предмет целиком в центре и без обрезанных краёв.',
-                '3. Удали белый фон в PhotoRoom (появится клеточка).',
-                '4. Скачай прозрачный PNG и загрузи его кнопкой ниже.',
-              ].map((stepText, idx) => (
-                <li
-                  key={idx}
-                  className="rounded-xl bg-white border border-[#DFE9E7] p-3 leading-snug font-medium"
-                >
-                  {stepText}
-                </li>
-              ))}
-            </ol>
-          </div>
-
-          <BonusBgRemovalComparison previewSrc={activePreviewImg} objectLabel="бонус" />
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-sm text-[#4C656C]">
-            <span>
-              <strong>Возрастные ограничения:</strong> сервисы Google Flow могут иметь ограничения
-              по возрасту — попроси учителя или родителей помочь с входом, если нужно.
-            </span>
-            <a
-              href={GOOGLE_FLOW_HELP_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-bold text-[#6E52B8] hover:underline inline-flex items-center gap-1"
-            >
-              <span>Справка Google Flow</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
+        <Lesson3PromptGuideCard
+          project={project}
+          onUpdateProject={onUpdateProject}
+          promptKey="bonus"
+          promptTextTestId="lesson3-bonus-prompt-text"
+          title="Создай внешний вид бонуса: сначала прочитай промпт"
+          promptText={promptText}
+          promptReadChecklist={[
+            'Указан квадратный формат 1:1 и предмет целиком в центре',
+            'Есть контрастный силуэт и яркий цвет, чтобы бонус выделялся на фоне',
+            'Фон чисто-белый (#FFFFFF), без лишнего текста и мелких обрезков',
+          ]}
+          whatToDoBeforeLink={[
+            'Скопируй проверенный промпт, открой Google Flow и выбери формат 1:1.',
+            'Проверь готовую картинку: предмет целый, яркий и хорошо заметен.',
+            'Открой PhotoRoom, удали белый фон до серой клеточки, скачай PNG и загрузи ниже.',
+          ]}
+          guideSteps={[
+            'Нажми «Скопировать промпт» и открой Google Flow по большой кнопке.',
+            'Выставь соотношение сторон 1:1, вставь промпт и выбери лучший яркий значок.',
+            'Скачай картинку и открой PhotoRoom, чтобы убрать белый фон до серой клеточки.',
+            'Скачай прозрачный PNG и загрузи его кнопкой «Загрузить бонус PNG» ниже.',
+          ]}
+          aiQualityChecks={[
+            'Бонус целиком в кадре',
+            'Ярко выделяется на фоне игры',
+            'Нет белого квадрата вокруг',
+          ]}
+          onCopyPrompt={handleCopyPrompt}
+          copied={copied}
+          flowButtonLabel="Нажми, чтобы открыть Google Flow"
+          photoroomButtonLabel="Открыть PhotoRoom и убрать фон"
+          instructionButtonLabel="Открыть инструкцию"
+          onOpenBuiltInRemover={lastFile ? () => setBgModalFile(lastFile) : undefined}
+          extraBottomSlot={
+            <BonusBgRemovalComparison previewSrc={activePreviewImg} objectLabel="бонус" />
+          }
+        />
 
         {/* Upload + Current Bonus Preview */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -1229,8 +1248,14 @@ export function Lesson3BonusStep({
           </div>
         )}
       </section>
+      </Lesson3SequentialStage>
 
       {/* PART 5: Playable Mini-Scene */}
+      <Lesson3SequentialStage
+        unlocked={Boolean(existingRef)}
+        completed={Boolean(l3?.customBonusTestedInSandbox)}
+        lockHint="Загрузи прозрачный PNG бонуса на этапе 4 выше — после этого откроется мини-игра для проверки."
+      >
       <BonusTestMiniStage
         project={project}
         bonusRef={existingRef}
@@ -1261,6 +1286,7 @@ export function Lesson3BonusStep({
           });
         }}
       />
+      </Lesson3SequentialStage>
 
       {/* White Background Remover Modal */}
       <WhiteBgRemoverModal

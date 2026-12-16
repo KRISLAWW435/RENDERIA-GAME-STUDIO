@@ -43,6 +43,10 @@ import {
   validateStoryIntroInputs,
   type GeneratedStoryIntro,
 } from '../../../utils/lesson3Prompts';
+import {
+  isLesson3StepFeedbackComplete,
+  recordQuizAttempt,
+} from '../../../data/lesson3Pedagogy';
 import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { GameIntroOverlay } from '../../game-builder/GameIntroOverlay';
@@ -53,6 +57,7 @@ import {
   type Lesson3Challenge2QuestionChoice,
   type Lesson3ReviewChallengesPatch,
 } from './Lesson3ReviewPage';
+import { Lesson3StepFeedbackBar } from './Lesson3StepFeedbackBar';
 
 interface Lesson3IntroStepProps {
   project: Project;
@@ -927,6 +932,8 @@ export function Lesson3IntroStep({
     return { [audioAssetId]: audioObjectUrl };
   }, [audioAssetId, audioObjectUrl]);
 
+  const step1FeedbackComplete = isLesson3StepFeedbackComplete(project, 'm3-s0-intro');
+
   return (
     <div className="space-y-5" data-testid="lesson3-intro-step">
       {/* PAGE 1: Review & Lesson 3 Overview */}
@@ -942,8 +949,37 @@ export function Lesson3IntroStep({
           challenge3Answers={challenge3Answers}
           allChallengesDone={allChallengesDone}
           reflection={reviewReflection}
+          termRecallQuiz={m3Lesson?.termRecallQuiz}
+          onAnswerTermRecall={(questionId, selectedId, correctId) => {
+            onUpdateProject((prev) => {
+              const prevM3 = prev.missions['mission-03'] ?? {
+                missionId: 'mission-03',
+                status: 'in_progress' as const,
+                steps: {},
+              };
+              const prevQuiz = prevM3.lesson3?.termRecallQuiz || {};
+              return {
+                ...prev,
+                missions: {
+                  ...prev.missions,
+                  'mission-03': {
+                    ...prevM3,
+                    status: prevM3.status === 'completed' ? 'completed' : 'in_progress',
+                    lesson3: {
+                      ...(prevM3.lesson3 || {}),
+                      termRecallQuiz: {
+                        ...prevQuiz,
+                        [questionId]: recordQuizAttempt(prevQuiz[questionId], selectedId, correctId),
+                      },
+                    },
+                  },
+                },
+              };
+            });
+          }}
           onUpdateChallenges={handleUpdateChallenges}
           onUpdateReflection={handleUpdateReflection}
+          onUpdateProject={onUpdateProject}
           onProceedToStory={() => switchInternalPage('story', true)}
         />
       ) : (
@@ -1028,6 +1064,11 @@ export function Lesson3IntroStep({
               <div className="rounded-2xl border border-[#DFE9E7] bg-white p-5 text-sm text-[#4C656C]">
                 Экран вступления сейчас отключён: после нажатия кнопки запуска сразу откроется первый игровой уровень. Ты можешь включить вступление обратно в любой момент.
               </div>
+              <Lesson3StepFeedbackBar
+                project={project}
+                stepId="m3-s0-intro"
+                onUpdateProject={onUpdateProject}
+              />
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <button
                   type="button"
@@ -1044,10 +1085,11 @@ export function Lesson3IntroStep({
                 <button
                   type="button"
                   data-testid="lesson3-intro-start-btn"
+                  disabled={!step1FeedbackComplete}
                   onClick={handleBegin}
-                  className="btn-game btn-game-primary min-h-[46px] px-6 py-2.5 text-sm whitespace-nowrap shrink-0"
+                  className="btn-game btn-game-primary min-h-[46px] px-6 py-2.5 text-sm whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <span>Сохранить и перейти к атаке героя</span>
+                  <span>Я готов перейти</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
@@ -1722,6 +1764,13 @@ export function Lesson3IntroStep({
                 </section>
               </div>
 
+              {/* Stage 2 Step Feedback */}
+              <Lesson3StepFeedbackBar
+                project={project}
+                stepId="m3-s0-intro"
+                onUpdateProject={onUpdateProject}
+              />
+
               {/* Stage 2 Footer */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <button
@@ -1740,10 +1789,11 @@ export function Lesson3IntroStep({
                 <button
                   type="button"
                   data-testid="lesson3-intro-start-btn"
+                  disabled={!step1FeedbackComplete}
                   onClick={handleBegin}
-                  className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-sm sm:text-base whitespace-nowrap shrink-0"
+                  className="btn-game btn-game-primary min-h-[48px] px-6 py-3 text-sm sm:text-base whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <span>Сохранить и перейти к атаке героя</span>
+                  <span>Я готов перейти</span>
                   <ArrowRight className="w-5 h-5" aria-hidden="true" />
                 </button>
               </div>

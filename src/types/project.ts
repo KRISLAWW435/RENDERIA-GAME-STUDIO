@@ -1085,6 +1085,29 @@ export interface Lesson3MusicIdeaState {
   variantSeed?: number;
 }
 
+export interface Lesson3QuizAnswerRecord {
+  selectedId: string;
+  correctOnFirstTry: boolean;
+  attempts: number;
+  solved: boolean;
+  updatedAt?: string;
+}
+
+export interface Lesson3StepFeedbackRecord {
+  difficulty?: 'easy' | 'normal' | 'hard';
+  mood?: 'great' | 'ok' | 'tired';
+  topicTag?: string;
+  note?: string;
+  updatedAt: string;
+}
+
+export interface Lesson3FinalFeedbackRecord {
+  rating: 1 | 2 | 3 | 4 | 5;
+  likedMost?: string;
+  hardestPart?: string;
+  updatedAt: string;
+}
+
 export interface Lesson3ProgressState {
   introActivePage?: 'review' | 'story';
   reviewCompleted?: boolean;
@@ -1098,6 +1121,16 @@ export interface Lesson3ProgressState {
   reviewChallenge2QuestionAnswer?: 'a' | 'b' | 'c';
   reviewChallenge3Done?: boolean;
   reviewChallenge3Answers?: string[];
+  termRecallQuiz?: Record<string, Lesson3QuizAnswerRecord>;
+  pngMiniQuiz?: Lesson3QuizAnswerRecord;
+  warmupAnswers?: Record<string, Lesson3QuizAnswerRecord>;
+  promptChecklistConfirmed?: Record<string, boolean>;
+  aiSelfCheckConfirmed?: Record<string, boolean>;
+  projectileCustomIdea?: string;
+  projectilePresetId?: string;
+  stepFeedback?: Record<string, Lesson3StepFeedbackRecord>;
+  finalKnowledgeBlitz?: Record<string, Lesson3QuizAnswerRecord>;
+  finalLessonFeedback?: Lesson3FinalFeedbackRecord;
   storyEnabled?: boolean;
   storyTitle?: string;
   storyText?: string;

@@ -1,4 +1,4 @@
-import { Eraser, ExternalLink, Info, Sparkles } from 'lucide-react';
+import { Eraser, ExternalLink, Sparkles } from 'lucide-react';
 
 export interface PlatformFormatHelpInfo {
   sizeLabel: string;
@@ -146,11 +146,11 @@ export function AssetBackgroundHelp({
             target="_blank"
             rel="noopener noreferrer"
             data-testid="asset-help-google-flow-link"
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 text-center leading-tight transition-colors"
+            className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 text-center leading-tight transition-colors shadow-xs"
           >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Создать изображение в Google Flow</span>
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>Нажми, чтобы открыть Google Flow</span>
+            <ExternalLink className="w-4 h-4 shrink-0" />
           </a>
         </div>
 
@@ -182,11 +182,11 @@ export function AssetBackgroundHelp({
             target="_blank"
             rel="noopener noreferrer"
             data-testid="asset-help-photoroom-link"
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#7D60C5] hover:bg-[#6A4DB3] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 text-center leading-tight transition-colors"
+            className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#7D60C5] hover:bg-[#6A4DB3] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 text-center leading-tight transition-colors shadow-xs"
           >
-            <Eraser className="w-3.5 h-3.5 shrink-0" />
-            <span>Удалить фон в PhotoRoom</span>
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            <Eraser className="w-4 h-4 shrink-0" />
+            <span>Открыть PhotoRoom и убрать фон</span>
+            <ExternalLink className="w-4 h-4 shrink-0" />
           </a>
         </div>
       </div>
@@ -265,37 +265,6 @@ export function AssetBackgroundHelp({
             </button>
           </div>
         )}
-      </div>
-
-      {/* Honest 18+ Google Flow Age Notice */}
-      <div
-        className={`rounded-xl border px-3 py-2 text-[11px] leading-snug flex items-start gap-2 ${
-          isDark
-            ? 'bg-[#192330] border-[#4B3F24] text-amber-200/90'
-            : 'bg-[#FFF9E8] border-[#F3C54A]/70 text-[#6E5109]'
-        }`}
-      >
-        <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#D98B14]" />
-        <div className="space-y-0.5">
-          <span>
-            <strong>Возрастное ограничение Google Flow:</strong> по правилам Google доступ к Flow
-            зависит от региона и аккаунта и обычно открывается пользователям от 18 лет. Если тебе
-            меньше 18, попроси взрослого или наставника создать картинку под своим аккаунтом — или
-            используй встроенные ассеты библиотеки.{' '}
-          </span>
-          <a
-            href={GOOGLE_FLOW_HELP_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="asset-help-flow-rules-link"
-            className={`font-extrabold underline inline-flex items-center gap-0.5 ${
-              isDark ? 'text-amber-300' : 'text-[#9A6300]'
-            }`}
-          >
-            <span>Правила Google Flow</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
-        </div>
       </div>
     </section>
   );

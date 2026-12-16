@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
-  Copy,
   Eraser,
   FolderOpen,
   HelpCircle,
@@ -65,6 +63,9 @@ import { PlatformPreviewPanel } from '../../game-builder/PlatformPreviewPanel';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 import { Lesson3BonusStep } from './Lesson3BonusStep';
 import { Lesson3DecorStep } from './Lesson3DecorStep';
+import { Lesson3PromptGuideCard } from './Lesson3PromptGuideCard';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
+import { Lesson3WarmupCard } from './Lesson3WarmupCard';
 
 export type Lesson3CraftKind = 'platform' | 'bonus' | 'decor';
 
@@ -181,6 +182,21 @@ function Lesson3CraftAssetStepInner({
       getRecommendedPlatformMaterials(project.gameBrief.world || '', activeThemeId).materialIds[0] ||
       'wood',
   );
+  const [sizeConfirmed, setSizeConfirmed] = useState<boolean>(() =>
+    Boolean(l3?.customPlatformSize || existingRef),
+  );
+  const [shapeConfirmed, setShapeConfirmed] = useState<boolean>(() =>
+    Boolean(l3?.customPlatformShape || existingRef),
+  );
+  const [materialConfirmed, setMaterialConfirmed] = useState<boolean>(() =>
+    Boolean(l3?.customPlatformMaterial || existingRef),
+  );
+  const warmupSolved = Boolean(
+    l3?.warmupAnswers?.['m3-s2-platform']?.solved || existingRef,
+  );
+  const sizeDone = Boolean(sizeConfirmed || existingRef);
+  const shapeDone = Boolean(shapeConfirmed || existingRef);
+  const materialDone = Boolean(materialConfirmed || existingRef);
 
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -725,6 +741,12 @@ function Lesson3CraftAssetStepInner({
   // ============================================================================
   return (
       <div className="space-y-5" data-testid="lesson3-craft-platform">
+        <Lesson3WarmupCard
+          project={project}
+          stepId="m3-s2-platform"
+          onUpdateProject={onUpdateProject}
+        />
+
         {/* Intro & Why It Matters */}
         <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-3">
           <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
@@ -748,6 +770,11 @@ function Lesson3CraftAssetStepInner({
         </div>
 
         {/* Step 1: Size Selection (1x1, 2x1 recommended, 3x1) */}
+        <Lesson3SequentialStage
+          unlocked={warmupSolved}
+          completed={sizeDone}
+          lockHint="Сначала ответь на короткий вопрос разминки выше — откроется выбор размера платформы."
+        >
         <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -787,6 +814,7 @@ function Lesson3CraftAssetStepInner({
                   data-testid={`platform-size-${opt.id}`}
                   onClick={() => {
                     soundFx.playClick();
+                    setSizeConfirmed(true);
                     setPlatformSize(opt.id);
                     syncExistingPlatformMetadata({ size: opt.id });
                     if (lastFile) {
@@ -876,9 +904,30 @@ function Lesson3CraftAssetStepInner({
               );
             })}
           </div>
+          {!sizeDone && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playSuccess();
+                  setSizeConfirmed(true);
+                  syncExistingPlatformMetadata({ size: platformSize });
+                }}
+                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
+              >
+                Подтвердить размер ({sizeSpec.ratioLabel}) →
+              </button>
+            </div>
+          )}
         </div>
+        </Lesson3SequentialStage>
 
         {/* Step 2: Silhouette / Shape Selection */}
+        <Lesson3SequentialStage
+          unlocked={warmupSolved && sizeDone}
+          completed={shapeDone}
+          lockHint="Сначала выбери или подтверди размер платформы на шаге 1 выше."
+        >
         <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-3.5">
           <div>
             <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
@@ -902,6 +951,7 @@ function Lesson3CraftAssetStepInner({
                   data-testid={`platform-shape-${shape.id}`}
                   onClick={() => {
                     soundFx.playClick();
+                    setShapeConfirmed(true);
                     setPlatformShape(shape.id);
                     syncExistingPlatformMetadata({ shape: shape.id });
                   }}
@@ -943,9 +993,30 @@ function Lesson3CraftAssetStepInner({
               />
             </div>
           )}
+          {!shapeDone && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playSuccess();
+                  setShapeConfirmed(true);
+                  syncExistingPlatformMetadata({ shape: platformShape });
+                }}
+                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
+              >
+                Подтвердить выбранный силуэт →
+              </button>
+            </div>
+          )}
         </div>
+        </Lesson3SequentialStage>
 
         {/* Step 3: World-Aware Materials + Custom Title & Detail */}
+        <Lesson3SequentialStage
+          unlocked={warmupSolved && sizeDone && shapeDone}
+          completed={materialDone}
+          lockHint="Сначала выбери или подтверди силуэт платформы на шаге 2 выше."
+        >
         <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -974,6 +1045,7 @@ function Lesson3CraftAssetStepInner({
                   data-testid={`platform-material-${mat.id}`}
                   onClick={() => {
                     soundFx.playClick();
+                    setMaterialConfirmed(true);
                     setPlatformMaterial(mat.id);
                     const nextAutoTitle = !customIdea.trim() ? mat.title : undefined;
                     if (nextAutoTitle) {
@@ -1047,9 +1119,30 @@ function Lesson3CraftAssetStepInner({
               />
             </div>
           </div>
+          {!materialDone && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  soundFx.playSuccess();
+                  setMaterialConfirmed(true);
+                  syncExistingPlatformMetadata({ material: platformMaterial });
+                }}
+                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold cursor-pointer"
+              >
+                Подтвердить материал и открыть промпт →
+              </button>
+            </div>
+          )}
         </div>
+        </Lesson3SequentialStage>
 
         {/* Step 4: Full-Width Large Layout — Instruction -> 1. Prompt -> Upload Screen Viewer -> In-Game Preview */}
+        <Lesson3SequentialStage
+          unlocked={warmupSolved && sizeDone && shapeDone && materialDone}
+          completed={Boolean(existingRef)}
+          lockHint="Сначала выбери или подтверди материал платформы на шаге 3 выше."
+        >
         <div className="space-y-5">
           {/* 1. Сначала пишется инструкция (на всю ширину) */}
           <AssetBackgroundHelp
@@ -1068,36 +1161,28 @@ function Lesson3CraftAssetStepInner({
             }}
           />
 
-          {/* 2. Ниже промпт под 1 пунктом "Скопируй промпт для своего объекта." */}
-          <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-8 h-8 rounded-xl bg-[#20B5A7] text-white font-display font-extrabold text-sm inline-flex items-center justify-center shrink-0 tabular-nums">
-                  1
-                </span>
-                <div>
-                  <h4 className="font-display font-extrabold text-base sm:text-lg text-[#263D45] leading-snug">
-                    1. Скопируй промпт для своего объекта.
-                  </h4>
-                  <p className="text-xs text-[#667D82]">
-                    Размер: {sizeSpec.ratioLabel} ({sizeSpec.placementLabel}) · {sizeSpec.generationFormatHint}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleCopyPrompt()}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#EAF8F6] hover:bg-[#D5F2EE] border border-[#20B5A7]/50 text-xs sm:text-sm font-extrabold text-[#168E86] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                <span>{copied ? 'Промпт скопирован!' : 'Скопировать промпт'}</span>
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 text-xs sm:text-sm text-[#263D45] leading-relaxed select-all">
-              {promptText}
-            </div>
-          </div>
+          {/* 2. Ниже промпт с проверкой прочтения перед копированием */}
+          <Lesson3PromptGuideCard
+            project={project}
+            onUpdateProject={onUpdateProject}
+            promptKey="platform"
+            title={`1. Сначала прочитай промпт для платформы (${sizeSpec.ratioLabel} · ${sizeSpec.placementLabel})`}
+            promptText={promptText}
+            promptReadChecklist={[
+              `Указан вид строго сбоку и размер ${sizeSpec.ratioLabel}`,
+              'Верхний край ровный, чтобы герой мог уверенно стоять сверху',
+              'Фон чисто-белый (#FFFFFF), чтобы потом легко вырезать в PNG',
+            ]}
+            whatToDoBeforeLink={[]}
+            aiQualityChecks={[
+              'Платформа стоит прямо сбоку (не сверху)',
+              'Верхняя грань ровная для ног героя',
+              'У предмета ничего не обрезано по краям',
+            ]}
+            onCopyPrompt={handleCopyPrompt}
+            copied={copied}
+            hideExternalLinks
+          />
 
           {/* 3. Ниже блок "Экран загрузки платформы" как просмотр */}
           <div className="rounded-3xl border border-[#DFE9E7] bg-white p-5 sm:p-6 space-y-4">
@@ -1252,6 +1337,11 @@ function Lesson3CraftAssetStepInner({
           </div>
 
           {/* 4. Ниже предпросмотр в игре (крупно на всю ширину) */}
+          <Lesson3SequentialStage
+            unlocked={Boolean(existingRef || stagedPreviewUrl)}
+            completed={Boolean(existingRef)}
+            lockHint="Загрузи PNG платформы выше — сразу откроется проверка на сетке и в игре."
+          >
           <PlatformPreviewPanel
             project={project}
             platformRef={existingRef}
@@ -1284,7 +1374,9 @@ function Lesson3CraftAssetStepInner({
               revertingOriginal={revertingOriginal}
             />
           )}
+          </Lesson3SequentialStage>
         </div>
+        </Lesson3SequentialStage>
 
         <PlatformFormatGuideModal
           isOpen={formatGuideOpen}

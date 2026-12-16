@@ -161,7 +161,12 @@ test('Google Vids 5-step guide assets & local FFmpeg WASM runtime files exist of
     fs.existsSync(path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.js')),
     'Missing local ffmpeg-core.js',
   );
-  const wasmPath = path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.wasm');
+  const publicWasmPath = path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.wasm');
+  const pkgWasmPath = path.resolve(
+    process.cwd(),
+    'node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm',
+  );
+  const wasmPath = fs.existsSync(publicWasmPath) ? publicWasmPath : pkgWasmPath;
   assert.ok(fs.existsSync(wasmPath), 'Missing local ffmpeg-core.wasm');
   const wasmHead = fs.readFileSync(wasmPath).subarray(0, 4);
   assert.deepEqual(

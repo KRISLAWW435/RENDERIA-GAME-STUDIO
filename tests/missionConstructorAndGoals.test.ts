@@ -104,7 +104,7 @@ test('Mission TZ UI Contracts: no free-text goal options anywhere & mission bar/
   assert.ok(editorSrc.includes('MissionConstructorPanel'));
 
   const l3Src = readSrc('src/components/mission-runner/steps/Lesson3Level2Step.tsx');
-  assert.ok(l3Src.includes('MarkReflectionCard'));
+  assert.ok(l3Src.includes('level2-post-playtest-reflection'));
   const l3DoneSrc = readSrc('src/components/mission-runner/steps/Lesson3CompleteStep.tsx');
   assert.ok(l3DoneSrc.includes('MarkReflectionCard'));
   const portfolioSrc = readSrc('src/components/studio/PortfolioView.tsx');

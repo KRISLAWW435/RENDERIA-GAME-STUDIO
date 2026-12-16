@@ -581,6 +581,9 @@ test('BUG-06, BUG-07 & Offline Export: KeyP pause, menu wrapping, hitboxScale pa
     createLinearGradient() {
       return { addColorStop() {} };
     },
+    createRadialGradient() {
+      return { addColorStop() {} };
+    },
     measureText(text: string) {
       return { width: String(text || '').length * 24 };
     },

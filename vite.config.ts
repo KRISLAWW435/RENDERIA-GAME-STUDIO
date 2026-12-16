@@ -43,6 +43,15 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const distWasm = path.resolve(distDir, 'ffmpeg/ffmpeg-core.wasm');
+          const nodeWasm = path.resolve(
+            import.meta.dirname,
+            'node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm',
+          );
+          if (fs.existsSync(distDir) && !fs.existsSync(distWasm) && fs.existsSync(nodeWasm)) {
+            fs.mkdirSync(path.dirname(distWasm), {recursive: true});
+            fs.copyFileSync(nodeWasm, distWasm);
+          }
         },
       },
     ],

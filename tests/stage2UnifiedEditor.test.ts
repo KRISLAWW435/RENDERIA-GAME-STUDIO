@@ -353,12 +353,14 @@ test('Stage 2: UnifiedAssetTransformEditor wired across all 6 workshops, preview
   assert.ok(editorSrc.includes('Вернуть оригинал'));
 
   // 3. Panorama & Level Workspace expose all 3 backgroundContrast modes
-  for (const relPath of [
-    'src/components/mission-runner/steps/Lesson3PanoramaStep.tsx',
-    'src/components/game-builder/panels/LevelWorkspacePanel.tsx',
-  ]) {
-    const src = readSrc(relPath);
-    assert.ok(src.includes('backgroundContrast'), `${relPath} must wire backgroundContrast`);
+  const panoramaStepSrc = readSrc('src/components/mission-runner/steps/Lesson3PanoramaStep.tsx');
+  const panoramaVisualsSrc = readSrc('src/components/mission-runner/steps/Lesson3PanoramaVisuals.tsx');
+  const levelWorkspaceSrc = readSrc('src/components/game-builder/panels/LevelWorkspacePanel.tsx');
+  for (const [label, src] of [
+    ['Lesson3PanoramaStep+Visuals', `${panoramaStepSrc}\n${panoramaVisualsSrc}`],
+    ['LevelWorkspacePanel', levelWorkspaceSrc],
+  ] as const) {
+    assert.ok(src.includes('backgroundContrast'), `${label} must wire backgroundContrast`);
     assert.ok(src.includes('Естественный'));
     assert.ok(src.includes('Мягче'));
     assert.ok(src.includes('Светлее'));

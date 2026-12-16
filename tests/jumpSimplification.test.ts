@@ -212,6 +212,7 @@ function setupMockEngine() {
     fillText() {},
     measureText: (t: string) => ({ width: t.length * 8 }),
     createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
   });
 
   const mockCanvas = {

@@ -536,6 +536,7 @@ test('TZ Тест 6: живой движок — Idle, Run вправо/влев
     fillText() {},
     measureText: (t: string) => ({ width: t.length * 8 }),
     createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
   });
 
   const mockCanvas = {
@@ -959,6 +960,7 @@ test('TZ Тест 8: 9-этапная последовательность Ур�
       fillText() {},
       measureText: (t: string) => ({ width: t.length * 8 }),
       createLinearGradient: () => ({ addColorStop() {} }),
+      createRadialGradient: () => ({ addColorStop() {} }),
     }),
     addEventListener() {},
     removeEventListener() {},

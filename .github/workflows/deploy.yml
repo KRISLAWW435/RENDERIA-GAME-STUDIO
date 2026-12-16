@@ -32,6 +32,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Stage local FFmpeg WASM runtime
+        run: |
+          if [ ! -f public/ffmpeg/ffmpeg-core.wasm ] && [ -f node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm ]; then
+            cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm public/ffmpeg/ffmpeg-core.wasm
+          fi
+
       - name: TypeScript type check
         run: npx tsc --noEmit
 

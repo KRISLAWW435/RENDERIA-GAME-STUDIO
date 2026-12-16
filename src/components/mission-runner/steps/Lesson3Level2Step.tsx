@@ -6,13 +6,20 @@ import {
   CheckCircle2,
   Coins,
   Crown,
+  Image as ImageIcon,
   Maximize2,
   Pencil,
   Ruler,
   ShieldCheck,
   Sparkles,
   Target,
+  Upload,
 } from 'lucide-react';
+import {
+  BACKGROUND_PRESETS,
+  resolvePresetAssetDataUrl,
+  resolvePresetAssetDataUrlAsync,
+} from '../../../assets/starterLibrary';
 import { LESSON3_MAX_COINS, LESSON3_STAGE_REWARDS } from '../../../data/rewardsConfig';
 import {
   appendBuildEvent,
@@ -38,10 +45,11 @@ import {
   resolveLevel2LengthPresetId,
 } from '../../../utils/lesson3Prompts';
 import { describeLevelGoalForChild, resolveLevelPrimaryGoal } from '../../../utils/lesson2MarkQuests';
+import { uploadAndAssignLevelBackground } from '../../../utils/levelBackgroundUpload';
 import { analyzePlatformerPassability } from '../../../utils/platformerPassability';
 import { soundFx } from '../../../utils/soundFx';
 import { getMarkSpriteKey } from '../../../utils/spriteAssets';
-import { SpriteImage } from '../../common/SpriteImage';
+import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import {
   CustomObjectCreatorModal,
   type CustomMaterialCategory,
@@ -101,6 +109,10 @@ export function Lesson3Level2Step({
   const [passedAnswer, setPassedAnswer] = useState(l3?.level2Reflection?.passedAsPlanned || '');
   const [improveAnswer, setImproveAnswer] = useState(l3?.level2Reflection?.nextImprovement || '');
   const [editingReflection, setEditingReflection] = useState(false);
+  const [uploadingLevel3Bg, setUploadingLevel3Bg] = useState(false);
+  const [level3BgError, setLevel3BgError] = useState<string | null>(null);
+  const [level3PresetThumbs, setLevel3PresetThumbs] = useState<Record<string, string>>({});
+  const level3BgInputRef = useRef<HTMLInputElement>(null);
   const rewardTimerRef = useRef<number | null>(null);
 
   const showToast = (msg: string) => {
@@ -123,6 +135,32 @@ export function Lesson3Level2Step({
       }
     };
   }, []);
+
+  const level3 = project.runnerGame.levels.length >= 3 ? project.runnerGame.levels[2] : undefined;
+
+  useEffect(() => {
+    if (!level3) return;
+    let cancelled = false;
+    const refs = Array.from(
+      new Set([
+        ...BACKGROUND_PRESETS.map((b) => b.ref),
+        ...(level3.backgroundRef?.startsWith('preset:') ? [level3.backgroundRef] : []),
+      ]),
+    );
+    void Promise.all(
+      refs.map(async (ref) => [ref, await resolvePresetAssetDataUrlAsync(ref)] as const),
+    ).then((entries) => {
+      if (cancelled) return;
+      const next: Record<string, string> = {};
+      for (const [ref, url] of entries) {
+        if (url) next[ref] = url;
+      }
+      setLevel3PresetThumbs(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [level3?.backgroundRef, Boolean(level3)]);
 
   // Ensure Level 2 exists safely via deep clone of Level 1 without overwriting Level 1
   useEffect(() => {
@@ -506,9 +544,7 @@ export function Lesson3Level2Step({
     } catch {
       // Saving best-effort before opening fullscreen editor
     }
-    setEditingLevelIdx((prev) =>
-      prev >= 0 && prev < project.runnerGame.levels.length ? prev : 1,
-    );
+    setEditingLevelIdx(1);
     setEditorOpen(true);
     setFullscreenRequestNonce((n) => n + 1);
   };
@@ -659,6 +695,63 @@ export function Lesson3Level2Step({
         'Уровни 1 и 2 сохранены без изменений.',
       ),
     }));
+    setEditingLevelIdx(2);
+    showToast(
+      'Уровень 3 · Арена босса добавлен! Открой его в редакторе или загрузи фоновую картинку.',
+    );
+  };
+
+  const handleOpenLevel3Editor = async () => {
+    soundFx.playClick();
+    try {
+      await onSaveProjectNow?.();
+    } catch {
+      // Best-effort save before opening editor
+    }
+    setEditingLevelIdx(2);
+    setEditorOpen(true);
+    setFullscreenRequestNonce((n) => n + 1);
+  };
+
+  const handleUploadLevel3Bg = async (file: File) => {
+    setUploadingLevel3Bg(true);
+    setLevel3BgError(null);
+    try {
+      const res = await uploadAndAssignLevelBackground({
+        project,
+        levelIndex: 2,
+        file,
+        onUpdateProject,
+      });
+      if (!res.ok) {
+        setLevel3BgError(res.error || 'Не удалось загрузить фоновую картинку.');
+        return;
+      }
+      soundFx.playSuccess();
+      showToast(
+        res.isPanorama
+          ? `Панорама «${res.label}» установлена на фон Уровня 3!`
+          : `Фон «${res.label}» установлен для Уровня 3!`,
+      );
+    } catch {
+      setLevel3BgError('Не удалось загрузить картинку. Попробуй PNG, JPG или WEBP.');
+    } finally {
+      setUploadingLevel3Bg(false);
+    }
+  };
+
+  const handleSelectLevel3Bg = (ref: string, label: string, isPanorama?: boolean) => {
+    soundFx.playClick();
+    handleUpdateLevelAt(
+      2,
+      {
+        backgroundRef: ref,
+        backgroundScrollMode: isPanorama ? 'panorama' : 'auto',
+      },
+      'Фон Уровня 3 обновлён',
+      `Выбран фон «${label}».`,
+    );
+    showToast(`Фон «${label}» установлен для Уровня 3!`);
   };
 
   if (!level2) {
@@ -1087,30 +1180,222 @@ export function Lesson3Level2Step({
 
       {/* 4. Free Building Celebration & Optional Level 3 Unlock (ONLY after Playtest completes) */}
       {freeBuildUnlocked && (
-        <div
-          data-testid="level2-free-build-banner"
-          className="rounded-3xl border-2 border-[#20B5A7]/50 bg-[#EAF8F6]/70 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
-        >
-          <div className="space-y-1">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-[#116E67] inline-flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-[#D97706]" />
-              <span>Режим свободного строительства открыт</span>
+        <div className="space-y-3">
+          <div
+            data-testid="level2-free-build-banner"
+            className="rounded-3xl border-2 border-[#20B5A7]/50 bg-[#EAF8F6]/70 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+          >
+            <div className="space-y-1">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-[#116E67] inline-flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[#D97706]" />
+                <span>Режим свободного строительства открыт</span>
+              </div>
+              <p className="text-xs sm:text-sm text-[#263D45] leading-snug">
+                Молодец! Уровень 2 создан, сохранён и проверен в игре. Можешь доработать маршрут или переходить к финалу Урока 3.
+              </p>
             </div>
-            <p className="text-xs sm:text-sm text-[#263D45] leading-snug">
-              Молодец! Уровень 2 создан, сохранён и проверен в игре. Можешь доработать маршрут или переходить к финалу Урока 3.
-            </p>
+
+            {project.runnerGame.levels.length < 3 && (
+              <button
+                type="button"
+                data-testid="add-boss-level3-btn"
+                onClick={handleAddBossLevel3}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#9679DD]/60 bg-white hover:bg-[#F5F2FC] text-xs font-extrabold text-[#6E52B8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>Попробовать Уровень 3 (Босс)</span>
+              </button>
+            )}
           </div>
 
-          {project.runnerGame.levels.length < 3 && (
-            <button
-              type="button"
-              onClick={handleAddBossLevel3}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-[#9679DD]/60 bg-white hover:bg-[#F5F2FC] text-xs font-extrabold text-[#6E52B8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Crown className="w-3.5 h-3.5" />
-              <span>Попробовать Уровень 3 (Босс)</span>
-            </button>
-          )}
+          {level3 && (() => {
+            const customBgs = project.assets
+              .filter((a) => a.purpose === 'background')
+              .map((a) => ({
+                ref: `blob:${a.assetId}`,
+                label: a.label || 'Загруженный фон',
+                isPanorama: Boolean(a.width && a.height && a.width / a.height >= 2.0),
+              }));
+            if (
+              l3?.customPanoramaRef &&
+              !customBgs.some((b) => b.ref === l3.customPanoramaRef)
+            ) {
+              customBgs.unshift({
+                ref: l3.customPanoramaRef,
+                label: 'Твоя панорама (Шаг 6)',
+                isPanorama: true,
+              });
+            }
+            const activeWorldTheme =
+              level3.themeId || level2?.themeId || project.runnerGame.levels[0]?.themeId;
+            const matchedWorldBgs = BACKGROUND_PRESETS.filter(
+              (b) => b.themeId === activeWorldTheme,
+            );
+            const quickPresetBgs =
+              matchedWorldBgs.length > 0 ? matchedWorldBgs : BACKGROUND_PRESETS;
+            const activeBgRef = level3.backgroundRef || '';
+            const activeBgLabel =
+              customBgs.find((b) => b.ref === activeBgRef)?.label ||
+              BACKGROUND_PRESETS.find((b) => b.ref === activeBgRef)?.title ||
+              'Стандартный фон арены';
+            const activeBgPresetUrl = activeBgRef.startsWith('preset:')
+              ? level3PresetThumbs[activeBgRef] || resolvePresetAssetDataUrl(activeBgRef)
+              : '';
+
+            return (
+              <div
+                data-testid="lesson3-boss-level3-panel"
+                className="rounded-3xl border-2 border-[#9679DD]/50 bg-gradient-to-br from-[#F7F4FD] to-white p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                    <div className="w-28 sm:w-36 aspect-video rounded-2xl overflow-hidden border-2 border-[#C8B9EE] bg-[#132933] shrink-0">
+                      {activeBgRef.startsWith('blob:') ? (
+                        <AssetBlobImage
+                          projectId={project.projectId}
+                          assetId={activeBgRef.slice(5)}
+                          alt={activeBgLabel}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : activeBgPresetUrl ? (
+                        <img
+                          src={activeBgPresetUrl}
+                          alt={activeBgLabel}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[11px] font-bold text-slate-300">
+                          Без фона
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-1 min-w-0">
+                      <div className="text-xs font-extrabold uppercase tracking-wider text-[#6E52B8] inline-flex items-center gap-1.5">
+                        <Crown className="w-3.5 h-3.5" />
+                        <span>{level3.name || 'Уровень 3 · Арена босса'}</span>
+                      </div>
+                      <div className="text-xs sm:text-sm font-extrabold text-[#263D45] truncate">
+                        Фон арены: {activeBgLabel}
+                      </div>
+                      <p className="text-xs text-[#4C656C] leading-snug">
+                        Загрузи свою фоновую картинку для 3 уровня, выбери готовый фон ниже или открой вкладку «Фон» прямо в редакторе.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <input
+                      ref={level3BgInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      data-testid="level3-bg-upload-input"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleUploadLevel3Bg(f);
+                        e.currentTarget.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      data-testid="level3-upload-bg-btn"
+                      disabled={uploadingLevel3Bg}
+                      onClick={() => level3BgInputRef.current?.click()}
+                      className="min-h-[42px] px-4 py-2 rounded-xl border-2 border-[#20B5A7]/50 bg-white hover:bg-[#EAF8F6] text-xs font-extrabold text-[#116E67] inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      <Upload className="w-4 h-4 shrink-0" />
+                      <span>
+                        {uploadingLevel3Bg ? 'Загружаем фон...' : 'Загрузить фон для 3 уровня'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="open-level3-editor-btn"
+                      onClick={handleOpenLevel3Editor}
+                      className="btn-game btn-game-primary min-h-[42px] px-4 py-2 text-xs whitespace-nowrap inline-flex items-center gap-1.5"
+                    >
+                      <Maximize2 className="w-4 h-4 shrink-0" />
+                      <span>Открыть Уровень 3 в редакторе</span>
+                    </button>
+                  </div>
+                </div>
+
+                {level3BgError && (
+                  <div className="p-2.5 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-xs font-bold text-[#B54325]">
+                    {level3BgError}
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#667D82] inline-flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#6E52B8]" />
+                    <span>Быстрый выбор фона для Уровня 3</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+                    {customBgs.map((bg) => {
+                      const selected = activeBgRef === bg.ref;
+                      return (
+                        <button
+                          key={bg.ref}
+                          type="button"
+                          onClick={() => handleSelectLevel3Bg(bg.ref, bg.label, bg.isPanorama)}
+                          className={`rounded-xl border overflow-hidden text-left cursor-pointer transition-all ${
+                            selected
+                              ? 'border-[#20B5A7] ring-2 ring-[#20B5A7]/35 bg-[#EAF8F6]'
+                              : 'border-[#DFE9E7] bg-white hover:border-[#20B5A7]'
+                          }`}
+                        >
+                          <div className="aspect-video w-full bg-[#132933] overflow-hidden">
+                            <AssetBlobImage
+                              projectId={project.projectId}
+                              assetId={bg.ref.slice(5)}
+                              alt={bg.label}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <div className="px-2 py-1.5 text-[11px] font-extrabold text-[#263D45] truncate">
+                            {bg.label}
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                    {quickPresetBgs.map((bg) => {
+                      const selected = activeBgRef === bg.ref;
+                      const thumbUrl =
+                        level3PresetThumbs[bg.ref] || resolvePresetAssetDataUrl(bg.ref);
+                      return (
+                        <button
+                          key={bg.ref}
+                          type="button"
+                          onClick={() => handleSelectLevel3Bg(bg.ref, bg.title, false)}
+                          className={`rounded-xl border overflow-hidden text-left cursor-pointer transition-all ${
+                            selected
+                              ? 'border-[#20B5A7] ring-2 ring-[#20B5A7]/35 bg-[#EAF8F6]'
+                              : 'border-[#DFE9E7] bg-white hover:border-[#20B5A7]'
+                          }`}
+                        >
+                          <div className="aspect-video w-full bg-[#132933] overflow-hidden">
+                            {thumbUrl ? (
+                              <img
+                                src={thumbUrl}
+                                alt={bg.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : null}
+                          </div>
+                          <div className="px-2 py-1.5 text-[11px] font-extrabold text-[#263D45] truncate">
+                            {bg.title}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

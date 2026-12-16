@@ -13,6 +13,7 @@ import {
   Hand,
   Heart,
   HelpCircle,
+  Image as ImageIcon,
   Layers,
   Lock,
   Maximize2,
@@ -42,6 +43,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  BACKGROUND_PRESETS,
   PORTAL_PRESETS,
   TILE_PRESETS,
   resolvePresetAssetDataUrl,
@@ -122,6 +124,7 @@ import {
   PLATFORMER_PRESETS,
   analyzePlatformerPassability,
 } from '../../utils/platformerPassability';
+import { uploadAndAssignLevelBackground } from '../../utils/levelBackgroundUpload';
 import { soundFx } from '../../utils/soundFx';
 import { getMarkSpriteKey } from '../../utils/spriteAssets';
 import {
@@ -225,7 +228,7 @@ interface TilemapEditorProps {
 }
 
 type EditorTool = 'select' | 'brush' | 'hand' | 'erase' | 'spawn' | 'portal';
-type EditorSidebarTab = LevelEditorLibraryTab | 'hero' | 'goal';
+type EditorSidebarTab = LevelEditorLibraryTab | 'hero' | 'goal' | 'background';
 
 type SelectedPlacedTarget =
   | { type: 'cell'; col: number; row: number; layer?: 'foreground' | 'decor' }
@@ -515,6 +518,8 @@ export function TilemapEditor({
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
   const [imgDrawTick, setImgDrawTick] = useState(0);
   const [uploadingTile, setUploadingTile] = useState(false);
+  const [uploadingBg, setUploadingBg] = useState(false);
+  const [bgUploadError, setBgUploadError] = useState<string | null>(null);
   const [uploadRole, setUploadRole] = useState<'block' | 'decor' | 'collectible' | 'hazard' | 'enemy'>('block');
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [techSettingsOpen, setTechSettingsOpen] = useState(false);
@@ -547,7 +552,10 @@ export function TilemapEditor({
   }, [missionPreviewOpen]);
 
   useEffect(() => {
-    if (simplifiedLesson2 && (activeTab === 'hero' || activeTab === 'goal')) {
+    if (
+      simplifiedLesson2 &&
+      (activeTab === 'hero' || activeTab === 'goal' || activeTab === 'background')
+    ) {
       setActiveTab('blocks');
     }
   }, [simplifiedLesson2, activeTab]);
@@ -714,6 +722,7 @@ export function TilemapEditor({
   } | null>(null);
 
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const bgUploadInputRef = useRef<HTMLInputElement>(null);
   const canvasScrollRef = useRef<HTMLDivElement>(null);
   const mapCanvasRef = useRef<HTMLCanvasElement>(null);
   const minimapCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -826,6 +835,7 @@ export function TilemapEditor({
     const refs = Array.from(
       new Set([
         bgRef,
+        ...BACKGROUND_PRESETS.map((b) => b.ref),
         ...TILE_PRESETS.map((t) => t.ref),
         ...allCatalogRefs,
         ...tilemap.cells.map((c) => c.ref),
@@ -2944,6 +2954,79 @@ export function TilemapEditor({
     }
   };
 
+  const handleLevelBackgroundUpload = async (file: File) => {
+    setBgUploadError(null);
+    setUploadingBg(true);
+    try {
+      const res = await uploadAndAssignLevelBackground({
+        project,
+        levelIndex,
+        file,
+        onUpdateProject,
+        onUpdateLevel,
+      });
+      if (!res.ok) {
+        soundFx.playError();
+        setBgUploadError(res.error || 'Не удалось загрузить фоновую картинку.');
+        return;
+      }
+      soundFx.playSuccess();
+      setSavedFeedback(`Фон: ${res.label || 'обновлён'}`);
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => setSavedFeedback(null), 2400);
+      }
+    } finally {
+      setUploadingBg(false);
+    }
+  };
+
+  const customBackgroundEntries = useMemo(() => {
+    const items: Array<{ ref: string; label: string; isPanorama: boolean }> = [];
+    const seen = new Set<string>();
+    for (const a of project.assets) {
+      if (
+        a.purpose === 'background' ||
+        a.assetId.startsWith('pano-') ||
+        a.assetId.startsWith('bg-')
+      ) {
+        const ref = `blob:${a.assetId}`;
+        if (!seen.has(ref)) {
+          seen.add(ref);
+          const isPano = Boolean(a.width && a.height && a.width / a.height >= 2.0);
+          items.push({
+            ref,
+            label: a.label || a.fileName.replace(/\.[^.]+$/, '') || 'Мой фон',
+            isPanorama: isPano,
+          });
+        }
+      }
+    }
+    const panoRef = project.missions?.['mission-03']?.lesson3?.customPanoramaRef;
+    if (panoRef && !seen.has(panoRef)) {
+      seen.add(panoRef);
+      items.unshift({
+        ref: panoRef,
+        label: 'Моя панорама (Урок 3)',
+        isPanorama: true,
+      });
+    }
+    return items;
+  }, [project.assets, project.missions]);
+
+  const visiblePresetBackgrounds = useMemo(() => {
+    if (showAllWorlds) return BACKGROUND_PRESETS;
+    const matched = BACKGROUND_PRESETS.filter((b) => b.themeId === activeThemeId);
+    return matched.length > 0 ? matched : BACKGROUND_PRESETS;
+  }, [showAllWorlds, activeThemeId]);
+
+  const activeBackgroundTitle = useMemo(() => {
+    const customMatch = customBackgroundEntries.find((item) => item.ref === bgRef);
+    if (customMatch) return customMatch.label;
+    const presetMatch = BACKGROUND_PRESETS.find((item) => item.ref === bgRef);
+    if (presetMatch) return presetMatch.title;
+    return 'Фон уровня';
+  }, [customBackgroundEntries, bgRef]);
+
   const renderPaletteVisual = (
     ref: string,
     alt: string,
@@ -3117,7 +3200,9 @@ export function TilemapEditor({
   );
   const visibleTabs = useMemo(() => LEVEL_EDITOR_TABS, []);
   const effectiveCatalogTab: LevelEditorLibraryTab =
-    activeTab === 'hero' || activeTab === 'goal' ? 'blocks' : activeTab;
+    activeTab === 'hero' || activeTab === 'goal' || activeTab === 'background'
+      ? 'blocks'
+      : activeTab;
   const currentTabMeta = visibleTabs.find((t) => t.id === effectiveCatalogTab) ?? visibleTabs[0];
   const allCurrentTabItems = catalog[effectiveCatalogTab] ?? [];
   const currentTabItems = useMemo(() => {
@@ -3481,6 +3566,46 @@ export function TilemapEditor({
           })}
         </div>
       </div>
+
+      {!simplifiedLesson2 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#EDF3F2]">
+          <div className="min-w-0">
+            <div className={`text-xs font-extrabold ${dark ? 'text-slate-100' : 'text-[#263D45]'}`}>
+              Фон уровня:
+            </div>
+            <div className={`text-[11px] truncate max-w-[240px] ${dark ? 'text-slate-300' : 'text-[#4C656C]'}`}>
+              {activeBackgroundTitle}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => bgUploadInputRef.current?.click()}
+              disabled={uploadingBg}
+              className="min-h-[32px] px-2.5 py-1 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{uploadingBg ? 'Загрузка…' : 'Загрузить фон'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.playClick();
+                setSettingsModalOpen(false);
+                setSidebarCollapsed(false);
+                setActiveTab('background');
+              }}
+              className={`min-h-[32px] px-2.5 py-1 rounded-xl border text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                dark
+                  ? 'bg-[#182634] border-slate-700 text-slate-200 hover:border-[#20B5A7]'
+                  : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+              }`}
+            >
+              Все фоны
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className={`text-xs font-extrabold ${dark ? 'text-slate-100' : 'text-[#263D45]'}`}>
@@ -4986,6 +5111,25 @@ export function TilemapEditor({
                       <Target className="w-3 h-3 shrink-0" />
                       <span>Цель уровня</span>
                     </button>
+                    <button
+                      key="background"
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'background'}
+                      data-testid="editor-tab-background"
+                      onClick={() => {
+                        soundFx.playClick();
+                        setActiveTab('background');
+                      }}
+                      className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                        activeTab === 'background'
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
+                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                      }`}
+                    >
+                      <ImageIcon className="w-3 h-3 shrink-0" />
+                      <span>Фон</span>
+                    </button>
                   </>
                 )}
               </div>
@@ -5180,6 +5324,190 @@ export function TilemapEditor({
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Сбросить параметры</span>
                     </button>
+                  </div>
+                </div>
+              ) : !simplifiedLesson2 && activeTab === 'background' ? (
+                <div className="space-y-3" data-testid="editor-background-panel">
+                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#263D45] truncate">
+                        Фон · {level.name || `Уровень ${levelIndex + 1}`}
+                      </span>
+                      <span className="text-[11px] font-bold text-[#4C656C] shrink-0">
+                        {level.backgroundScrollMode === 'panorama' ? 'Панорама' : 'Обычный фон'}
+                      </span>
+                    </div>
+
+                    <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-[#C6D8D5] bg-[#132933]">
+                      {bgRef ? (
+                        renderPaletteVisual(
+                          bgRef,
+                          activeBackgroundTitle,
+                          'w-full h-full object-cover',
+                        )
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-xs text-slate-300">
+                          Фон не выбран
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="text-[11px] font-semibold text-[#4C656C] truncate">
+                      {activeBackgroundTitle}
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="editor-bg-upload-btn"
+                      disabled={uploadingBg}
+                      onClick={() => bgUploadInputRef.current?.click()}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
+                      <span>{uploadingBg ? 'Загружаем картинку...' : 'Загрузить картинку фона'}</span>
+                    </button>
+
+                    {bgUploadError && (
+                      <div className="p-2 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-[11px] font-bold text-[#B54325]">
+                        {bgUploadError}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2">
+                    <div className="text-[11px] font-extrabold text-[#263D45]">
+                      Яркость фона уровня:
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'natural', label: 'Насыщ.' },
+                          { id: 'softer', label: 'Светлее' },
+                          { id: 'lighter', label: 'Очень светл.' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = (level.backgroundContrast ?? 'softer') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              soundFx.playClick();
+                              onUpdateLevel(
+                                { backgroundContrast: opt.id },
+                                `Яркость фона (${opt.label})`,
+                              );
+                            }}
+                            className={`min-h-[30px] px-1.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                              active
+                                ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {customBackgroundEntries.length > 0 && (
+                    <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2">
+                      <div className="text-[11px] font-extrabold text-[#263D45]">
+                        Твои фоны и панорамы
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {customBackgroundEntries.map((item) => {
+                          const selected = bgRef === item.ref;
+                          return (
+                            <button
+                              key={item.ref}
+                              type="button"
+                              data-testid={`editor-custom-bg-${item.ref}`}
+                              onClick={() => {
+                                soundFx.playClick();
+                                onUpdateLevel(
+                                  {
+                                    backgroundRef: item.ref,
+                                    backgroundScrollMode: item.isPanorama ? 'panorama' : 'auto',
+                                  },
+                                  `Фон уровня ${levelIndex + 1}`,
+                                  `Выбран фон «${item.label}».`,
+                                );
+                              }}
+                              className={`rounded-xl border overflow-hidden text-left cursor-pointer transition-all ${
+                                selected
+                                  ? 'border-[#20B5A7] ring-2 ring-[#20B5A7]/35 bg-[#EAF8F6]'
+                                  : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]'
+                              }`}
+                            >
+                              <div className="aspect-video w-full bg-[#132933] overflow-hidden">
+                                {renderPaletteVisual(
+                                  item.ref,
+                                  item.label,
+                                  'w-full h-full object-cover',
+                                )}
+                              </div>
+                              <div className="px-2 py-1 text-[10px] font-extrabold text-[#263D45] truncate">
+                                {item.label}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-[#263D45]">
+                        Готовые фоны
+                      </span>
+                      <span className="text-[10px] font-semibold text-[#667D82]">
+                        {showAllWorlds ? 'Все миры' : currentWorldName}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {visiblePresetBackgrounds.map((bg) => {
+                        const selected = bgRef === bg.ref;
+                        return (
+                          <button
+                            key={bg.ref}
+                            type="button"
+                            data-testid={`editor-preset-bg-${bg.ref}`}
+                            onClick={() => {
+                              soundFx.playClick();
+                              onUpdateLevel(
+                                {
+                                  backgroundRef: bg.ref,
+                                  groundColor: bg.groundColor,
+                                  groundAccentColor: bg.groundAccentColor,
+                                  backgroundScrollMode: 'auto',
+                                },
+                                `Фон уровня ${levelIndex + 1}`,
+                                `Выбран фон «${bg.title}».`,
+                              );
+                            }}
+                            className={`rounded-xl border overflow-hidden text-left cursor-pointer transition-all ${
+                              selected
+                                ? 'border-[#20B5A7] ring-2 ring-[#20B5A7]/35 bg-[#EAF8F6]'
+                                : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]'
+                            }`}
+                          >
+                            <div className="aspect-video w-full bg-[#132933] overflow-hidden">
+                              {renderPaletteVisual(
+                                bg.ref,
+                                bg.title,
+                                'w-full h-full object-cover',
+                              )}
+                            </div>
+                            <div className="px-2 py-1 text-[10px] font-extrabold text-[#263D45] truncate">
+                              {bg.title}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               ) : allCurrentTabItems.length === 0 && !onOpenCustomCreator ? (
@@ -5391,7 +5719,7 @@ export function TilemapEditor({
               )}
             </div>
 
-            {activeTab !== 'hero' && activeTab !== 'goal' && (
+            {activeTab !== 'hero' && activeTab !== 'goal' && activeTab !== 'background' && (
               <div
                 data-testid="catalog-item-tooltip"
                 className="px-2.5 py-1.5 border-t border-[#DFE9E7] bg-[#F8FBFA] text-[11px] text-[#263D45] leading-snug shrink-0 min-h-[46px] flex items-center gap-2"
@@ -6157,6 +6485,18 @@ export function TilemapEditor({
           </div>
         </div>
       )}
+      <input
+        ref={bgUploadInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        data-testid="editor-bg-upload-input"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleLevelBackgroundUpload(f);
+          e.currentTarget.value = '';
+        }}
+      />
     </div>
   );
 }

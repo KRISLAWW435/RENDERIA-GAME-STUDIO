@@ -53,6 +53,7 @@ import {
 } from './Lesson3PanoramaVisuals';
 import { Lesson3SequentialStage } from './Lesson3SequentialStage';
 import { Lesson3WarmupCard } from './Lesson3WarmupCard';
+import { VisualPromptAnatomyBox } from './VisualPromptAnatomyBox';
 
 interface Lesson3PanoramaStepProps {
   project: Project;
@@ -1233,12 +1234,11 @@ export function Lesson3PanoramaStep({
           </p>
         </div>
 
-        <div
-          data-testid="panorama-prompt-box"
-          className="rounded-2xl border border-[#DFE9E7] bg-[#F8FBFA] p-4 text-xs sm:text-sm text-[#263D45] leading-relaxed select-all"
-        >
-          {promptText}
-        </div>
+        <VisualPromptAnatomyBox
+          promptText={promptText}
+          kind="panorama"
+          testId="panorama-prompt-box"
+        />
 
         {/* Soft read-first micro-checklist */}
         <div className="rounded-2xl border border-[#9679DD]/35 bg-[#F8F5FE] p-3.5 space-y-2">

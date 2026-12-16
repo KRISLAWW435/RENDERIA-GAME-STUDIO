@@ -14,6 +14,7 @@ import {
 import type { Project } from '../../../types/project';
 import { soundFx } from '../../../utils/soundFx';
 import { GOOGLE_FLOW_URL, PHOTOROOM_REMOVER_URL } from '../../common/AssetBackgroundHelp';
+import { VisualPromptAnatomyBox } from './VisualPromptAnatomyBox';
 
 export interface Lesson3PromptGuideCardProps {
   project: Project;
@@ -194,12 +195,11 @@ export function Lesson3PromptGuideCard({
             </span>
           )}
         </div>
-        <div
-          data-testid={promptTextTestId || `prompt-text-preview-${promptKey}`}
-          className="rounded-xl bg-white border border-[#DFE9E7] p-3 text-xs sm:text-sm font-medium text-[#263D45] leading-relaxed whitespace-pre-wrap select-all"
-        >
-          {promptText}
-        </div>
+        <VisualPromptAnatomyBox
+          promptText={promptText}
+          kind={promptKey}
+          testId={promptTextTestId || `prompt-text-preview-${promptKey}`}
+        />
       </div>
 
       {/* 2. Read-First Micro Checklist (soft non-blocking guidance) */}

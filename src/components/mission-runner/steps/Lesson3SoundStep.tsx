@@ -62,6 +62,7 @@ import { SpriteImage } from '../../common/SpriteImage';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 import { Lesson3SequentialStage } from './Lesson3SequentialStage';
 import { Lesson3WarmupCard } from './Lesson3WarmupCard';
+import { VisualPromptAnatomyBox } from './VisualPromptAnatomyBox';
 
 interface Lesson3SoundStepProps {
   project: Project;
@@ -1685,12 +1686,11 @@ export function Lesson3SoundStep({ project, onUpdateProject }: Lesson3SoundStepP
                 </button>
               </div>
             </div>
-            <p
-              data-testid="music-generated-prompt-text"
-              className="text-xs sm:text-sm text-[#263D45] leading-relaxed bg-[#F8FBFA] rounded-xl p-3 border border-[#EDF3F2] select-all"
-            >
-              {musicIdea.generatedPrompt}
-            </p>
+            <VisualPromptAnatomyBox
+              promptText={musicIdea.generatedPrompt}
+              kind="music"
+              testId="music-generated-prompt-text"
+            />
 
             {/* Read-first prompt check */}
             <div className="rounded-xl border border-[#9679DD]/35 bg-[#F8F5FE] p-3 space-y-1.5">

@@ -9,6 +9,10 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "sync:ffmpeg": "node scripts/stage-ffmpeg-core.mjs public/ffmpeg",
+    "verify:ffmpeg": "node scripts/stage-ffmpeg-core.mjs --verify dist/ffmpeg",
+    "postinstall": "node scripts/stage-ffmpeg-core.mjs public/ffmpeg",
+    "pretest": "node scripts/stage-ffmpeg-core.mjs public/ffmpeg",
     "test": "tsx --import ./tests/assetLoader.mjs --test tests/*.test.ts"
   },
   "dependencies": {

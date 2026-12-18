@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+# Staged from node_modules/@ffmpeg/core via scripts/stage-ffmpeg-core.mjs
+public/ffmpeg/ffmpeg-core.wasm

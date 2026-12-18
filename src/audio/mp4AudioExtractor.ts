@@ -10,6 +10,7 @@ export type Mp4AudioExtractionErrorCode =
   | 'no-audio'
   | 'corrupted'
   | 'too-large'
+  | 'engine-unavailable'
   | 'cancelled';
 
 export interface Mp4AudioExtractionProgress {
@@ -59,6 +60,8 @@ export const MP4_EXTRACTION_ERROR_MESSAGES: Record<Mp4AudioExtractionErrorCode, 
   corrupted: 'Не удалось прочитать видео. Попробуй скачать MP4 ещё раз',
   'too-large':
     'Видео оказалось слишком тяжёлым для обработки. Попробуй экспортировать его заново или попроси наставника помочь',
+  'engine-unavailable':
+    'Не удалось загрузить модуль обработки видео (FFmpeg). Проверь подключение, загрузи готовый аудиофайл MP3/M4A/WAV или продолжи только с текстовым вступлением.',
   cancelled: 'Обработка остановлена. Можно загрузить другое видео или продолжить без озвучки.',
 };
 
@@ -139,6 +142,14 @@ export function classifyFfmpegLogsAndError(
     )
   ) {
     return 'corrupted';
+  }
+
+  if (
+    /ffmpeg asset|invalid wasm magic|invalid ffmpeg core|failed to import ffmpeg-core|failed to construct 'worker'|sharedarraybuffer|webassembly\.(?:instantiate|compile)|ffmpeg load timeout|failed to fetch dynamically imported module/.test(
+      combined,
+    )
+  ) {
+    return 'engine-unavailable';
   }
 
   return null;
@@ -357,19 +368,45 @@ export async function verifyPlayableAudioBlob(
   return { durationSec: 1 };
 }
 
+const FFMPEG_LOAD_TIMEOUT_MS = 45_000;
+
 let cachedFfmpegPromise: Promise<import('@ffmpeg/ffmpeg').FFmpeg> | null = null;
 let cachedFfmpegInstance: import('@ffmpeg/ffmpeg').FFmpeg | null = null;
 
-function resolveLocalFfmpegAssetUrls(): { coreURL: string; wasmURL: string } {
-  const baseUrl =
-    (typeof import.meta !== 'undefined' &&
-      (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
-    '/';
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+/**
+ * Resolves local FFmpeg single-threaded runtime URLs strictly against Vite's
+ * BASE_URL (so GitHub Pages subpath /RENDERIA-GAME-STUDIO/ is always honored
+ * and relative base paths like "./" also resolve cleanly without external CDNs).
+ */
+export function resolveLocalFfmpegAssetUrls(
+  baseUrlOverride?: string,
+  pageHrefOverride?: string,
+): { coreURL: string; wasmURL: string } {
+  const rawBase =
+    typeof baseUrlOverride === 'string' && baseUrlOverride.trim().length > 0
+      ? baseUrlOverride.trim()
+      : (typeof import.meta !== 'undefined' &&
+          (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
+        '/';
+  const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const pageHref =
+    typeof pageHrefOverride === 'string'
+      ? pageHrefOverride
+      : typeof window !== 'undefined'
+        ? window.location.href
+        : '';
+
+  if (pageHref) {
+    const resolvedBase = new URL(normalizedBase, pageHref);
+    return {
+      coreURL: new URL('ffmpeg/ffmpeg-core.js', resolvedBase).toString(),
+      wasmURL: new URL('ffmpeg/ffmpeg-core.wasm', resolvedBase).toString(),
+    };
+  }
+
   return {
-    coreURL: `${origin}${normalizedBase}ffmpeg/ffmpeg-core.js`,
-    wasmURL: `${origin}${normalizedBase}ffmpeg/ffmpeg-core.wasm`,
+    coreURL: `${normalizedBase}ffmpeg/ffmpeg-core.js`,
+    wasmURL: `${normalizedBase}ffmpeg/ffmpeg-core.wasm`,
   };
 }
 
@@ -377,8 +414,9 @@ async function fetchValidatedBlobUrl(
   url: string,
   mimeType: string,
   kind: 'js' | 'wasm',
+  signal?: AbortSignal,
 ): Promise<string> {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`FFmpeg asset fetch failed (${res.status}): ${url}`);
   }
@@ -413,24 +451,60 @@ async function getLoadedFfmpeg(signal?: AbortSignal): Promise<import('@ffmpeg/ff
   }
   if (!cachedFfmpegPromise) {
     cachedFfmpegPromise = (async () => {
-      const { FFmpeg } = await import('@ffmpeg/ffmpeg');
-      const ffmpeg = new FFmpeg();
-      const { coreURL, wasmURL } = resolveLocalFfmpegAssetUrls();
-      const [blobCoreUrl, blobWasmUrl] = await Promise.all([
-        fetchValidatedBlobUrl(coreURL, 'text/javascript', 'js'),
-        fetchValidatedBlobUrl(wasmURL, 'application/wasm', 'wasm'),
-      ]);
+      const loadController = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        loadController.abort(new Error('FFmpeg load timeout'));
+      }, FFMPEG_LOAD_TIMEOUT_MS);
+      const onCallerAbort = () => loadController.abort(new Error('cancelled'));
+      signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+      let ffmpeg: import('@ffmpeg/ffmpeg').FFmpeg | null = null;
       try {
-        await ffmpeg.load({
-          coreURL: blobCoreUrl,
-          wasmURL: blobWasmUrl,
-        });
+        const { FFmpeg } = await import('@ffmpeg/ffmpeg');
+        if (typeof FFmpeg !== 'function') {
+          throw new Error('FFmpeg asset module unavailable in current runtime');
+        }
+        ffmpeg = new FFmpeg();
+        const { coreURL, wasmURL } = resolveLocalFfmpegAssetUrls();
+        const [blobCoreUrl, blobWasmUrl] = await Promise.all([
+          fetchValidatedBlobUrl(coreURL, 'text/javascript', 'js', loadController.signal),
+          fetchValidatedBlobUrl(wasmURL, 'application/wasm', 'wasm', loadController.signal),
+        ]);
+        try {
+          await ffmpeg.load(
+            {
+              coreURL: blobCoreUrl,
+              wasmURL: blobWasmUrl,
+            },
+            { signal: loadController.signal },
+          );
+        } finally {
+          URL.revokeObjectURL(blobCoreUrl);
+          URL.revokeObjectURL(blobWasmUrl);
+        }
+        cachedFfmpegInstance = ffmpeg;
+        return ffmpeg;
+      } catch (err) {
+        if (ffmpeg) {
+          try {
+            ffmpeg.terminate();
+          } catch {
+            // ignore terminate failure
+          }
+        }
+        if (signal?.aborted && !timedOut) {
+          throw new Mp4AudioExtractionError('cancelled');
+        }
+        if (timedOut) {
+          throw new Error('FFmpeg load timeout: worker or WASM failed to initialize in time');
+        }
+        throw err;
       } finally {
-        URL.revokeObjectURL(blobCoreUrl);
-        URL.revokeObjectURL(blobWasmUrl);
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onCallerAbort);
       }
-      cachedFfmpegInstance = ffmpeg;
-      return ffmpeg;
     })().catch((err) => {
       cachedFfmpegPromise = null;
       cachedFfmpegInstance = null;
@@ -882,6 +956,9 @@ export async function extractAudioFromVideoFile(
     }
     const rawMsg = err instanceof Error ? err.message : String(err || '');
     const classified = classifyFfmpegLogsAndError([], rawMsg);
-    throw new Mp4AudioExtractionError(classified ?? 'corrupted');
+    if (classified) {
+      throw new Mp4AudioExtractionError(classified);
+    }
+    throw new Mp4AudioExtractionError('corrupted');
   }
 }

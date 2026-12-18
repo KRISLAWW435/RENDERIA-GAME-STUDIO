@@ -14,6 +14,7 @@ import {
   formatAudioFileSize,
   MP4_EXTRACTION_ERROR_MESSAGES,
   Mp4AudioExtractionError,
+  resolveLocalFfmpegAssetUrls,
   type Mp4FfmpegRunner,
 } from '../src/audio/mp4AudioExtractor.ts';
 import { introVoice } from '../src/audio/introVoiceEngine.ts';
@@ -157,23 +158,301 @@ test('Google Vids 5-step guide assets & local FFmpeg WASM runtime files exist of
     assert.ok(resolveGuideImageUrl(step.imagePath).endsWith(step.imagePath));
   }
 
-  assert.ok(
-    fs.existsSync(path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.js')),
-    'Missing local ffmpeg-core.js',
+  const publicJsPath = path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.js');
+  const pkgJsPath = path.resolve(
+    process.cwd(),
+    'node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.js',
   );
+  const workerPath = path.resolve(
+    process.cwd(),
+    'node_modules/@ffmpeg/ffmpeg/dist/esm/worker.js',
+  );
+  assert.ok(fs.existsSync(pkgJsPath), 'Missing @ffmpeg/core ESM ffmpeg-core.js in node_modules');
+  assert.ok(fs.existsSync(workerPath), 'Missing @ffmpeg/ffmpeg ESM worker.js in node_modules');
+  assert.ok(fs.existsSync(publicJsPath), 'Missing local ffmpeg-core.js');
+  assert.equal(
+    Buffer.compare(fs.readFileSync(publicJsPath), fs.readFileSync(pkgJsPath)),
+    0,
+    'public/ffmpeg/ffmpeg-core.js must match node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.js',
+  );
+
   const publicWasmPath = path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.wasm');
   const pkgWasmPath = path.resolve(
     process.cwd(),
     'node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm',
   );
+  assert.ok(fs.existsSync(pkgWasmPath), 'Missing @ffmpeg/core ESM ffmpeg-core.wasm in node_modules');
   const wasmPath = fs.existsSync(publicWasmPath) ? publicWasmPath : pkgWasmPath;
   assert.ok(fs.existsSync(wasmPath), 'Missing local ffmpeg-core.wasm');
-  const wasmHead = fs.readFileSync(wasmPath).subarray(0, 4);
+  const wasmBytes = fs.readFileSync(wasmPath);
+  assert.ok(
+    wasmBytes.byteLength > 1_000_000,
+    `ffmpeg-core.wasm is too small (${wasmBytes.byteLength} bytes) — must be the real WASM binary, not a stub`,
+  );
   assert.deepEqual(
-    Array.from(wasmHead),
+    Array.from(wasmBytes.subarray(0, 4)),
     [0x00, 0x61, 0x73, 0x6d],
     'ffmpeg-core.wasm must start with valid WASM magic bytes',
   );
+  assert.equal(
+    WebAssembly.validate(wasmBytes),
+    true,
+    'ffmpeg-core.wasm must pass WebAssembly.validate()',
+  );
+  if (fs.existsSync(publicWasmPath)) {
+    assert.equal(
+      Buffer.compare(wasmBytes, fs.readFileSync(pkgWasmPath)),
+      0,
+      'public/ffmpeg/ffmpeg-core.wasm must match node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm',
+    );
+  }
+
+  // Verify single-threaded @ffmpeg/core & @ffmpeg/ffmpeg 0.12.x compatibility
+  const corePkg = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'node_modules/@ffmpeg/core/package.json'), 'utf8'),
+  ) as { version: string; license: string };
+  const ffmpegPkg = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'node_modules/@ffmpeg/ffmpeg/package.json'), 'utf8'),
+  ) as { version: string };
+  assert.ok(corePkg.version.startsWith('0.12.'), `Expected @ffmpeg/core 0.12.x, got ${corePkg.version}`);
+  assert.ok(ffmpegPkg.version.startsWith('0.12.'), `Expected @ffmpeg/ffmpeg 0.12.x, got ${ffmpegPkg.version}`);
+  assert.ok(corePkg.license.includes('GPL'), `Unexpected @ffmpeg/core license: ${corePkg.license}`);
+
+  // Verify FFmpeg URL resolution strictly respects Vite BASE_URL (dev, GitHub Pages subpath, relative)
+  const devUrls = resolveLocalFfmpegAssetUrls('/', 'http://localhost:3000/');
+  assert.equal(devUrls.coreURL, 'http://localhost:3000/ffmpeg/ffmpeg-core.js');
+  assert.equal(devUrls.wasmURL, 'http://localhost:3000/ffmpeg/ffmpeg-core.wasm');
+
+  const ghPagesUrls = resolveLocalFfmpegAssetUrls(
+    '/RENDERIA-GAME-STUDIO/',
+    'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/',
+  );
+  assert.equal(
+    ghPagesUrls.coreURL,
+    'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/ffmpeg/ffmpeg-core.js',
+  );
+  assert.equal(
+    ghPagesUrls.wasmURL,
+    'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/ffmpeg/ffmpeg-core.wasm',
+  );
+
+  const ghNestedUrls = resolveLocalFfmpegAssetUrls(
+    '/RENDERIA-GAME-STUDIO',
+    'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/lesson/4',
+  );
+  assert.equal(
+    ghNestedUrls.wasmURL,
+    'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/ffmpeg/ffmpeg-core.wasm',
+  );
+
+  const relUrls = resolveLocalFfmpegAssetUrls(
+    './',
+    'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/index.html',
+  );
+  assert.equal(
+    relUrls.wasmURL,
+    'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/ffmpeg/ffmpeg-core.wasm',
+  );
+  assert.equal(ghPagesUrls.coreURL.includes('unpkg.com'), false);
+  assert.equal(ghPagesUrls.wasmURL.includes('unpkg.com'), false);
+});
+
+test('Real @ffmpeg/core WASM binary extracts playable MP3 audio from MP4 without system ffmpeg execution', async () => {
+  const { pathToFileURL } = await import('node:url');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'renderia-wasm-mp4-'));
+  const g = globalThis as Record<string, unknown>;
+  const prevSelf = g.self;
+  const prevLocation = g.location;
+  try {
+    const mp4Path = path.join(tmpDir, 'speech_wasm.mp4');
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=160x90:d=1.1',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=520:duration=1.1',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '96k',
+        '-movflags',
+        '+faststart',
+        mp4Path,
+      ],
+      { stdio: 'pipe' },
+    );
+
+    const jsPath = path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.js');
+    const publicWasm = path.resolve(process.cwd(), 'public/ffmpeg/ffmpeg-core.wasm');
+    const pkgWasm = path.resolve(process.cwd(), 'node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm');
+    const wasmBytes = fs.readFileSync(fs.existsSync(publicWasm) ? publicWasm : pkgWasm);
+
+    g.self = globalThis;
+    g.location = { href: 'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/' };
+    const { default: createFFmpegCore } = (await import(pathToFileURL(jsPath).href)) as {
+      default: (opts: Record<string, unknown>) => Promise<{
+        exec: (...args: string[]) => void;
+        reset: () => void;
+        ret: number;
+        setLogger: (cb: (ev: { message: string }) => void) => void;
+        FS: {
+          writeFile: (p: string, data: Uint8Array) => void;
+          readFile: (p: string) => Uint8Array;
+          unlink: (p: string) => void;
+          analyzePath: (p: string) => { exists: boolean };
+        };
+      }>;
+    };
+
+    const core = await createFFmpegCore({
+      mainScriptUrlOrBlob:
+        'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/ffmpeg/ffmpeg-core.js#' +
+        btoa(
+          JSON.stringify({
+            wasmURL: 'https://krislaww435.github.io/RENDERIA-GAME-STUDIO/ffmpeg/ffmpeg-core.wasm',
+            workerURL: '',
+          }),
+        ),
+      instantiateWasm(
+        imports: WebAssembly.Imports,
+        receiveInstance: (inst: WebAssembly.Instance) => void,
+      ) {
+        WebAssembly.instantiate(wasmBytes, imports).then((res) => receiveInstance(res.instance));
+        return {};
+      },
+    });
+
+    const wasmRunner: Mp4FfmpegRunner = {
+      async extractAudio({ inputBytes, inputExt, mode }) {
+        const inName = `in.${inputExt || 'mp4'}`;
+        const outName = mode === 'transcode-mp3' ? 'out.mp3' : 'out.m4a';
+        const logs: string[] = [];
+        core.setLogger(({ message }) => {
+          if (message) logs.push(message);
+        });
+        core.FS.writeFile(inName, new Uint8Array(inputBytes));
+        try {
+          core.exec(
+            '-i',
+            inName,
+            '-vn',
+            '-map',
+            '0:a:0',
+            '-af',
+            'aresample=async=1',
+            '-c:a',
+            mode === 'transcode-mp3' ? 'libmp3lame' : 'aac',
+            '-b:a',
+            '192k',
+            outName,
+          );
+          const exitCode = core.ret;
+          core.reset();
+          const outputData =
+            exitCode === 0 && core.FS.analyzePath(outName).exists
+              ? new Uint8Array(core.FS.readFile(outName))
+              : undefined;
+          return { exitCode, outputData, logs };
+        } finally {
+          if (core.FS.analyzePath(inName).exists) core.FS.unlink(inName);
+          if (core.FS.analyzePath(outName).exists) core.FS.unlink(outName);
+        }
+      },
+      terminate() {},
+    };
+
+    const mp4File = new File([fs.readFileSync(mp4Path)], 'narrator_real.mp4', { type: 'video/mp4' });
+    const extracted = await extractAudioFromVideoFile(mp4File, {
+      runner: wasmRunner,
+      verifyPlayable: async (blob) => {
+        const outPath = path.join(tmpDir, 'wasm_out.mp3');
+        fs.writeFileSync(outPath, new Uint8Array(await blob.arrayBuffer()));
+        const probe = JSON.parse(
+          execFileSync(
+            'ffprobe',
+            ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type,duration', '-of', 'json', outPath],
+            { encoding: 'utf8' },
+          ),
+        ) as { streams: Array<{ codec_name: string; codec_type: string; duration?: string }> };
+        assert.equal(probe.streams.some((s) => s.codec_type === 'video'), false);
+        const audio = probe.streams.find((s) => s.codec_type === 'audio');
+        assert.ok(audio, 'WASM output must contain an audio stream');
+        assert.equal(audio.codec_name, 'mp3');
+        return { durationSec: Number(audio.duration || 0) };
+      },
+    });
+    assert.equal(extracted.fileName, 'narrator_real.mp3');
+    assert.equal(extracted.mimeType, 'audio/mpeg');
+    assert.ok(extracted.sizeBytes > 10_000);
+    assert.ok(extracted.durationSec >= 0.9);
+  } finally {
+    if (prevSelf === undefined) delete g.self;
+    else g.self = prevSelf;
+    if (prevLocation === undefined) delete g.location;
+    else g.location = prevLocation;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('FFmpeg load failures return friendly engine-unavailable error without blocking text-only intro', async () => {
+  const mp4Header = new Uint8Array([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d,
+    0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x31,
+  ]);
+  const fakeMp4 = new File([mp4Header], 'intro.mp4', { type: 'video/mp4' });
+  const failingRunner: Mp4FfmpegRunner = {
+    async extractAudio() {
+      throw new Error(
+        'FFmpeg asset fetch failed (404): https://krislaww435.github.io/RENDERIA-GAME-STUDIO/ffmpeg/ffmpeg-core.wasm',
+      );
+    },
+    terminate() {},
+  };
+  await assert.rejects(
+    () => extractAudioFromVideoFile(fakeMp4, { runner: failingRunner }),
+    (err: unknown) =>
+      err instanceof Mp4AudioExtractionError &&
+      err.code === 'engine-unavailable' &&
+      err.message === MP4_EXTRACTION_ERROR_MESSAGES['engine-unavailable'],
+  );
+  assert.equal(
+    classifyFfmpegLogsAndError([], 'FFmpeg asset returned HTML fallback instead of wasm'),
+    'engine-unavailable',
+  );
+  assert.equal(
+    classifyFfmpegLogsAndError([], 'Invalid WASM magic bytes from /RENDERIA-GAME-STUDIO/ffmpeg/ffmpeg-core.wasm'),
+    'engine-unavailable',
+  );
+  assert.equal(
+    classifyFfmpegLogsAndError([], 'FFmpeg load timeout: worker or WASM failed to initialize in time'),
+    'engine-unavailable',
+  );
+  assert.equal(
+    classifyFfmpegLogsAndError([], "Failed to construct 'Worker'"),
+    'engine-unavailable',
+  );
+
+  // Lesson 4 sound step remains passable without voiceover when FFmpeg is unavailable
+  const proj = createNewProject('Тест', 'Ученик');
+  proj.runnerGame.introStory = {
+    enabled: true,
+    title: 'История',
+    text: 'Только текст без озвучки.',
+    voiceEnabled: false,
+  };
+  const mission4 = getMissionById('mission-04');
+  const soundStep = mission4.steps.find((s) => s.id === 'm4-s4-sound')!;
+  assert.equal(evaluateStepRequirements(proj, mission4, soundStep).canAdvance, true);
 });
 
 test('Direct audio upload (mp3/m4a/wav/ogg) works without running FFmpeg video extraction', async () => {

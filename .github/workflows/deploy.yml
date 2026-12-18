@@ -36,12 +36,8 @@ jobs:
             npm install --no-audit --no-fund
           fi
 
-      - name: Stage local FFmpeg WASM runtime
-        run: |
-          if [ ! -f public/ffmpeg/ffmpeg-core.wasm ] && [ -f node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm ]; then
-            mkdir -p public/ffmpeg
-            cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm public/ffmpeg/ffmpeg-core.wasm
-          fi
+      - name: Stage and verify local FFmpeg WASM runtime
+        run: npm run sync:ffmpeg
 
       - name: TypeScript type check
         run: npx tsc --noEmit
@@ -51,6 +47,32 @@ jobs:
 
       - name: Build production bundle for GitHub Pages
         run: npm run build
+
+      - name: Verify dist FFmpeg WASM and GitHub Pages base paths
+        run: |
+          npm run verify:ffmpeg
+          test -f dist/ffmpeg/ffmpeg-core.wasm
+          test -f dist/ffmpeg/ffmpeg-core.js
+          ls dist/assets/worker-*.js >/dev/null
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          OWNER_NAME="${GITHUB_REPOSITORY%%/*}"
+          if [ -n "$REPO_NAME" ] && [ "${REPO_NAME,,}" != "${OWNER_NAME,,}.github.io" ]; then
+            grep -q "/${REPO_NAME}/assets/" dist/index.html
+            REPO_NAME="$REPO_NAME" node -e '
+              const fs = require("fs");
+              const repo = process.env.REPO_NAME;
+              const esmFiles = fs.readdirSync("dist/assets").filter((f) => /^esm-.*\.js$/.test(f));
+              if (!esmFiles.length) throw new Error("Missing dist/assets/esm-*.js chunk");
+              const combined = esmFiles.map((f) => fs.readFileSync(`dist/assets/${f}`, "utf8")).join("\n");
+              if (!combined.includes(`/${repo}/assets/worker-`)) {
+                throw new Error(`Expected /${repo}/assets/worker- in FFmpeg chunk`);
+              }
+              if (/["\x27`]\/assets\/worker-/.test(combined)) {
+                throw new Error(`FFmpeg worker URL escaped GitHub Pages base path /${repo}/`);
+              }
+              console.log(`Verified FFmpeg worker URLs use /${repo}/assets/`);
+            '
+          fi
 
       - name: Ensure .nojekyll in dist
         run: touch dist/.nojekyll

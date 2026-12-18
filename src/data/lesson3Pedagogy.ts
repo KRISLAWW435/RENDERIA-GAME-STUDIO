@@ -317,9 +317,9 @@ export const LESSON3_STEP_SHORT_TITLES: Record<string, string> = {
   'm3-s3-bonus': '4. Игровой бонус',
   'm3-s4-decor': '5. Декор мира',
   'm3-s5-panorama': '6. Широкий фон',
-  'm3-s5b-sound': '7. Звук и музыка',
-  'm3-s6-level2': '8. Второй уровень',
-  'm3-s7-complete': '9. Итоги и проверка знаний',
+  'm3-s5b-sound': 'Звук и музыка (перенесено в Урок 4)',
+  'm3-s6-level2': '7. Второй уровень',
+  'm3-s7-complete': '8. Итоги и переход к Уроку 4',
 };
 
 export const LESSON3_ORDERED_STEP_IDS = [
@@ -329,7 +329,6 @@ export const LESSON3_ORDERED_STEP_IDS = [
   'm3-s3-bonus',
   'm3-s4-decor',
   'm3-s5-panorama',
-  'm3-s5b-sound',
   'm3-s6-level2',
   'm3-s7-complete',
 ] as const;

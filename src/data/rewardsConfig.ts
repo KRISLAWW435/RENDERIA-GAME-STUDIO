@@ -97,4 +97,10 @@ export const LESSON3_STAGE_REWARDS = {
     reason: 'Урок 3: Уровень 2 проверен в игре',
   },
 } as const;
+export const LESSON4_MAX_COINS = 15;
 
+export const LESSON4_REWARD: StageRewardConfig = {
+  id: 'reward-m4-lesson-complete',
+  amount: 15,
+  reason: 'Урок 4 завершён: игра проверена, собрана и выпущена!',
+} as const;

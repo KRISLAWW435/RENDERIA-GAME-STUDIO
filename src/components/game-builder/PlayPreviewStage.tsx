@@ -59,6 +59,7 @@ interface PlayPreviewStageProps {
   onModeChange?: (isPlaying: boolean) => void;
   onPlayTested?: () => void;
   onLevelCompleted?: () => void;
+  onEngineSnapshot?: (snap: RunnerEngineSnapshot) => void;
   onPlayProgress?: (info: {
     moved: boolean;
     jumped: boolean;
@@ -104,6 +105,7 @@ export function PlayPreviewStage({
   onModeChange,
   onPlayTested,
   onLevelCompleted,
+  onEngineSnapshot,
   onPlayProgress,
   onReturnToArtwork,
   showIntroStory = true,
@@ -115,6 +117,8 @@ export function PlayPreviewStage({
   const engineRef = useRef<RunnerEngineInstance | null>(null);
   const onLevelCompletedRef = useRef(onLevelCompleted);
   onLevelCompletedRef.current = onLevelCompleted;
+  const onEngineSnapshotRef = useRef(onEngineSnapshot);
+  onEngineSnapshotRef.current = onEngineSnapshot;
   const onPlayProgressRef = useRef(onPlayProgress);
   onPlayProgressRef.current = onPlayProgress;
   const onLaunchPhaseChangeRef = useRef(onLaunchPhaseChange);
@@ -501,6 +505,7 @@ export function PlayPreviewStage({
       useExternalThemedHud: !neutralTestMode,
       onStateChange: (nextSnap) => {
         setSnap(nextSnap);
+        onEngineSnapshotRef.current?.(nextSnap);
         const playing = nextSnap.mode === 'playing';
         setIsPlaying(playing);
         onModeChange?.(playing);

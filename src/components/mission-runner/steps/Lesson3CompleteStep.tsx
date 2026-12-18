@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowRight,
   Brain,
   CheckCircle2,
+  ChevronDown,
   Coins,
   Gamepad2,
   Home,
@@ -36,6 +38,7 @@ interface Lesson3CompleteStepProps {
   onContinueEditing: () => void;
   onGoToStudio: () => void;
   onPlayFullGame?: () => void;
+  onStartLesson4?: () => void;
 }
 
 function RefThumb({
@@ -79,9 +82,11 @@ export function Lesson3CompleteStep({
   onContinueEditing,
   onGoToStudio,
   onPlayFullGame,
+  onStartLesson4,
 }: Lesson3CompleteStepProps) {
   const [playModalOpen, setPlayModalOpen] = useState(false);
   const [reflectionDismissed, setReflectionDismissed] = useState(false);
+  const [legacyBlitzOpen, setLegacyBlitzOpen] = useState(false);
   const l3 = project.missions?.['mission-03']?.lesson3;
   const level2 = project.runnerGame.levels[1];
   const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5>(
@@ -363,102 +368,113 @@ export function Lesson3CompleteStep({
         </div>
       </div>
 
-      {/* Final Exact-Knowledge Blitz (5 Questions) */}
+      {/* Notice: Sound design & interactive knowledge check moved to Lesson 4 (legacy blitz kept collapsible) */}
       <section
         data-testid="lesson3-final-blitz"
-        className="rounded-2xl bg-white border border-[#9679DD]/40 p-5 space-y-4"
+        className="rounded-2xl bg-white border border-[#9679DD]/40 p-5 space-y-3"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Brain className="w-5 h-5 text-[#6E52B8] shrink-0" aria-hidden="true" />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Brain className="w-5 h-5 text-[#6E52B8] shrink-0 mt-0.5" aria-hidden="true" />
             <div>
               <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
-                Финальная проверка знаний от Марка (5 вопросов)
+                Звук и проверка знаний перенесены в Урок 4!
               </h3>
-              <p className="text-xs text-[#4C656C]">
-                Закрепи главное из Уроков 1–3! Если ошибёшься — Марк сразу подскажет верную мысль.
+              <p className="text-xs text-[#4C656C] mt-0.5">
+                В финальной мастерской тебя ждут 5 игровых испытаний Марка, музыка, озвучка и выпуск готовой игры.
               </p>
             </div>
           </div>
-          <span className="px-3 py-1 rounded-xl bg-[#F5F2FC] text-xs font-extrabold text-[#4B3687] tabular-nums">
-            Отвечено: {blitzSolvedCount}/{LESSON3_FINAL_BLITZ_QUESTIONS.length}
-          </span>
+          <button
+            type="button"
+            onClick={() => setLegacyBlitzOpen((v) => !v)}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#F5F2FC] text-xs font-bold text-[#4C656C] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>
+              {legacyBlitzOpen
+                ? 'Скрыть доп. вопросы'
+                : `Доп. вопросы (${blitzSolvedCount}/${LESSON3_FINAL_BLITZ_QUESTIONS.length})`}
+            </span>
+            <ChevronDown className={`w-4 h-4 transition-transform ${legacyBlitzOpen ? 'rotate-180' : ''}`} />
+          </button>
         </div>
 
-        <div className="space-y-3">
-          {LESSON3_FINAL_BLITZ_QUESTIONS.map((q) => {
-            const rec = blitzMap[q.id];
-            const isSolved = Boolean(rec?.solved);
-            const hasTriedWrong = Boolean(rec && !rec.solved);
-            return (
-              <div
-                key={q.id}
-                data-testid={`final-blitz-q-${q.id}`}
-                className={`rounded-2xl border p-3.5 space-y-2.5 ${
-                  isSolved
-                    ? 'bg-[#F4FBF9] border-[#20B5A7]/50'
-                    : hasTriedWrong
-                      ? 'bg-[#FFFDF4] border-[#F3C54A]'
-                      : 'bg-[#F8FBFA] border-[#DFE9E7]'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
-                    {q.question}
+        {legacyBlitzOpen && (
+          <div className="space-y-3 pt-2 border-t border-[#EEF4F2]">
+            {LESSON3_FINAL_BLITZ_QUESTIONS.map((q) => {
+              const rec = blitzMap[q.id];
+              const isSolved = Boolean(rec?.solved);
+              const hasTriedWrong = Boolean(rec && !rec.solved);
+              return (
+                <div
+                  key={q.id}
+                  data-testid={`final-blitz-q-${q.id}`}
+                  className={`rounded-2xl border p-3.5 space-y-2.5 ${
+                    isSolved
+                      ? 'bg-[#F4FBF9] border-[#20B5A7]/50'
+                      : hasTriedWrong
+                        ? 'bg-[#FFFDF4] border-[#F3C54A]'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                      {q.question}
+                    </div>
+                    <span className="text-[11px] font-bold text-[#6E52B8]">{q.lessonRef}</span>
                   </div>
-                  <span className="text-[11px] font-bold text-[#6E52B8]">{q.lessonRef}</span>
-                </div>
 
-                <div className="grid grid-cols-1 gap-1.5">
-                  {q.options.map((opt) => {
-                    const isSelected = rec?.selectedId === opt.id;
-                    const isCorrectOpt = opt.id === q.correctId;
-                    const showRight = isSolved && isCorrectOpt;
-                    const showHintSelected = isSelected && !isCorrectOpt && !isSolved;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        data-testid={`final-blitz-opt-${q.id}-${opt.id}`}
-                        onClick={() => handleAnswerBlitz(q.id, opt.id, q.correctId)}
-                        className={`w-full min-h-[40px] px-3 py-2 rounded-xl border text-left text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
-                          showRight
-                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                            : showHintSelected
-                              ? 'bg-[#FFF8EB] border-[#D98B14] text-[#6E5109]'
-                              : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
-                        }`}
-                      >
-                        <span className="w-5 h-5 rounded-md bg-[#F2F6F6] text-[11px] font-extrabold text-[#52616B] inline-flex items-center justify-center shrink-0 uppercase">
-                          {opt.id}
-                        </span>
-                        <span className="leading-snug">{opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {q.options.map((opt) => {
+                      const isSelected = rec?.selectedId === opt.id;
+                      const isCorrectOpt = opt.id === q.correctId;
+                      const showRight = isSolved && isCorrectOpt;
+                      const showHintSelected = isSelected && !isCorrectOpt && !isSolved;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`final-blitz-opt-${q.id}-${opt.id}`}
+                          onClick={() => handleAnswerBlitz(q.id, opt.id, q.correctId)}
+                          className={`w-full min-h-[40px] px-3 py-2 rounded-xl border text-left text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+                            showRight
+                              ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                              : showHintSelected
+                                ? 'bg-[#FFF8EB] border-[#D98B14] text-[#6E5109]'
+                                : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
+                          }`}
+                        >
+                          <span className="w-5 h-5 rounded-md bg-[#F2F6F6] text-[11px] font-extrabold text-[#52616B] inline-flex items-center justify-center shrink-0 uppercase">
+                            {opt.id}
+                          </span>
+                          <span className="leading-snug">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                {(isSolved || hasTriedWrong) && (
-                  <p
-                    className={`text-xs font-semibold leading-snug ${
-                      isSolved ? 'text-[#116E67]' : 'text-[#8A5B06]'
-                    }`}
-                  >
-                    {isSolved ? q.markSuccessText : q.markHintText}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                  {(isSolved || hasTriedWrong) && (
+                    <p
+                      className={`text-xs font-semibold leading-snug ${
+                        isSolved ? 'text-[#116E67]' : 'text-[#8A5B06]'
+                      }`}
+                    >
+                      {isSolved ? q.markSuccessText : q.markHintText}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      {/* Final Student Lesson Review */}
+      {/* Final Student Lesson Review (unlocked without blocking on optional legacy blitz) */}
       <Lesson3SequentialStage
-        unlocked={allBlitzSolved || hasFinalFeedback}
-        completed={hasFinalFeedback}
+        unlocked={true}
+        completed={hasFinalFeedback || allBlitzSolved}
         testId="lesson3-complete-feedback-stage"
-        lockHint={`Сначала ответь на все 5 вопросов от Марка выше (решено ${blitzSolvedCount} из ${LESSON3_FINAL_BLITZ_QUESTIONS.length}).`}
+        lockHint=""
       >
       <section
         data-testid="lesson3-final-feedback-card"
@@ -606,10 +622,10 @@ export function Lesson3CompleteStep({
 
       {/* Non-blocking Lesson 3 Designer Reflection, Teacher Summary & Actions */}
       <Lesson3SequentialStage
-        unlocked={hasFinalFeedback}
+        unlocked={true}
         completed={hasFinalFeedback}
         testId="lesson3-complete-summary-stage"
-        lockHint="Сначала поставь оценку Уроку 3 выше и нажми «Сохранить итоговую оценку» — тогда откроется сводка урока и запуск игры."
+        lockHint=""
       >
       <div className="space-y-5">
       {!reflectionDismissed && (
@@ -627,22 +643,38 @@ export function Lesson3CompleteStep({
 
       {/* Actions */}
       <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-between gap-3">
-        <button
-          type="button"
-          data-testid="lesson3-finish-play-btn"
-          onClick={() => {
-            soundFx.playSuccess();
-            if (onPlayFullGame) {
-              onPlayFullGame();
-            } else {
-              setPlayModalOpen((v) => !v);
-            }
-          }}
-          className="btn-game btn-game-primary min-h-[48px] px-6 py-2.5 text-sm whitespace-nowrap shrink-0 justify-center"
-        >
-          <Play className="w-4 h-4 fill-current shrink-0" />
-          <span>{playModalOpen ? 'Скрыть игру' : 'Посмотреть свою игру'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onStartLesson4 && (
+            <button
+              type="button"
+              data-testid="lesson3-go-to-lesson4-btn"
+              onClick={() => {
+                soundFx.playSuccess();
+                onStartLesson4();
+              }}
+              className="btn-game btn-game-primary min-h-[48px] px-6 py-2.5 text-sm whitespace-nowrap shrink-0 justify-center"
+            >
+              <span>Перейти к Уроку 4</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="lesson3-finish-play-btn"
+            onClick={() => {
+              soundFx.playSuccess();
+              if (onPlayFullGame) {
+                onPlayFullGame();
+              } else {
+                setPlayModalOpen((v) => !v);
+              }
+            }}
+            className="min-h-[48px] px-5 py-2.5 rounded-2xl border-2 border-[#20B5A7]/50 bg-[#EAF8F6] hover:bg-[#D8F2EE] text-[#116E67] font-display font-extrabold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Play className="w-4 h-4 fill-current shrink-0" />
+            <span>{playModalOpen ? 'Скрыть игру' : 'Посмотреть свою игру'}</span>
+          </button>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <button

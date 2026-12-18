@@ -6,6 +6,10 @@ import {
   listProfileLibraryAssetsByOwner,
   listProjectsByProfile,
 } from './indexeddb';
+import {
+  buildLesson4StudentReportHtml,
+  evaluateLesson4KnowledgeSummary,
+} from '../data/lesson4Config';
 
 export interface ZipManifestFileEntry {
   path: string;
@@ -148,6 +152,23 @@ export async function buildProjectZipBlob(
   await addJsonFile('learning/designer-reflections.json', project.designerReflections || []);
   await addJsonFile('mentor/approvals.json', project.mentorApprovals);
   await addJsonFile('mentor/feedback.json', project.mentorFeedback);
+
+  const lesson4Data = project.missions?.['mission-04']?.lesson4;
+  if (lesson4Data) {
+    await addJsonFile('learning/lesson4-report.json', {
+      exportedAt,
+      lesson4: lesson4Data,
+      knowledgeSummary: evaluateLesson4KnowledgeSummary(lesson4Data),
+      balance: project.coins.balance,
+    });
+    const reportHtmlBytes = new TextEncoder().encode(buildLesson4StudentReportHtml(project));
+    zip.file('learning/student-report.html', reportHtmlBytes);
+    manifestFiles.push({
+      path: 'learning/student-report.html',
+      size: reportHtmlBytes.byteLength,
+      sha256: await computeSha256(reportHtmlBytes),
+    });
+  }
 
   if (optionalStandaloneHtml) {
     const htmlBytes = new TextEncoder().encode(optionalStandaloneHtml);

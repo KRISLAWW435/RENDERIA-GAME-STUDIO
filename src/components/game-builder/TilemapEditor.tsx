@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -225,6 +225,7 @@ interface TilemapEditorProps {
   onContinueCreating?: () => void;
   onGoToStudio?: () => void;
   onLesson2CompletedGoToStep8?: () => void;
+  taskOverlay?: ReactNode;
 }
 
 type EditorTool = 'select' | 'brush' | 'hand' | 'erase' | 'spawn' | 'portal';
@@ -377,6 +378,7 @@ export function TilemapEditor({
   onContinueCreating,
   onGoToStudio,
   onLesson2CompletedGoToStep8,
+  taskOverlay,
 }: TilemapEditorProps) {
   const activeThemeId: ThemeId = useMemo(
     () => level.themeId || inferThemeIdFromWorld(project.gameBrief.world, 'forest'),
@@ -1517,7 +1519,10 @@ export function TilemapEditor({
         if (settingsModalOpen) setSettingsModalOpen(false);
         else if (helpModalOpen) setHelpModalOpen(false);
         else if (selectedPlaced) setSelectedPlaced(null);
-        else if (isFullscreen) setIsFullscreen(false);
+        else if (isFullscreen) {
+          setIsFullscreen(false);
+          onExitFullscreen?.();
+        }
         return;
       }
 
@@ -4479,6 +4484,7 @@ export function TilemapEditor({
             }}
           />
         )}
+        {!isPlayTesting && taskOverlay}
 
         {/* Main Studio Split: Left Canvas + Bottom Minimap | Right Object Library */}
         <div className="flex-1 min-h-0 flex relative overflow-hidden">

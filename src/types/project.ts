@@ -33,7 +33,14 @@ export type InteractionType =
   | 'lesson3-panorama'
   | 'lesson3-sound'
   | 'lesson3-level2'
-  | 'lesson3-complete';
+  | 'lesson3-complete'
+  | 'lesson4-adventure'
+  | 'lesson4-playtest'
+  | 'lesson4-boss-level'
+  | 'lesson4-sound'
+  | 'lesson4-knowledge'
+  | 'lesson4-release'
+  | 'lesson4-reflection';
 
 export type MarkEmotion =
   | 'portrait'
@@ -1228,6 +1235,61 @@ export interface Lesson3ReviewReflectionRecord {
   updatedAt?: string;
 }
 
+export interface Lesson4LevelTestRecord {
+  passed: boolean;
+  attempts: number;
+  failedAttempts: number;
+  lastPassedAt?: string;
+  lastPlayedAt?: string;
+  lastOutcome?: 'passed' | 'failed' | 'exited';
+  editedSincePass?: boolean;
+}
+
+export interface Lesson4ChallengeResult {
+  solved: boolean;
+  attempts: number;
+  neededHelp: boolean;
+  updatedAt: string;
+  answerData?: unknown;
+}
+
+export interface Lesson4CourseFeedback {
+  enjoyedCreating?: number;
+  tasksClear?: number;
+  editorConvenient?: number;
+  aiInteresting?: number;
+  gameDifficulty?: number;
+  likedMost: string[];
+  likedMostOther?: string;
+  hardestPart: string[];
+  hardestPartOther?: string;
+  commentImprove?: string;
+  commentLearned?: string;
+  commentReplay?: string;
+  continueMood?: string;
+  savedAt: string;
+}
+
+export interface Lesson4ProgressState {
+  introViewed?: boolean;
+  level1Test?: Lesson4LevelTestRecord;
+  level2Test?: Lesson4LevelTestRecord;
+  level3Test?: Lesson4LevelTestRecord;
+  level3Created?: boolean;
+  level3Skipped?: boolean;
+  soundMusicMode?: 'single' | 'dual';
+  soundReviewed?: boolean;
+  knowledgeChallenges?: Record<string, Lesson4ChallengeResult>;
+  fullRunTested?: boolean;
+  fullRunReachedPhases?: string[];
+  fullRunCompletedAt?: string;
+  releaseCheckedAt?: string;
+  htmlPreviewChecked?: boolean;
+  feedback?: Lesson4CourseFeedback;
+  rewardClaimedAt?: string;
+  completedAt?: string;
+}
+
 export interface MissionProgress {
   missionId: string;
   status: 'locked' | 'available' | 'in_progress' | 'completed';
@@ -1236,6 +1298,7 @@ export interface MissionProgress {
   steps: Record<string, StepState>;
   lesson2Quests?: Lesson2QuestProgressState;
   lesson3?: Lesson3ProgressState;
+  lesson4?: Lesson4ProgressState;
 }
 
 export interface MentorApprovalRecord {

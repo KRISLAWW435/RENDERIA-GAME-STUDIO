@@ -1778,6 +1778,15 @@ const LEGACY_MISSION3_STEP_MAP: Record<string, string> = {
   'm3-s6-mentor': 'm3-s7-complete',
 };
 
+const LEGACY_MISSION4_ACTIVE_STEP_MAP: Record<string, string> = {
+  'm4-s1-intro': 'm4-s1-adventure',
+  'm4-s2-poster': 'm4-s6-release',
+  'm4-s3-playtest': 'm4-s2-playtest',
+  'm4-s4-codelab': 'm4-s6-release',
+  'm4-s5-export': 'm4-s6-release',
+  'm4-s6-mentor': 'm4-s7-reflection',
+};
+
 function migrateLegacyMission3Steps(
   rawMission?: Project['missions'][string],
 ): Project['missions'][string] | undefined {
@@ -2020,9 +2029,19 @@ export function normalizeLoadedProject(project: Project): Project {
     nextActiveStepId = LEGACY_MISSION2_STEP_MAP[project.activeStepId];
   } else if (
     project.activeMissionId === 'mission-03' &&
+    project.activeStepId === 'm3-s5b-sound'
+  ) {
+    nextActiveStepId = 'm3-s6-level2';
+  } else if (
+    project.activeMissionId === 'mission-03' &&
     LEGACY_MISSION3_STEP_MAP[project.activeStepId]
   ) {
     nextActiveStepId = LEGACY_MISSION3_STEP_MAP[project.activeStepId];
+  } else if (
+    project.activeMissionId === 'mission-04' &&
+    LEGACY_MISSION4_ACTIVE_STEP_MAP[project.activeStepId]
+  ) {
+    nextActiveStepId = LEGACY_MISSION4_ACTIVE_STEP_MAP[project.activeStepId];
   }
 
   const normalizedChar = normalizeCharacterPoseWorkflow(project.runnerGame?.character);

@@ -54,6 +54,67 @@ export default defineConfig(() => {
           }
         },
       },
+      // Serve ffmpeg-core.wasm from node_modules in dev/preview when not copied into public/ffmpeg
+      // (it is omitted from git and staged in dist/ during production builds).
+      {
+        name: 'serve-ffmpeg-wasm-from-node-modules',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const urlPath = (req.url || '').split('?')[0];
+            if (!urlPath.endsWith('/ffmpeg/ffmpeg-core.wasm')) {
+              next();
+              return;
+            }
+            const publicWasm = path.resolve(
+              import.meta.dirname,
+              'public/ffmpeg/ffmpeg-core.wasm',
+            );
+            if (fs.existsSync(publicWasm)) {
+              next();
+              return;
+            }
+            const nodeWasm = path.resolve(
+              import.meta.dirname,
+              'node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm',
+            );
+            if (!fs.existsSync(nodeWasm)) {
+              next();
+              return;
+            }
+            res.setHeader('Content-Type', 'application/wasm');
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+            fs.createReadStream(nodeWasm).pipe(res);
+          });
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const urlPath = (req.url || '').split('?')[0];
+            if (!urlPath.endsWith('/ffmpeg/ffmpeg-core.wasm')) {
+              next();
+              return;
+            }
+            const distWasm = path.resolve(
+              import.meta.dirname,
+              'dist/ffmpeg/ffmpeg-core.wasm',
+            );
+            if (fs.existsSync(distWasm)) {
+              next();
+              return;
+            }
+            const nodeWasm = path.resolve(
+              import.meta.dirname,
+              'node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm',
+            );
+            if (!fs.existsSync(nodeWasm)) {
+              next();
+              return;
+            }
+            res.setHeader('Content-Type', 'application/wasm');
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+            fs.createReadStream(nodeWasm).pipe(res);
+          });
+        },
+      },
     ],
     optimizeDeps: {
       exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],

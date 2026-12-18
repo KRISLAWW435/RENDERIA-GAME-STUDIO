@@ -93,6 +93,13 @@ import { Lesson3IntroStep } from './steps/Lesson3IntroStep';
 import { Lesson3Level2Step } from './steps/Lesson3Level2Step';
 import { Lesson3PanoramaStep } from './steps/Lesson3PanoramaStep';
 import { Lesson3SoundStep } from './steps/Lesson3SoundStep';
+import { Lesson4AdventureStep } from './steps/Lesson4AdventureStep';
+import { Lesson4BossLevelStep } from './steps/Lesson4BossLevelStep';
+import { Lesson4KnowledgeStep } from './steps/Lesson4KnowledgeStep';
+import { Lesson4PlaytestStep } from './steps/Lesson4PlaytestStep';
+import { Lesson4ReflectionStep } from './steps/Lesson4ReflectionStep';
+import { Lesson4ReleaseStep } from './steps/Lesson4ReleaseStep';
+import { Lesson4SoundStep } from './steps/Lesson4SoundStep';
 import { isLesson3StepFeedbackComplete } from '../../data/lesson3Pedagogy';
 
 type ContextualToolId =
@@ -295,6 +302,7 @@ export function MissionRunner({
     (mission.id === 'mission-02' && isLesson2Completed(project)) ||
     isMissionCompleted(project, mission.id);
   const isLesson3 = mission.id === 'mission-03';
+  const isLesson4 = mission.id === 'mission-04';
   const lesson3FeedbackComplete =
     !isLesson3 ||
     isCurrentMissionCompleted ||
@@ -885,7 +893,7 @@ export function MissionRunner({
     ? 100
     : Math.round(((activeIndex + 1) / steps.length) * 100);
   const isStartScreenPipeline = currentStep.interactionType === 'start-screen-pipeline';
-  const hideMoodboardSidebar = isStartScreenPipeline || isLesson3;
+  const hideMoodboardSidebar = isStartScreenPipeline || isLesson3 || isLesson4;
   const lesson2Stage = currentStep.content.lesson2Stage as
     | 'intro-hero'
     | Lesson2WorkshopStage
@@ -1098,7 +1106,7 @@ export function MissionRunner({
                               : 'bg-[#F4F8F7] text-[#9EB2B6] border border-dashed border-[#D3E0DE] hover:border-[#F3C54A]'
                       }`}
                     >
-                      {idx + 1}
+                      {s.id === 'm4-s3-boss-level' ? `${idx + 1} · доп.` : idx + 1}
                     </button>
                     {mission.id === 'mission-03' && s.id === 'm3-s2-platform' && (
                       <span
@@ -1202,7 +1210,8 @@ export function MissionRunner({
                   </button>
                 )}
 
-                {!(isLesson3Intro && lesson3IntroPage === 'story') &&
+                {!isLesson4 &&
+                  !(isLesson3Intro && lesson3IntroPage === 'story') &&
                   currentStep.id !== 'm3-s3-bonus' &&
                   currentStep.id !== 'm3-s4-decor' &&
                   currentStep.id !== 'm3-s5-panorama' &&
@@ -1242,6 +1251,7 @@ export function MissionRunner({
           )}
 
           {!isStartScreenPipeline &&
+            !isLesson4 &&
             whyOpen &&
             !(isLesson3Intro && lesson3IntroPage === 'story') &&
             currentStep.id !== 'm3-s3-bonus' &&
@@ -2508,6 +2518,7 @@ export function MissionRunner({
             project={project}
             onUpdateProject={onUpdateProject}
             onPlayFullGame={onPlayGame}
+            onStartLesson4={onOpenMission ? () => onOpenMission('mission-04') : undefined}
             onContinueEditing={() => {
               if (onContinueCreating) {
                 onContinueCreating();
@@ -2517,6 +2528,81 @@ export function MissionRunner({
               }
             }}
             onGoToStudio={onBackToDashboard}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-adventure' && (
+          <Lesson4AdventureStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+            onGoToStepId={(stepId) => {
+              const target = steps.find((s) => s.id === stepId);
+              if (target) goToStep(target);
+            }}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-playtest' && (
+          <Lesson4PlaytestStep
+            project={project}
+            saveStatus={saveStatus}
+            onSaveProjectNow={onSaveProjectNow}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-boss-level' && (
+          <Lesson4BossLevelStep
+            project={project}
+            saveStatus={saveStatus}
+            onSaveProjectNow={onSaveProjectNow}
+            onUpdateProject={onUpdateProject}
+            onGoToStepId={(stepId) => {
+              const target = steps.find((s) => s.id === stepId);
+              if (target) goToStep(target);
+            }}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-sound' && (
+          <Lesson4SoundStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-knowledge' && (
+          <Lesson4KnowledgeStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-release' && (
+          <Lesson4ReleaseStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+            onGoToStepId={(stepId) => {
+              const target = steps.find((s) => s.id === stepId);
+              if (target) goToStep(target);
+            }}
+            onOpenHtmlExport={() => setHtmlExportOpen(true)}
+            onExportZip={onExportZip}
+            onOpenPoster={() => setPosterOpen(true)}
+            onOpenCodeLab={() => setCodeLabOpen(true)}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-reflection' && (
+          <Lesson4ReflectionStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+            onGoToStepId={(stepId) => {
+              const target = steps.find((s) => s.id === stepId);
+              if (target) goToStep(target);
+            }}
+            onPlayGame={onPlayGame}
+            onBackToDashboard={onBackToDashboard}
           />
         )}
 
@@ -2586,6 +2672,8 @@ export function MissionRunner({
           currentStep.interactionType !== 'reward' &&
           currentStep.interactionType !== 'lesson3-intro' &&
           currentStep.interactionType !== 'lesson3-complete' &&
+          currentStep.interactionType !== 'lesson4-adventure' &&
+          currentStep.interactionType !== 'lesson4-reflection' &&
           !isLesson2CharacterWorkshop && (
             <div className="pt-4 border-t border-[#EDF3F2] flex items-center justify-between gap-3">
               <button
@@ -2613,7 +2701,13 @@ export function MissionRunner({
                   onClick={handleNext}
                   className="btn-game btn-game-primary min-h-[46px] px-5 py-2 text-sm disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <span>{isLesson3 ? 'Я готов перейти' : 'Далее'}</span>
+                  <span>
+                    {currentStep.interactionType === 'lesson4-boss-level'
+                      ? 'Пропустить / Далее'
+                      : isLesson3
+                        ? 'Я готов перейти'
+                        : 'Далее'}
+                  </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (

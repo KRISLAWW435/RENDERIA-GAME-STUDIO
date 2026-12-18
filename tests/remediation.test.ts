@@ -406,35 +406,22 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
   };
   assert.equal(evaluateStepRequirements(project, MISSION_03_V3, craftPlatformStep).canAdvance, true);
 
-  const codeLabStep = getStep(MISSION_04_V3, 'm4-s4-codelab');
-  assert.equal(evaluateStepRequirements(project, MISSION_04_V3, codeLabStep).canAdvance, false);
-  project.missions['mission-04'].steps[codeLabStep.id] = {
-    stepId: codeLabStep.id,
-    status: 'in_progress',
-    completedChecklist: [],
-    interactionData: { codeLabVisited: true },
-    updatedAt: new Date().toISOString(),
-  };
-  assert.equal(evaluateStepRequirements(project, MISSION_04_V3, codeLabStep).canAdvance, true);
-
-  const playtestStep = getStep(MISSION_04_V3, 'm4-s3-playtest');
-  // Checking manual boxes without saving playtesterNote must still block completion
-  project.missions['mission-04'].steps[playtestStep.id] = {
-    stepId: playtestStep.id,
-    status: 'in_progress',
-    completedChecklist: [...(playtestStep.checklist || [])],
-    updatedAt: new Date().toISOString(),
+  const playtestStep = getStep(MISSION_04_V3, 'm4-s2-playtest');
+  assert.equal(evaluateStepRequirements(project, MISSION_04_V3, playtestStep).canAdvance, false);
+  // Attempting without reaching finish must NOT unlock step
+  project.missions['mission-04'].lesson4 = {
+    level1Test: { passed: false, attempts: 1, failedAttempts: 1, lastOutcome: 'failed' },
+    level2Test: { passed: false, attempts: 0, failedAttempts: 0 },
   };
   assert.equal(evaluateStepRequirements(project, MISSION_04_V3, playtestStep).canAdvance, false);
-  project.reflections.push({
-    id: 'ref-1',
-    missionId: 'mission-04',
-    likedMost: 'Прыжки удобные',
-    hardestPart: 'Темп на третьем уровне',
-    playtesterNote: 'Уменьшить плотность на 3 уровне',
-    createdAt: new Date().toISOString(),
-  });
+  project.missions['mission-04'].lesson4 = {
+    level1Test: { passed: true, attempts: 2, failedAttempts: 1, lastOutcome: 'passed' },
+    level2Test: { passed: true, attempts: 1, failedAttempts: 0, lastOutcome: 'passed' },
+  };
   assert.equal(evaluateStepRequirements(project, MISSION_04_V3, playtestStep).canAdvance, true);
+
+  const bossStep = getStep(MISSION_04_V3, 'm4-s3-boss-level');
+  assert.equal(evaluateStepRequirements(project, MISSION_04_V3, bossStep).canAdvance, true);
 });
 
 test('BUG-09: neutral 3D hero presets keep unified character identity across all 5 pose slots', () => {

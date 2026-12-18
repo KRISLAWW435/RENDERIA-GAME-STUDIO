@@ -163,13 +163,12 @@ test('Lesson 3 Sound Design: Ready SFX catalog, atmosphere presets, and preserve
 test('Lesson 3 Sound Design: Sequence, gating, backward compatibility for old saves, and untouched Lessons 1 & 2', () => {
   assert.equal(MISSION_01_V3.steps.length, 7);
   assert.equal(MISSION_02_V3.steps.length, 8);
-  assert.equal(MISSION_03_V3.steps.length, 9);
+  assert.equal(MISSION_03_V3.steps.length, 8);
 
   const stepIds = MISSION_03_V3.steps.map((s) => s.id);
   assert.equal(stepIds[5], 'm3-s5-panorama');
-  assert.equal(stepIds[6], 'm3-s5b-sound');
-  assert.equal(stepIds[7], 'm3-s6-level2');
-  assert.equal(stepIds[8], 'm3-s7-complete');
+  assert.equal(stepIds[6], 'm3-s6-level2');
+  assert.equal(stepIds[7], 'm3-s7-complete');
 
   // Old Lesson 3 project without sound fields must still normalize safely and preserve attack sound
   const legacyProj = createNewProject('Мила', 'Соколова');
@@ -189,8 +188,12 @@ test('Lesson 3 Sound Design: Sequence, gating, backward compatibility for old sa
   assert.equal(normalized.runnerGame.character.gameplay?.meleeSoundPreset, 'melee-sparks');
   assert.equal(normalized.runnerGame.character.gameplay?.projectileSoundPreset, 'shoot-magic');
 
-  // Sound step gating: skipping music still counts if >= 3 events & sandbox test completed
-  const soundStep = MISSION_03_V3.steps[6];
+  // Legacy lesson3-sound gating branch remains backward-compatible for saved data
+  const soundStep = {
+    ...MISSION_03_V3.steps[5],
+    id: 'm3-s5b-sound',
+    interactionType: 'lesson3-sound' as const,
+  };
   assert.equal(evaluateStepRequirements(normalized, MISSION_03_V3, soundStep).canAdvance, false);
   normalized.missions['mission-03'] = {
     missionId: 'mission-03',

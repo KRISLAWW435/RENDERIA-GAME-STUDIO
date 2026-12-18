@@ -4,6 +4,11 @@ import type { DirectorChecklistItem } from '../components/director/DirectorPanel
 import { validateFullGameBrief } from './gameBriefValidation';
 import { analyzePlatformerPassability } from './platformerPassability';
 import { isLesson2Completed } from './projectStatus';
+import {
+  evaluateLesson4KnowledgeSummary,
+  getLesson4State,
+  runLesson4PreReleaseCheck,
+} from '../data/lesson4Config';
 
 export interface StepRequirementEvaluation {
   canAdvance: boolean;
@@ -895,6 +900,140 @@ export function evaluateStepRequirements(
           id: 'l3-complete-done',
           label: 'Урок 3 завершён — мир и Уровень 2 готовы',
           done,
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson4-adventure') {
+    const l4 = getLesson4State(project);
+    return {
+      canAdvance: true,
+      missingItems: [],
+      checklistItems: [
+        {
+          id: 'l4-adventure-map',
+          label: 'Изучена карта игры и план финальной мастерской',
+          done: Boolean(l4.introViewed || stepState?.status === 'self_checked'),
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson4-playtest') {
+    const l4 = getLesson4State(project);
+    const l1Passed = Boolean(l4.level1Test?.passed);
+    const l2Passed = Boolean(l4.level2Test?.passed);
+    const items: DirectorChecklistItem[] = [
+      {
+        id: 'l4-l1-passed',
+        label: 'Уровень 1 реально пройден в тесте до финиша',
+        done: l1Passed,
+      },
+      {
+        id: 'l4-l2-passed',
+        label: 'Уровень 2 реально пройден в тесте до финиша',
+        done: l2Passed,
+      },
+    ];
+    const missing = items.filter((i) => !i.done).map((i) => i.label);
+    return {
+      canAdvance: l1Passed && l2Passed,
+      missingItems: missing,
+      checklistItems: items,
+    };
+  }
+
+  if (step.interactionType === 'lesson4-boss-level') {
+    const hasL3 = (project.runnerGame.levels || []).length >= 3;
+    return {
+      canAdvance: true,
+      missingItems: [],
+      checklistItems: [
+        {
+          id: 'l4-boss-optional',
+          label: hasL3
+            ? 'Уровень 3 с боссом создан (дополнительно)'
+            : 'Дополнительный шаг — можно создать Уровень 3 или пропустить',
+          done: hasL3 || Boolean(getLesson4State(project).level3Skipped),
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson4-sound') {
+    const l4 = getLesson4State(project);
+    return {
+      canAdvance: true,
+      missingItems: [],
+      checklistItems: [
+        {
+          id: 'l4-sound-ok',
+          label: 'Музыка, озвучка (доп.) и 2 звуковых эффекта проверены',
+          done: Boolean(l4.soundReviewed || project.runnerGame.audio?.menuMusicId),
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson4-knowledge') {
+    const l4 = getLesson4State(project);
+    const summary = evaluateLesson4KnowledgeSummary(l4);
+    return {
+      canAdvance: summary.allSolved,
+      missingItems: summary.allSolved
+        ? []
+        : [`Пройди оставшиеся испытания Марка (${summary.completed} из ${summary.total})`],
+      checklistItems: [
+        {
+          id: 'l4-knowledge-all',
+          label: `Пройдены игровые испытания Марка (${summary.completed}/${summary.total})`,
+          done: summary.allSolved,
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson4-release') {
+    const l4 = getLesson4State(project);
+    const precheck = runLesson4PreReleaseCheck(project);
+    const hasHtml = Boolean(project.lastHtmlExportAt || l4.htmlPreviewChecked);
+    const items: DirectorChecklistItem[] = [
+      {
+        id: 'l4-release-check',
+        label: 'Обязательные пункты предрелизной проверки пройдены',
+        done: precheck.allRequiredOk,
+      },
+      {
+        id: 'l4-release-html',
+        label: 'Финальная HTML-игра собрана или скачана',
+        done: hasHtml,
+      },
+    ];
+    const missing: string[] = [];
+    if (!precheck.allRequiredOk) {
+      missing.push(...precheck.blockingErrors.map((e) => `${e.label}: ${e.detail}`));
+    }
+    if (!hasHtml) {
+      missing.push('Скачай HTML-игру или проверь её в окне предпросмотра');
+    }
+    return {
+      canAdvance: precheck.allRequiredOk && hasHtml,
+      missingItems: missing,
+      checklistItems: items,
+    };
+  }
+
+  if (step.interactionType === 'lesson4-reflection') {
+    const l4 = getLesson4State(project);
+    return {
+      canAdvance: true,
+      missingItems: [],
+      checklistItems: [
+        {
+          id: 'l4-reward-done',
+          label: 'Урок 4 завершён и награда 15 ReCoins получена',
+          done: Boolean(l4.completedAt || l4.rewardClaimedAt),
         },
       ],
     };

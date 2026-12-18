@@ -21,7 +21,7 @@ function readSrc(relPath: string): string {
 }
 
 test('Lesson 3 Pedagogy Overhaul: 120-min schedule metadata, exact recall questions, warmups (steps 2-8), and 5-question blitz', () => {
-  assert.equal(MISSION_03_V3.steps.length, 9);
+  assert.equal(MISSION_03_V3.steps.length, 8);
   assert.ok(MISSION_03_V3.durationLabel.includes('120'));
   assert.ok(MISSION_03_V3.durationLabel.includes('15'));
 
@@ -47,7 +47,7 @@ test('Lesson 3 Pedagogy Overhaul: 120-min schedule metadata, exact recall questi
   }
 
   assert.equal(LESSON3_FINAL_BLITZ_QUESTIONS.length, 5);
-  assert.equal(LESSON3_ORDERED_STEP_IDS.length, 9);
+  assert.equal(LESSON3_ORDERED_STEP_IDS.length, 8);
 });
 
 test('Lesson 3 Pedagogy Overhaul: quiz attempt tracking, teacher summary analytics, and backward-compatible project loading', () => {

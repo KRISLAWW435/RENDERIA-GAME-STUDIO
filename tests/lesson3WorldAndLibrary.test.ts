@@ -1057,7 +1057,7 @@ test('Lesson 3 Stage 1 Two-Page Rework: enforces 3 review challenges, persists r
   const fs = await import('node:fs');
   const path = await import('node:path');
 
-  assert.equal(MISSION_03_V3.steps.length, 9);
+  assert.equal(MISSION_03_V3.steps.length, 8);
   const introStep = MISSION_03_V3.steps[0];
   assert.equal(introStep.id, 'm3-s0-intro');
   assert.equal(introStep.title, 'Ты уже создал свою игру. Что дальше?');

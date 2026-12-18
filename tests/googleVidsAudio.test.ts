@@ -257,7 +257,7 @@ test('Google Vids 5-step guide assets & local FFmpeg WASM runtime files exist of
   assert.equal(ghPagesUrls.wasmURL.includes('unpkg.com'), false);
 });
 
-test('Real @ffmpeg/core WASM binary extracts playable MP3 audio from MP4 without system ffmpeg execution', async () => {
+test('Real @ffmpeg/core WASM binary extracts playable MP3 audio from MP4 (system ffmpeg/ffprobe used only for fixture generation and probing)', async () => {
   const { pathToFileURL } = await import('node:url');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'renderia-wasm-mp4-'));
   const g = globalThis as Record<string, unknown>;

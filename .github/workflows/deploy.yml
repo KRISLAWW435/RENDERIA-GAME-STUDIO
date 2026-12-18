@@ -36,6 +36,13 @@ jobs:
             npm install --no-audit --no-fund
           fi
 
+      - name: Install FFmpeg CLI for integration tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
       - name: Stage and verify local FFmpeg WASM runtime
         run: npm run sync:ffmpeg
 

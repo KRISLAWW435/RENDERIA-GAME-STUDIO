@@ -88,13 +88,14 @@ test('TZ 3: Physical hero hitbox width stays narrow & feet-based regardless of l
 
 test('TZ 4 & 5: Editor exposes Мой герой tab with live scale/physics controls and 0.82 collectible visual scaling', () => {
   const editorSrc = readSrc('src/components/game-builder/TilemapEditor.tsx');
+  const settingsSrc = readSrc('src/components/game-builder/EditorSettingsSidebar.tsx');
   const studioSrc = readSrc('src/components/game-builder/UnifiedStudioView.tsx');
 
-  assert.equal(editorSrc.includes('data-testid="editor-tab-hero"'), true);
-  assert.equal(editorSrc.includes('data-testid="editor-hero-panel"'), true);
-  assert.equal(editorSrc.includes('Масштаб героя'), true);
-  assert.equal(editorSrc.includes('Высота прыжка'), true);
-  assert.equal(editorSrc.includes('Сбросить параметры'), true);
+  assert.equal(settingsSrc.includes('data-testid="editor-tab-hero"'), true);
+  assert.equal(settingsSrc.includes('data-testid="editor-hero-panel"'), true);
+  assert.equal(settingsSrc.includes('Масштаб героя'), true);
+  assert.equal(settingsSrc.includes('Высота прыжка'), true);
+  assert.equal(settingsSrc.includes('Сбросить параметры'), true);
   assert.equal(studioSrc.includes('onUpdateHeroConfig='), true);
 
   assert.equal(STANDALONE_RUNNER_JS.includes('var colVisScale = 0.82;'), true);

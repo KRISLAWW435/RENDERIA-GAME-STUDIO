@@ -124,7 +124,11 @@ import {
   PLATFORMER_PRESETS,
   analyzePlatformerPassability,
 } from '../../utils/platformerPassability';
-import { uploadAndAssignLevelBackground } from '../../utils/levelBackgroundUpload';
+import {
+  computeSeamlessEditorBgTiles,
+  uploadAndAssignLevelBackground,
+} from '../../utils/levelBackgroundUpload';
+import { resizeLevel2TilemapCols } from '../../utils/lesson3Prompts';
 import { soundFx } from '../../utils/soundFx';
 import { getMarkSpriteKey } from '../../utils/spriteAssets';
 import {
@@ -165,6 +169,7 @@ import { MissionBriefingOverlay, MissionTaskSvgIcon } from './MissionBriefingOve
 import { MissionConstructorPanel } from './MissionConstructorPanel';
 import { PlayPreviewStage } from './PlayPreviewStage';
 import { SelectedCellInspector } from './SelectedCellInspector';
+import { EditorSettingsSidebar } from './EditorSettingsSidebar';
 import { GameUiStudioPanel } from './panels/GameUiStudioPanel';
 
 interface TilemapEditorProps {
@@ -241,12 +246,12 @@ const EDITOR_PALETTE_WIDTH_KEY = 'renderia_editor_palette_width_v1';
 const EDITOR_PALETTE_COLLAPSED_KEY = 'renderia_editor_palette_collapsed_v1';
 
 function readStoredPaletteWidth(): number {
-  const fallback = typeof window !== 'undefined' && window.innerWidth >= 1280 ? 320 : 284;
+  const fallback = typeof window !== 'undefined' && window.innerWidth >= 1280 ? 348 : 304;
   if (typeof window === 'undefined') return fallback;
   try {
     const raw = window.localStorage.getItem(EDITOR_PALETTE_WIDTH_KEY);
     const parsed = raw ? Number(raw) : NaN;
-    if (Number.isFinite(parsed) && parsed >= 256 && parsed <= 420) {
+    if (Number.isFinite(parsed) && parsed >= 288 && parsed <= 440) {
       return Math.round(parsed);
     }
   } catch {
@@ -1024,35 +1029,72 @@ export function TilemapEditor({
     [tilemap, onUpdateLevel],
   );
 
+  const minLevelCols = 24;
   const maxLevelCols = levelIndex === 0 ? 64 : 120;
 
-  const handleExpandMapWidth = useCallback(
-    (deltaCols = 16) => {
-      const nextCols = Math.min(maxLevelCols, tilemap.cols + deltaCols);
-      if (nextCols <= tilemap.cols) {
-        showLimitNotice(`Достигнута максимальная длина уровня (${maxLevelCols} клеток).`);
+  const handleResizeMapWidth = useCallback(
+    (rawNextCols: number) => {
+      const nextCols = Math.max(minLevelCols, Math.min(maxLevelCols, Math.round(rawNextCols)));
+      if (nextCols === tilemap.cols) {
+        if (rawNextCols > maxLevelCols) {
+          showLimitNotice(`Достигнута максимальная длина уровня (${maxLevelCols} клеток).`);
+        } else if (rawNextCols < minLevelCols) {
+          showLimitNotice(`Достигнута минимальная длина уровня (${minLevelCols} клеток).`);
+        }
         return;
       }
-      soundFx.playSuccess();
+
+      if (nextCols > tilemap.cols) {
+        soundFx.playSuccess();
+        commitTilemapChange(
+          {
+            ...tilemap,
+            cols: nextCols,
+          },
+          true,
+          'Расширена длина уровня',
+          `Уровень ${levelIndex + 1}: длина ${tilemap.cols} → ${nextCols} клеток.`,
+        );
+        requestAnimationFrame(() => {
+          if (canvasScrollRef.current) {
+            canvasScrollRef.current.scrollLeft = Math.max(
+              0,
+              canvasScrollRef.current.scrollWidth - canvasScrollRef.current.clientWidth,
+            );
+          }
+        });
+        return;
+      }
+
+      const shrunkMap = resizeLevel2TilemapCols(tilemap, nextCols, activeThemeId);
+      soundFx.playClick();
+      setSelectedPlaced(null);
       commitTilemapChange(
-        {
-          ...tilemap,
-          cols: nextCols,
-        },
+        shrunkMap,
         true,
-        'Расширена длина уровня',
+        'Уменьшена длина уровня',
         `Уровень ${levelIndex + 1}: длина ${tilemap.cols} → ${nextCols} клеток.`,
       );
       requestAnimationFrame(() => {
         if (canvasScrollRef.current) {
           canvasScrollRef.current.scrollLeft = Math.max(
             0,
-            canvasScrollRef.current.scrollWidth - canvasScrollRef.current.clientWidth,
+            Math.min(
+              canvasScrollRef.current.scrollLeft,
+              canvasScrollRef.current.scrollWidth - canvasScrollRef.current.clientWidth,
+            ),
           );
         }
       });
     },
-    [tilemap, commitTilemapChange, levelIndex, maxLevelCols, showLimitNotice],
+    [tilemap, commitTilemapChange, levelIndex, minLevelCols, maxLevelCols, activeThemeId, showLimitNotice],
+  );
+
+  const handleExpandMapWidth = useCallback(
+    (deltaCols = 16) => {
+      handleResizeMapWidth(tilemap.cols + deltaCols);
+    },
+    [handleResizeMapWidth, tilemap.cols],
   );
 
   const handleUndo = useCallback(() => {
@@ -1909,27 +1951,30 @@ export function TilemapEditor({
     const totalH = tilemap.rows * cellPx;
     ctx.clearRect(0, 0, totalW, totalH);
 
-    // 0. World background: continuous panoramic scroll or alternating horizontal mirror
+    // 0. World background: seamless alternating horizontal mirror (never shows hard seams even on wide panoramas)
     const bgImg = bgImageSrc ? getCachedCanvasImg(bgImageSrc) : null;
     if (bgImg && bgImg.complete && bgImg.naturalWidth > 0 && bgImg.naturalHeight > 0) {
-      const bgAspect = bgImg.naturalWidth / bgImg.naturalHeight;
-      const isPanorama =
-        level.backgroundScrollMode === 'panorama' ||
-        (bgAspect >= 2.0 && level.backgroundScrollMode !== 'mirror');
-      const tileW = Math.max(160, Math.round(bgAspect * totalH));
-      const count = Math.ceil(totalW / tileW) + 1;
-      for (let i = 0; i < count; i++) {
-        const dx = i * tileW;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+      const tiles = computeSeamlessEditorBgTiles(
+        totalW,
+        totalH,
+        bgImg.naturalWidth,
+        bgImg.naturalHeight,
+      );
+      for (const tile of tiles) {
         ctx.save();
-        if (!isPanorama && i % 2 === 1) {
-          ctx.translate(dx + tileW, 0);
+        if (tile.mirrored) {
+          ctx.translate(tile.x + tile.w - 1, 0);
           ctx.scale(-1, 1);
-          ctx.drawImage(bgImg, 0, 0, tileW + 1, totalH);
+          ctx.drawImage(bgImg, 0, 0, tile.w, totalH);
         } else {
-          ctx.drawImage(bgImg, dx, 0, tileW + 1, totalH);
+          ctx.drawImage(bgImg, tile.x, 0, tile.w, totalH);
         }
         ctx.restore();
       }
+      ctx.restore();
       const contrastVeil = resolveLevelBackgroundContrastVeil(level.backgroundContrast ?? 'softer');
       if (contrastVeil.alpha > 0) {
         ctx.fillStyle = contrastVeil.color;
@@ -3315,9 +3360,11 @@ export function TilemapEditor({
     [effectiveHeroGameplay.jumpVelocityPxSec, tilemap.jumpVelocityPxSec, heroTileSize],
   );
 
-  // Live hero scale mini-preview on canvas when "Мой герой" tab is open
+  // Live hero scale mini-preview on canvas when Settings panel is open
   useEffect(() => {
-    if (activeTab !== 'hero') return;
+    const isSettingsOpen =
+      activeTab === 'hero' || activeTab === 'goal' || activeTab === 'background';
+    if (!isSettingsOpen) return;
     const canvas = heroPreviewCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -4160,27 +4207,6 @@ export function TilemapEditor({
               <Scan className="w-3.5 h-3.5" />
             </button>
 
-            {!simplifiedLesson2 && onUpdateProject && (
-              <button
-                type="button"
-                data-testid="editor-ui-theme-btn"
-                onClick={() => {
-                  soundFx.playClick();
-                  if (!isFullscreen && !browserFullscreen && onOpenUiTheme) {
-                    onOpenUiTheme();
-                  } else {
-                    setUiThemeModalOpen(true);
-                  }
-                }}
-                title="Оформление и интерфейс игры (HUD, монеты, пауза, победа)"
-                aria-label="Интерфейс игры"
-                className="min-h-[32px] px-2 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D5F3EE] text-[#116E67] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Palette className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden lg:inline">HUD игры</span>
-              </button>
-            )}
-
             {simplifiedLesson2 && onUpdateProject && (
               <button
                 type="button"
@@ -4205,7 +4231,7 @@ export function TilemapEditor({
                 data-testid="editor-more-btn"
                 onClick={() => setMoreMenuOpen((v) => !v)}
                 aria-expanded={moreMenuOpen}
-                title="Дополнительные настройки карты и редактора"
+                title="Дополнительные действия и окно редактора"
                 aria-label="Ещё"
                 className={`min-h-[32px] px-2 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                   moreMenuOpen
@@ -4220,12 +4246,24 @@ export function TilemapEditor({
               {moreMenuOpen && (
                 <div className="absolute right-0 top-full mt-1.5 w-64 rounded-2xl bg-white border border-[#DFE9E7] shadow-xl p-1.5 z-50 space-y-1">
                   <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#667D82]">
-                    Карта и уровень
+                    Настройки и карта
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setSidebarCollapsed(false);
+                      setMobilePaletteOpen(true);
+                      setActiveTab('goal');
+                    }}
+                    className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#168E86]" />
+                    <span>Открыть настройки игры справа</span>
+                  </button>
                   {(freeBuildUnlocked || !simplifiedLesson2) && (
                     <button
                       type="button"
-                      data-testid="expand-map-width-btn"
                       disabled={tilemap.cols >= maxLevelCols}
                       onClick={() => {
                         setMoreMenuOpen(false);
@@ -4236,57 +4274,16 @@ export function TilemapEditor({
                       <Plus className="w-3.5 h-3.5 text-[#168E86]" />
                       <span>
                         {tilemap.cols >= maxLevelCols
-                          ? `Макс. длина (${maxLevelCols} кл.)`
-                          : `Расширить карту (+16 кл., ${tilemap.cols})`}
+                          ? `Длина макс. (${maxLevelCols} кл.)`
+                          : `Увеличить карту (+16 кл., ${tilemap.cols})`}
                       </span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      setSettingsModalOpen(true);
-                    }}
-                    className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#168E86]" />
-                    <span>Настройки, яркость фона и сброс</span>
-                  </button>
 
                   <div className="my-1 border-t border-[#EDF3F2]" />
                   <div className="px-2.5 pt-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#667D82]">
-                    Игра и окно
+                    Окно и справка
                   </div>
-                  {simplifiedLesson2 && onUpdateProject && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        setRulesModalOpen(true);
-                      }}
-                      className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#168E86]" />
-                      <span>Правила игры</span>
-                    </button>
-                  )}
-                  {!simplifiedLesson2 && onUpdateProject && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        if (!isFullscreen && !browserFullscreen && onOpenUiTheme) {
-                          onOpenUiTheme();
-                        } else {
-                          setUiThemeModalOpen(true);
-                        }
-                      }}
-                      className="w-full px-3 py-1.5 rounded-xl hover:bg-[#EAF8F6] text-left text-xs font-bold text-[#263D45] flex items-center gap-2 cursor-pointer"
-                    >
-                      <Palette className="w-3.5 h-3.5 text-[#168E86]" />
-                      <span>Интерфейс игры (HUD)</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -4316,7 +4313,7 @@ export function TilemapEditor({
             </div>
           </div>
 
-          {/* Zone 3 (Right): Materials Toggle + Save & Playtest */}
+          {/* Zone 3 (Right): Sidebar Toggle + Save & Playtest */}
           <div
             data-testid="editor-persistent-actions"
             className="flex items-center gap-1.5 shrink-0"
@@ -4325,8 +4322,8 @@ export function TilemapEditor({
               type="button"
               data-testid="toggle-palette-btn"
               onClick={() => setSidebarCollapsed((v) => !v)}
-              title={sidebarCollapsed ? 'Показать панель материалов' : 'Свернуть панель материалов'}
-              aria-label={sidebarCollapsed ? 'Показать материалы' : 'Свернуть материалы'}
+              title={sidebarCollapsed ? 'Показать правую панель' : 'Свернуть правую панель'}
+              aria-label={sidebarCollapsed ? 'Показать панель' : 'Свернуть панель'}
               className="hidden lg:inline-flex min-h-[32px] px-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-extrabold items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               {sidebarCollapsed ? (
@@ -4334,7 +4331,7 @@ export function TilemapEditor({
               ) : (
                 <PanelRightClose className="w-3.5 h-3.5 text-[#4C656C]" />
               )}
-              <span className="hidden xl:inline text-[11px]">Материалы</span>
+              <span className="hidden xl:inline text-[11px]">Панель</span>
             </button>
 
             <button
@@ -5008,515 +5005,250 @@ export function TilemapEditor({
               }}
               className="hidden lg:flex absolute left-0 inset-y-0 w-1.5 -ml-0.5 cursor-col-resize hover:bg-[#20B5A7]/40 active:bg-[#20B5A7] z-20 transition-colors"
             />
-            {/* World Header + All Worlds Filter + Resize Toggle */}
-            <div className="p-2 bg-white border-b border-[#DFE9E7] space-y-1.5 shrink-0">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex items-center gap-1.5">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#168E86] shrink-0">
-                    Материалы
-                  </span>
-                  <span className="text-[11px] font-bold text-[#4C656C] truncate" title={currentWorldName}>
-                    · {currentWorldName}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4C656C] cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={showAllWorlds}
-                      onChange={(e) => setShowAllWorlds(e.target.checked)}
-                      className="accent-[#20B5A7] w-3.5 h-3.5 cursor-pointer"
-                    />
-                    <span>Все миры</span>
-                  </label>
-                  <button
-                    type="button"
-                    data-testid="sidebar-width-toggle"
-                    onClick={() => setSidebarWidth((w) => (w >= 330 ? 260 : 356))}
-                    className="hidden lg:inline-flex p-1 rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] text-[#4C656C] hover:text-[#263D45] hover:border-[#20B5A7] cursor-pointer"
-                    title={sidebarWidth >= 330 ? 'Сделать панель компактнее' : 'Сделать панель шире'}
-                    aria-label="Переключить ширину панели"
-                  >
-                    <MoveHorizontal className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobilePaletteOpen(false)}
-                    className="lg:hidden p-1.5 rounded-lg bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer"
-                    aria-label="Закрыть панель материалов"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+            {/* Right Sidebar Header: Clean 2-Mode Switch (Материалы vs Настройки) */}
+            {(() => {
+              const isSettingsMode =
+                activeTab === 'hero' || activeTab === 'goal' || activeTab === 'background';
+              return (
+                <>
+                  <div className="p-2 bg-white border-b border-[#DFE9E7] space-y-2 shrink-0 box-border">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <div
+                        className="flex-1 min-w-0 grid grid-cols-2 p-0.5 rounded-xl bg-[#EEF5F4] border border-[#DFE9E7] gap-0.5"
+                        role="tablist"
+                        aria-label="Режим правой панели"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={!isSettingsMode}
+                          data-testid="editor-mode-materials-btn"
+                          onClick={() => {
+                            soundFx.playClick();
+                            if (isSettingsMode) setActiveTab('blocks');
+                          }}
+                          className={`min-h-[32px] px-2 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                            !isSettingsMode
+                              ? 'bg-[#20B5A7] text-white shadow-2xs'
+                              : 'text-[#4C656C] hover:text-[#263D45]'
+                          }`}
+                        >
+                          <Layers className="w-3.5 h-3.5 shrink-0" />
+                          <span>Материалы</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={isSettingsMode}
+                          data-testid="editor-mode-settings-btn"
+                          onClick={() => {
+                            soundFx.playClick();
+                            setActiveTab('goal');
+                          }}
+                          className={`min-h-[32px] px-2 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                            isSettingsMode
+                              ? 'bg-[#20B5A7] text-white shadow-2xs'
+                              : 'text-[#4C656C] hover:text-[#263D45]'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                          <span>Настройки</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="sidebar-width-toggle"
+                        onClick={() => setSidebarWidth((w) => (w >= 380 ? 316 : 400))}
+                        className="hidden lg:inline-flex min-h-[32px] w-8 items-center justify-center rounded-lg bg-[#F4F8F7] border border-[#DFE9E7] text-[#4C656C] hover:text-[#263D45] hover:border-[#20B5A7] cursor-pointer shrink-0"
+                        title={sidebarWidth >= 380 ? 'Сделать панель компактнее' : 'Сделать панель шире'}
+                        aria-label="Переключить ширину панели"
+                      >
+                        <MoveHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMobilePaletteOpen(false)}
+                        className="lg:hidden min-h-[32px] w-8 inline-flex items-center justify-center rounded-lg bg-[#F4F8F7] text-[#4C656C] hover:text-[#263D45] cursor-pointer shrink-0"
+                        aria-label="Закрыть панель"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
 
-              {/* Library Tabs (All 6 tabs including Enemies, plus Мой герой and Цель уровня) */}
-              <div className="flex flex-wrap gap-1" role="tablist" aria-label="Разделы библиотеки уровня">
-                {visibleTabs.map((tab) => {
-                  const active = activeTab === tab.id;
-                  const count = catalog[tab.id]?.length ?? 0;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      data-testid={`editor-tab-${tab.id}`}
-                      onClick={() => {
-                        soundFx.playClick();
-                        setActiveTab(tab.id);
-                      }}
-                      className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
-                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      {tab.label}
-                      {tab.id === 'my-materials' && count > 0 ? ` (${count})` : ''}
-                    </button>
-                  );
-                })}
-                {!simplifiedLesson2 && (
-                  <>
-                    <button
-                      key="hero"
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === 'hero'}
-                      data-testid="editor-tab-hero"
-                      onClick={() => {
-                        soundFx.playClick();
-                        setActiveTab('hero');
-                      }}
-                      className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
-                        activeTab === 'hero'
-                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
-                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      <User className="w-3 h-3 shrink-0" />
-                      <span>Мой герой</span>
-                    </button>
-                    <button
-                      key="goal"
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === 'goal'}
-                      data-testid="editor-tab-goal"
-                      onClick={() => {
-                        soundFx.playClick();
-                        setActiveTab('goal');
-                      }}
-                      className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
-                        activeTab === 'goal'
-                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
-                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      <Target className="w-3 h-3 shrink-0" />
-                      <span>Цель уровня</span>
-                    </button>
-                    <button
-                      key="background"
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === 'background'}
-                      data-testid="editor-tab-background"
-                      onClick={() => {
-                        soundFx.playClick();
-                        setActiveTab('background');
-                      }}
-                      className={`min-h-[28px] px-2 py-0.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
-                        activeTab === 'background'
-                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white shadow-2xs'
-                          : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
-                      }`}
-                    >
-                      <ImageIcon className="w-3 h-3 shrink-0" />
-                      <span>Фон</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Fallback Upload Bar only when CustomObjectCreatorModal isn't provided */}
-            {activeTab === 'my-materials' && !onOpenCustomCreator && onUploadCustomTile && (
-              <div className="p-3 bg-[#EAF8F6]/70 border-b border-[#DFE9E7] space-y-2 shrink-0">
-                <div className="text-[11px] font-extrabold text-[#263D45]">
-                  Роль загружаемого PNG:
-                </div>
-                <div className="grid grid-cols-5 gap-1">
-                  {(
-                    [
-                      { id: 'block', label: 'Блок' },
-                      { id: 'decor', label: 'Декор' },
-                      { id: 'collectible', label: 'Бонус' },
-                      { id: 'hazard', label: 'Опасн.' },
-                      { id: 'enemy', label: 'Враг' },
-                    ] as const
-                  ).map((role) => (
-                    <button
-                      key={role.id}
-                      type="button"
-                      onClick={() => setUploadRole(role.id)}
-                      className={`min-h-[32px] px-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                        uploadRole === role.id
-                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                          : 'bg-white border-[#DFE9E7] text-[#263D45]'
-                      }`}
-                    >
-                      {role.label}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  ref={uploadInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleCustomUpload(f);
-                    e.currentTarget.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={uploadingTile}
-                  onClick={() => uploadInputRef.current?.click()}
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingTile ? 'Загружаем...' : 'Загрузить свой PNG'}</span>
-                </button>
-              </div>
-            )}
-
-            {/* Right Sidebar Body: "Цель уровня", "Мой герой", or 2-Column Object Card Grid */}
-            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 space-y-2">
-              {!simplifiedLesson2 && activeTab === 'goal' ? (
-                <div className="space-y-3" data-testid="editor-goal-panel">
-                  <MissionConstructorPanel
-                    project={project}
-                    level={level}
-                    rules={project.runnerGame.gameRules}
-                    simplifiedLesson2={simplifiedLesson2}
-                    onChangePrimaryGoal={(nextGoal) => updateLevelPrimaryGoal(nextGoal)}
-                    onJumpToEditorTab={(tab) => {
-                      setSidebarCollapsed(false);
-                      setActiveTab(tab);
-                    }}
-                  />
-
-                  {simplifiedLesson2 && (
-                    <button
-                      type="button"
-                      data-testid="confirm-level-goal-btn"
-                      onClick={handleConfirmLevelGoal}
-                      className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-                    >
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>Подтвердить цель уровня</span>
-                    </button>
-                  )}
-                </div>
-              ) : !simplifiedLesson2 && activeTab === 'hero' ? (
-                <div className="space-y-3" data-testid="editor-hero-panel">
-                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2.5">
-                    <div className="flex items-center gap-3">
-                      {renderPaletteVisual(
-                        heroIdleRef,
-                        project.runnerGame.character.name || 'Мой герой',
-                        'w-12 h-12 object-contain shrink-0 rounded-xl bg-[#EAF8F6] border border-[#C6E8E3] p-1',
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-extrabold text-[#263D45] truncate">
-                          {project.runnerGame.character.name || 'Герой игры'}
+                    {!isSettingsMode && (
+                      <>
+                        <div className="flex items-center justify-between gap-2 text-[11px] min-w-0">
+                          <span className="font-bold text-[#4C656C] truncate" title={currentWorldName}>
+                            Мир: <strong className="text-[#263D45]">{currentWorldName}</strong>
+                          </span>
+                          <label className="inline-flex items-center gap-1 font-semibold text-[#4C656C] cursor-pointer select-none shrink-0">
+                            <input
+                              type="checkbox"
+                              checked={showAllWorlds}
+                              onChange={(e) => setShowAllWorlds(e.target.checked)}
+                              className="accent-[#20B5A7] w-3.5 h-3.5 cursor-pointer"
+                            />
+                            <span>Все миры</span>
+                          </label>
                         </div>
-                        <div className="text-[11px] font-semibold text-[#4C656C] tabular-nums">
-                          Размер в игре: {heroWorldMetrics.hitW} × {heroWorldMetrics.hitH} px (~
-                          {(heroWorldMetrics.drawBoxH / heroTileSize).toFixed(1)} кл.)
+
+                        {/* Neat 3x2 grid of Material Categories — zero ragged wrapping */}
+                        <div
+                          className="grid grid-cols-3 gap-1"
+                          role="tablist"
+                          aria-label="Категории материалов"
+                        >
+                          {visibleTabs.map((tab) => {
+                            const active = activeTab === tab.id;
+                            const count = catalog[tab.id]?.length ?? 0;
+                            const shortLabel =
+                              tab.id === 'blocks'
+                                ? 'Блоки'
+                                : tab.id === 'my-materials'
+                                  ? count > 0
+                                    ? `Мои (${count})`
+                                    : 'Мои'
+                                  : tab.label;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                data-testid={`editor-tab-${tab.id}`}
+                                onClick={() => {
+                                  soundFx.playClick();
+                                  setActiveTab(tab.id);
+                                }}
+                                className={`min-h-[30px] px-1.5 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap truncate ${
+                                  active
+                                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                                }`}
+                              >
+                                {shortLabel}
+                              </button>
+                            );
+                          })}
                         </div>
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl overflow-hidden border border-[#C6D8D5] bg-[#E8F5FD]">
-                      <canvas
-                        ref={heroPreviewCanvasRef}
-                        width={288}
-                        height={136}
-                        className="w-full h-[136px] block"
-                      />
-                    </div>
-                    <p className="text-[10px] text-[#667D82] leading-snug">
-                      Сравнение в игре: герой стоит на блоке рядом с монеткой. Пунктир — хитбокс опоры.
-                    </p>
-                  </div>
-
-                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-3 text-xs">
-                    <label className="space-y-1 block">
-                      <div className="flex justify-between font-bold text-[#263D45]">
-                        <span>Масштаб героя</span>
-                        <span className="tabular-nums text-[#168E86]">
-                          {Math.round(heroScale * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={70}
-                        max={140}
-                        step={5}
-                        value={Math.round(heroScale * 100)}
-                        onChange={(e) =>
-                          handleUpdateHeroScaleAndPhysics({
-                            scale: Number(e.target.value) / 100,
-                          })
-                        }
-                        className="w-full accent-[#20B5A7] cursor-pointer"
-                      />
-                    </label>
-
-                    <label className="space-y-1 block">
-                      <div className="flex justify-between font-bold text-[#263D45]">
-                        <span>Скорость движения</span>
-                        <span className="tabular-nums text-[#168E86]">
-                          {Math.round(effectiveHeroGameplay.moveSpeedPxSec)} px/с
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={180}
-                        max={400}
-                        step={5}
-                        value={Math.round(effectiveHeroGameplay.moveSpeedPxSec)}
-                        onChange={(e) =>
-                          handleUpdateHeroScaleAndPhysics({
-                            moveSpeedPxSec: Number(e.target.value),
-                          })
-                        }
-                        className="w-full accent-[#20B5A7] cursor-pointer"
-                      />
-                    </label>
-
-                    <label className="space-y-1 block">
-                      <div className="flex justify-between font-bold text-[#263D45]">
-                        <span>Высота прыжка</span>
-                        <span className="tabular-nums text-[#168E86]">
-                          {heroJumpHeightCells.toFixed(1)} кл.
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={HERO_LIMITS.minJumpHeightCells}
-                        max={HERO_LIMITS.maxJumpHeightCells}
-                        step={0.1}
-                        value={heroJumpHeightCells}
-                        onChange={(e) =>
-                          handleUpdateHeroScaleAndPhysics({
-                            jumpHeightCells: Number(e.target.value),
-                          })
-                        }
-                        className="w-full accent-[#20B5A7] cursor-pointer"
-                      />
-                    </label>
-
-                    <button
-                      type="button"
-                      onClick={handleResetHeroParams}
-                      className="w-full min-h-[36px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7] text-[#263D45] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Сбросить параметры</span>
-                    </button>
-                  </div>
-                </div>
-              ) : !simplifiedLesson2 && activeTab === 'background' ? (
-                <div className="space-y-3" data-testid="editor-background-panel">
-                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-[#263D45] truncate">
-                        Фон · {level.name || `Уровень ${levelIndex + 1}`}
-                      </span>
-                      <span className="text-[11px] font-bold text-[#4C656C] shrink-0">
-                        {level.backgroundScrollMode === 'panorama' ? 'Панорама' : 'Обычный фон'}
-                      </span>
-                    </div>
-
-                    <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-[#C6D8D5] bg-[#132933]">
-                      {bgRef ? (
-                        renderPaletteVisual(
-                          bgRef,
-                          activeBackgroundTitle,
-                          'w-full h-full object-cover',
-                        )
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-xs text-slate-300">
-                          Фон не выбран
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="text-[11px] font-semibold text-[#4C656C] truncate">
-                      {activeBackgroundTitle}
-                    </div>
-
-                    <button
-                      type="button"
-                      data-testid="editor-bg-upload-btn"
-                      disabled={uploadingBg}
-                      onClick={() => bgUploadInputRef.current?.click()}
-                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
-                    >
-                      <Upload className="w-3.5 h-3.5 shrink-0" />
-                      <span>{uploadingBg ? 'Загружаем картинку...' : 'Загрузить картинку фона'}</span>
-                    </button>
-
-                    {bgUploadError && (
-                      <div className="p-2 rounded-xl bg-[#FFF3EF] border border-[#F28C69] text-[11px] font-bold text-[#B54325]">
-                        {bgUploadError}
-                      </div>
+                      </>
                     )}
                   </div>
 
-                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2">
-                    <div className="text-[11px] font-extrabold text-[#263D45]">
-                      Яркость фона уровня:
-                    </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      {(
-                        [
-                          { id: 'natural', label: 'Насыщ.' },
-                          { id: 'softer', label: 'Светлее' },
-                          { id: 'lighter', label: 'Очень светл.' },
-                        ] as const
-                      ).map((opt) => {
-                        const active = (level.backgroundContrast ?? 'softer') === opt.id;
-                        return (
+                  {/* Fallback Upload Bar only when CustomObjectCreatorModal isn't provided */}
+                  {!isSettingsMode && activeTab === 'my-materials' && !onOpenCustomCreator && onUploadCustomTile && (
+                    <div className="p-3 bg-[#EAF8F6]/70 border-b border-[#DFE9E7] space-y-2 shrink-0">
+                      <div className="text-[11px] font-extrabold text-[#263D45]">
+                        Роль загружаемого PNG:
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {(
+                          [
+                            { id: 'block', label: 'Блок' },
+                            { id: 'decor', label: 'Декор' },
+                            { id: 'collectible', label: 'Бонус' },
+                            { id: 'hazard', label: 'Опасн.' },
+                            { id: 'enemy', label: 'Враг' },
+                          ] as const
+                        ).map((role) => (
                           <button
-                            key={opt.id}
+                            key={role.id}
                             type="button"
-                            onClick={() => {
-                              soundFx.playClick();
-                              onUpdateLevel(
-                                { backgroundContrast: opt.id },
-                                `Яркость фона (${opt.label})`,
-                              );
-                            }}
-                            className={`min-h-[30px] px-1.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                              active
+                            onClick={() => setUploadRole(role.id)}
+                            className={`min-h-[32px] px-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                              uploadRole === role.id
                                 ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]'
+                                : 'bg-white border-[#DFE9E7] text-[#263D45]'
                             }`}
                           >
-                            {opt.label}
+                            {role.label}
                           </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {customBackgroundEntries.length > 0 && (
-                    <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2">
-                      <div className="text-[11px] font-extrabold text-[#263D45]">
-                        Твои фоны и панорамы
+                        ))}
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {customBackgroundEntries.map((item) => {
-                          const selected = bgRef === item.ref;
-                          return (
-                            <button
-                              key={item.ref}
-                              type="button"
-                              data-testid={`editor-custom-bg-${item.ref}`}
-                              onClick={() => {
-                                soundFx.playClick();
-                                onUpdateLevel(
-                                  {
-                                    backgroundRef: item.ref,
-                                    backgroundScrollMode: item.isPanorama ? 'panorama' : 'auto',
-                                  },
-                                  `Фон уровня ${levelIndex + 1}`,
-                                  `Выбран фон «${item.label}».`,
-                                );
-                              }}
-                              className={`rounded-xl border overflow-hidden text-left cursor-pointer transition-all ${
-                                selected
-                                  ? 'border-[#20B5A7] ring-2 ring-[#20B5A7]/35 bg-[#EAF8F6]'
-                                  : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]'
-                              }`}
-                            >
-                              <div className="aspect-video w-full bg-[#132933] overflow-hidden">
-                                {renderPaletteVisual(
-                                  item.ref,
-                                  item.label,
-                                  'w-full h-full object-cover',
-                                )}
-                              </div>
-                              <div className="px-2 py-1 text-[10px] font-extrabold text-[#263D45] truncate">
-                                {item.label}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
+                      <input
+                        ref={uploadInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleCustomUpload(f);
+                          e.currentTarget.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingTile}
+                        onClick={() => uploadInputRef.current?.click()}
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingTile ? 'Загружаем...' : 'Загрузить свой PNG'}</span>
+                      </button>
                     </div>
                   )}
 
-                  <div className="p-3 rounded-2xl bg-white border border-[#DFE9E7] space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-extrabold text-[#263D45]">
-                        Готовые фоны
-                      </span>
-                      <span className="text-[10px] font-semibold text-[#667D82]">
-                        {showAllWorlds ? 'Все миры' : currentWorldName}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {visiblePresetBackgrounds.map((bg) => {
-                        const selected = bgRef === bg.ref;
-                        return (
-                          <button
-                            key={bg.ref}
-                            type="button"
-                            data-testid={`editor-preset-bg-${bg.ref}`}
-                            onClick={() => {
-                              soundFx.playClick();
-                              onUpdateLevel(
-                                {
-                                  backgroundRef: bg.ref,
-                                  groundColor: bg.groundColor,
-                                  groundAccentColor: bg.groundAccentColor,
-                                  backgroundScrollMode: 'auto',
-                                },
-                                `Фон уровня ${levelIndex + 1}`,
-                                `Выбран фон «${bg.title}».`,
-                              );
-                            }}
-                            className={`rounded-xl border overflow-hidden text-left cursor-pointer transition-all ${
-                              selected
-                                ? 'border-[#20B5A7] ring-2 ring-[#20B5A7]/35 bg-[#EAF8F6]'
-                                : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]'
-                            }`}
-                          >
-                            <div className="aspect-video w-full bg-[#132933] overflow-hidden">
-                              {renderPaletteVisual(
-                                bg.ref,
-                                bg.title,
-                                'w-full h-full object-cover',
-                              )}
-                            </div>
-                            <div className="px-2 py-1 text-[10px] font-extrabold text-[#263D45] truncate">
-                              {bg.title}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              ) : allCurrentTabItems.length === 0 && !onOpenCustomCreator ? (
+                  {/* Right Sidebar Body: Unified Settings Sheet or 2-Column Material Grid */}
+                  <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 space-y-2 box-border">
+                    {isSettingsMode ? (
+                      <EditorSettingsSidebar
+                        project={project}
+                        level={level}
+                        levelIndex={levelIndex}
+                        tilemap={tilemap}
+                        minLevelCols={minLevelCols}
+                        maxLevelCols={maxLevelCols}
+                        canResizeMap={freeBuildUnlocked || !simplifiedLesson2}
+                        simplifiedLesson2={simplifiedLesson2}
+                        showAllWorlds={showAllWorlds}
+                        currentWorldName={currentWorldName}
+                        bgRef={bgRef}
+                        activeBackgroundTitle={activeBackgroundTitle}
+                        uploadingBg={uploadingBg}
+                        bgUploadError={bgUploadError}
+                        bgUploadInputRef={bgUploadInputRef}
+                        customBackgroundEntries={customBackgroundEntries}
+                        visiblePresetBackgrounds={visiblePresetBackgrounds}
+                        heroIdleRef={heroIdleRef}
+                        heroPreviewCanvasRef={heroPreviewCanvasRef}
+                        heroWorldMetrics={heroWorldMetrics}
+                        heroTileSize={heroTileSize}
+                        heroScale={heroScale}
+                        heroMoveSpeed={effectiveHeroGameplay.moveSpeedPxSec}
+                        heroJumpHeightCells={heroJumpHeightCells}
+                        currentFps={currentFps}
+                        confirmTemplate={confirmTemplate}
+                        confirmClear={confirmClear}
+                        setConfirmTemplate={setConfirmTemplate}
+                        setConfirmClear={setConfirmClear}
+                        renderPaletteVisual={renderPaletteVisual}
+                        onUpdateLevel={onUpdateLevel}
+                        onUpdateLives={onUpdateLives}
+                        onUpdateProject={onUpdateProject}
+                        onApplyDifficultyPreset={applyDifficultyPreset}
+                        onResizeMapWidth={handleResizeMapWidth}
+                        onLoadSampleTemplate={handleLoadSampleTemplate}
+                        onClearLevel={handleClearLevel}
+                        onOpenFullUiThemeStudio={() => {
+                          if (!isFullscreen && !browserFullscreen && onOpenUiTheme) {
+                            onOpenUiTheme();
+                          } else {
+                            setUiThemeModalOpen(true);
+                          }
+                        }}
+                        onUpdateHeroScaleAndPhysics={handleUpdateHeroScaleAndPhysics}
+                        onUpdateAnimFps={(fps) =>
+                          commitTilemapChange({ ...tilemap, animFps: fps }, false)
+                        }
+                        onResetHeroParams={handleResetHeroParams}
+                        onChangePrimaryGoal={(nextGoal) => updateLevelPrimaryGoal(nextGoal)}
+                        onConfirmLevelGoal={handleConfirmLevelGoal}
+                        onJumpToMaterialTab={(tab) => {
+                          setSidebarCollapsed(false);
+                          setActiveTab(tab);
+                        }}
+                      />
+                    ) : allCurrentTabItems.length === 0 && !onOpenCustomCreator ? (
                 <div className="p-4 rounded-xl bg-white border border-dashed border-[#C6D8D5] text-xs text-[#4C656C] text-center leading-relaxed">
                   {currentTabMeta.emptyHint}
                 </div>
@@ -5725,7 +5457,7 @@ export function TilemapEditor({
               )}
             </div>
 
-            {activeTab !== 'hero' && activeTab !== 'goal' && activeTab !== 'background' && (
+            {!isSettingsMode && (
               <div
                 data-testid="catalog-item-tooltip"
                 className="px-2.5 py-1.5 border-t border-[#DFE9E7] bg-[#F8FBFA] text-[11px] text-[#263D45] leading-snug shrink-0 min-h-[46px] flex items-center gap-2"
@@ -5783,6 +5515,9 @@ export function TilemapEditor({
                 })()}
               </div>
             )}
+                </>
+              );
+            })()}
           </aside>
         </div>
 

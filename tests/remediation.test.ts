@@ -406,7 +406,7 @@ test('BUG-08: step gating enforces real actions on prompt, poses, rules, sound, 
   };
   assert.equal(evaluateStepRequirements(project, MISSION_03_V3, craftPlatformStep).canAdvance, true);
 
-  const playtestStep = getStep(MISSION_04_V3, 'm4-s2-playtest');
+  const playtestStep = getStep(MISSION_04_V3, 'm4-s4-playtest');
   assert.equal(evaluateStepRequirements(project, MISSION_04_V3, playtestStep).canAdvance, false);
   // Attempting without reaching finish must NOT unlock step
   project.missions['mission-04'].lesson4 = {
@@ -986,7 +986,7 @@ test('TZ V2: raster-only NEUTRAL_HERO_PRESETS, shared layout geometry, mirrored 
     project.runnerGame.startScreen.titleAlign = 'center';
 
     const exported = await buildStandaloneGameHtml(project);
-    assert.equal(exported.html.includes('Поверни телефон горизонтально, чтобы играть'), true);
+    assert.equal(exported.html.includes('Поверни телефон боком, чтобы играть удобнее!'), true);
     assert.equal(exported.html.includes('--stage-scale'), true);
     assert.equal(exported.html.includes('STUDIO_SPLASH_ARTWORK_PRESET') || exported.html.includes('preset:splash:explorer-world'), true);
 

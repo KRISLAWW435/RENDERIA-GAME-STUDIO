@@ -270,7 +270,12 @@ test('Studio, Builder, TilemapEditor, and MissionRunner expose Интерфей�
   assert.ok(builderSrc.includes("id: 'ui-theme', label: 'Интерфейс игры'"));
   assert.ok(builderSrc.includes('data-testid="builder-tab-ui-theme"'));
   assert.ok(builderSrc.includes('<GameUiStudioPanel'));
-  assert.ok(editorSrc.includes('data-testid="editor-ui-theme-btn"'));
+  const settingsSidebarSrc = fs.readFileSync(
+    path.resolve('src/components/game-builder/EditorSettingsSidebar.tsx'),
+    'utf8',
+  );
+  assert.ok(editorSrc.includes('EditorSettingsSidebar'));
+  assert.ok(settingsSidebarSrc.includes('data-testid="editor-ui-theme-btn"'));
   assert.ok(editorSrc.includes('uiThemeModalOpen'));
   assert.ok(missionSrc.includes("id: 'ui-theme'"));
   assert.ok(missionSrc.includes('<GameUiStudioPanel'));

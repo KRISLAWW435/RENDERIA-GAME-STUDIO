@@ -136,3 +136,36 @@ export async function uploadAndAssignLevelBackground(params: {
     isPanorama,
   };
 }
+
+export interface SeamlessBgTileRect {
+  x: number;
+  w: number;
+  mirrored: boolean;
+}
+
+/**
+ * Computes alternating horizontally mirrored background tiles covering [0, totalW]
+ * with a 1px overlap so adjacent edges match pixel-for-pixel with zero hard seams.
+ */
+export function computeSeamlessEditorBgTiles(
+  totalW: number,
+  totalH: number,
+  natW: number,
+  natH: number,
+): SeamlessBgTileRect[] {
+  const safeW = Math.max(1, Math.round(totalW));
+  const safeH = Math.max(1, Math.round(totalH));
+  const bgAspect = Math.max(0.1, Math.max(1, natW) / Math.max(1, natH));
+  const tileW = Math.max(160, Math.round(bgAspect * safeH));
+  const count = Math.ceil(safeW / tileW);
+  const tiles: SeamlessBgTileRect[] = [];
+  for (let i = 0; i < count; i++) {
+    tiles.push({
+      x: i * tileW,
+      w: tileW + 1,
+      mirrored: i % 2 === 1,
+    });
+  }
+  return tiles;
+}
+

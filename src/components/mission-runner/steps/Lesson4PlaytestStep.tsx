@@ -1,17 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   CheckCircle2,
-  Maximize2,
+  CheckSquare,
+  Coins,
+  Crown,
+  Home,
+  Monitor,
   Play,
-  RotateCcw,
+  Smartphone,
+  Square,
+  Tablet,
   Wrench,
-  X,
 } from 'lucide-react';
 import {
   LESSON4_MISSION_ID,
-  LESSON4_TROUBLESHOOTING_TIPS,
+  awardLesson4Level3Bonus,
   getLesson4State,
+  isLevelMarkedPassed,
+  setLevelManualPassed,
   updateLevelTestRecord,
   withLesson4State,
 } from '../../../data/lesson4Config';
@@ -22,7 +28,10 @@ import {
 } from '../../../storage/projectFactory';
 import type { Project, RunnerLevelConfig, SaveStatus } from '../../../types/project';
 import { soundFx } from '../../../utils/soundFx';
-import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
+import {
+  DevicePlaytestFrame,
+  type PlaytestDeviceMode,
+} from '../../game-builder/DevicePlaytestFrame';
 import { TilemapEditor } from '../../game-builder/TilemapEditor';
 import { Lesson4EditorTaskOverlay } from './Lesson4EditorTaskOverlay';
 
@@ -31,27 +40,28 @@ interface Lesson4PlaytestStepProps {
   saveStatus?: SaveStatus;
   onSaveProjectNow?: () => Promise<void> | void;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
+  onOpenStartScreenEditor?: () => void;
 }
 
-type LevelIdx = 0 | 1;
+type LevelIdx = 0 | 1 | 2;
 
 export function Lesson4PlaytestStep({
   project,
   saveStatus = 'saved',
   onSaveProjectNow,
   onUpdateProject,
+  onOpenStartScreenEditor,
 }: Lesson4PlaytestStepProps) {
   const l4 = getLesson4State(project);
+  const hasL3 = (project.runnerGame.levels || []).length >= 3;
   const [editorLevelIdx, setEditorLevelIdx] = useState<LevelIdx | null>(null);
-  const [testSession, setTestSession] = useState<{
+  const [previewSession, setPreviewSession] = useState<{
+    mode: 'full' | 'level';
     levelIdx: LevelIdx;
-    fullscreen: boolean;
+    device: PlaytestDeviceMode;
     nonce: number;
   } | null>(null);
-
-  const sessionPassedRef = useRef(false);
-  const sessionSawGameOverRef = useRef(false);
-  const sessionTargetIdxRef = useRef<LevelIdx | null>(null);
+  const [engineHintLevel, setEngineHintLevel] = useState<Record<number, boolean>>({});
 
   // Safely ensure Level 2 exists without modifying Level 1
   useEffect(() => {
@@ -68,67 +78,65 @@ export function Lesson4PlaytestStep({
     });
   }, [project.runnerGame.levels, onUpdateProject]);
 
-  const recordOutcome = useCallback(
-    (levelIdx: LevelIdx, outcome: 'passed' | 'failed' | 'exited') => {
-      if (outcome === 'passed') {
-        soundFx.playSuccess();
-      }
-      onUpdateProject((prev) => {
-        const key = levelIdx === 0 ? 'level1Test' : 'level2Test';
-        const nextProj = withLesson4State(prev, (prevL4) => ({
-          [key]: updateLevelTestRecord(prevL4[key], outcome),
-        }));
-        const nextL4 = getLesson4State(nextProj);
-        if (nextL4.level1Test?.passed && nextL4.level2Test?.passed) {
-          return {
-            ...nextProj,
-            achievements: unlockAchievementOnce(
-              nextProj.achievements,
-              'tester',
-              LESSON4_MISSION_ID,
-            ),
-          };
-        }
-        return nextProj;
-      });
-    },
-    [onUpdateProject],
-  );
+  const getTestKey = (idx: LevelIdx) =>
+    idx === 0 ? 'level1Test' : idx === 1 ? 'level2Test' : 'level3Test';
 
-  const startTest = (levelIdx: LevelIdx, fullscreen: boolean) => {
-    soundFx.playClick();
-    sessionPassedRef.current = false;
-    sessionSawGameOverRef.current = false;
-    sessionTargetIdxRef.current = levelIdx;
-    setTestSession({ levelIdx, fullscreen, nonce: Date.now() });
+  const toggleManualPass = (idx: LevelIdx) => {
+    const key = getTestKey(idx);
+    const current = isLevelMarkedPassed(l4[key]);
+    const nextChecked = !current;
+    if (nextChecked) soundFx.playSuccess();
+    else soundFx.playClick();
+
+    onUpdateProject((prev) => {
+      let nextProj = withLesson4State(prev, (prevL4) => ({
+        [key]: setLevelManualPassed(prevL4[key], nextChecked),
+      }));
+      const nextL4 = getLesson4State(nextProj);
+      if (isLevelMarkedPassed(nextL4.level1Test) && isLevelMarkedPassed(nextL4.level2Test)) {
+        nextProj = {
+          ...nextProj,
+          achievements: unlockAchievementOnce(
+            nextProj.achievements,
+            'tester',
+            LESSON4_MISSION_ID,
+          ),
+        };
+      }
+      if (idx === 2 && nextChecked) {
+        nextProj = awardLesson4Level3Bonus(nextProj).project;
+      }
+      return nextProj;
+    });
   };
 
-  const closeTest = useCallback(() => {
-    const target = sessionTargetIdxRef.current;
-    if (target !== null && !sessionPassedRef.current) {
-      recordOutcome(target, sessionSawGameOverRef.current ? 'failed' : 'exited');
-    }
-    sessionTargetIdxRef.current = null;
-    if (typeof document !== 'undefined' && document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
-    }
-    setTestSession(null);
-  }, [recordOutcome]);
+  const handleLaunchFullGame = (device: PlaytestDeviceMode = 'desktop') => {
+    soundFx.playClick();
+    onUpdateProject((prev) => withLesson4State(prev, { fullRunTested: true }));
+    setPreviewSession({ mode: 'full', levelIdx: 0, device, nonce: Date.now() });
+  };
+
+  const handleLaunchSingleLevel = (idx: LevelIdx, device: PlaytestDeviceMode = 'desktop') => {
+    soundFx.playClick();
+    setPreviewSession({ mode: 'level', levelIdx: idx, device, nonce: Date.now() });
+  };
 
   const handleEngineSnapshot = useCallback(
     (snap: RunnerEngineSnapshot) => {
-      const target = sessionTargetIdxRef.current;
-      if (target === null) return;
-      if (snap.levelIndex === target && (snap.mode === 'levelComplete' || snap.mode === 'victory')) {
-        if (!sessionPassedRef.current) {
-          sessionPassedRef.current = true;
-          recordOutcome(target, 'passed');
+      if (snap.mode === 'levelComplete' || snap.mode === 'victory') {
+        const idx = snap.levelIndex;
+        if (idx === 0 || idx === 1 || idx === 2) {
+          setEngineHintLevel((prev) => (prev[idx] ? prev : { ...prev, [idx]: true }));
+          onUpdateProject((prev) => {
+            const key = getTestKey(idx as LevelIdx);
+            return withLesson4State(prev, (prevL4) => ({
+              [key]: updateLevelTestRecord(prevL4[key], 'passed'),
+            }));
+          });
         }
-      } else if (snap.mode === 'gameOver') {
-        sessionSawGameOverRef.current = true;
       }
     },
-    [recordOutcome],
+    [onUpdateProject],
   );
 
   const handleUpdateLevel = useCallback(
@@ -138,9 +146,10 @@ export function Lesson4PlaytestStep({
         const current = nextLevels[levelIdx];
         if (!current) return prev;
         nextLevels[levelIdx] = { ...current, ...patch };
-        const key = levelIdx === 0 ? 'level1Test' : 'level2Test';
+        const key = getTestKey(levelIdx);
+        // Never clear manualPassed when editing — only record a friendly reminder note
         const withEdit = withLesson4State(prev, (prevL4) =>
-          prevL4[key]?.passed
+          isLevelMarkedPassed(prevL4[key])
             ? { [key]: { ...prevL4[key]!, editedSincePass: true } }
             : {},
         );
@@ -156,113 +165,178 @@ export function Lesson4PlaytestStep({
     [onUpdateProject],
   );
 
-  const l1Rec = l4.level1Test;
-  const l2Rec = l4.level2Test;
-  const passedCount = (l1Rec?.passed ? 1 : 0) + (l2Rec?.passed ? 1 : 0);
+  const l1Done = isLevelMarkedPassed(l4.level1Test);
+  const l2Done = isLevelMarkedPassed(l4.level2Test);
+  const l3Done = isLevelMarkedPassed(l4.level3Test);
+  const requiredPassedCount = (l1Done ? 1 : 0) + (l2Done ? 1 : 0);
 
   const levelCards: Array<{
     idx: LevelIdx;
     label: string;
     role: string;
+    optional: boolean;
+    done: boolean;
     level: RunnerLevelConfig | undefined;
-    record: typeof l1Rec;
+    editedNote: boolean;
   }> = [
     {
       idx: 0,
       label: 'Уровень 1',
       role: 'Обучение и знакомство с управлением',
+      optional: false,
+      done: l1Done,
       level: project.runnerGame.levels[0],
-      record: l1Rec,
+      editedNote: Boolean(l4.level1Test?.editedSincePass),
     },
     {
       idx: 1,
       label: 'Уровень 2',
       role: 'Основное испытание приключения',
+      optional: false,
+      done: l2Done,
       level: project.runnerGame.levels[1],
-      record: l2Rec,
+      editedNote: Boolean(l4.level2Test?.editedSincePass),
     },
+    ...(hasL3
+      ? [
+          {
+            idx: 2 as LevelIdx,
+            label: 'Уровень 3 · Босс',
+            role: 'Бонусный финальный бой (+5 киберонов)',
+            optional: true,
+            done: l3Done,
+            level: project.runnerGame.levels[2],
+            editedNote: Boolean(l4.level3Test?.editedSincePass),
+          },
+        ]
+      : []),
   ];
-
-  const needsTroubleshooting = levelCards.some(
-    (c) =>
-      !c.record?.passed &&
-      (c.record?.lastOutcome === 'failed' || c.record?.lastOutcome === 'exited'),
-  );
 
   const activeEditorLevel =
     editorLevelIdx !== null ? project.runnerGame.levels[editorLevelIdx] : undefined;
-  const activeEditorRecord = editorLevelIdx === 0 ? l1Rec : editorLevelIdx === 1 ? l2Rec : undefined;
 
   return (
     <div className="space-y-5" data-testid="lesson4-playtest-step">
-      {/* Status Banner */}
-      <div
-        className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
-          passedCount === 2
-            ? 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#116E67]'
-            : 'bg-[#FFFDF4] border-[#F3C54A]/60 text-[#6E5109]'
-        }`}
-      >
-        <div className="flex items-center gap-2.5">
-          {passedCount === 2 ? (
-            <CheckCircle2 className="w-5 h-5 text-[#20B5A7] shrink-0" />
-          ) : (
-            <Play className="w-5 h-5 text-[#D97706] shrink-0" />
-          )}
-          <div className="text-xs sm:text-sm font-extrabold">
-            {passedCount === 2
-              ? 'Отлично! Оба обязательных уровня пройдены до финиша!'
-              : `Пройдено уровней: ${passedCount} из 2 (обязательно)`}
+      {/* Main Full-Game Playtest Hero (with PC / Phone / Tablet launcher) */}
+      <section className="rounded-3xl bg-gradient-to-br from-[#EAF8F6] via-white to-[#FFFDF4] border border-[#20B5A7]/40 p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white border border-[#20B5A7]/30 text-[11px] font-extrabold text-[#116E67]">
+              {requiredPassedCount === 2 ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#20B5A7]" />
+              ) : (
+                <Play className="w-3.5 h-3.5 text-[#D97706]" />
+              )}
+              <span>
+                {requiredPassedCount === 2
+                  ? 'Оба обязательных уровня отмечены пройденными!'
+                  : `Отмечено обязательных уровней: ${requiredPassedCount} из 2`}
+              </span>
+            </div>
+            <h2 className="font-display font-extrabold text-xl text-[#263D45]">
+              Запусти всю игру с самого начала
+            </h2>
+            <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
+              Игра откроется с главного меню, со всей твоей музыкой и вступлением! Проверь, удобно ли играть на компьютере, телефоне и планшете. Когда пройдёшь уровень — просто поставь галочку ниже.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="lesson4-launch-full-game-btn"
+              onClick={() => handleLaunchFullGame('desktop')}
+              className="btn-game btn-game-primary min-h-[48px] px-5 py-2.5 text-sm inline-flex items-center gap-2"
+            >
+              <Monitor className="w-4 h-4" />
+              <span>Играть с начала (ПК)</span>
+            </button>
+            <button
+              type="button"
+              data-testid="lesson4-launch-phone-preview-btn"
+              onClick={() => handleLaunchFullGame('phone')}
+              className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#263D45] hover:bg-[#1A2C32] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Smartphone className="w-4 h-4 text-[#4EE1D2]" />
+              <span>Превью на телефоне</span>
+            </button>
+            <button
+              type="button"
+              data-testid="lesson4-launch-tablet-preview-btn"
+              onClick={() => handleLaunchFullGame('tablet')}
+              className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-white hover:bg-[#EAF8F6] border border-[#20B5A7]/45 text-[#116E67] text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Tablet className="w-4 h-4" />
+              <span>Планшет</span>
+            </button>
           </div>
         </div>
-        <span className="text-[11px] font-bold opacity-85">
-          Засчитывается только реальное прохождение до финиша
-        </span>
-      </div>
+      </section>
 
-      {/* Level 1 & Level 2 Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {levelCards.map(({ idx, label, role, level, record }) => {
-          const passed = Boolean(record?.passed);
-          const failed = !passed && (record?.lastOutcome === 'failed' || record?.lastOutcome === 'exited');
-          const cols = level?.tilemap?.cols ?? 48;
+      {/* Start Screen Quick Edit Card */}
+      <section className="rounded-2xl bg-white border border-[#DFE9E7] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-[#EAF8F6] text-[#168E86] flex items-center justify-center shrink-0">
+            <Home className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold text-[#263D45] truncate">
+              Стартовый экран: {project.runnerGame.startScreen.title || 'Моя игра'}
+            </div>
+            <div className="text-xs text-[#5B737B]">
+              Если кнопка «Начать» или заголовок смотрятся неровно — можно быстро поправить.
+            </div>
+          </div>
+        </div>
+        {onOpenStartScreenEditor && (
+          <button
+            type="button"
+            data-testid="lesson4-edit-start-screen-btn"
+            onClick={() => {
+              soundFx.playClick();
+              onOpenStartScreenEditor();
+            }}
+            className="min-h-[40px] px-4 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EAF8F6] hover:border-[#20B5A7]/50 text-xs font-extrabold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Wrench className="w-3.5 h-3.5 text-[#168E86]" />
+            <span>Исправить стартовый экран</span>
+          </button>
+        )}
+      </section>
+
+      {/* Created Levels Checklist & Quick Fix Cards */}
+      <div className={`grid grid-cols-1 ${hasL3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-4`}>
+        {levelCards.map(({ idx, label, role, optional, done, level, editedNote }) => {
+          const sawEngineWin = Boolean(engineHintLevel[idx]);
           return (
             <section
               key={idx}
               data-testid={`lesson4-level-card-${idx + 1}`}
               className={`rounded-3xl bg-white border p-5 flex flex-col justify-between gap-4 ${
-                passed
+                done
                   ? 'border-[#20B5A7]/60'
-                  : failed
-                    ? 'border-[#F28C69]/70'
+                  : optional
+                    ? 'border-dashed border-[#9679DD]/50'
                     : 'border-[#DFE9E7]'
               }`}
             >
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="px-2.5 py-0.5 rounded-lg bg-[#EAF8F6] text-[#116E67] text-[11px] font-extrabold">
-                    Обязательно
-                  </span>
                   <span
-                    className={`px-2.5 py-1 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 ${
-                      passed
-                        ? record?.editedSincePass
-                          ? 'bg-[#FFF9E8] border-[#F3C54A] text-[#7D5700]'
-                          : 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#116E67]'
-                        : failed
-                          ? 'bg-[#FFF2EC] border-[#F28C69]/60 text-[#9B3B1E]'
-                          : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#5B737B]'
+                    className={`px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 ${
+                      optional
+                        ? 'bg-[#EFEAFB] text-[#4B3687]'
+                        : 'bg-[#EAF8F6] text-[#116E67]'
                     }`}
                   >
-                    {passed && <CheckCircle2 className="w-3.5 h-3.5" />}
-                    {passed
-                      ? record?.editedSincePass
-                        ? 'Пройден (изменён — проверь ещё раз)'
-                        : 'Пройден в тесте'
-                      : failed
-                        ? 'Пока не пройден'
-                        : 'Ждёт проверки'}
+                    {optional && <Crown className="w-3 h-3" />}
+                    <span>{optional ? 'Бонус +5 киберонов' : 'Обязательно'}</span>
                   </span>
+                  {done && (
+                    <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#116E67]">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Отмечено</span>
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -272,14 +346,49 @@ export function Lesson4PlaytestStep({
                   <p className="text-xs text-[#4C656C] mt-0.5">{role}</p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold text-[#667D82]">
-                  <span>Длина: {cols} клеток</span>
-                  <span>Попыток теста: {record?.attempts ?? 0}</span>
-                  <span>Ограничений по количеству блоков нет</span>
-                </div>
+                {/* Manual Self-Check Toggle (NEVER blocked by engine detection!) */}
+                <button
+                  type="button"
+                  data-testid={`lesson4-manual-check-level-${idx + 1}`}
+                  onClick={() => toggleManualPass(idx)}
+                  className={`w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-colors ${
+                    done
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                      : 'bg-[#FFFDF4] border-[#F3C54A]/70 text-[#4C3A0D] hover:border-[#20B5A7]'
+                  }`}
+                >
+                  {done ? (
+                    <CheckSquare className="w-5 h-5 text-[#20B5A7] shrink-0" />
+                  ) : (
+                    <Square className="w-5 h-5 text-[#9AAEB2] shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold leading-snug">
+                      {done ? 'Я прошёл(а) этот уровень ✓' : 'Отметить: я прошёл(а) уровень'}
+                    </div>
+                    {optional && !done && (
+                      <div className="text-[10px] font-bold text-[#6E52B8] inline-flex items-center gap-1 mt-0.5">
+                        <Coins className="w-3 h-3" />
+                        <span>Открой +5 бонусных киберонов!</span>
+                      </div>
+                    )}
+                  </div>
+                </button>
+
+                {sawEngineWin && !done && (
+                  <div className="text-[11px] font-bold text-[#116E67] bg-[#EAF8F6] rounded-xl px-3 py-1.5">
+                    Мы заметили победу! Нажми на галочку выше, чтобы засчитать уровень.
+                  </div>
+                )}
+
+                {editedNote && done && (
+                  <div className="text-[11px] text-[#7D5700] bg-[#FFF9E8] rounded-xl px-3 py-1.5">
+                    Ты редактировал(а) уровень после отметки — при желании пробеги ещё раз.
+                  </div>
+                )}
               </div>
 
-              <div className="flex flex-col sm:flex-row flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   data-testid={`lesson4-edit-level-${idx + 1}-btn`}
@@ -288,30 +397,20 @@ export function Lesson4PlaytestStep({
                     soundFx.playClick();
                     setEditorLevelIdx(idx);
                   }}
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EAF8F6] hover:border-[#20B5A7]/50 text-xs font-extrabold text-[#263D45] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  className="flex-1 min-w-[130px] min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EAF8F6] hover:border-[#20B5A7]/50 text-xs font-extrabold text-[#263D45] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
                   <Wrench className="w-3.5 h-3.5 text-[#168E86]" />
-                  <span>Открыть редактор</span>
+                  <span>Исправить</span>
                 </button>
                 <button
                   type="button"
                   data-testid={`lesson4-test-level-${idx + 1}-btn`}
                   disabled={!level}
-                  onClick={() => startTest(idx, false)}
-                  className="btn-game btn-game-primary min-h-[42px] px-4 py-2 text-xs flex-1 justify-center disabled:opacity-45"
+                  onClick={() => handleLaunchSingleLevel(idx, 'desktop')}
+                  className="flex-1 min-w-[130px] min-h-[42px] px-3 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#19998D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>{passed ? 'Пройти ещё раз' : 'Запустить тест'}</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid={`lesson4-fullscreen-level-${idx + 1}-btn`}
-                  disabled={!level}
-                  onClick={() => startTest(idx, true)}
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#20B5A7]/40 bg-white hover:bg-[#EAF8F6] text-xs font-extrabold text-[#116E67] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span>На весь экран</span>
+                  <span>Открыть уровень</span>
                 </button>
               </div>
             </section>
@@ -319,118 +418,23 @@ export function Lesson4PlaytestStep({
         })}
       </div>
 
-      {/* Troubleshooting Checklist shown after failed/exited attempt */}
-      {needsTroubleshooting && (
-        <section
-          data-testid="lesson4-troubleshooting-panel"
-          className="rounded-3xl bg-[#FFFDF4] border border-[#F3C54A]/80 p-5 space-y-3"
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-[#D97706] shrink-0 mt-0.5" />
-            <div>
-              <h3 className="font-display font-extrabold text-base text-[#6E5109]">
-                Не получилось пройти с первого раза? Это нормально!
-              </h3>
-              <p className="text-xs text-[#6E5109]/85 mt-0.5">
-                Даже у опытных студий уровни редко получаются идеальными сразу. Вот что можно проверить:
-              </p>
-            </div>
-          </div>
-          <ul className="space-y-1.5 text-xs text-[#4C3A0D] pl-5 list-disc">
-            {LESSON4_TROUBLESHOOTING_TIPS.map((tip, i) => (
-              <li key={i}>{tip}</li>
-            ))}
-          </ul>
-          <div className="flex flex-wrap gap-2 pt-1">
-            {levelCards
-              .filter((c) => !c.record?.passed)
-              .map((c) => (
-                <button
-                  key={c.idx}
-                  type="button"
-                  onClick={() => setEditorLevelIdx(c.idx)}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#F3C54A] text-xs font-extrabold text-[#6E5109] hover:bg-[#FFF9E8] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Исправить {c.label} в редакторе</span>
-                </button>
-              ))}
-          </div>
-        </section>
-      )}
-
-      {/* Inline Test Modal / Stage */}
-      {testSession && !testSession.fullscreen && (
-        <div
-          data-testid="lesson4-inline-playtest-modal"
-          className="fixed inset-0 z-50 bg-[#102026]/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
-        >
-          <div className="bg-white rounded-3xl border border-[#DFE9E7] shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col max-h-[92dvh]">
-            <div className="px-4 py-3 border-b border-[#DFE9E7] flex items-center justify-between gap-3 bg-[#F8FBFA]">
-              <div className="text-sm font-display font-extrabold text-[#263D45]">
-                Тест: Уровень {testSession.levelIdx + 1} — дойди до финишного портала!
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const idx = testSession.levelIdx;
-                    closeTest();
-                    setEditorLevelIdx(idx);
-                  }}
-                  className="min-h-[34px] px-3 py-1 rounded-xl border border-[#DFE9E7] bg-white hover:bg-[#EAF8F6] text-xs font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Wrench className="w-3.5 h-3.5 text-[#168E86]" />
-                  <span>В редактор</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={closeTest}
-                  className="min-h-[34px] px-3 py-1 rounded-xl bg-[#263D45] hover:bg-[#1A2C32] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Закрыть тест</span>
-                </button>
-              </div>
-            </div>
-            <div className="p-3 sm:p-4 overflow-auto">
-              <PlayPreviewStage
-                key={`${testSession.levelIdx}-${testSession.nonce}`}
-                project={project}
-                activeLevelIndex={testSession.levelIdx}
-                previewTarget="level"
-                autoStartLevel={true}
-                allowDebugToggles={false}
-                defaultShowSafeZones={false}
-                showIntroStory={false}
-                onEngineSnapshot={handleEngineSnapshot}
-              />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Fullscreen Test Stage */}
-      {testSession && testSession.fullscreen && (
-        <div
-          data-testid="lesson4-fullscreen-playtest"
-          className="fixed inset-0 z-50 bg-[#0d191e] flex flex-col"
-        >
-          <PlayPreviewStage
-            key={`fs-${testSession.levelIdx}-${testSession.nonce}`}
-            project={project}
-            activeLevelIndex={testSession.levelIdx}
-            previewTarget="level"
-            autoStartLevel={true}
-            fullscreenOnly={true}
-            standaloneFullscreen={true}
-            allowDebugToggles={false}
-            defaultShowSafeZones={false}
-            showIntroStory={false}
-            onCloseFullscreen={closeTest}
-            onEngineSnapshot={handleEngineSnapshot}
-          />
-        </div>
+      {/* Device Playtest Frame Modal */}
+      {previewSession && (
+        <DevicePlaytestFrame
+          key={`${previewSession.mode}-${previewSession.levelIdx}-${previewSession.nonce}`}
+          project={project}
+          activeLevelIndex={previewSession.levelIdx}
+          previewTarget={previewSession.mode === 'full' ? 'menu' : 'level'}
+          autoStartLevel={previewSession.mode === 'level'}
+          initialDevice={previewSession.device}
+          title={
+            previewSession.mode === 'full'
+              ? `Полный тест: ${project.runnerGame.startScreen.title || 'Моя игра'}`
+              : `Тест: Уровень ${previewSession.levelIdx + 1}`
+          }
+          onClose={() => setPreviewSession(null)}
+          onEngineSnapshot={handleEngineSnapshot}
+        />
       )}
 
       {/* Fullscreen TilemapEditor with Semi-Transparent Task Overlay */}
@@ -446,29 +450,22 @@ export function Lesson4PlaytestStep({
           onUpdateProject={onUpdateProject}
           onUpdateLevel={(patch) => handleUpdateLevel(editorLevelIdx, patch)}
           onExitFullscreen={() => setEditorLevelIdx(null)}
-          onLevelCompleted={() => recordOutcome(editorLevelIdx, 'passed')}
-          onPlaytestSessionEnded={({ completed }) => {
-            if (completed) recordOutcome(editorLevelIdx, 'passed');
-          }}
           taskOverlay={
             <Lesson4EditorTaskOverlay
-              badgeLabel={`Урок 4 · Проверка`}
-              title={`Проверь Уровень ${editorLevelIdx + 1}`}
+              badgeLabel="Урок 4 · Исправление"
+              title={`Уровень ${editorLevelIdx + 1}`}
               steps={[
-                'Поправь сложные прыжки, платформы или врагов, если мешают.',
-                'При желании поставь чекпоинт (флажок).',
-                'Нажми «Тест игры» вверху и дойди до финиша!',
+                'Поправь сложные прыжки, платформы или врагов.',
+                'Сохрани и вернись, чтобы отметить галочку прохождения.',
               ]}
-              hint="Можно закрыть редактор кнопкой выхода или клавишей Esc."
+              hint="Выход из редактора — кнопка сверху или Esc."
               statusLabel={
-                activeEditorRecord?.passed
-                  ? 'Уровень пройден ✓'
-                  : 'Ожидает прохождения до финиша'
+                isLevelMarkedPassed(l4[getTestKey(editorLevelIdx)])
+                  ? 'Отмечен пройденным ✓'
+                  : 'Редактирование'
               }
-              isCompleted={Boolean(activeEditorRecord?.passed)}
-              returnButtonLabel={
-                activeEditorRecord?.passed ? 'Готово — вернуться в урок' : 'Я проверил уровень'
-              }
+              isCompleted={isLevelMarkedPassed(l4[getTestKey(editorLevelIdx)])}
+              returnButtonLabel="Вернуться в тест"
               onReturnToLesson={() => setEditorLevelIdx(null)}
             />
           }

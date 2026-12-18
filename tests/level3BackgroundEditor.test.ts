@@ -161,10 +161,11 @@ test('Level 3 background editor UI & Step 8 boss card contracts', () => {
   const editorSrc = readProjectFile('src/components/game-builder/TilemapEditor.tsx');
   const step8Src = readProjectFile('src/components/mission-runner/steps/Lesson3Level2Step.tsx');
 
-  // TilemapEditor has background tab, upload button, hidden input, and preserves removed library strings
-  assert.ok(editorSrc.includes('data-testid="editor-tab-background"'));
-  assert.ok(editorSrc.includes('data-testid="editor-background-panel"'));
-  assert.ok(editorSrc.includes('data-testid="editor-bg-upload-btn"'));
+  const settingsSrc = readProjectFile('src/components/game-builder/EditorSettingsSidebar.tsx');
+  // TilemapEditor + EditorSettingsSidebar have background tab, upload button, hidden input, and preserve removed library strings
+  assert.ok(settingsSrc.includes('data-testid="editor-tab-background"'));
+  assert.ok(settingsSrc.includes('data-testid="editor-background-panel"'));
+  assert.ok(settingsSrc.includes('data-testid="editor-bg-upload-btn"'));
   assert.ok(editorSrc.includes('data-testid="editor-bg-upload-input"'));
   assert.ok(editorSrc.includes('bgUploadInputRef'));
   assert.ok(editorSrc.includes('uploadAndAssignLevelBackground'));

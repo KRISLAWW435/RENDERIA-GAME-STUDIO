@@ -238,10 +238,10 @@ export function Lesson4ReflectionStep({
         {/* Reward Conditions */}
         <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           {[
-            { label: 'Уровень 1 пройден', ok: eligibility.level1Passed, stepId: 'm4-s2-playtest' },
-            { label: 'Уровень 2 пройден', ok: eligibility.level2Passed, stepId: 'm4-s2-playtest' },
-            { label: '5 испытаний Марка', ok: eligibility.knowledgeDone, stepId: 'm4-s5-knowledge' },
-            { label: 'HTML-игра собрана', ok: eligibility.exportReady, stepId: 'm4-s6-release' },
+            { label: 'Уровень 1 отмечен пройденным', ok: eligibility.level1Passed, stepId: 'm4-s4-playtest' },
+            { label: 'Уровень 2 отмечен пройденным', ok: eligibility.level2Passed, stepId: 'm4-s4-playtest' },
+            { label: 'Вопросы геймдизайнера', ok: eligibility.designerQuestionsDone, stepId: 'm4-s6-designer-questions' },
+            { label: 'HTML-игра или пакет собраны', ok: eligibility.exportReady, stepId: 'm4-s8-release' },
           ].map((cond) => (
             <button
               key={cond.label}

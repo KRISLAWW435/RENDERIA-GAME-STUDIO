@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   FolderOpen,
+  Mic,
   Play,
   RotateCcw,
   Shuffle,
@@ -18,9 +19,7 @@ import {
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
 import { introVoice } from '../../../audio/introVoiceEngine';
-import type { ExtractedAudioResult } from '../../../audio/mp4AudioExtractor';
-import { deleteAssetBlob, getAllProjectBlobs, saveAssetBlob } from '../../../storage/indexeddb';
-import { syncSingleProjectAssetToLibrary } from '../../../storage/profileAssetLibrary';
+import { getAllProjectBlobs } from '../../../storage/indexeddb';
 import { ensureLesson3Level2FromLevel1 } from '../../../storage/projectFactory';
 import type {
   GameIntroPanelContrast,
@@ -51,7 +50,6 @@ import { soundFx } from '../../../utils/soundFx';
 import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
 import { GameIntroOverlay } from '../../game-builder/GameIntroOverlay';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
-import { GoogleVidsVoiceSection } from './GoogleVidsVoiceSection';
 import {
   Lesson3ReviewPage,
   type Lesson3Challenge2QuestionChoice,
@@ -296,29 +294,29 @@ export function Lesson3IntroStep({
     savedIntro?.panelPosition || m3Lesson?.storyPanelPosition || 'center',
   );
 
-  // Voice narration state (Google Vids extracted audio or text-only fallback)
-  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(
+  // Voice narration state (preserved read-only; voiceover editing moved to Lesson 4)
+  const [voiceEnabled] = useState<boolean>(
     savedIntro?.voiceEnabled ?? m3Lesson?.storyVoiceEnabled ?? true,
   );
-  const [audioAssetId, setAudioAssetId] = useState<string>(
+  const [audioAssetId] = useState<string>(
     savedIntro?.audioAssetId || m3Lesson?.storyAudioAssetId || '',
   );
-  const [audioFileName, setAudioFileName] = useState<string>(
+  const [audioFileName] = useState<string>(
     savedIntro?.audioFileName || m3Lesson?.storyAudioFileName || '',
   );
-  const [audioDurationSec, setAudioDurationSec] = useState<number | undefined>(
+  const [audioDurationSec] = useState<number | undefined>(
     savedIntro?.audioDurationSec ?? m3Lesson?.storyAudioDurationSec,
   );
-  const [audioSizeBytes, setAudioSizeBytes] = useState<number | undefined>(
+  const [audioSizeBytes] = useState<number | undefined>(
     savedIntro?.audioSizeBytes ?? m3Lesson?.storyAudioSizeBytes,
   );
-  const [audioMimeType, setAudioMimeType] = useState<string>(
+  const [audioMimeType] = useState<string>(
     savedIntro?.audioMimeType || m3Lesson?.storyAudioMimeType || '',
   );
-  const [audioUpdatedAt, setAudioUpdatedAt] = useState<string>(
+  const [audioUpdatedAt] = useState<string>(
     savedIntro?.audioUpdatedAt || m3Lesson?.storyAudioUpdatedAt || '',
   );
-  const [audioStoryTextSnapshot, setAudioStoryTextSnapshot] = useState<string | undefined>(
+  const [audioStoryTextSnapshot] = useState<string | undefined>(
     savedIntro?.audioStoryTextSnapshot ?? m3Lesson?.storyAudioTextSnapshot,
   );
   const [audioObjectUrl, setAudioObjectUrl] = useState<string>('');
@@ -677,120 +675,6 @@ export function Lesson3IntroStep({
       preset: presetId,
     });
     setPendingProposal(null);
-  };
-
-  const handleExtractedVoiceAudio = async (result: ExtractedAudioResult) => {
-    const newAssetId = `intro-voice-${Date.now()}`;
-    const prevAssetId = audioAssetId.startsWith('blob:') ? audioAssetId.slice(5) : '';
-    const updatedAt = new Date().toISOString();
-    const textSnapshot = storyText.trim();
-
-    await saveAssetBlob(project.projectId, newAssetId, result.blob, result.fileName);
-    void syncSingleProjectAssetToLibrary({
-      project,
-      assetId: newAssetId,
-      category: 'audio',
-      title: `Озвучка вступления: ${result.fileName.replace(/\.[^.]+$/, '')}`,
-      tags: ['озвучка', 'голос', 'урок 3'],
-      purpose: 'audio',
-      materialRole: 'audio',
-      blob: result.blob,
-      fileName: result.fileName,
-      source: 'lesson3-wizard',
-      audioSubcategory: 'voice',
-      audioDurationSec: result.durationSec,
-      audioTargetRole: 'Озвучка вступления',
-    }).catch(() => {});
-    if (prevAssetId) {
-      await deleteAssetBlob(project.projectId, prevAssetId).catch(() => {});
-    }
-    const ref = `blob:${newAssetId}`;
-    setAudioAssetId(ref);
-    setAudioFileName(result.fileName);
-    setAudioDurationSec(result.durationSec);
-    setAudioSizeBytes(result.sizeBytes);
-    setAudioMimeType(result.mimeType);
-    setAudioUpdatedAt(updatedAt);
-    setAudioStoryTextSnapshot(textSnapshot);
-    setVoiceEnabled(true);
-    setPreviewWithVoice(true);
-
-    onUpdateProject((prev) => {
-      const cleanedAssets = prevAssetId
-        ? prev.assets.filter((a) => a.assetId !== prevAssetId)
-        : prev.assets;
-      return {
-        ...prev,
-        assets: [
-          {
-            assetId: newAssetId,
-            fileName: result.fileName,
-            mimeType: result.mimeType,
-            size: result.sizeBytes,
-            purpose: 'audio',
-            label: `Озвучка вступления: ${result.fileName}`,
-            createdAt: updatedAt,
-          },
-          ...cleanedAssets,
-        ],
-      };
-    });
-    persistStory({
-      voiceEnabled: true,
-      audioAssetId: ref,
-      audioFileName: result.fileName,
-      audioDurationSec: result.durationSec,
-      audioSizeBytes: result.sizeBytes,
-      audioMimeType: result.mimeType,
-      audioUpdatedAt: updatedAt,
-      audioStoryTextSnapshot: textSnapshot,
-    });
-  };
-
-  const handleRemoveVoiceAudio = async () => {
-    introVoice.stop();
-    const oldId = audioAssetId.startsWith('blob:') ? audioAssetId.slice(5) : '';
-    if (oldId) {
-      await deleteAssetBlob(project.projectId, oldId).catch(() => {});
-    }
-    setAudioAssetId('');
-    setAudioFileName('');
-    setAudioDurationSec(undefined);
-    setAudioSizeBytes(undefined);
-    setAudioMimeType('');
-    setAudioUpdatedAt('');
-    setAudioStoryTextSnapshot(undefined);
-    setAudioObjectUrl('');
-    onUpdateProject((prev) => ({
-      ...prev,
-      assets: oldId ? prev.assets.filter((a) => a.assetId !== oldId) : prev.assets,
-    }));
-    persistStory({
-      audioAssetId: '',
-      audioFileName: '',
-      audioDurationSec: undefined,
-      audioSizeBytes: undefined,
-      audioMimeType: '',
-      audioUpdatedAt: '',
-      audioStoryTextSnapshot: undefined,
-    });
-  };
-
-  const handleChooseTextOnly = () => {
-    introVoice.stop();
-    setVoiceEnabled(false);
-    persistStory({ voiceEnabled: false });
-  };
-
-  const handleChooseGoogleVids = () => {
-    setVoiceEnabled(true);
-    persistStory({ voiceEnabled: true });
-  };
-
-  const handleConfirmKeepOldAudio = () => {
-    const snap = storyText.trim();
-    setAudioStoryTextSnapshot(snap);
-    persistStory({ audioStoryTextSnapshot: snap });
   };
 
   const handleBegin = () => {
@@ -1288,23 +1172,48 @@ export function Lesson3IntroStep({
                 </div>
               </section>
 
-              {/* Optional Voiceover (Google Vids with Modal Guide) */}
-              <GoogleVidsVoiceSection
-                storyTitle={storyTitle}
-                storyText={storyText}
-                voiceEnabled={voiceEnabled}
-                audioAssetId={audioAssetId}
-                audioFileName={audioFileName}
-                audioDurationSec={audioDurationSec}
-                audioSizeBytes={audioSizeBytes}
-                audioStoryTextSnapshot={audioStoryTextSnapshot}
-                audioObjectUrl={audioObjectUrl}
-                onAudioExtracted={handleExtractedVoiceAudio}
-                onRemoveAudio={handleRemoveVoiceAudio}
-                onChooseTextOnly={handleChooseTextOnly}
-                onChooseGoogleVids={handleChooseGoogleVids}
-                onConfirmKeepOldAudio={handleConfirmKeepOldAudio}
-              />
+              {/* Voiceover moved to Lesson 4 — show clear handoff note with child's saved story text */}
+              <section
+                data-testid="lesson3-voice-in-lesson4-note"
+                className="rounded-2xl border border-[#9679DD]/40 bg-[#F8F5FE] p-4 sm:p-5 space-y-3"
+              >
+                <div className="flex flex-wrap items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-white border border-[#9679DD]/35 flex items-center justify-center shrink-0">
+                    <Mic className="w-5 h-5 text-[#6E52B8]" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="font-display font-extrabold text-sm sm:text-base text-[#263D45]">
+                        Озвучим эту историю в 4-м уроке!
+                      </h4>
+                      <span className="px-2 py-0.5 rounded-lg bg-white border border-[#9679DD]/35 text-[11px] font-bold text-[#4B3687]">
+                        Урок 4 · Саунд-дизайн
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
+                      Сейчас просто напиши и проверь описание своей истории. Голосовую озвучку через Google Vids и музыку мы добавим на следующем уроке — в разделе «2. Саунд-дизайн: музыка, озвучка и звуки».
+                    </p>
+                  </div>
+                </div>
+
+                {(storyTitle.trim() || storyText.trim()) && (
+                  <div className="rounded-xl bg-white border border-[#E5DCFA] p-3.5 space-y-1">
+                    <div className="text-[11px] font-extrabold text-[#6E52B8]">
+                      Именно этот текст попадёт в 4-й урок для озвучки:
+                    </div>
+                    {storyTitle.trim() && (
+                      <div className="font-display font-extrabold text-xs sm:text-sm text-[#263D45]">
+                        {storyTitle.trim()}
+                      </div>
+                    )}
+                    {storyText.trim() && (
+                      <p className="text-xs sm:text-sm text-[#355059] leading-relaxed whitespace-pre-wrap">
+                        {storyText.trim()}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </section>
 
               {/* Stage 1 Footer */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

@@ -213,9 +213,9 @@ test('1. Level Goal configuration: defaults to portal on Level 1, supports colle
   const reloaded = normalizeLoadedProject(JSON.parse(JSON.stringify(proj)));
   assert.deepEqual(reloaded.runnerGame.levels[0].primaryGoal, proj.runnerGame.levels[0].primaryGoal);
 
-  const editorSrc = readSrc('src/components/game-builder/TilemapEditor.tsx');
-  assert.equal(editorSrc.includes('data-testid="editor-tab-goal"'), true);
-  assert.equal(editorSrc.includes('data-testid="editor-goal-panel"'), true);
+  const settingsSrc = readSrc('src/components/game-builder/EditorSettingsSidebar.tsx');
+  assert.equal(settingsSrc.includes('data-testid="editor-tab-goal"'), true);
+  assert.equal(settingsSrc.includes('data-testid="editor-goal-panel"'), true);
 });
 
 test('2. Route passability check (q1_route): requires >= 5 connected blocks and reachable route', () => {
@@ -621,7 +621,8 @@ test('11. Onboarding runs before Quest 1, compact quest bar omits inline strip, 
   );
   assert.equal(editorSrc.includes('+ Создать свой объект'), true);
   assert.equal(editorSrc.includes('setSidebarCollapsed'), true);
-  assert.equal(editorSrc.includes('confirm-level-goal-btn'), true);
+  const settingsSrc11 = readSrc('src/components/game-builder/EditorSettingsSidebar.tsx');
+  assert.equal(settingsSrc11.includes('confirm-level-goal-btn'), true);
 
   // CustomObjectCreatorModal transparent PNG explanation + dual cleanup paths
   assert.equal(creatorSrc.includes('Прозрачный фон нужен'), true);

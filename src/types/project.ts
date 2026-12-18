@@ -38,6 +38,9 @@ export type InteractionType =
   | 'lesson4-playtest'
   | 'lesson4-boss-level'
   | 'lesson4-sound'
+  | 'lesson4-poster'
+  | 'lesson4-designer-questions'
+  | 'lesson4-peer-playtest'
   | 'lesson4-knowledge'
   | 'lesson4-release'
   | 'lesson4-reflection';
@@ -854,6 +857,14 @@ export interface PosterConfig {
   slogan: string;
   accentColor: string;
   savedAssetId?: string;
+  composition?: string;
+  heroPose?: string;
+  visualStyle?: string;
+  titleStyle?: string;
+  worldDetails?: string;
+  customPromptNote?: string;
+  assembledPrompt?: string;
+  updatedAt?: string;
 }
 
 export type GameUiThemeId =
@@ -1237,6 +1248,8 @@ export interface Lesson3ReviewReflectionRecord {
 
 export interface Lesson4LevelTestRecord {
   passed: boolean;
+  manualPassed?: boolean;
+  manualPassedAt?: string;
   attempts: number;
   failedAttempts: number;
   lastPassedAt?: string;
@@ -1251,6 +1264,31 @@ export interface Lesson4ChallengeResult {
   neededHelp: boolean;
   updatedAt: string;
   answerData?: unknown;
+}
+
+export interface Lesson4DesignerAnswers {
+  miniQ1Choice?: string;
+  miniQ2Choice?: string;
+  designerRoleAnswer?: string;
+  skillsDevelopedAnswer?: string;
+  bestMomentAnswer?: string;
+  bugFixedAnswer?: string;
+  futureImproveAnswer?: string;
+  selfDifficultyRating?: number;
+  savedAt?: string;
+}
+
+export type Lesson4PeerEmojiRating = 'love' | 'happy' | 'neutral' | 'hard' | 'buggy';
+
+export interface Lesson4PeerPlaytestEntry {
+  id: string;
+  testerFullName: string;
+  testedAt: string;
+  launchedFromStart?: boolean;
+  level1Comment?: string;
+  level2Comment?: string;
+  level3Comment?: string;
+  emojiRating?: Lesson4PeerEmojiRating;
 }
 
 export interface Lesson4CourseFeedback {
@@ -1277,14 +1315,23 @@ export interface Lesson4ProgressState {
   level3Test?: Lesson4LevelTestRecord;
   level3Created?: boolean;
   level3Skipped?: boolean;
+  level3BonusClaimedAt?: string;
   soundMusicMode?: 'single' | 'dual';
+  soundMusicIdea?: Lesson3MusicIdeaState;
   soundReviewed?: boolean;
+  posterCompletedAt?: string;
   knowledgeChallenges?: Record<string, Lesson4ChallengeResult>;
+  designerAnswers?: Lesson4DesignerAnswers;
+  peerPlaytests?: Lesson4PeerPlaytestEntry[];
   fullRunTested?: boolean;
   fullRunReachedPhases?: string[];
   fullRunCompletedAt?: string;
   releaseCheckedAt?: string;
   htmlPreviewChecked?: boolean;
+  galleryFirstName?: string;
+  galleryAge?: string;
+  galleryTagline?: string;
+  galleryExportedAt?: string;
   feedback?: Lesson4CourseFeedback;
   rewardClaimedAt?: string;
   completedAt?: string;

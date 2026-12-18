@@ -2,16 +2,21 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  CheckSquare,
+  Coins,
   Crown,
   FolderOpen,
   Play,
   Plus,
   Sparkles,
+  Square,
   Wrench,
-  X,
 } from 'lucide-react';
 import {
+  awardLesson4Level3Bonus,
   getLesson4State,
+  isLevelMarkedPassed,
+  setLevelManualPassed,
   updateLevelTestRecord,
   withLesson4State,
 } from '../../../data/lesson4Config';
@@ -27,7 +32,7 @@ import {
 import { soundFx } from '../../../utils/soundFx';
 import { SpriteImage } from '../../common/SpriteImage';
 import { CustomObjectCreatorModal } from '../../game-builder/CustomObjectCreatorModal';
-import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
+import { DevicePlaytestFrame } from '../../game-builder/DevicePlaytestFrame';
 import { TilemapEditor } from '../../game-builder/TilemapEditor';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 import { Lesson4EditorTaskOverlay } from './Lesson4EditorTaskOverlay';
@@ -59,7 +64,11 @@ export function Lesson4BossLevelStep({
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
+  const [bonusToast, setBonusToast] = useState<string | null>(null);
   const passedRef = useRef(false);
+
+  const l3Passed = isLevelMarkedPassed(l4.level3Test);
+  const bonusClaimed = Boolean(l4.level3BonusClaimedAt);
 
   const bosses = useMemo(
     () => BUILTIN_ENEMY_CATALOG.filter((e) => e.tier === 'boss'),
@@ -92,7 +101,7 @@ export function Lesson4BossLevelStep({
   const handleSkip = () => {
     soundFx.playClick();
     onUpdateProject((prev) => withLesson4State(prev, { level3Skipped: true }));
-    onGoToStepId('m4-s4-sound');
+    onGoToStepId('m4-s4-playtest');
   };
 
   const updateLevel3 = useCallback(
@@ -180,6 +189,25 @@ export function Lesson4BossLevelStep({
     );
   }, [onUpdateProject]);
 
+  const toggleL3ManualPass = () => {
+    const nextChecked = !l3Passed;
+    if (nextChecked) soundFx.playSuccess();
+    else soundFx.playClick();
+    onUpdateProject((prev) => {
+      const updated = withLesson4State(prev, (prevL4) => ({
+        level3Test: setLevelManualPassed(prevL4.level3Test, nextChecked),
+      }));
+      if (nextChecked) {
+        const res = awardLesson4Level3Bonus(updated);
+        if (res.awardedNow) {
+          setBonusToast('Начислено +5 бонусных киберонов за Уровень 3 с боссом!');
+        }
+        return res.project;
+      }
+      return updated;
+    });
+  };
+
   const handleSnapshot = useCallback(
     (snap: RunnerEngineSnapshot) => {
       if (snap.levelIndex === 2 && (snap.mode === 'levelComplete' || snap.mode === 'victory')) {
@@ -197,21 +225,21 @@ export function Lesson4BossLevelStep({
 
   return (
     <div className="space-y-5" data-testid="lesson4-boss-level-step">
-      {/* Optional Badge Banner */}
+      {/* Optional +5 Bonus Banner */}
       <div className="rounded-2xl bg-[#FAF9FE] border border-[#9679DD]/45 p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <Crown className="w-5 h-5 text-[#6E52B8] shrink-0 mt-0.5" />
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 rounded-lg bg-[#EFEAFB] text-[#4B3687] text-[10px] font-extrabold uppercase">
-                Дополнительно
+                По желанию · +5 киберонов
               </span>
               <span className="text-xs sm:text-sm font-extrabold text-[#263D45]">
-                Свободная мастерская — не влияет на завершение курса и 15 ReCoins
+                Создай и пройди Уровень 3 с боссом — получи до 20 киберонов!
               </span>
             </div>
             <p className="text-xs text-[#5B737B] mt-0.5">
-              Уровни 1 и 2 останутся в полной безопасности. Можешь создать финальную арену с боссом или сразу перейти к звуку.
+              Уровни 1 и 2 останутся в безопасности. Этот шаг не обязателен — можешь сразу перейти к общему тесту игры.
             </p>
           </div>
         </div>
@@ -221,10 +249,17 @@ export function Lesson4BossLevelStep({
           onClick={handleSkip}
           className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#9679DD]/40 hover:bg-[#EFEAFB] text-xs font-extrabold text-[#4B3687] inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <span>{level3 ? 'Перейти к звуку' : 'Пропустить шаг'}</span>
+          <span>{level3 ? 'Перейти к тесту игры' : 'Пропустить шаг'}</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {bonusToast && (
+        <div className="rounded-2xl bg-[#FFFDF4] border border-[#F3C54A] p-3.5 flex items-center gap-2 text-xs font-extrabold text-[#6E5109]">
+          <Coins className="w-4 h-4 text-[#D97706] shrink-0" />
+          <span>{bonusToast}</span>
+        </div>
+      )}
 
       {!level3 ? (
         <section className="rounded-3xl bg-white border border-dashed border-[#9679DD]/55 p-6 sm:p-8 text-center space-y-4">
@@ -233,7 +268,7 @@ export function Lesson4BossLevelStep({
           </div>
           <div className="max-w-lg mx-auto space-y-1.5">
             <h3 className="font-display font-extrabold text-xl text-[#263D45]">
-              Хочешь добавить битву с боссом?
+              Хочешь добавить битву с боссом (+5 киберонов)?
             </h3>
             <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
               Мы подготовим готовую арену Уровня 3 с выбранным боссом, а ты сможешь изменить её длину, украсить своими материалами и доработать в редакторе на весь экран.
@@ -254,25 +289,55 @@ export function Lesson4BossLevelStep({
               onClick={handleSkip}
               className="btn-game btn-game-ghost min-h-[48px] px-5 py-2.5 text-sm"
             >
-              Пропустить и перейти к звуку
+              Пропустить и перейти к тесту
             </button>
           </div>
         </section>
       ) : (
         <div className="space-y-4">
+          {/* Manual Completion Checkbox for +5 Bonus */}
+          <section
+            className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
+              l3Passed
+                ? 'bg-[#EAF8F6] border-[#20B5A7]/50'
+                : 'bg-[#FFFDF4] border-[#F3C54A]/60'
+            }`}
+          >
+            <button
+              type="button"
+              data-testid="lesson4-level3-manual-check"
+              onClick={toggleL3ManualPass}
+              className="flex items-center gap-3 text-left cursor-pointer"
+            >
+              {l3Passed ? (
+                <CheckSquare className="w-6 h-6 text-[#20B5A7] shrink-0" />
+              ) : (
+                <Square className="w-6 h-6 text-[#9AAEB2] shrink-0" />
+              )}
+              <div>
+                <div className="text-sm font-extrabold text-[#263D45]">
+                  Я прошёл(а) Уровень 3 с боссом до победы
+                </div>
+                <div className="text-xs text-[#5B737B]">
+                  {bonusClaimed
+                    ? 'Бонус +5 киберонов уже начислен на твой счёт!'
+                    : 'Поставь галочку после теста — и получишь +5 бонусных киберонов!'}
+                </div>
+              </div>
+            </button>
+            {bonusClaimed && (
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-white border border-[#20B5A7]/40 text-xs font-extrabold text-[#116E67]">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>+5 киберонов получено</span>
+              </span>
+            )}
+          </section>
+
           {/* Boss Picker */}
           <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-display font-extrabold text-base text-[#263D45]">
-                1. Выбери босса финального уровня
-              </h3>
-              {l4.level3Test?.passed && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#EAF8F6] text-[#116E67] text-xs font-extrabold">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Уровень 3 пройден ✓</span>
-                </span>
-              )}
-            </div>
+            <h3 className="font-display font-extrabold text-base text-[#263D45]">
+              1. Выбери босса финального уровня
+            </h3>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {bosses.map((boss) => {
                 const selected = activeBossRef === boss.ref;
@@ -437,16 +502,16 @@ export function Lesson4BossLevelStep({
           }}
           taskOverlay={
             <Lesson4EditorTaskOverlay
-              badgeLabel="Дополнительно · Босс"
+              badgeLabel="Бонус +5 · Босс"
               title="Собери Уровень 3"
               steps={[
                 'Укрась арену своими платформами и декором.',
                 'Проверь, что босс стоит на удобной площадке.',
-                'Протестируй битву кнопкой «Тест игры».',
+                'Протестируй битву и отметь галочку пройденного уровня!',
               ]}
               hint="Свободное творчество — строгих правил нет!"
-              statusLabel={l4.level3Test?.passed ? 'Уровень 3 пройден ✓' : 'Готов к доработке'}
-              isCompleted={Boolean(l4.level3Test?.passed)}
+              statusLabel={l3Passed ? 'Уровень 3 пройден ✓' : 'Готов к доработке'}
+              isCompleted={l3Passed}
               returnButtonLabel="Вернуться в урок"
               onReturnToLesson={() => setEditorOpen(false)}
             />
@@ -454,37 +519,17 @@ export function Lesson4BossLevelStep({
         />
       )}
 
-      {/* Test Play Modal */}
+      {/* Device Playtest Frame */}
       {testOpen && level3 && (
-        <div className="fixed inset-0 z-50 bg-[#102026]/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
-          <div className="bg-white rounded-3xl border border-[#DFE9E7] shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col max-h-[92dvh]">
-            <div className="px-4 py-3 border-b border-[#DFE9E7] flex items-center justify-between bg-[#F8FBFA]">
-              <span className="text-sm font-display font-extrabold text-[#263D45]">
-                Тест: {level3.name || 'Уровень 3 · Арена босса'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setTestOpen(false)}
-                className="min-h-[34px] px-3 py-1 rounded-xl bg-[#263D45] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Закрыть</span>
-              </button>
-            </div>
-            <div className="p-3 sm:p-4 overflow-auto">
-              <PlayPreviewStage
-                project={project}
-                activeLevelIndex={2}
-                previewTarget="level"
-                autoStartLevel={true}
-                allowDebugToggles={false}
-                defaultShowSafeZones={false}
-                showIntroStory={false}
-                onEngineSnapshot={handleSnapshot}
-              />
-            </div>
-          </div>
-        </div>
+        <DevicePlaytestFrame
+          project={project}
+          activeLevelIndex={2}
+          previewTarget="level"
+          autoStartLevel={true}
+          title={level3.name || 'Уровень 3 · Арена босса'}
+          onClose={() => setTestOpen(false)}
+          onEngineSnapshot={handleSnapshot}
+        />
       )}
 
       {/* Existing Asset Library Modal */}

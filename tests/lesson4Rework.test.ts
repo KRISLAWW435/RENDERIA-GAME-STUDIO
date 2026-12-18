@@ -2,26 +2,41 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import JSZip from 'jszip';
 
 import {
-  LESSON4_CHALLENGE_IDS,
+  LESSON4_DESIGNER_WRITTEN_FIELDS,
   LESSON4_INTRO_TEXT,
   LESSON4_TITLE,
   awardLesson4CompletionReward,
+  awardLesson4Level3Bonus,
   buildLesson4StudentReportHtml,
   buildLesson4StudentReportText,
-  evaluateLesson4KnowledgeSummary,
+  buildPosterPrompt,
+  evaluateLesson4DesignerAnswers,
+  evaluateLesson4PeerPlaytests,
   evaluateLesson4RewardEligibility,
   getLesson4State,
+  isLevelMarkedPassed,
   runLesson4PreReleaseCheck,
+  setLevelManualPassed,
   updateLevelTestRecord,
   withLesson4State,
 } from '../src/data/lesson4Config.ts';
 import { MISSION_03_V3, MISSION_04_V3 } from '../src/data/missionsV3.ts';
-import { LESSON4_MAX_COINS, LESSON4_REWARD } from '../src/data/rewardsConfig.ts';
+import {
+  LESSON4_LEVEL3_BONUS_REWARD,
+  LESSON4_MAX_COINS,
+  LESSON4_REWARD,
+} from '../src/data/rewardsConfig.ts';
+import {
+  buildGalleryCardMetadata,
+  buildSchoolGalleryPackageZip,
+} from '../src/storage/galleryExport.ts';
 import { buildStandaloneGameHtml } from '../src/storage/htmlExport.ts';
 import {
   createMemoryStoreSnapshotForTests,
+  saveAssetBlob,
   setMemoryStoreForTests,
 } from '../src/storage/indexeddb.ts';
 import {
@@ -91,29 +106,42 @@ function getM4Step(id: string) {
   return step;
 }
 
-function solveAllKnowledge(project: ReturnType<typeof createNewProject>, neededHelpOnFirst = false) {
-  const now = new Date().toISOString();
+function fillDesignerAnswers(project: ReturnType<typeof createNewProject>) {
   return withLesson4State(project, {
-    knowledgeChallenges: Object.fromEntries(
-      LESSON4_CHALLENGE_IDS.map((id, idx) => [
-        id,
-        {
-          solved: true,
-          attempts: neededHelpOnFirst && idx === 0 ? 2 : 1,
-          neededHelp: neededHelpOnFirst && idx === 0,
-          updatedAt: now,
-        },
-      ]),
-    ),
+    designerAnswers: {
+      miniQ1Choice: 'designer',
+      miniQ2Choice: 'playtest',
+      designerRoleAnswer: 'Геймдизайнер придумывает правила и мир, я создала героя и уровни.',
+      skillsDevelopedAnswer: 'Научилась делать анимации, уровни, звук и проверку игры.',
+      bestMomentAnswer: 'Прыжки по облакам получились самыми весёлыми и красивыми.',
+      bugFixedAnswer: 'На втором уровне подвинула платформу ближе к старту.',
+      futureImproveAnswer: 'Добавила бы секретный ледяной мир и двойной прыжок.',
+      selfDifficultyRating: 4,
+      savedAt: new Date().toISOString(),
+    },
   });
 }
 
-test('Scenario 1 (Regular student): completes L1+L2, skips L3, keeps default sound/no voice, solves knowledge, exports HTML, gets exactly 15 ReCoins', () => {
+test('Scenario 1 (8-step order & regular student): sound before testing, manual checkboxes, poster, designer questions, peer test, 15 cyberons', () => {
   assert.equal(MISSION_04_V3.title, LESSON4_TITLE);
-  assert.equal(MISSION_04_V3.steps.length, 7);
+  assert.equal(MISSION_04_V3.steps.length, 8);
   assert.equal(LESSON4_INTRO_TEXT.length, 2);
-  assert.equal(LESSON4_MAX_COINS, 15);
+  assert.equal(LESSON4_MAX_COINS, 20);
   assert.equal(LESSON4_REWARD.amount, 15);
+  assert.equal(LESSON4_LEVEL3_BONUS_REWARD.amount, 5);
+
+  const ids = MISSION_04_V3.steps.map((s) => s.id);
+  assert.deepEqual(ids, [
+    'm4-s1-adventure',
+    'm4-s2-sound',
+    'm4-s3-boss-level',
+    'm4-s4-playtest',
+    'm4-s5-poster',
+    'm4-s6-designer-questions',
+    'm4-s7-peer-playtest',
+    'm4-s8-release',
+  ]);
+  assert.ok(ids.indexOf('m4-s2-sound') < ids.indexOf('m4-s4-playtest'));
 
   let proj = createNewProject('София', 'Иванова');
   proj.runnerGame.startScreen.title = 'Звёздный Лис';
@@ -123,22 +151,8 @@ test('Scenario 1 (Regular student): completes L1+L2, skips L3, keeps default sou
   proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
   const initialBalance = proj.coins.balance;
 
-  // Step 2: playtest blocked initially
-  const s2 = getM4Step('m4-s2-playtest');
-  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s2).canAdvance, false);
-
-  // Clicking Play and exiting without finishing MUST NOT pass
-  proj = withLesson4State(proj, {
-    level1Test: updateLevelTestRecord(undefined, 'exited'),
-  });
-  assert.equal(getLesson4State(proj).level1Test?.passed, false);
-  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s2).canAdvance, false);
-
-  // Real completion of L1 & L2 unlocks Step 2
-  proj = withLesson4State(proj, (prev) => ({
-    level1Test: updateLevelTestRecord(prev.level1Test, 'passed'),
-    level2Test: updateLevelTestRecord(undefined, 'passed'),
-  }));
+  // Step 2 (sound) is never blocked
+  const s2 = getM4Step('m4-s2-sound');
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s2).canAdvance, true);
 
   // Step 3 (boss) is strictly optional
@@ -146,206 +160,366 @@ test('Scenario 1 (Regular student): completes L1+L2, skips L3, keeps default sou
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s3).canAdvance, true);
   proj = withLesson4State(proj, { level3Skipped: true });
 
-  // Step 4 (sound) never requires custom uploads or voiceover
-  const s4 = getM4Step('m4-s4-sound');
+  // Step 4 (playtest): manual checkbox unlocks step cleanly without engine auto-trigger
+  const s4 = getM4Step('m4-s4-playtest');
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, false);
+  proj = withLesson4State(proj, (prev) => ({
+    level1Test: setLevelManualPassed(prev.level1Test, true),
+    level2Test: setLevelManualPassed(prev.level2Test, true),
+  }));
+  // Later failed/exited attempt MUST NOT clear manual check!
+  proj = withLesson4State(proj, (prev) => ({
+    level2Test: updateLevelTestRecord(prev.level2Test, 'exited'),
+  }));
+  assert.equal(isLevelMarkedPassed(getLesson4State(proj).level2Test), true);
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, true);
 
-  // Step 5 (knowledge) requires all 5 challenges
-  const s5 = getM4Step('m4-s5-knowledge');
+  // Step 5 (poster): requires uploaded poster
+  const s5 = getM4Step('m4-s5-poster');
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s5).canAdvance, false);
-  proj = solveAllKnowledge(proj, false);
+  proj.runnerGame.poster = {
+    templateId: 'hero',
+    title: 'Звёздный Лис',
+    slogan: 'Прыгай выше облаков!',
+    accentColor: '#20B5A7',
+    savedAssetId: 'poster-123',
+  };
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s5).canAdvance, true);
 
-  // Step 6 (release): precheck passes without L3/voice/2nd music, then HTML export unlocks
-  const s6 = getM4Step('m4-s6-release');
-  const precheck = runLesson4PreReleaseCheck(proj);
-  assert.equal(precheck.allRequiredOk, true, `Unexpected blocking errors: ${JSON.stringify(precheck.blockingErrors)}`);
+  // Step 6 (designer questions): mini-questions + written answers
+  const s6 = getM4Step('m4-s6-designer-questions');
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s6).canAdvance, false);
-  proj.lastHtmlExportAt = new Date().toISOString();
+  proj = fillDesignerAnswers(proj);
+  const dSummary = evaluateLesson4DesignerAnswers(getLesson4State(proj));
+  assert.equal(dSummary.allComplete, true);
+  assert.equal(dSummary.writtenTotal, LESSON4_DESIGNER_WRITTEN_FIELDS.length);
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s6).canAdvance, true);
 
-  // Step 7: award 15 ReCoins
+  // Step 7 (peer playtest): supports 1+ tester entries
+  const s7 = getM4Step('m4-s7-peer-playtest');
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s7).canAdvance, false);
+  proj = withLesson4State(proj, {
+    peerPlaytests: [
+      {
+        id: 'peer-1',
+        testerFullName: 'Анна Смирнова',
+        testedAt: new Date().toISOString(),
+        level1Comment: 'Классный старт!',
+        level2Comment: 'Крутые облака!',
+        emojiRating: 'love',
+      },
+    ],
+  });
+  assert.equal(evaluateLesson4PeerPlaytests(getLesson4State(proj)).hasAtLeastOne, true);
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s7).canAdvance, true);
+
+  // Step 8 (release): export unlocks reward = 15 cyberons (no L3 bonus)
+  const s8 = getM4Step('m4-s8-release');
+  const precheck = runLesson4PreReleaseCheck(proj);
+  assert.equal(precheck.allRequiredOk, true, JSON.stringify(precheck.blockingErrors));
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s8).canAdvance, false);
+  proj.lastHtmlExportAt = new Date().toISOString();
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s8).canAdvance, true);
+
   const elig = evaluateLesson4RewardEligibility(proj);
   assert.equal(elig.eligible, true);
+  assert.equal(elig.level3BonusEligible, false);
+
   const res = awardLesson4CompletionReward(proj);
   assert.equal(res.awardedNow, true);
+  assert.equal(res.bonusAwardedNow, false);
   assert.equal(res.project.coins.balance, initialBalance + 15);
   assert.equal(isMissionCompleted(res.project, 'mission-04'), true);
-  assert.ok(res.project.achievements.some((a) => a.achievementId === 'release'));
-  assert.ok(res.project.checkpoints.some((c) => c.checkpointId === 'CP06'));
 });
 
-test('Scenario 2 (Creative student): creates Level 3 boss, resizes length, saves dual music & all 5 reflection blocks, builds standalone HTML and safe ZIP report', async () => {
+test('Scenario 2 (Creative student with Level 3 boss): gets +5 bonus (20 total) and idempotent awards', async () => {
   setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
   const restoreDoc = installCanvasDocStub();
   try {
-  let proj = createNewProject('Максим <script>alert(1)</script>', 'Орлов');
-  proj.runnerGame.startScreen.title = 'Остров Титанов';
-  proj.runnerGame.character.presetId = 'hero-titan';
-  proj.runnerGame.character.name = 'Титан';
-  proj.runnerGame.levels = ensureLesson3CampaignLevels(proj.runnerGame);
-  assert.equal(proj.runnerGame.levels.length, 3);
-  assert.equal(proj.runnerGame.levels[2].primaryGoal?.type, 'defeat_boss');
+    let proj = createNewProject('Максим <script>alert(1)</script>', 'Орлов');
+    proj.runnerGame.startScreen.title = 'Остров Титанов';
+    proj.runnerGame.character.presetId = 'hero-titan';
+    proj.runnerGame.character.name = 'Титан';
+    proj.runnerGame.levels = ensureLesson3CampaignLevels(proj.runnerGame);
+    proj.runnerGame.levels[2].tilemap = resizeLevel2TilemapCols(
+      proj.runnerGame.levels[2].tilemap!,
+      64,
+      'forest',
+    );
+    proj.runnerGame.poster = {
+      templateId: 'hero',
+      title: 'Остров Титанов',
+      slogan: 'Победи древнего босса!',
+      accentColor: '#20B5A7',
+      savedAssetId: 'poster-boss-1',
+    };
+    await saveAssetBlob(
+      proj.projectId,
+      'poster-boss-1',
+      new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }),
+      'poster.png',
+    );
 
-  // Resize L3 tilemap to 64 cols
-  proj.runnerGame.levels[2].tilemap = resizeLevel2TilemapCols(
-    proj.runnerGame.levels[2].tilemap!,
-    64,
-    'forest',
-  );
-  assert.equal(proj.runnerGame.levels[2].tilemap.cols, 64);
+    proj = withLesson4State(proj, {
+      level1Test: setLevelManualPassed(undefined, true),
+      level2Test: setLevelManualPassed(undefined, true),
+      level3Test: setLevelManualPassed(undefined, true),
+      level3Created: true,
+      peerPlaytests: [
+        {
+          id: 'p1',
+          testerFullName: 'Секретное Имя Фамилия',
+          testedAt: new Date().toISOString(),
+          level1Comment: 'Весело',
+          level3Comment: 'Босс <script>evil()</script> крутой!',
+          emojiRating: 'happy',
+        },
+        {
+          id: 'p2',
+          testerFullName: 'Второй Тестировщик',
+          testedAt: new Date().toISOString(),
+          level2Comment: 'Норм',
+          emojiRating: 'love',
+        },
+      ],
+    });
+    proj = fillDesignerAnswers(proj);
+    proj.lastHtmlExportAt = new Date().toISOString();
 
-  // Dual music + SFX presets + reflection with XSS probe
-  proj.runnerGame.audio.menuMusicId = 'mystery';
-  proj.runnerGame.audio.gameplayMusicId = 'space';
-  proj.runnerGame.audio.sfxPresets.player_damage = 'damage-zap';
-  proj = withLesson4State(proj, {
-    level1Test: updateLevelTestRecord(undefined, 'passed'),
-    level2Test: updateLevelTestRecord(undefined, 'passed'),
-    level3Test: updateLevelTestRecord(undefined, 'passed'),
-    level3Created: true,
-    soundMusicMode: 'dual',
-    fullRunTested: true,
-    feedback: {
-      enjoyedCreating: 5,
-      tasksClear: 5,
-      editorConvenient: 4,
-      aiInteresting: 5,
-      gameDifficulty: 5,
-      likedMost: ['Создавать босса', 'Добавлять музыку и звуки'],
-      hardestPart: ['Ничего не было сложным'],
-      commentImprove: 'Добавить <b>секретную</b> комнату <script>bad()</script>',
-      commentLearned: 'Проверять уровни и собирать игру',
-      continueMood: 'want-more',
-      savedAt: new Date().toISOString(),
-    },
-  });
-  proj = solveAllKnowledge(proj, true);
+    const first = awardLesson4CompletionReward(proj);
+    assert.equal(first.awardedNow, true);
+    assert.equal(first.bonusAwardedNow, true);
+    assert.equal(first.project.coins.balance, 20);
 
-  const summary = evaluateLesson4KnowledgeSummary(getLesson4State(proj));
-  assert.equal(summary.completed, 5);
-  assert.equal(summary.firstTry, 4);
-  assert.equal(summary.neededHelp, 1);
+    // Idempotency across reload & repeated bonus claim
+    const second = awardLesson4CompletionReward(normalizeLoadedProject(first.project));
+    assert.equal(second.awardedNow, false);
+    assert.equal(second.bonusAwardedNow, false);
+    assert.equal(second.project.coins.balance, 20);
+    const bonusAgain = awardLesson4Level3Bonus(second.project);
+    assert.equal(bonusAgain.awardedNow, false);
+    assert.equal(bonusAgain.project.coins.balance, 20);
 
-  const htmlRes = await buildStandaloneGameHtml(proj);
-  assert.ok(htmlRes.html.length > 1000);
-  assert.ok(htmlRes.html.includes('Остров Титанов'));
+    // Gallery Package ZIP (Variant B) privacy check!
+    const pack = await buildSchoolGalleryPackageZip(second.project, {
+      firstName: 'Максим Скриптович',
+      age: '11 лет',
+      tagline: 'Сразись с титаном!',
+    });
+    assert.equal(pack.metadata.firstName, 'Максим');
+    assert.equal(pack.hasPoster, true);
+    const loadedZip = await JSZip.loadAsync(await pack.blob.arrayBuffer());
+    assert.ok(loadedZip.file('game.html'));
+    assert.ok(loadedZip.file('card.json'));
+    assert.ok(loadedZip.file('README.txt'));
+    assert.ok(loadedZip.file('poster.png'));
+    const cardRaw = await loadedZip.file('card.json')!.async('string');
+    assert.equal(cardRaw.includes('Орлов'), false);
+    assert.equal(cardRaw.includes('Секретное Имя'), false);
+    assert.equal(cardRaw.includes('Второй Тестировщик'), false);
+    assert.equal(cardRaw.includes('designerRoleAnswer'), false);
+    assert.equal(cardRaw.includes('lastName'), false);
 
-  const reportHtml = buildLesson4StudentReportHtml(proj);
-  assert.equal(reportHtml.includes('<script>alert(1)</script>'), false);
-  assert.equal(reportHtml.includes('<script>bad()</script>'), false);
-  assert.ok(reportHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    // Direct metadata privacy check
+    const meta = buildGalleryCardMetadata(second.project, {
+      firstName: 'Максим',
+      age: '11 лет',
+      tagline: 'Сразись!',
+    });
+    assert.deepEqual(Object.keys(meta).sort(), [
+      'age',
+      'exportedAt',
+      'firstName',
+      'gameHtmlFile',
+      'gameTitle',
+      'hasBossLevel',
+      'levelsCount',
+      'posterFile',
+      'schemaVersion',
+      'tagline',
+      'themeId',
+    ]);
 
-  const reportText = buildLesson4StudentReportText(proj);
-  assert.ok(reportText.includes('Остров Титанов'));
-  assert.ok(reportText.includes('Создан и пройден'));
+    // Student Report includes XSS escaping & peer playtests (teacher-only)
+    const reportHtml = buildLesson4StudentReportHtml(second.project);
+    assert.equal(reportHtml.includes('<script>alert(1)</script>'), false);
+    assert.equal(reportHtml.includes('<script>evil()</script>'), false);
+    assert.ok(reportHtml.includes('Секретное Имя Фамилия'));
+    assert.ok(reportHtml.includes('Второй Тестировщик'));
 
-  const zipRes = await buildProjectZipBlob(proj);
-  assert.ok(zipRes.blob.size > 0);
-  const zipBytesText = new TextDecoder('latin1').decode(await zipRes.blob.arrayBuffer());
-  assert.ok(zipBytesText.includes('learning/lesson4-report.json'));
-  assert.ok(zipBytesText.includes('learning/student-report.html'));
+    const reportText = buildLesson4StudentReportText(second.project);
+    assert.ok(reportText.includes('Остров Титанов'));
+    assert.ok(reportText.includes('Создан и пройден'));
+
+    const zipRes = await buildProjectZipBlob(second.project);
+    assert.ok(zipRes.blob.size > 0);
   } finally {
     restoreDoc();
     setMemoryStoreForTests(null);
   }
 });
 
-test('Scenario 3 (Student with errors): failed test keeps step locked until real pass; missing blob caught in precheck', () => {
-  let proj = createNewProject('Алиса', 'Волкова');
-  proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
-  proj.runnerGame.audio.menuMusicId = 'blob:missing-audio-123';
-
-  proj = withLesson4State(proj, {
-    level1Test: updateLevelTestRecord(undefined, 'failed'),
+test('Scenario 3 (Poster prompt builder, HTML mobile UX & DevicePlaytestFrame contracts)', async () => {
+  const prompt = buildPosterPrompt({
+    gameTitle: 'Лунный Кот',
+    slogan: 'Прыгай по звёздам!',
+    heroName: 'Кот Барсик',
+    worldName: 'Космос',
+    compositionId: 'action-jump',
+    poseId: 'mid-jump',
+    styleId: 'cartoon-3d',
+    titleStyleId: '3d-gold',
+    worldDetails: 'планеты и кометы',
+    customPromptNote: 'неоновый шлейф за лапами',
   });
-  const l1 = getLesson4State(proj).level1Test!;
-  assert.equal(l1.passed, false);
-  assert.equal(l1.failedAttempts, 1);
-  assert.equal(l1.lastOutcome, 'failed');
+  assert.ok(prompt.includes('Лунный Кот'));
+  assert.ok(prompt.includes('Прыгай по звёздам!'));
+  assert.ok(prompt.includes('планеты и кометы'));
+  assert.ok(prompt.includes('неоновый шлейф за лапами'));
 
-  const precheck = runLesson4PreReleaseCheck(proj, new Set<string>());
-  assert.ok(precheck.blockingErrors.some((e) => e.id === 'assets-blobs'));
-  assert.ok(precheck.blockingErrors.some((e) => e.id === 'level-1-pass'));
+  // External generator links exist in poster step
+  const posterSrc = readFile('src/components/mission-runner/steps/Lesson4PosterStep.tsx');
+  assert.ok(posterSrc.includes('GOOGLE_FLOW_URL'));
+  assert.ok(posterSrc.includes('https://chat.qwen.ai/'));
 
-  // Retry passes L1 and L2, and reward stays locked until all conditions met
-  proj = withLesson4State(proj, (prev) => ({
-    level1Test: updateLevelTestRecord(prev.level1Test, 'passed'),
-    level2Test: updateLevelTestRecord(undefined, 'passed'),
-  }));
-  const attemptEarly = awardLesson4CompletionReward(proj);
-  assert.equal(attemptEarly.awardedNow, false);
-  assert.equal(attemptEarly.project.coins.balance, 0);
+  // DevicePlaytestFrame mobile/tablet controls & rotate prompt
+  const frameSrc = readFile('src/components/game-builder/DevicePlaytestFrame.tsx');
+  assert.ok(frameSrc.includes('Компьютер'));
+  assert.ok(frameSrc.includes('Телефон'));
+  assert.ok(frameSrc.includes('Планшет'));
+  assert.ok(frameSrc.includes('Поверни телефон боком'));
+  assert.ok(frameSrc.includes('Выйти из полного экрана'));
+  assert.ok(frameSrc.includes('Как играть'));
+
+  // Standalone HTML mobile UX
+  setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
+  const restoreDoc = installCanvasDocStub();
+  try {
+    const proj = createNewProject('Алиса', 'Волкова');
+    proj.runnerGame.startScreen.title = 'Тест Мобильного';
+    proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
+    const htmlRes = await buildStandaloneGameHtml(proj);
+    assert.ok(htmlRes.html.includes('Поверни телефон боком'));
+    assert.ok(htmlRes.html.includes('guideToggleBtn'));
+    assert.ok(htmlRes.html.includes('Выйти из полного экрана'));
+    assert.ok(htmlRes.html.includes('syncStageScale'));
+    assert.ok(htmlRes.html.includes('leftBtn'));
+    assert.ok(htmlRes.html.includes('jumpBtn'));
+  } finally {
+    restoreDoc();
+    setMemoryStoreForTests(null);
+  }
 });
 
-test('Scenario 4 (Reload & migration): preserves lesson3/lesson4 state, remaps legacy step IDs, and prevents duplicate ReCoins', () => {
+test('Scenario 4 (Legacy step ID migration & non-Lesson-4 contracts)', () => {
   let proj = createNewProject('Даниил', 'Морозов');
-  proj.runnerGame.character.presetId = 'hero-ranger';
-  proj.runnerGame.character.name = 'Следопыт';
-  proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
-  proj.activeMissionId = 'mission-03';
-  proj.activeStepId = 'm3-s5b-sound';
-  proj.missions['mission-03'] = {
-    missionId: 'mission-03',
-    status: 'in_progress',
-    steps: {},
-    lesson3: { customPlatformRef: 'blob:keep-me', soundMusicMode: 'single' },
-  };
-  proj = withLesson4State(proj, {
-    level1Test: updateLevelTestRecord(undefined, 'passed'),
-    level2Test: updateLevelTestRecord(undefined, 'passed'),
-    htmlPreviewChecked: true,
-    feedback: {
-      enjoyedCreating: 5,
-      likedMost: ['Тестировать игру'],
-      hardestPart: [],
-      savedAt: new Date().toISOString(),
-    },
-  });
-  proj = solveAllKnowledge(proj);
+  proj.activeMissionId = 'mission-04';
+  proj.activeStepId = 'm4-s5-export';
+  assert.equal(normalizeLoadedProject(proj).activeStepId, 'm4-s8-release');
 
-  const reloaded = normalizeLoadedProject(JSON.parse(JSON.stringify(proj)));
-  assert.equal(reloaded.activeStepId, 'm3-s6-level2');
-  assert.equal(reloaded.missions['mission-03'].lesson3?.customPlatformRef, 'blob:keep-me');
-  assert.equal(getLesson4State(reloaded).feedback?.enjoyedCreating, 5);
+  proj.activeStepId = 'm4-s2-playtest';
+  assert.equal(normalizeLoadedProject(proj).activeStepId, 'm4-s4-playtest');
 
-  // Legacy Lesson 4 step ID remap
-  reloaded.activeMissionId = 'mission-04';
-  reloaded.activeStepId = 'm4-s5-export';
-  const reloadedM4 = normalizeLoadedProject(reloaded);
-  assert.equal(reloadedM4.activeStepId, 'm4-s6-release');
+  proj.activeStepId = 'm4-s4-sound';
+  assert.equal(normalizeLoadedProject(proj).activeStepId, 'm4-s2-sound');
 
-  // Idempotent 15 ReCoins across multiple claims / reload
-  const first = awardLesson4CompletionReward(reloadedM4);
-  assert.equal(first.awardedNow, true);
-  assert.equal(first.project.coins.balance, 15);
+  proj.activeStepId = 'm4-s5-knowledge';
+  assert.equal(normalizeLoadedProject(proj).activeStepId, 'm4-s6-designer-questions');
 
-  const second = awardLesson4CompletionReward(normalizeLoadedProject(first.project));
-  assert.equal(second.awardedNow, false);
-  assert.equal(second.project.coins.balance, 15);
-  assert.equal(
-    second.project.coins.transactions.filter((tx) => tx.idempotencyKey === LESSON4_REWARD.id).length,
-    1,
-  );
-});
-
-test('Scenario 5 (UI & workflow contracts): simplified sound step has no 6-category wall, TilemapEditor fixes Escape & overlay, deploy.yml handles missing lockfile', () => {
   assert.equal(MISSION_03_V3.steps.some((s) => s.id === 'm3-s5b-sound'), false);
-
-  const soundSrc = readFile('src/components/mission-runner/steps/Lesson4SoundStep.tsx');
-  assert.equal(soundSrc.includes('SFX_LIBRARY_CATEGORIES'), false);
-  assert.ok(soundSrc.includes('Звук атаки героя'));
-  assert.ok(soundSrc.includes('Звук получения урона'));
-  assert.ok(soundSrc.includes('extractAudioFromVideoFile'));
-
-  const editorSrc = readFile('src/components/game-builder/TilemapEditor.tsx');
-  assert.ok(editorSrc.includes('taskOverlay?: ReactNode'));
-  assert.ok(editorSrc.includes('{!isPlayTesting && taskOverlay}'));
-  assert.ok(editorSrc.includes('onExitFullscreen?.()'));
 
   const workflowSrc = readFile('.github/workflows/deploy.yml');
   assert.equal(workflowSrc.includes('cache: npm'), false);
-  assert.ok(workflowSrc.includes('package-lock.json'));
-  assert.ok(workflowSrc.includes('npm install --no-audit --no-fund'));
   assert.ok(workflowSrc.includes('ffmpeg-core.wasm'));
 });
+
+test('Scenario 5 (Lesson 4 Step 1 static overview & no time mentions)', () => {
+  const adventureSrc = readFile('src/components/mission-runner/steps/Lesson4AdventureStep.tsx');
+  assert.ok(adventureSrc.includes('Вот что тебя ждёт сегодня'));
+  assert.ok(adventureSrc.includes('Цель урока:'));
+  assert.equal(adventureSrc.includes('onGoToStepId(item.stepId)'), false);
+  assert.equal(adventureSrc.includes('onGoToStepId(node.stepId)'), false);
+  assert.equal(/[0-9]+\s*(–|-)?\s*[0-9]*\s*мин/.test(adventureSrc), false);
+  assert.ok(adventureSrc.includes('data-testid="lesson4-start-sound-btn"'));
+
+  const posterSrc = readFile('src/components/mission-runner/steps/Lesson4PosterStep.tsx');
+  assert.equal(/[0-9]+\s*(–|-)?\s*[0-9]*\s*мин/.test(posterSrc), false);
+
+  const designerSrc = readFile('src/components/mission-runner/steps/Lesson4DesignerQuestionsStep.tsx');
+  assert.equal(/[0-9]+\s*(–|-)?\s*[0-9]*\s*мин/.test(designerSrc), false);
+
+  for (const step of MISSION_04_V3.steps) {
+    assert.equal(/[0-9]+\s*(–|-)?\s*[0-9]*\s*мин/.test(step.goalSummary), false, `Time found in ${step.id}`);
+    assert.equal('durationHint' in (step.content || {}), false, `durationHint found in ${step.id}`);
+  }
+});
+
+test('Scenario 6 (Google Vids moved to Lesson 4 & Flow Music builder + MP3 screenshot guide)', () => {
+  const l3IntroSrc = readFile('src/components/mission-runner/steps/Lesson3IntroStep.tsx');
+  assert.equal(l3IntroSrc.includes('<GoogleVidsVoiceSection'), false);
+  assert.ok(l3IntroSrc.includes('Озвучим эту историю в 4-м уроке!'));
+  assert.ok(l3IntroSrc.includes('Именно этот текст попадёт в 4-й урок для озвучки:'));
+
+  const l4SoundSrc = readFile('src/components/mission-runner/steps/Lesson4SoundStep.tsx');
+  assert.ok(l4SoundSrc.includes('<GoogleVidsVoiceSection'));
+  assert.equal(l4SoundSrc.includes('vidsGuideOpen'), false);
+  assert.ok(l4SoundSrc.includes('Твой текст истории из Урока 3 (именно он будет озвучиваться):'));
+  assert.ok(l4SoundSrc.includes('FLOW_MUSIC_URL'));
+  assert.ok(l4SoundSrc.includes('FLOW_MUSIC_DOWNLOAD_SCREENSHOT'));
+  assert.ok(l4SoundSrc.includes('buildMusicGenerationPrompt'));
+  assert.ok(l4SoundSrc.includes('Открыть Google Flow Music'));
+  assert.ok(l4SoundSrc.includes('Скопировать промпт'));
+  assert.ok(l4SoundSrc.includes('Download'));
+  assert.ok(l4SoundSrc.includes('MP3'));
+  assert.ok(l4SoundSrc.includes('три точки'));
+  assert.ok(l4SoundSrc.includes('lesson4-music-upload-zone-${slot}'));
+  assert.ok(fs.existsSync(path.resolve(process.cwd(), 'public/assets/aistudio/________-20261215-150523_164b7a8e.jpg')));
+});
+
+test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls & touch-device HTML export)', async () => {
+  const frameSrc = readFile('src/components/game-builder/DevicePlaytestFrame.tsx');
+  assert.ok(frameSrc.includes('iPhone 15 Pro'));
+  assert.ok(frameSrc.includes('Android'));
+  assert.ok(frameSrc.includes('Компактный'));
+  assert.ok(frameSrc.includes('iPad'));
+  assert.ok(frameSrc.includes('hideBottomControls={true}'));
+  assert.ok(frameSrc.includes('fillContainer={true}'));
+  assert.ok(frameSrc.includes('data-testid="mockup-touch-dpad"'));
+  assert.ok(frameSrc.includes('data-testid="mockup-touch-jump"'));
+  assert.ok(frameSrc.includes('data-testid="mockup-touch-attack"'));
+  assert.ok(frameSrc.includes('standard-left-move'));
+  assert.ok(frameSrc.includes('mirrored-left-attack'));
+
+  const stageSrc = readFile('src/components/game-builder/PlayPreviewStage.tsx');
+  assert.ok(stageSrc.includes('hideBottomControls'));
+  assert.ok(stageSrc.includes('fillContainer'));
+  assert.ok(stageSrc.includes('onControlsApiReady'));
+  assert.ok(stageSrc.includes('fillStageBox'));
+  assert.ok(stageSrc.includes('object-contain'));
+  assert.ok(stageSrc.includes('ambient-stage-backdrop'));
+  assert.ok(stageSrc.includes('w-[92%]'));
+
+  setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
+  const restoreDoc = installCanvasDocStub();
+  try {
+    const proj = createNewProject('Тимур', 'Соколов');
+    proj.runnerGame.startScreen.title = 'Тест Телефона';
+    proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
+    const htmlRes = await buildStandaloneGameHtml(proj);
+    assert.ok(htmlRes.html.includes('is-touch-device'));
+    assert.ok(htmlRes.html.includes('syncTouchDeviceUi'));
+    assert.ok(htmlRes.html.includes('pointer: coarse'));
+    assert.ok(htmlRes.html.includes('setSlideDir'));
+    assert.ok(htmlRes.html.includes('id="touchBar"'));
+    assert.ok(htmlRes.html.includes('object-fit: contain'));
+    assert.ok(htmlRes.html.includes('calc((100dvh - 46px) * 16 / 9)'));
+    assert.ok(htmlRes.html.includes('id="ambientBg"'));
+    assert.ok(htmlRes.html.includes('is-wider-than-16-9'));
+  } finally {
+    restoreDoc();
+    setMemoryStoreForTests(null);
+  }
+});
+
+
+

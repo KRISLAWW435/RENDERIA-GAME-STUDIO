@@ -95,8 +95,11 @@ import { Lesson3PanoramaStep } from './steps/Lesson3PanoramaStep';
 import { Lesson3SoundStep } from './steps/Lesson3SoundStep';
 import { Lesson4AdventureStep } from './steps/Lesson4AdventureStep';
 import { Lesson4BossLevelStep } from './steps/Lesson4BossLevelStep';
+import { Lesson4DesignerQuestionsStep } from './steps/Lesson4DesignerQuestionsStep';
 import { Lesson4KnowledgeStep } from './steps/Lesson4KnowledgeStep';
+import { Lesson4PeerPlaytestStep } from './steps/Lesson4PeerPlaytestStep';
 import { Lesson4PlaytestStep } from './steps/Lesson4PlaytestStep';
+import { Lesson4PosterStep } from './steps/Lesson4PosterStep';
 import { Lesson4ReflectionStep } from './steps/Lesson4ReflectionStep';
 import { Lesson4ReleaseStep } from './steps/Lesson4ReleaseStep';
 import { Lesson4SoundStep } from './steps/Lesson4SoundStep';
@@ -2548,6 +2551,10 @@ export function MissionRunner({
             saveStatus={saveStatus}
             onSaveProjectNow={onSaveProjectNow}
             onUpdateProject={onUpdateProject}
+            onOpenStartScreenEditor={() => {
+              setActiveTool('start-screen');
+              setToolsModalOpen(true);
+            }}
           />
         )}
 
@@ -2566,6 +2573,27 @@ export function MissionRunner({
 
         {currentStep.interactionType === 'lesson4-sound' && (
           <Lesson4SoundStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-poster' && (
+          <Lesson4PosterStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-designer-questions' && (
+          <Lesson4DesignerQuestionsStep
+            project={project}
+            onUpdateProject={onUpdateProject}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-peer-playtest' && (
+          <Lesson4PeerPlaytestStep
             project={project}
             onUpdateProject={onUpdateProject}
           />
@@ -2590,6 +2618,8 @@ export function MissionRunner({
             onExportZip={onExportZip}
             onOpenPoster={() => setPosterOpen(true)}
             onOpenCodeLab={() => setCodeLabOpen(true)}
+            onPlayGame={onPlayGame}
+            onBackToDashboard={onBackToDashboard}
           />
         )}
 

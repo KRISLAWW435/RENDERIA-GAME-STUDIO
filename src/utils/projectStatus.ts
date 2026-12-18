@@ -49,11 +49,15 @@ export function isMissionCompleted(project: Project, missionId: string): boolean
     return st === 'self_checked' || st === 'approved';
   }
   if (missionId === 'mission-04') {
-    const st = m?.steps?.['m4-s7-reflection']?.status;
+    const st = m?.steps?.['m4-s8-release']?.status;
+    const legacySt = m?.steps?.['m4-s7-reflection']?.status;
     return Boolean(
       m?.lesson4?.completedAt ||
+        m?.lesson4?.rewardClaimedAt ||
         st === 'self_checked' ||
         st === 'approved' ||
+        legacySt === 'self_checked' ||
+        legacySt === 'approved' ||
         m?.steps?.['m4-s6-mentor']?.status === 'approved',
     );
   }

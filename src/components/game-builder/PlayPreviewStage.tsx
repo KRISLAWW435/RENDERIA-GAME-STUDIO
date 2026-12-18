@@ -39,6 +39,13 @@ import { GameIntroOverlay } from './GameIntroOverlay';
 import { GameUiStageOverlay } from './GameUiStageOverlay';
 import { MissionBriefingOverlay } from './MissionBriefingOverlay';
 
+export interface PlayPreviewControlsApi {
+  setControl: (dir: 'left' | 'right', active: boolean) => void;
+  jump: () => void;
+  attack: () => void;
+  togglePause: () => void;
+}
+
 interface PlayPreviewStageProps {
   project: Project;
   activeLevelIndex: number;
@@ -51,9 +58,13 @@ interface PlayPreviewStageProps {
   fullscreenOnly?: boolean;
   editorPlaytestMinimal?: boolean;
   standaloneFullscreen?: boolean;
+  fillContainer?: boolean;
   hideToolbarControls?: boolean;
+  hideBottomControls?: boolean;
+  suppressPortraitOverlay?: boolean;
   previewPhaseCommand?: { phase: 'menu' | 'intro' | 'level'; nonce: number } | null;
   onLaunchPhaseChange?: (phase: 'menu' | 'intro' | 'level') => void;
+  onControlsApiReady?: (api: PlayPreviewControlsApi | null) => void;
   onExitEditorPlaytest?: () => void;
   onCloseFullscreen?: () => void;
   onModeChange?: (isPlaying: boolean) => void;
@@ -97,9 +108,13 @@ export function PlayPreviewStage({
   fullscreenOnly = false,
   editorPlaytestMinimal = false,
   standaloneFullscreen = false,
+  fillContainer = false,
   hideToolbarControls = false,
+  hideBottomControls = false,
+  suppressPortraitOverlay = false,
   previewPhaseCommand = null,
   onLaunchPhaseChange,
+  onControlsApiReady,
   onExitEditorPlaytest,
   onCloseFullscreen,
   onModeChange,
@@ -119,6 +134,8 @@ export function PlayPreviewStage({
   onLevelCompletedRef.current = onLevelCompleted;
   const onEngineSnapshotRef = useRef(onEngineSnapshot);
   onEngineSnapshotRef.current = onEngineSnapshot;
+  const onControlsApiReadyRef = useRef(onControlsApiReady);
+  onControlsApiReadyRef.current = onControlsApiReady;
   const onPlayProgressRef = useRef(onPlayProgress);
   onPlayProgressRef.current = onPlayProgress;
   const onLaunchPhaseChangeRef = useRef(onLaunchPhaseChange);
@@ -134,6 +151,8 @@ export function PlayPreviewStage({
   const [levelSelectContext, setLevelSelectContext] = useState<'menu' | 'ingame'>('menu');
 
   const [stageScale, setStageScale] = useState(1);
+  const [fillStageBox, setFillStageBox] = useState<{ width: number; height: number } | null>(null);
+  const [containerAspect, setContainerAspect] = useState<'wider' | 'taller' | 'exact'>('exact');
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(fullscreenOnly);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
@@ -173,22 +192,58 @@ export function PlayPreviewStage({
   }, [defaultShowSafeZones, allowDebugToggles]);
 
   // Measure 16:9 stage container width so DOM CTA overlay matches 960x540 Canvas coordinates 1:1
+  // When fillContainer is true, compute the exact inscribed 16:9 box from containerRef so ultra-wide/tall screens never stretch the canvas.
   useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
+    const targetEl = fillContainer || standaloneFullscreen ? containerRef.current : stageRef.current;
+    if (!targetEl) return;
     const updateScale = () => {
-      const w = el.clientWidth;
-      if (w > 0) setStageScale(w / LOGICAL_STAGE_WIDTH);
+      const cw = targetEl.clientWidth;
+      const ch = targetEl.clientHeight;
+      const targetRatio = LOGICAL_STAGE_WIDTH / LOGICAL_STAGE_HEIGHT;
+      if (fillContainer || standaloneFullscreen) {
+        if (cw > 0 && ch > 0) {
+          const ratio = cw / ch;
+          setContainerAspect(
+            ratio > targetRatio + 0.02
+              ? 'wider'
+              : ratio < targetRatio - 0.02
+                ? 'taller'
+                : 'exact',
+          );
+        }
+      }
+      if (fillContainer) {
+        if (cw > 0 && ch > 0) {
+          let w = cw;
+          let h = cw / targetRatio;
+          if (h > ch) {
+            h = ch;
+            w = ch * targetRatio;
+          }
+          const nextW = Math.floor(w);
+          const nextH = Math.floor(h);
+          setFillStageBox((prev) =>
+            prev && prev.width === nextW && prev.height === nextH
+              ? prev
+              : { width: nextW, height: nextH },
+          );
+          setStageScale(w / LOGICAL_STAGE_WIDTH);
+        }
+      } else {
+        setFillStageBox(null);
+        const w = stageRef.current?.clientWidth || 0;
+        if (w > 0) setStageScale(w / LOGICAL_STAGE_WIDTH);
+      }
     };
     updateScale();
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(updateScale);
-      ro.observe(el);
+      ro.observe(targetEl);
       return () => ro.disconnect();
     }
     window.addEventListener('resize', updateScale);
     return () => window.removeEventListener('resize', updateScale);
-  }, [isFullscreenPlay]);
+  }, [fillContainer, standaloneFullscreen, isFullscreenPlay]);
 
   // Sync Escape key & native browser fullscreen exit
   useEffect(() => {
@@ -399,6 +454,38 @@ export function PlayPreviewStage({
     return map;
   }, [blobUrls, presetUrls, project.runnerGame]);
 
+  // Proportionally enlarged ambient background behind the crisp 16:9 stage on non-16:9 screens
+  const ambientBgUrl = useMemo(() => {
+    if (!fillContainer && !standaloneFullscreen) return '';
+    const cfg = project.runnerGame;
+    const refs: (string | undefined)[] =
+      introScreenOpen && snap.mode === 'menu'
+        ? [
+            cfg.introStory?.backgroundAssetId,
+            cfg.startScreen.startScreenArtworkRef,
+            cfg.startScreen.backgroundRef,
+          ]
+        : snap.mode === 'menu'
+          ? [cfg.startScreen.startScreenArtworkRef, cfg.startScreen.backgroundRef]
+          : [
+              cfg.levels[snap.levelIndex]?.backgroundRef,
+              cfg.startScreen.backgroundRef,
+              cfg.startScreen.startScreenArtworkRef,
+            ];
+    for (const ref of refs) {
+      if (ref && assetUrlMap[ref]) return assetUrlMap[ref];
+    }
+    return '';
+  }, [
+    assetUrlMap,
+    fillContainer,
+    introScreenOpen,
+    project.runnerGame,
+    snap.levelIndex,
+    snap.mode,
+    standaloneFullscreen,
+  ]);
+
   // Verify explicitly that uploaded user assets exist (never silently mask broken blob refs)
   const missingUserAssets = useMemo(() => {
     if (!blobsLoaded) return [];
@@ -539,7 +626,14 @@ export function PlayPreviewStage({
       },
     });
     engineRef.current = engine;
+    onControlsApiReadyRef.current?.({
+      setControl: (dir, active) => engine.setControl?.(dir, active),
+      jump: () => engine.jump(),
+      attack: () => engine.attack?.(),
+      togglePause: () => engine.togglePause(),
+    });
     return () => {
+      onControlsApiReadyRef.current?.(null);
       introVoice.stop();
       engine.destroy();
       engineRef.current = null;
@@ -730,16 +824,51 @@ export function PlayPreviewStage({
     <div
       ref={containerRef}
       className={
-        standaloneFullscreen
-          ? 'w-full h-full flex items-center justify-center bg-[#091318] overflow-hidden'
-          : editorPlaytestMinimal
-            ? 'w-full h-full flex flex-col items-center justify-center'
-            : isFullscreenPlay
-              ? 'fixed inset-0 z-50 bg-[#0E1B20] flex flex-col items-center justify-center p-2 sm:p-4 gap-2.5'
-              : 'space-y-3'
+        fillContainer
+          ? 'relative w-full h-full flex items-center justify-center bg-[#091318] overflow-hidden'
+          : standaloneFullscreen
+            ? 'relative w-full h-full flex items-center justify-center bg-[#091318] overflow-hidden'
+            : editorPlaytestMinimal
+              ? 'w-full h-full flex flex-col items-center justify-center'
+              : isFullscreenPlay
+                ? 'fixed inset-0 z-50 bg-[#0E1B20] flex flex-col items-center justify-center p-2 sm:p-4 gap-2.5'
+                : 'space-y-3'
       }
     >
-      {isFullscreenPlay && !editorPlaytestMinimal && !standaloneFullscreen && (
+      {/* Proportionally enlarged ambient background (no stretching, leaves subtle dark margin on extreme edges) */}
+      {ambientBgUrl && (fillContainer || standaloneFullscreen) && containerAspect !== 'exact' && (
+        <div
+          aria-hidden="true"
+          data-testid="ambient-stage-backdrop"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
+        >
+          <img
+            src={ambientBgUrl}
+            alt=""
+            className={
+              containerAspect === 'wider'
+                ? 'w-[92%] h-full object-cover object-center blur-[2.5px] brightness-[0.82] saturate-[1.05]'
+                : 'w-full h-[92%] object-cover object-center blur-[2.5px] brightness-[0.82] saturate-[1.05]'
+            }
+            style={
+              containerAspect === 'wider'
+                ? {
+                    WebkitMaskImage:
+                      'linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%)',
+                    maskImage:
+                      'linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%)',
+                  }
+                : {
+                    WebkitMaskImage:
+                      'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
+                    maskImage:
+                      'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
+                  }
+            }
+          />
+        </div>
+      )}
+      {isFullscreenPlay && !editorPlaytestMinimal && !standaloneFullscreen && !fillContainer && (
         <div className="w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] flex flex-wrap items-center justify-between gap-2 text-white">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-display font-extrabold text-sm sm:text-base truncate">
@@ -795,7 +924,7 @@ export function PlayPreviewStage({
       )}
 
       {/* Stage Controls (hidden in minimal editor playtest, standalone fullscreen, or embedded Lesson 3 launch preview) */}
-      {!editorPlaytestMinimal && !standaloneFullscreen && !hideToolbarControls && (
+      {!editorPlaytestMinimal && !standaloneFullscreen && !fillContainer && !hideToolbarControls && (
       <div
         className={
           isFullscreenPlay
@@ -899,14 +1028,25 @@ export function PlayPreviewStage({
       {/* 16:9 Canvas Stage */}
       <div
         ref={stageRef}
+        style={
+          fillContainer && fillStageBox
+            ? { width: `${fillStageBox.width}px`, height: `${fillStageBox.height}px` }
+            : undefined
+        }
         className={
-          standaloneFullscreen
-            ? 'relative aspect-video w-[min(100vw,calc(100dvh*16/9))] h-[min(100dvh,calc(100vw*9/16))] max-w-full max-h-full overflow-hidden bg-[#091318] select-none'
-            : editorPlaytestMinimal
-              ? 'relative aspect-video w-full max-w-[min(98vw,calc((100dvh-28px)*16/9))] rounded-2xl overflow-hidden border border-white/15 bg-[#1D2D34] shadow-2xl select-none'
-              : isFullscreenPlay
-                ? 'relative aspect-video w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] rounded-2xl overflow-hidden border-2 border-white/25 bg-[#1D2D34] shadow-2xl select-none'
-                : 'relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#1D2D34] shadow-md select-none'
+          fillContainer
+            ? `relative z-10 shrink-0 overflow-hidden bg-[#091318] select-none ${
+                ambientBgUrl && containerAspect !== 'exact' ? 'shadow-[0_0_28px_rgba(0,0,0,0.45)]' : ''
+              }`
+            : standaloneFullscreen
+              ? `relative z-10 aspect-video w-[min(100vw,calc(100dvh*16/9))] h-[min(100dvh,calc(100vw*9/16))] max-w-full max-h-full overflow-hidden bg-[#091318] select-none ${
+                  ambientBgUrl && containerAspect !== 'exact' ? 'shadow-[0_0_28px_rgba(0,0,0,0.45)]' : ''
+                }`
+              : editorPlaytestMinimal
+                ? 'relative aspect-video w-full max-w-[min(98vw,calc((100dvh-28px)*16/9))] rounded-2xl overflow-hidden border border-white/15 bg-[#1D2D34] shadow-2xl select-none'
+                : isFullscreenPlay
+                  ? 'relative aspect-video w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] rounded-2xl overflow-hidden border-2 border-white/25 bg-[#1D2D34] shadow-2xl select-none'
+                  : 'relative aspect-video w-full rounded-2xl overflow-hidden border-2 border-[#DFE9E7] bg-[#1D2D34] shadow-md select-none'
         }
       >
         {editorPlaytestMinimal && onExitEditorPlaytest && (snap.mode === 'playing' || snap.mode === 'paused') && (
@@ -957,7 +1097,7 @@ export function PlayPreviewStage({
           height={LOGICAL_STAGE_HEIGHT}
           tabIndex={0}
           onPointerDown={() => canvasRef.current?.focus({ preventScroll: true })}
-          className="w-full h-full block touch-none select-none outline-none focus-visible:ring-2 focus-visible:ring-[#20B5A7]"
+          className="w-full h-full block object-contain touch-none select-none outline-none focus-visible:ring-2 focus-visible:ring-[#20B5A7]"
         />
 
         {/* Safe zone guidelines in menu edit mode */}
@@ -1094,7 +1234,7 @@ export function PlayPreviewStage({
         )}
 
         {/* Portrait Mobile Landscape Recommendation Overlay */}
-        {isPortraitMobile && !portraitDismissed && (
+        {isPortraitMobile && !portraitDismissed && !suppressPortraitOverlay && (
           <div className="absolute inset-0 z-30 bg-[#1B2C33]/88 text-white flex flex-col items-center justify-center p-5 text-center gap-2.5">
             <Smartphone className="w-8 h-8 text-[#F3C54A] rotate-90" />
             <div className="font-display font-extrabold text-sm sm:text-base max-w-xs">
@@ -1321,8 +1461,8 @@ export function PlayPreviewStage({
         )}
       </div>
 
-      {/* Touch & Keyboard Controls (hidden in minimal editor playtest or standalone fullscreen mode) */}
-      {!editorPlaytestMinimal && !standaloneFullscreen && (
+      {/* Touch & Keyboard Controls (hidden in minimal editor playtest, standalone fullscreen, or device mockup mode) */}
+      {!editorPlaytestMinimal && !standaloneFullscreen && !hideBottomControls && (
       <div
         className={
           isFullscreenPlay

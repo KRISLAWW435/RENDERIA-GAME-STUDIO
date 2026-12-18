@@ -451,7 +451,7 @@ test('FFmpeg load failures return friendly engine-unavailable error without bloc
     voiceEnabled: false,
   };
   const mission4 = getMissionById('mission-04');
-  const soundStep = mission4.steps.find((s) => s.id === 'm4-s4-sound')!;
+  const soundStep = mission4.steps.find((s) => s.id === 'm4-s2-sound')!;
   assert.equal(evaluateStepRequirements(proj, mission4, soundStep).canAdvance, true);
 });
 

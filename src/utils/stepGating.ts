@@ -5,8 +5,11 @@ import { validateFullGameBrief } from './gameBriefValidation';
 import { analyzePlatformerPassability } from './platformerPassability';
 import { isLesson2Completed } from './projectStatus';
 import {
+  evaluateLesson4DesignerAnswers,
   evaluateLesson4KnowledgeSummary,
+  evaluateLesson4PeerPlaytests,
   getLesson4State,
+  isLevelMarkedPassed,
   runLesson4PreReleaseCheck,
 } from '../data/lesson4Config';
 
@@ -922,18 +925,20 @@ export function evaluateStepRequirements(
 
   if (step.interactionType === 'lesson4-playtest') {
     const l4 = getLesson4State(project);
-    const l1Passed = Boolean(l4.level1Test?.passed);
-    const l2Passed = Boolean(l4.level2Test?.passed);
+    const l1Passed = isLevelMarkedPassed(l4.level1Test);
+    const l2Passed = isLevelMarkedPassed(l4.level2Test);
     const items: DirectorChecklistItem[] = [
       {
         id: 'l4-l1-passed',
-        label: 'Уровень 1 реально пройден в тесте до финиша',
+        label: 'Уровень 1 отмечен пройденным',
         done: l1Passed,
+        manual: true,
       },
       {
         id: 'l4-l2-passed',
-        label: 'Уровень 2 реально пройден в тесте до финиша',
+        label: 'Уровень 2 отмечен пройденным',
         done: l2Passed,
+        manual: true,
       },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
@@ -946,6 +951,7 @@ export function evaluateStepRequirements(
 
   if (step.interactionType === 'lesson4-boss-level') {
     const hasL3 = (project.runnerGame.levels || []).length >= 3;
+    const l3Passed = isLevelMarkedPassed(getLesson4State(project).level3Test);
     return {
       canAdvance: true,
       missingItems: [],
@@ -953,8 +959,10 @@ export function evaluateStepRequirements(
         {
           id: 'l4-boss-optional',
           label: hasL3
-            ? 'Уровень 3 с боссом создан (дополнительно)'
-            : 'Дополнительный шаг — можно создать Уровень 3 или пропустить',
+            ? l3Passed
+              ? 'Уровень 3 с боссом создан и пройден (+5 киберонов)'
+              : 'Уровень 3 создан — отметь пройденным для бонуса +5 киберонов'
+            : 'Дополнительный шаг — можно создать Уровень 3 (+5) или пропустить',
           done: hasL3 || Boolean(getLesson4State(project).level3Skipped),
         },
       ],
@@ -969,8 +977,72 @@ export function evaluateStepRequirements(
       checklistItems: [
         {
           id: 'l4-sound-ok',
-          label: 'Музыка, озвучка (доп.) и 2 звуковых эффекта проверены',
+          label: 'Музыка, озвучка (доп.) и звуковые эффекты проверены',
           done: Boolean(l4.soundReviewed || project.runnerGame.audio?.menuMusicId),
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson4-poster') {
+    const l4 = getLesson4State(project);
+    const hasPoster = Boolean(project.runnerGame.poster?.savedAssetId || l4.posterCompletedAt);
+    return {
+      canAdvance: hasPoster,
+      missingItems: hasPoster
+        ? []
+        : ['Собери промпт и загрузи PNG-афишу своей игры'],
+      checklistItems: [
+        {
+          id: 'l4-poster-uploaded',
+          label: 'Афиша игры (PNG) загружена',
+          done: hasPoster,
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson4-designer-questions') {
+    const l4 = getLesson4State(project);
+    const summary = evaluateLesson4DesignerAnswers(l4);
+    const missing: string[] = [];
+    if (!summary.miniQ1Correct || !summary.miniQ2Correct) {
+      missing.push('Ответь на оба мини-вопроса разминки');
+    }
+    if (summary.writtenCompleted < summary.writtenTotal) {
+      missing.push(`Заполни письменные ответы (${summary.writtenCompleted} из ${summary.writtenTotal})`);
+    }
+    return {
+      canAdvance: summary.allComplete,
+      missingItems: missing,
+      checklistItems: [
+        {
+          id: 'l4-designer-mini',
+          label: 'Мини-вопросы геймдизайнера (2/2)',
+          done: summary.miniQ1Correct && summary.miniQ2Correct,
+        },
+        {
+          id: 'l4-designer-written',
+          label: `Письменные ответы (${summary.writtenCompleted}/${summary.writtenTotal})`,
+          done: summary.writtenCompleted === summary.writtenTotal,
+        },
+      ],
+    };
+  }
+
+  if (step.interactionType === 'lesson4-peer-playtest') {
+    const l4 = getLesson4State(project);
+    const summary = evaluateLesson4PeerPlaytests(l4);
+    return {
+      canAdvance: summary.hasAtLeastOne,
+      missingItems: summary.hasAtLeastOne
+        ? []
+        : ['Добавь хотя бы 1 отзыв друга (имя и фамилия, комментарий и эмоция)'],
+      checklistItems: [
+        {
+          id: 'l4-peer-one',
+          label: `Отзывы друзей (${summary.validEntries})`,
+          done: summary.hasAtLeastOne,
         },
       ],
     };
@@ -997,28 +1069,35 @@ export function evaluateStepRequirements(
   if (step.interactionType === 'lesson4-release') {
     const l4 = getLesson4State(project);
     const precheck = runLesson4PreReleaseCheck(project);
-    const hasHtml = Boolean(project.lastHtmlExportAt || l4.htmlPreviewChecked);
+    const hasExport = Boolean(
+      project.lastHtmlExportAt || l4.htmlPreviewChecked || l4.galleryExportedAt,
+    );
     const items: DirectorChecklistItem[] = [
       {
         id: 'l4-release-check',
-        label: 'Обязательные пункты предрелизной проверки пройдены',
+        label: 'Обязательные пункты проверки готовы',
         done: precheck.allRequiredOk,
       },
       {
         id: 'l4-release-html',
-        label: 'Финальная HTML-игра собрана или скачана',
-        done: hasHtml,
+        label: 'Финальная HTML-игра или пакет для галереи скачаны',
+        done: hasExport,
+      },
+      {
+        id: 'l4-reward-done',
+        label: 'Награда киберонами получена (до 20)',
+        done: Boolean(l4.completedAt || l4.rewardClaimedAt),
       },
     ];
     const missing: string[] = [];
     if (!precheck.allRequiredOk) {
       missing.push(...precheck.blockingErrors.map((e) => `${e.label}: ${e.detail}`));
     }
-    if (!hasHtml) {
-      missing.push('Скачай HTML-игру или проверь её в окне предпросмотра');
+    if (!hasExport) {
+      missing.push('Скачай HTML-игру или пакет для галереи школы');
     }
     return {
-      canAdvance: precheck.allRequiredOk && hasHtml,
+      canAdvance: precheck.allRequiredOk && hasExport,
       missingItems: missing,
       checklistItems: items,
     };
@@ -1032,7 +1111,7 @@ export function evaluateStepRequirements(
       checklistItems: [
         {
           id: 'l4-reward-done',
-          label: 'Урок 4 завершён и награда 15 ReCoins получена',
+          label: 'Урок 4 завершён и награда получена',
           done: Boolean(l4.completedAt || l4.rewardClaimedAt),
         },
       ],

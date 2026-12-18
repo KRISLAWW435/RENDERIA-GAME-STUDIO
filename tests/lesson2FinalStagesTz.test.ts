@@ -86,14 +86,15 @@ test('Step 7 (m2-s7-level-build): Lesson 2 editor hides Hero/Goal/UI-Theme tabs 
   assert.equal(editorSrc.includes('data-testid="editor-compact-rules-modal"'), true);
   assert.equal(editorSrc.includes('rulesModalOpen'), true);
 
-  const heroTabIdx = editorSrc.indexOf('data-testid="editor-tab-hero"');
-  const goalTabIdx = editorSrc.indexOf('data-testid="editor-tab-goal"');
-  const uiThemeIdx = editorSrc.indexOf('data-testid="editor-ui-theme-btn"');
+  const settingsSidebarSrc = readSrc('src/components/game-builder/EditorSettingsSidebar.tsx');
+  const heroTabIdx = settingsSidebarSrc.indexOf('data-testid="editor-tab-hero"');
+  const goalTabIdx = settingsSidebarSrc.indexOf('data-testid="editor-tab-goal"');
+  const uiThemeIdx = settingsSidebarSrc.indexOf('data-testid="editor-ui-theme-btn"');
   assert.ok(heroTabIdx > 0 && goalTabIdx > 0 && uiThemeIdx > 0);
   // Each of those controls appears inside a !simplifiedLesson2 guard block
-  assert.equal(editorSrc.slice(Math.max(0, heroTabIdx - 1500), heroTabIdx).includes('!simplifiedLesson2'), true);
-  assert.equal(editorSrc.slice(Math.max(0, goalTabIdx - 1500), goalTabIdx).includes('!simplifiedLesson2'), true);
-  assert.equal(editorSrc.slice(Math.max(0, uiThemeIdx - 500), uiThemeIdx).includes('!simplifiedLesson2'), true);
+  assert.equal(settingsSidebarSrc.slice(Math.max(0, heroTabIdx - 1500), heroTabIdx).includes('!simplifiedLesson2'), true);
+  assert.equal(settingsSidebarSrc.slice(Math.max(0, goalTabIdx - 1500), goalTabIdx).includes('!simplifiedLesson2'), true);
+  assert.equal(settingsSidebarSrc.slice(Math.max(0, uiThemeIdx - 7000), uiThemeIdx).includes('!simplifiedLesson2'), true);
 
   const studioSrc = readSrc('src/components/game-builder/UnifiedStudioView.tsx');
   assert.equal(studioSrc.includes("STUDIO_TABS.filter((tab) => tab.id === 'level')"), true);

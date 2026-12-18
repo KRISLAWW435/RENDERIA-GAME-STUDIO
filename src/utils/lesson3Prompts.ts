@@ -2632,6 +2632,35 @@ export function resizeLevel2TilemapCols(
   };
 }
 
+export interface TilemapShrinkAnalysis {
+  nextCols: number;
+  removedCellsCount: number;
+  removedDecorCount: number;
+  totalRemovedObjects: number;
+  portalWillMove: boolean;
+  spawnWillMove: boolean;
+}
+
+export function analyzeTilemapShrink(
+  tilemap: TilemapLevelData,
+  nextColsInput: number,
+): TilemapShrinkAnalysis {
+  const nextCols = Math.max(24, Math.min(120, Math.round(nextColsInput)));
+  const removedCellsCount = (tilemap.cells || []).filter((c) => c.col >= nextCols).length;
+  const removedDecorCount = (tilemap.decorCells || []).filter((c) => c.col >= nextCols).length;
+  const clampedSpawnCol = Math.max(1, Math.min(nextCols - 4, tilemap.spawn.col));
+  const nextPortalCol = Math.max(clampedSpawnCol + 3, Math.min(nextCols - 2, tilemap.portal.col));
+  return {
+    nextCols,
+    removedCellsCount,
+    removedDecorCount,
+    totalRemovedObjects: removedCellsCount + removedDecorCount,
+    portalWillMove: nextPortalCol !== tilemap.portal.col,
+    spawnWillMove: clampedSpawnCol !== tilemap.spawn.col,
+  };
+}
+
+
 export function getMission3CoinsEarned(wallet: CoinWallet): number {
   return wallet.transactions
     .filter((tx) => tx.missionId === 'mission-03')

@@ -1,11 +1,13 @@
 import type {
   Lesson4CourseFeedback,
+  Lesson4DesignerAnswers,
   Lesson4LevelTestRecord,
+  Lesson4PeerEmojiRating,
   Lesson4ProgressState,
   Project,
 } from '../types/project';
 import { awardCoinsIdempotent, unlockAchievementOnce } from '../storage/projectFactory';
-import { LESSON4_REWARD } from './rewardsConfig';
+import { LESSON4_LEVEL3_BONUS_REWARD, LESSON4_REWARD } from './rewardsConfig';
 import { getProjectDisplayTitle } from '../utils/projectStatus';
 import { getAllProjectBlobs } from '../storage/indexeddb';
 
@@ -147,13 +149,234 @@ export function updateLevelTestRecord(
     };
   }
   return {
-    passed: Boolean(prev?.passed),
+    passed: Boolean(prev?.passed || prev?.manualPassed),
+    ...(prev?.manualPassed !== undefined ? { manualPassed: prev.manualPassed } : {}),
+    ...(prev?.manualPassedAt ? { manualPassedAt: prev.manualPassedAt } : {}),
     attempts,
     failedAttempts: (prev?.failedAttempts ?? 0) + (outcome === 'failed' ? 1 : 0),
     ...(prev?.lastPassedAt ? { lastPassedAt: prev.lastPassedAt } : {}),
     lastPlayedAt: now,
     lastOutcome: outcome,
     ...(prev?.editedSincePass ? { editedSincePass: true } : {}),
+  };
+}
+
+export function setLevelManualPassed(
+  prev: Lesson4LevelTestRecord | undefined,
+  checked: boolean,
+): Lesson4LevelTestRecord {
+  const now = new Date().toISOString();
+  return {
+    ...(prev ?? { passed: false, attempts: 0, failedAttempts: 0 }),
+    manualPassed: checked,
+    manualPassedAt: checked ? now : prev?.manualPassedAt,
+    passed: checked ? true : Boolean(prev?.lastOutcome === 'passed'),
+    ...(checked ? { lastPassedAt: prev?.lastPassedAt || now } : {}),
+  };
+}
+
+export function isLevelMarkedPassed(record?: Lesson4LevelTestRecord): boolean {
+  return Boolean(record?.manualPassed || record?.passed);
+}
+
+export const LESSON4_POSTER_COMPOSITIONS = [
+  { id: 'hero-center', label: 'Герой в центре на фоне мира', prompt: 'hero positioned boldly in the center foreground with the expansive game world behind' },
+  { id: 'action-jump', label: 'Динамичный прыжок вперёд', prompt: 'dynamic diagonal action composition with the hero leaping across platforms toward the viewer' },
+  { id: 'boss-vs', label: 'Герой против босса / врага', prompt: 'dramatic split composition showing the hero facing a looming boss silhouette across the arena' },
+  { id: 'panorama-horizon', label: 'Широкий мир и далёкий портал', prompt: 'epic wide cinematic composition with the hero looking toward a glowing finish portal on the horizon' },
+] as const;
+
+export const LESSON4_POSTER_POSES = [
+  { id: 'confident-smile', label: 'Уверенная улыбка', prompt: 'confident heroic stance, bright friendly smile, ready for adventure' },
+  { id: 'mid-jump', label: 'Прыжок в воздухе', prompt: 'energetic mid-air jump pose with scarf or cape flowing in the wind' },
+  { id: 'magic-attack', label: 'Атака / вспышка силы', prompt: 'dynamic attack pose releasing a glowing energy spark' },
+  { id: 'victory-wave', label: 'Радостная победа', prompt: 'joyful victory pose raising one hand high with sparkling stars around' },
+] as const;
+
+export const LESSON4_POSTER_STYLES = [
+  { id: 'cartoon-3d', label: 'Яркий 3D-мультфильм', prompt: 'vibrant stylized 3D animated movie poster art, soft rim lighting, rich textures' },
+  { id: 'hand-drawn-2d', label: 'Красивая 2D-иллюстрация', prompt: 'hand-drawn colorful 2D adventure game key art, crisp clean linework, warm gradients' },
+  { id: 'pixel-art', label: 'Сочный пиксель-арт', prompt: 'high-craft detailed retro pixel-art poster, glowing highlights, crisp pixel shading' },
+  { id: 'storybook-magic', label: 'Сказочная книга', prompt: 'whimsical storybook gouache illustration, magical glowing atmosphere, layered depth' },
+] as const;
+
+export const LESSON4_POSTER_TITLE_STYLES = [
+  { id: '3d-gold', label: 'Объёмный 3D золотой', prompt: 'bold chunky 3D extruded golden game logo lettering with subtle sparkle and dark outline' },
+  { id: 'neon-arcade', label: 'Яркий аркадный', prompt: 'playful glowing cyan-and-coral arcade game title lettering with crisp shadow' },
+  { id: 'hand-crafted', label: 'Сказочный резной', prompt: 'ornate whimsical carved adventure game logo lettering integrated cleanly at the top' },
+  { id: 'minimal-clean', label: 'Чистый современный', prompt: 'clean high-contrast modern rounded game title typography placed in clear sky space' },
+] as const;
+
+export interface BuildPosterPromptInput {
+  gameTitle: string;
+  slogan: string;
+  heroName: string;
+  worldName: string;
+  compositionId: string;
+  poseId: string;
+  styleId: string;
+  titleStyleId: string;
+  worldDetails?: string;
+  customPromptNote?: string;
+}
+
+export function buildPosterPrompt(input: BuildPosterPromptInput): string {
+  const comp = LESSON4_POSTER_COMPOSITIONS.find((c) => c.id === input.compositionId) ?? LESSON4_POSTER_COMPOSITIONS[0];
+  const pose = LESSON4_POSTER_POSES.find((p) => p.id === input.poseId) ?? LESSON4_POSTER_POSES[0];
+  const style = LESSON4_POSTER_STYLES.find((s) => s.id === input.styleId) ?? LESSON4_POSTER_STYLES[0];
+  const tStyle = LESSON4_POSTER_TITLE_STYLES.find((t) => t.id === input.titleStyleId) ?? LESSON4_POSTER_TITLE_STYLES[0];
+  const title = input.gameTitle.trim() || 'Моя игра';
+  const hero = input.heroName.trim() || 'главный герой';
+  const world = input.worldName.trim() || 'красочный игровой мир';
+  const details = input.worldDetails?.trim();
+  const custom = input.customPromptNote?.trim();
+  const slogan = input.slogan.trim();
+
+  const lines = [
+    `Создай яркую вертикально-универсальную или квадратную афишу (постер 4:3) для детской видеоигры «${title}».`,
+    `Стиль: ${style.label} (${style.prompt}).`,
+    `Композиция: ${comp.label} (${comp.prompt}).`,
+    `Главный герой: ${hero} — поза и эмоция: ${pose.label} (${pose.prompt}).`,
+    `Мир и фон: ${world}${details ? `, детали: ${details}` : ''}.`,
+    `Заголовок игры на постере: «${title}» — оформление: ${tStyle.label} (${tStyle.prompt}).`,
+  ];
+  if (slogan) {
+    lines.push(`Короткий слоган внизу: «${slogan}» (мелким чистым шрифтом).`);
+  }
+  if (custom) {
+    lines.push(`Моя особая идея: ${custom}.`);
+  }
+  lines.push('Чистая дружелюбная композиция, насыщенные цвета, без водяных знаков, без лишнего мелкого текста и без обрезки героя.');
+  return lines.join('\n');
+}
+
+export const LESSON4_DESIGNER_MINI_Q1 = {
+  question: 'Кто в команде придумывает правила игры, цели, уровни и проверяет, чтобы играть было весело?',
+  options: [
+    { id: 'designer', label: 'Геймдизайнер', correct: true, hint: 'Точно! Именно геймдизайнер соединяет идею, правила, уровни и впечатления игрока.' },
+    { id: 'printer', label: 'Только принтер для бумаги', correct: false, hint: 'Принтер печатает картинки, а правила и уровни придумывает геймдизайнер.' },
+    { id: 'wifi', label: 'Роутер Wi-Fi', correct: false, hint: 'Роутер передаёт интернет — а игру проектирует человек-геймдизайнер!' },
+  ],
+} as const;
+
+export const LESSON4_DESIGNER_MINI_Q2 = {
+  question: 'Что важнее всего сделать после того, как ты собрал уровни и добавил звук?',
+  options: [
+    { id: 'playtest', label: 'Проверить игру самому и дать сыграть другу', correct: true, hint: 'Отлично! Тестирование помогает найти ошибки и сделать игру удобной для игроков.' },
+    { id: 'hide', label: 'Никому не показывать и не запускать', correct: false, hint: 'Без теста можно пропустить сложный прыжок или ошибку!' },
+    { id: 'delete', label: 'Удалить первый уровень', correct: false, hint: 'Уровни удалять не нужно — лучше проверить их и улучшить.' },
+  ],
+} as const;
+
+export interface Lesson4DesignerWrittenFieldDef {
+  key: keyof Pick<
+    Lesson4DesignerAnswers,
+    | 'designerRoleAnswer'
+    | 'skillsDevelopedAnswer'
+    | 'bestMomentAnswer'
+    | 'bugFixedAnswer'
+    | 'futureImproveAnswer'
+  >;
+  title: string;
+  placeholder: string;
+  hint: string;
+  minChars: number;
+}
+
+export const LESSON4_DESIGNER_WRITTEN_FIELDS: Lesson4DesignerWrittenFieldDef[] = [
+  {
+    key: 'designerRoleAnswer',
+    title: '1. Кто такой геймдизайнер и за что ты отвечал(а) в своей игре?',
+    placeholder: 'Например: Геймдизайнер придумывает мир и правила. Я сам(а) придумал(а) героя, цели и уровни...',
+    hint: 'Расскажи своими словами о своей роли создателя.',
+    minChars: 12,
+  },
+  {
+    key: 'skillsDevelopedAnswer',
+    title: '2. Какие навыки ты прокачал(а) за эти 4 урока?',
+    placeholder: 'Например: Научился(лась) делать анимации, строить уровни, настраивать звук и проверять игру...',
+    hint: 'Вспомни хотя бы 2 вещи, которые теперь умеешь.',
+    minChars: 10,
+  },
+  {
+    key: 'bestMomentAnswer',
+    title: '3. Какой момент в твоей игре получился самым классным и почему?',
+    placeholder: 'Например: Прыжки по облакам и бой с боссом, потому что там крутая музыка и надо думать...',
+    hint: 'Чем ты больше всего гордишься?',
+    minChars: 10,
+  },
+  {
+    key: 'bugFixedAnswer',
+    title: '4. Какую ошибку или сложность ты заметил(а) и как её исправил(а)?',
+    placeholder: 'Например: На Уровне 2 герой не долетал до платформы — я сдвинул её ближе...',
+    hint: 'Если ошибок не было, напиши, какое место ты сделал(а) удобнее.',
+    minChars: 10,
+  },
+  {
+    key: 'futureImproveAnswer',
+    title: '5. Что бы ты добавил(а) или улучшил(а), если бы делал(а) вторую часть?',
+    placeholder: 'Например: Новый ледяной уровень, двойной прыжок и секретную комнату...',
+    hint: 'Помечтай о развитии своей игры!',
+    minChars: 8,
+  },
+];
+
+export interface Lesson4DesignerSummary {
+  miniQ1Correct: boolean;
+  miniQ2Correct: boolean;
+  writtenCompleted: number;
+  writtenTotal: number;
+  difficultyRated: boolean;
+  allComplete: boolean;
+}
+
+export function evaluateLesson4DesignerAnswers(l4: Lesson4ProgressState): Lesson4DesignerSummary {
+  const ans = l4.designerAnswers;
+  const miniQ1Correct = ans?.miniQ1Choice === 'designer';
+  const miniQ2Correct = ans?.miniQ2Choice === 'playtest';
+  const writtenCompleted = LESSON4_DESIGNER_WRITTEN_FIELDS.filter(
+    (f) => ((ans?.[f.key] || '').trim().length >= f.minChars),
+  ).length;
+  const writtenTotal = LESSON4_DESIGNER_WRITTEN_FIELDS.length;
+  const difficultyRated = Boolean(ans?.selfDifficultyRating && ans.selfDifficultyRating >= 1);
+  return {
+    miniQ1Correct,
+    miniQ2Correct,
+    writtenCompleted,
+    writtenTotal,
+    difficultyRated,
+    allComplete: miniQ1Correct && miniQ2Correct && writtenCompleted === writtenTotal,
+  };
+}
+
+export const LESSON4_PEER_EMOJI_OPTIONS: Array<{
+  id: Lesson4PeerEmojiRating;
+  emoji: string;
+  label: string;
+}> = [
+  { id: 'love', emoji: '🤩', label: 'Восторг!' },
+  { id: 'happy', emoji: '😄', label: 'Очень весело' },
+  { id: 'neutral', emoji: '🙂', label: 'Нормально' },
+  { id: 'hard', emoji: '😅', label: 'Сложновато' },
+  { id: 'buggy', emoji: '🛠️', label: 'Нужно поправить' },
+];
+
+export function evaluateLesson4PeerPlaytests(l4: Lesson4ProgressState): {
+  totalEntries: number;
+  validEntries: number;
+  hasAtLeastOne: boolean;
+} {
+  const list = l4.peerPlaytests ?? [];
+  const validEntries = list.filter(
+    (e) =>
+      e.testerFullName.trim().length >= 2 &&
+      Boolean(e.emojiRating) &&
+      Boolean((e.level1Comment || '').trim() || (e.level2Comment || '').trim() || (e.level3Comment || '').trim()),
+  ).length;
+  return {
+    totalEntries: list.length,
+    validEntries,
+    hasAtLeastOne: validEntries >= 1,
   };
 }
 
@@ -286,7 +509,7 @@ export function runLesson4PreReleaseCheck(
           : 'Включена, есть текст (озвучка не обязательна).'
         : 'Включена, но текст пустой — можно добавить или отключить в разделе звука.'
       : 'Отключена — игра сразу перейдёт к Уровню 1.',
-    fixStepId: 'm4-s4-sound',
+    fixStepId: 'm4-s2-sound',
   });
 
   const hasHero = Boolean(rg.character?.presetId || rg.character?.poses?.idle || rg.character?.poses?.runA);
@@ -307,21 +530,21 @@ export function runLesson4PreReleaseCheck(
     status: lvl1 ? 'ok' : 'error',
     required: true,
     detail: lvl1 ? `«${lvl1.name || 'Уровень 1'}» присутствует в проекте.` : 'Уровень 1 отсутствует.',
-    fixStepId: 'm4-s2-playtest',
+    fixStepId: 'm4-s4-playtest',
   });
 
-  const l1Passed = Boolean(l4.level1Test?.passed);
+  const l1Passed = isLevelMarkedPassed(l4.level1Test);
   items.push({
     id: 'level-1-pass',
-    label: 'Уровень 1 пройден в тесте',
+    label: 'Уровень 1 отмечен пройденным',
     status: l1Passed ? 'ok' : 'error',
     required: true,
     detail: l1Passed
-      ? l4.level1Test?.editedSincePass
-        ? 'Пройден ранее, но после этого редактировался — советуем проверить ещё раз.'
-        : 'Подтверждено реальное прохождение до финиша.'
-      : 'Нужно запустить Уровень 1 и дойти до финиша.',
-    fixStepId: 'm4-s2-playtest',
+      ? l4.level1Test?.manualPassed
+        ? 'Отмечено вручную учеником.'
+        : 'Подтверждено прохождение до финиша.'
+      : 'Пройди Уровень 1 и поставь галочку на шаге теста.',
+    fixStepId: 'm4-s4-playtest',
   });
 
   const lvl2 = levels[1];
@@ -330,48 +553,73 @@ export function runLesson4PreReleaseCheck(
     label: 'Уровень 2',
     status: lvl2 ? 'ok' : 'error',
     required: true,
-    detail: lvl2 ? `«${lvl2.name || 'Уровень 2'}» присутствует в проекте.` : 'Уровень 2 отсутствует — открой Шаг 2, чтобы создать его.',
-    fixStepId: 'm4-s2-playtest',
+    detail: lvl2 ? `«${lvl2.name || 'Уровень 2'}» присутствует в проекте.` : 'Уровень 2 отсутствует.',
+    fixStepId: 'm4-s4-playtest',
   });
 
-  const l2Passed = Boolean(l4.level2Test?.passed);
+  const l2Passed = isLevelMarkedPassed(l4.level2Test);
   items.push({
     id: 'level-2-pass',
-    label: 'Уровень 2 пройден в тесте',
+    label: 'Уровень 2 отмечен пройденным',
     status: l2Passed ? 'ok' : 'error',
     required: true,
     detail: l2Passed
-      ? l4.level2Test?.editedSincePass
-        ? 'Пройден ранее, но после этого редактировался — советуем проверить ещё раз.'
-        : 'Подтверждено реальное прохождение до финиша.'
-      : 'Нужно запустить Уровень 2 и дойти до финиша.',
-    fixStepId: 'm4-s2-playtest',
+      ? l4.level2Test?.manualPassed
+        ? 'Отмечено вручную учеником.'
+        : 'Подтверждено прохождение до финиша.'
+      : 'Пройди Уровень 2 и поставь галочку на шаге теста.',
+    fixStepId: 'm4-s4-playtest',
   });
 
   const lvl3 = levels[2];
+  const l3Passed = isLevelMarkedPassed(l4.level3Test);
   items.push({
     id: 'level-3',
-    label: 'Уровень 3 с боссом (дополнительно)',
-    status: lvl3 ? 'ok' : 'info',
+    label: 'Уровень 3 с боссом (бонус +5 киберонов)',
+    status: lvl3 ? (l3Passed ? 'ok' : 'info') : 'info',
     required: false,
     detail: lvl3
-      ? l4.level3Test?.passed
-        ? `«${lvl3.name || 'Уровень 3'}» добавлен и пройден в тесте!`
-        : `«${lvl3.name || 'Уровень 3'}» добавлен (прохождение не обязательно для выпуска).`
+      ? l3Passed
+        ? `«${lvl3.name || 'Уровень 3'}» создан и пройден — доступен бонус +5 киберонов!`
+        : `«${lvl3.name || 'Уровень 3'}» создан. Отметь его пройденным, чтобы получить +5 киберонов.`
       : 'Не создан — это дополнительный шаг, на выпуск не влияет.',
     fixStepId: 'm4-s3-boss-level',
   });
 
-  const knowledge = evaluateLesson4KnowledgeSummary(l4);
+  const hasPoster = Boolean(rg.poster?.savedAssetId || l4.posterCompletedAt);
   items.push({
-    id: 'knowledge',
-    label: 'Игровая проверка знаний',
-    status: knowledge.allSolved ? 'ok' : 'error',
+    id: 'poster',
+    label: 'Афиша игры',
+    status: hasPoster ? 'ok' : 'error',
     required: true,
-    detail: knowledge.allSolved
-      ? `Все ${knowledge.total} испытаний Марка пройдены.`
-      : `Пройдено ${knowledge.completed} из ${knowledge.total} испытаний.`,
-    fixStepId: 'm4-s5-knowledge',
+    detail: hasPoster
+      ? 'Афиша загружена и готова для карточки галереи.'
+      : 'Загрузи PNG-афишу игры на шаге «Афиша игры».',
+    fixStepId: 'm4-s5-poster',
+  });
+
+  const designer = evaluateLesson4DesignerAnswers(l4);
+  items.push({
+    id: 'designer-questions',
+    label: 'Вопросы геймдизайнера',
+    status: designer.allComplete ? 'ok' : 'error',
+    required: true,
+    detail: designer.allComplete
+      ? `Все мини-вопросы и ${designer.writtenTotal} письменных ответа готовы.`
+      : `Заполнено ответов: ${designer.writtenCompleted}/${designer.writtenTotal}.`,
+    fixStepId: 'm4-s6-designer-questions',
+  });
+
+  const peers = evaluateLesson4PeerPlaytests(l4);
+  items.push({
+    id: 'peer-playtest',
+    label: 'Тест друга',
+    status: peers.hasAtLeastOne ? 'ok' : 'info',
+    required: false,
+    detail: peers.hasAtLeastOne
+      ? `Оставлено отзывов от друзей: ${peers.validEntries}.`
+      : 'Рекомендуем пригласить друга на шаге «Тест друга».',
+    fixStepId: 'm4-s7-peer-playtest',
   });
 
   const audioEnabled = rg.audio?.enabled !== false;
@@ -384,7 +632,7 @@ export function runLesson4PreReleaseCheck(
     detail: audioEnabled
       ? `Музыка подключена (${rg.audio?.menuMusicId === rg.audio?.gameplayMusicId ? '1 трек на всю игру' : '2 трека'}), озвучка: ${hasVoice ? 'есть' : 'нет (доп.)'}.`
       : 'Звук отключён в настройках (это допустимо).',
-    fixStepId: 'm4-s4-sound',
+    fixStepId: 'm4-s2-sound',
   });
 
   if (existingBlobIds) {
@@ -401,7 +649,7 @@ export function runLesson4PreReleaseCheck(
             ? `Все ${referenced.length} пользовательских файлов найдены в хранилище.`
             : 'Используются встроенные материалы студии — все доступны.'
           : `Не найдено файлов: ${missing.length}. Замени их в редакторе или в разделе звука.`,
-      fixStepId: 'm4-s4-sound',
+      fixStepId: 'm4-s2-sound',
     });
   } else {
     items.push({
@@ -409,7 +657,7 @@ export function runLesson4PreReleaseCheck(
       label: 'Подключённые материалы',
       status: 'ok',
       required: false,
-      detail: 'Открой Шаг 6 и нажми «Проверить файлы», чтобы выполнить полную сверку хранилища.',
+      detail: 'Нажми «Проверить файлы», чтобы выполнить полную сверку хранилища.',
     });
   }
 
@@ -422,7 +670,7 @@ export function runLesson4PreReleaseCheck(
     detail: hasTransitions
       ? `Цепочка: Меню${introEnabled ? ' → История' : ''} → Ур. 1 → Ур. 2${lvl3 ? ' → Ур. 3' : ''} → Победа.`
       : 'Нужны минимум Уровень 1 и Уровень 2 для последовательного прохождения.',
-    fixStepId: 'm4-s2-playtest',
+    fixStepId: 'm4-s4-playtest',
   });
 
   const blockingErrors = items.filter((i) => i.required && i.status === 'error');
@@ -441,6 +689,10 @@ export async function loadProjectBlobIdSet(projectId: string): Promise<Set<strin
 export interface Lesson4RewardEligibility {
   level1Passed: boolean;
   level2Passed: boolean;
+  level3BonusEligible: boolean;
+  level3BonusClaimed: boolean;
+  posterDone: boolean;
+  designerQuestionsDone: boolean;
   knowledgeDone: boolean;
   releaseReady: boolean;
   exportReady: boolean;
@@ -449,33 +701,93 @@ export interface Lesson4RewardEligibility {
   missing: string[];
 }
 
+export function isLevel3BonusEligible(project: Project): boolean {
+  const l4 = getLesson4State(project);
+  return (project.runnerGame.levels || []).length >= 3 && isLevelMarkedPassed(l4.level3Test);
+}
+
+export function awardLesson4Level3Bonus(project: Project): {
+  project: Project;
+  awardedNow: boolean;
+} {
+  if (!isLevel3BonusEligible(project)) {
+    return { project, awardedNow: false };
+  }
+  const now = new Date().toISOString();
+  const prevBalance = project.coins.balance;
+  const nextCoins = awardCoinsIdempotent(
+    project.coins,
+    LESSON4_LEVEL3_BONUS_REWARD.amount,
+    LESSON4_LEVEL3_BONUS_REWARD.reason,
+    LESSON4_LEVEL3_BONUS_REWARD.id,
+    LESSON4_MISSION_ID,
+    'm4-s3-boss-level',
+  );
+  const awardedNow = nextCoins.balance > prevBalance;
+  const prevMission = project.missions?.[LESSON4_MISSION_ID] ?? {
+    missionId: LESSON4_MISSION_ID,
+    status: 'in_progress' as const,
+    steps: {},
+  };
+  const prevL4 = prevMission.lesson4 ?? {};
+  return {
+    awardedNow,
+    project: {
+      ...project,
+      coins: nextCoins,
+      missions: {
+        ...project.missions,
+        [LESSON4_MISSION_ID]: {
+          ...prevMission,
+          lesson4: {
+            ...prevL4,
+            level3BonusClaimedAt: prevL4.level3BonusClaimedAt || now,
+          },
+        },
+      },
+    },
+  };
+}
+
 export function evaluateLesson4RewardEligibility(project: Project): Lesson4RewardEligibility {
   const l4 = getLesson4State(project);
-  const level1Passed = Boolean(l4.level1Test?.passed);
-  const level2Passed = Boolean(l4.level2Test?.passed);
-  const knowledgeDone = evaluateLesson4KnowledgeSummary(l4).allSolved;
+  const level1Passed = isLevelMarkedPassed(l4.level1Test);
+  const level2Passed = isLevelMarkedPassed(l4.level2Test);
+  const level3BonusEligible = isLevel3BonusEligible(project);
+  const level3BonusClaimed = Boolean(
+    l4.level3BonusClaimedAt ||
+      project.coins.transactions.some((tx) => tx.idempotencyKey === LESSON4_LEVEL3_BONUS_REWARD.id),
+  );
+  const posterDone = Boolean(project.runnerGame.poster?.savedAssetId || l4.posterCompletedAt);
+  const designerQuestionsDone = evaluateLesson4DesignerAnswers(l4).allComplete;
+  const knowledgeDone = designerQuestionsDone || evaluateLesson4KnowledgeSummary(l4).allSolved;
   const precheck = runLesson4PreReleaseCheck(project);
   const releaseReady = precheck.allRequiredOk;
-  const exportReady = Boolean(project.lastHtmlExportAt || l4.htmlPreviewChecked);
+  const exportReady = Boolean(project.lastHtmlExportAt || l4.htmlPreviewChecked || l4.galleryExportedAt);
   const alreadyClaimed = Boolean(
     l4.rewardClaimedAt ||
       project.coins.transactions.some((tx) => tx.idempotencyKey === LESSON4_REWARD.id),
   );
 
   const missing: string[] = [];
-  if (!level1Passed) missing.push('Пройти Уровень 1 до финиша (Шаг 2)');
-  if (!level2Passed) missing.push('Пройти Уровень 2 до финиша (Шаг 2)');
-  if (!knowledgeDone) missing.push('Пройти 5 игровых испытаний Марка (Шаг 5)');
-  if (!exportReady) missing.push('Собрать или скачать финальную HTML-игру (Шаг 6)');
-  else if (!releaseReady) missing.push('Устранить ошибки предрелизной проверки (Шаг 6)');
+  if (!level1Passed) missing.push('Отметить Уровень 1 пройденным (Шаг 4)');
+  if (!level2Passed) missing.push('Отметить Уровень 2 пройденным (Шаг 4)');
+  if (!posterDone) missing.push('Загрузить афишу игры (Шаг 5)');
+  if (!designerQuestionsDone) missing.push('Заполнить ответы геймдизайнера (Шаг 6)');
+  if (!exportReady) missing.push('Скачать финальную HTML-игру или пакет для галереи (Шаг 8)');
+  else if (!releaseReady) missing.push('Устранить ошибки предрелизной проверки (Шаг 8)');
 
   return {
     level1Passed,
     level2Passed,
+    level3BonusEligible,
+    level3BonusClaimed,
+    posterDone,
+    designerQuestionsDone,
     knowledgeDone,
     releaseReady,
     exportReady,
-    eligible: level1Passed && level2Passed && knowledgeDone && releaseReady && exportReady,
+    eligible: level1Passed && level2Passed && posterDone && designerQuestionsDone && releaseReady && exportReady,
     alreadyClaimed,
     missing,
   };
@@ -484,23 +796,38 @@ export function evaluateLesson4RewardEligibility(project: Project): Lesson4Rewar
 export function awardLesson4CompletionReward(project: Project): {
   project: Project;
   awardedNow: boolean;
+  bonusAwardedNow: boolean;
 } {
   const eligibility = evaluateLesson4RewardEligibility(project);
   if (!eligibility.eligible) {
-    return { project, awardedNow: false };
+    return { project, awardedNow: false, bonusAwardedNow: false };
   }
 
   const now = new Date().toISOString();
   const prevBalance = project.coins.balance;
-  const nextCoins = awardCoinsIdempotent(
+  let nextCoins = awardCoinsIdempotent(
     project.coins,
     LESSON4_REWARD.amount,
     LESSON4_REWARD.reason,
     LESSON4_REWARD.id,
     LESSON4_MISSION_ID,
-    'm4-s7-reflection',
+    'm4-s8-release',
   );
   const awardedNow = nextCoins.balance > prevBalance;
+
+  let bonusAwardedNow = false;
+  if (eligibility.level3BonusEligible) {
+    const beforeBonus = nextCoins.balance;
+    nextCoins = awardCoinsIdempotent(
+      nextCoins,
+      LESSON4_LEVEL3_BONUS_REWARD.amount,
+      LESSON4_LEVEL3_BONUS_REWARD.reason,
+      LESSON4_LEVEL3_BONUS_REWARD.id,
+      LESSON4_MISSION_ID,
+      'm4-s3-boss-level',
+    );
+    bonusAwardedNow = nextCoins.balance > beforeBonus;
+  }
 
   const nextAchievements = unlockAchievementOnce(
     unlockAchievementOnce(project.achievements, 'tester', LESSON4_MISSION_ID),
@@ -527,7 +854,7 @@ export function awardLesson4CompletionReward(project: Project): {
     steps: {},
   };
   const prevL4 = prevMission.lesson4 ?? {};
-  const prevStep = prevMission.steps?.['m4-s7-reflection'];
+  const prevStep = prevMission.steps?.['m4-s8-release'];
 
   const updated: Project = {
     ...project,
@@ -542,13 +869,16 @@ export function awardLesson4CompletionReward(project: Project): {
         completedAt: prevMission.completedAt || now,
         lesson4: {
           ...prevL4,
+          ...(eligibility.level3BonusEligible
+            ? { level3BonusClaimedAt: prevL4.level3BonusClaimedAt || now }
+            : {}),
           rewardClaimedAt: prevL4.rewardClaimedAt || now,
           completedAt: prevL4.completedAt || now,
         },
         steps: {
           ...prevMission.steps,
-          'm4-s7-reflection': {
-            stepId: 'm4-s7-reflection',
+          'm4-s8-release': {
+            stepId: 'm4-s8-release',
             status: prevStep?.status === 'approved' ? 'approved' : 'self_checked',
             completedChecklist: prevStep?.completedChecklist ?? [],
             interactionData: {
@@ -562,7 +892,7 @@ export function awardLesson4CompletionReward(project: Project): {
     },
   };
 
-  return { project: updated, awardedNow };
+  return { project: updated, awardedNow, bonusAwardedNow };
 }
 
 export function escapeHtml(value: string): string {
@@ -585,11 +915,16 @@ function formatDateRu(iso?: string): string {
 
 export function buildLesson4StudentReportText(project: Project): string {
   const l4 = getLesson4State(project);
-  const knowledge = evaluateLesson4KnowledgeSummary(l4);
+  const designer = l4.designerAnswers;
+  const peers = l4.peerPlaytests ?? [];
   const fb = l4.feedback;
   const student = `${project.studentFirstName || ''} ${project.studentLastName || ''}`.trim() || 'Ученик';
   const gameTitle = getProjectDisplayTitle(project);
   const hasL3 = (project.runnerGame.levels || []).length >= 3;
+  const hasPoster = Boolean(project.runnerGame.poster?.savedAssetId || l4.posterCompletedAt);
+  const l1Ok = isLevelMarkedPassed(l4.level1Test);
+  const l2Ok = isLevelMarkedPassed(l4.level2Test);
+  const l3Ok = isLevelMarkedPassed(l4.level3Test);
 
   const lines: string[] = [
     'RENDERIA GAME STUDIO — Итоговый отчёт ученика (Урок 4)',
@@ -598,42 +933,52 @@ export function buildLesson4StudentReportText(project: Project): string {
     `Название игры: ${gameTitle}`,
     `Дата формирования: ${formatDateRu(new Date().toISOString())}`,
     `Статус Урока 4: ${l4.completedAt ? `Завершён (${formatDateRu(l4.completedAt)})` : 'В процессе'}`,
-    `Баланс ReCoins: ${project.coins.balance}`,
+    `Баланс киберонов (ReCoins): ${project.coins.balance}`,
+    `Бонус за Уровень 3 с боссом (+5): ${l4.level3BonusClaimedAt ? 'Получен' : isLevel3BonusEligible(project) ? 'Доступен' : 'Не начислен'}`,
     '',
-    '1. Проверка уровней',
-    `   - Уровень 1: ${l4.level1Test?.passed ? 'Пройден' : 'Не пройден'} (попыток: ${l4.level1Test?.attempts ?? 0})`,
-    `   - Уровень 2: ${l4.level2Test?.passed ? 'Пройден' : 'Не пройден'} (попыток: ${l4.level2Test?.attempts ?? 0})`,
-    `   - Уровень 3 (босс, доп.): ${hasL3 ? (l4.level3Test?.passed ? 'Создан и пройден' : 'Создан') : 'Не создавался'}`,
-    `   - Полный тест игры: ${l4.fullRunTested ? 'Выполнен' : 'Не выполнялся'}`,
-    '',
-    '2. Звуковое оформление',
+    '1. Звук и афиша',
     `   - Режим музыки: ${l4.soundMusicMode === 'dual' ? '2 композиции' : '1 композиция на всю игру'}`,
     `   - Голосовая озвучка вступления: ${project.runnerGame.introStory?.audioAssetId && project.runnerGame.introStory?.voiceEnabled ? 'Добавлена' : 'Не добавлена (доп.)'}`,
+    `   - Афиша игры (PNG): ${hasPoster ? 'Загружена' : 'Не загружена'}`,
+    `   - Пакет для галереи школы: ${l4.galleryExportedAt ? `Экспортирован (${formatDateRu(l4.galleryExportedAt)})` : 'Ещё не экспортирован'}`,
     '',
-    '3. Игровая проверка знаний',
-    `   - Выполнено испытаний: ${knowledge.completed} / ${knowledge.total}`,
-    `   - С первой попытки: ${knowledge.firstTry}`,
-    `   - С подсказкой: ${knowledge.neededHelp}`,
-    `   - Освоенные темы: ${knowledge.masteredTopics.join(', ') || '—'}`,
+    '2. Проверка уровней',
+    `   - Уровень 1: ${l1Ok ? 'Пройден' : 'Не отмечен'} ${l4.level1Test?.manualPassed ? '(отметка ученика)' : ''}`,
+    `   - Уровень 2: ${l2Ok ? 'Пройден' : 'Не отмечен'} ${l4.level2Test?.manualPassed ? '(отметка ученика)' : ''}`,
+    `   - Уровень 3 (босс, +5): ${hasL3 ? (l3Ok ? 'Создан и пройден' : 'Создан') : 'Не создавался'}`,
+    `   - Полный тест игры: ${l4.fullRunTested ? 'Выполнен' : 'Не выполнялся'}`,
     '',
-    '4. Обратная связь ученика',
+    '3. Вопросы геймдизайнера',
   ];
 
-  if (!fb) {
-    lines.push('   Анкета рефлексии ещё не заполнена.');
+  if (!designer) {
+    lines.push('   Ответы ещё не заполнены.');
   } else {
-    for (const q of LESSON4_RATING_QUESTIONS) {
-      const val = fb[q.key];
-      lines.push(`   - ${q.label}: ${val ? `${val} / 5` : 'без оценки'}`);
+    for (const f of LESSON4_DESIGNER_WRITTEN_FIELDS) {
+      lines.push(`   - ${f.title}`);
+      lines.push(`     ${(designer[f.key] || '—').trim()}`);
     }
-    const liked = [...(fb.likedMost || []), ...(fb.likedMostOther?.trim() ? [`Другое: ${fb.likedMostOther.trim()}`] : [])];
-    const hard = [...(fb.hardestPart || []), ...(fb.hardestPartOther?.trim() ? [`Другое: ${fb.hardestPartOther.trim()}`] : [])];
-    lines.push(`   - Что понравилось больше всего: ${liked.join(', ') || '—'}`);
-    lines.push(`   - Что было самым сложным: ${hard.join(', ') || '—'}`);
-    lines.push(`   - Что хочется улучшить: ${fb.commentImprove?.trim() || '—'}`);
-    lines.push(`   - Чему научился(лась): ${fb.commentLearned?.trim() || '—'}`);
-    lines.push(`   - Что бы сделал(а) по-другому: ${fb.commentReplay?.trim() || '—'}`);
-    lines.push(`   - Настроение в финале: ${fb.continueMood ? LESSON4_FEEDBACK_MOOD_LABELS[fb.continueMood] || fb.continueMood : '—'}`);
+    lines.push(`   - Самооценка сложности создания: ${designer.selfDifficultyRating ? `${designer.selfDifficultyRating} / 5` : '—'}`);
+  }
+
+  lines.push('', '4. Тест друга (приватно — только для отчёта учителя)');
+  if (peers.length === 0) {
+    lines.push('   Отзывы друзей ещё не добавлены.');
+  } else {
+    peers.forEach((p, idx) => {
+      const emoji = LESSON4_PEER_EMOJI_OPTIONS.find((e) => e.id === p.emojiRating);
+      lines.push(`   ${idx + 1}. ${p.testerFullName || 'Без имени'} — ${emoji ? `${emoji.emoji} ${emoji.label}` : 'без оценки'}`);
+      if (p.level1Comment?.trim()) lines.push(`      Уровень 1: ${p.level1Comment.trim()}`);
+      if (p.level2Comment?.trim()) lines.push(`      Уровень 2: ${p.level2Comment.trim()}`);
+      if (p.level3Comment?.trim()) lines.push(`      Уровень 3: ${p.level3Comment.trim()}`);
+    });
+  }
+
+  if (fb) {
+    lines.push('', '5. Дополнительная обратная связь');
+    if (fb.commentImprove?.trim()) lines.push(`   - Что хочется улучшить: ${fb.commentImprove.trim()}`);
+    if (fb.commentLearned?.trim()) lines.push(`   - Чему научился(лась): ${fb.commentLearned.trim()}`);
+    if (fb.continueMood) lines.push(`   - Настроение в финале: ${LESSON4_FEEDBACK_MOOD_LABELS[fb.continueMood] || fb.continueMood}`);
   }
 
   return lines.join('\n');
@@ -641,7 +986,9 @@ export function buildLesson4StudentReportText(project: Project): string {
 
 export function buildLesson4StudentReportHtml(project: Project): string {
   const l4 = getLesson4State(project);
-  const knowledge = evaluateLesson4KnowledgeSummary(l4);
+  const designer = l4.designerAnswers;
+  const designerSummary = evaluateLesson4DesignerAnswers(l4);
+  const peers = l4.peerPlaytests ?? [];
   const fb = l4.feedback;
   const student = escapeHtml(
     `${project.studentFirstName || ''} ${project.studentLastName || ''}`.trim() || 'Ученик',
@@ -649,24 +996,31 @@ export function buildLesson4StudentReportHtml(project: Project): string {
   const badge = escapeHtml(project.badgeId || '—');
   const gameTitle = escapeHtml(getProjectDisplayTitle(project));
   const hasL3 = (project.runnerGame.levels || []).length >= 3;
+  const hasPoster = Boolean(project.runnerGame.poster?.savedAssetId || l4.posterCompletedAt);
+  const l1Ok = isLevelMarkedPassed(l4.level1Test);
+  const l2Ok = isLevelMarkedPassed(l4.level2Test);
+  const l3Ok = isLevelMarkedPassed(l4.level3Test);
 
-  const ratingsRows = LESSON4_RATING_QUESTIONS.map((q) => {
-    const val = fb?.[q.key];
-    const stars = val ? '★'.repeat(val) + '☆'.repeat(5 - val) : 'без оценки';
-    return `<tr><td>${escapeHtml(q.label)}</td><td style="text-align:right;font-weight:700;color:#d97706;">${escapeHtml(stars)}</td></tr>`;
-  }).join('');
+  const designerHtml = LESSON4_DESIGNER_WRITTEN_FIELDS.map(
+    (f) =>
+      `<p><b>${escapeHtml(f.title)}</b><br/>${escapeHtml((designer?.[f.key] || '—').trim())}</p>`,
+  ).join('');
 
-  const likedItems = [
-    ...(fb?.likedMost || []),
-    ...(fb?.likedMostOther?.trim() ? [`Другое: ${fb.likedMostOther.trim()}`] : []),
-  ];
-  const hardItems = [
-    ...(fb?.hardestPart || []),
-    ...(fb?.hardestPartOther?.trim() ? [`Другое: ${fb.hardestPartOther.trim()}`] : []),
-  ];
-  const moodLabel = fb?.continueMood
-    ? LESSON4_FEEDBACK_MOOD_LABELS[fb.continueMood] || fb.continueMood
-    : 'Не выбрано';
+  const peerHtml = peers.length
+    ? peers
+        .map((p, idx) => {
+          const emoji = LESSON4_PEER_EMOJI_OPTIONS.find((e) => e.id === p.emojiRating);
+          return `<div class="stat" style="margin-bottom:8px;">
+            <b>${idx + 1}. ${escapeHtml(p.testerFullName || 'Без имени')} · ${escapeHtml(emoji ? `${emoji.emoji} ${emoji.label}` : 'без оценки')}</b>
+            ${p.level1Comment?.trim() ? `<div class="meta">Уровень 1: ${escapeHtml(p.level1Comment.trim())}</div>` : ''}
+            ${p.level2Comment?.trim() ? `<div class="meta">Уровень 2: ${escapeHtml(p.level2Comment.trim())}</div>` : ''}
+            ${p.level3Comment?.trim() ? `<div class="meta">Уровень 3: ${escapeHtml(p.level3Comment.trim())}</div>` : ''}
+          </div>`;
+        })
+        .join('')
+    : '<p class="meta">Отзывы друзей ещё не добавлены.</p>';
+
+  const legacyImprove = fb?.commentImprove?.trim();
 
   return `<!doctype html>
 <html lang="ru">
@@ -682,45 +1036,36 @@ export function buildLesson4StudentReportHtml(project: Project): string {
     .meta { color: #5b737b; font-size: 14px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
     .stat { background: #F4F8F7; border-radius: 12px; padding: 12px; }
-    .stat b { display: block; font-size: 18px; margin-top: 4px; }
-    table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    td { padding: 8px 4px; border-bottom: 1px solid #eef4f2; }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-    .chip { background: #e8f7f5; color: #157d73; border-radius: 999px; padding: 4px 10px; font-size: 13px; }
-    p { margin: 6px 0 10px; line-height: 1.5; font-size: 14px; }
+    .stat b { display: block; font-size: 16px; margin-top: 4px; }
+    p { margin: 8px 0 12px; line-height: 1.5; font-size: 14px; }
   </style>
 </head>
 <body>
   <div class="card">
     <h1>Итоговый отчёт ученика · Урок 4</h1>
-    <div class="meta">Ученик: <b>${student}</b> (${badge}) · Игра: <b>${gameTitle}</b> · Баланс: <b>${project.coins.balance} ReCoins</b></div>
-    <div class="meta" style="margin-top:4px;">Статус: ${escapeHtml(l4.completedAt ? `Завершён (${formatDateRu(l4.completedAt)})` : 'В процессе')}</div>
+    <div class="meta">Ученик: <b>${student}</b> (${badge}) · Игра: <b>${gameTitle}</b> · Баланс: <b>${project.coins.balance} киберонов</b></div>
+    <div class="meta" style="margin-top:4px;">Статус: ${escapeHtml(l4.completedAt ? `Завершён (${formatDateRu(l4.completedAt)})` : 'В процессе')} · Бонус за Ур. 3: ${l4.level3BonusClaimedAt ? '+5 получен' : 'не начислялся'}</div>
   </div>
   <div class="card">
-    <h2>1. Результаты создания и проверки</h2>
+    <h2>1. Готовность игры</h2>
     <div class="grid">
-      <div class="stat">Уровень 1<b>${l4.level1Test?.passed ? 'Пройден ✓' : 'Не пройден'}</b></div>
-      <div class="stat">Уровень 2<b>${l4.level2Test?.passed ? 'Пройден ✓' : 'Не пройден'}</b></div>
-      <div class="stat">Уровень 3 (босс)<b>${hasL3 ? (l4.level3Test?.passed ? 'Пройден ✓' : 'Создан') : 'Пропущен'}</b></div>
-      <div class="stat">Проверка знаний<b>${knowledge.completed} / ${knowledge.total}</b></div>
+      <div class="stat">Уровень 1<b>${l1Ok ? 'Пройден ✓' : 'Не отмечен'}</b></div>
+      <div class="stat">Уровень 2<b>${l2Ok ? 'Пройден ✓' : 'Не отмечен'}</b></div>
+      <div class="stat">Уровень 3 (босс)<b>${hasL3 ? (l3Ok ? 'Создан и пройден' : 'Создан') : 'Пропущен'}</b></div>
+      <div class="stat">Афиша игры<b>${hasPoster ? 'Загружена ✓' : 'Нет'}</b></div>
+      <div class="stat">Ответы геймдизайнера<b>${designerSummary.writtenCompleted} / ${designerSummary.writtenTotal}</b></div>
+      <div class="stat">Тест друга<b>${peers.length} отзыв(ов)</b></div>
     </div>
-    <p style="margin-top:12px;">С первой попытки: <b>${knowledge.firstTry}</b> · С подсказкой: <b>${knowledge.neededHelp}</b> · Полный прогон игры: <b>${l4.fullRunTested ? 'Да' : 'Нет'}</b></p>
   </div>
   <div class="card">
-    <h2>2. Оценки и впечатления</h2>
-    ${
-      fb
-        ? `<table>${ratingsRows}</table>
-    <p style="margin-top:12px;"><b>Что понравилось больше всего:</b></p>
-    <div class="chips">${likedItems.length ? likedItems.map((x) => `<span class="chip">${escapeHtml(x)}</span>`).join('') : '<span class="meta">Не выбрано</span>'}</div>
-    <p style="margin-top:12px;"><b>Что было самым сложным:</b></p>
-    <div class="chips">${hardItems.length ? hardItems.map((x) => `<span class="chip">${escapeHtml(x)}</span>`).join('') : '<span class="meta">Не выбрано</span>'}</div>
-    <p style="margin-top:12px;"><b>Что хочется улучшить:</b> ${escapeHtml(fb.commentImprove?.trim() || '—')}</p>
-    <p><b>Чему научился(лась):</b> ${escapeHtml(fb.commentLearned?.trim() || '—')}</p>
-    <p><b>Что бы сделал(а) по-другому:</b> ${escapeHtml(fb.commentReplay?.trim() || '—')}</p>
-    <p><b>Итоговое настроение:</b> ${escapeHtml(moodLabel)}</p>`
-        : '<p class="meta">Анкета рефлексии ещё не заполнена.</p>'
-    }
+    <h2>2. Вопросы геймдизайнера</h2>
+    ${designer ? designerHtml : '<p class="meta">Ответы ещё не заполнены.</p>'}
+    ${designer?.selfDifficultyRating ? `<p><b>Самооценка сложности:</b> ${designer.selfDifficultyRating} / 5</p>` : ''}
+    ${legacyImprove ? `<p><b>Комментарий:</b> ${escapeHtml(legacyImprove)}</p>` : ''}
+  </div>
+  <div class="card">
+    <h2>3. Тест друга (только для отчёта учителя)</h2>
+    ${peerHtml}
   </div>
 </body>
 </html>`;

@@ -1780,11 +1780,16 @@ const LEGACY_MISSION3_STEP_MAP: Record<string, string> = {
 
 const LEGACY_MISSION4_ACTIVE_STEP_MAP: Record<string, string> = {
   'm4-s1-intro': 'm4-s1-adventure',
-  'm4-s2-poster': 'm4-s6-release',
-  'm4-s3-playtest': 'm4-s2-playtest',
-  'm4-s4-codelab': 'm4-s6-release',
-  'm4-s5-export': 'm4-s6-release',
-  'm4-s6-mentor': 'm4-s7-reflection',
+  'm4-s2-poster': 'm4-s5-poster',
+  'm4-s2-playtest': 'm4-s4-playtest',
+  'm4-s3-playtest': 'm4-s4-playtest',
+  'm4-s4-sound': 'm4-s2-sound',
+  'm4-s4-codelab': 'm4-s8-release',
+  'm4-s5-export': 'm4-s8-release',
+  'm4-s5-knowledge': 'm4-s6-designer-questions',
+  'm4-s6-release': 'm4-s8-release',
+  'm4-s6-mentor': 'm4-s8-release',
+  'm4-s7-reflection': 'm4-s8-release',
 };
 
 function migrateLegacyMission3Steps(

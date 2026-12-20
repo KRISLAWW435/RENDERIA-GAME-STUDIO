@@ -3,6 +3,8 @@ import {
   LESSON4_DESIGNER_MINI_Q1,
   LESSON4_DESIGNER_MINI_Q2,
   LESSON4_DESIGNER_WRITTEN_FIELDS,
+  LESSON4_GRAYBOX_FAVORITE_PARTS,
+  LESSON4_GRAYBOX_TAKEAWAYS,
   evaluateLesson4DesignerAnswers,
   getLesson4State,
   withLesson4State,
@@ -125,6 +127,34 @@ export function Lesson4DesignerQuestionsStep({
         {renderMiniQuestion(1, LESSON4_DESIGNER_MINI_Q1, 'miniQ1Choice')}
         {renderMiniQuestion(2, LESSON4_DESIGNER_MINI_Q2, 'miniQ2Choice')}
       </div>
+
+      {/* Optional reminder from Step 4 Experiment ("no design") */}
+      {(l4.grayboxMainTakeaway || l4.grayboxFavoriteParts?.length || l4.grayboxReflectionText?.trim()) && (
+        <section
+          data-testid="lesson4-designer-graybox-recall"
+          className="rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/35 p-4 text-xs text-[#263D45] space-y-1.5"
+        >
+          <div className="font-extrabold text-[#116E67]">
+            Твой вывод из эксперимента «Игра без дизайна»:
+          </div>
+          {l4.grayboxMainTakeaway && (
+            <div>
+              {LESSON4_GRAYBOX_TAKEAWAYS.find((t) => t.id === l4.grayboxMainTakeaway)?.title || l4.grayboxMainTakeaway}
+            </div>
+          )}
+          {l4.grayboxFavoriteParts && l4.grayboxFavoriteParts.length > 0 && (
+            <div className="text-[#168E86] font-semibold">
+              Больше всего нравится:{' '}
+              {l4.grayboxFavoriteParts
+                .map((id) => LESSON4_GRAYBOX_FAVORITE_PARTS.find((p) => p.id === id)?.label || id)
+                .join(', ')}
+            </div>
+          )}
+          {l4.grayboxReflectionText?.trim() && (
+            <div className="text-[#355059] italic">«{l4.grayboxReflectionText.trim()}»</div>
+          )}
+        </section>
+      )}
 
       {/* Written Reflection Cards */}
       <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-5">

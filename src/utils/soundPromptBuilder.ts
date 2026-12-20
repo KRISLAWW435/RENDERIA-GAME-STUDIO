@@ -149,13 +149,18 @@ export const CUSTOM_SFX_IDEA_EXAMPLES = [
 
 export interface MusicPromptParams {
   primaryMood: string;
+  customMood?: string;
   secondaryMood?: string;
   style: string;
   customStyle?: string;
   instruments: string[];
+  customInstruments?: string;
   tempo: string;
+  customTempo?: string;
   nuance?: string;
-  target: 'menu' | 'level' | 'both' | 'boss' | 'finale';
+  customNuance?: string;
+  target: 'menu' | 'level' | 'both' | 'boss' | 'finale' | 'custom';
+  customTarget?: string;
   description: string;
   worldName?: string;
   variantSeed?: number;
@@ -172,8 +177,14 @@ function cleanHumanText(raw?: string): string {
 
 export function buildMusicGenerationPrompt(params: MusicPromptParams): string {
   const variant = Math.abs(params.variantSeed || 0) % 3;
+  const customMoodClean = cleanHumanText(params.customMood);
   const primary =
     MUSIC_MOOD_OPTIONS.find((m) => m.id === params.primaryMood) ?? MUSIC_MOOD_OPTIONS[3];
+  const primaryMoodPhrase =
+    params.primaryMood === 'custom' && customMoodClean
+      ? customMoodClean
+      : primary.promptPhrase;
+
   const secondary = params.secondaryMood
     ? MUSIC_MOOD_OPTIONS.find((m) => m.id === params.secondaryMood && m.id !== primary.id)
     : undefined;
@@ -188,6 +199,10 @@ export function buildMusicGenerationPrompt(params: MusicPromptParams): string {
   const selectedInstruments: string[] = params.instruments
     .map((id) => MUSIC_INSTRUMENT_OPTIONS.find((item) => item.id === id)?.promptPhrase)
     .filter((v): v is NonNullable<typeof v> => Boolean(v));
+  const customInstrumentsClean = cleanHumanText(params.customInstruments);
+  if (customInstrumentsClean) {
+    selectedInstruments.push(customInstrumentsClean);
+  }
 
   const instrumentsSentence =
     selectedInstruments.length > 0
@@ -196,26 +211,42 @@ export function buildMusicGenerationPrompt(params: MusicPromptParams): string {
 
   const tempoObj =
     MUSIC_TEMPO_OPTIONS.find((t) => t.id === params.tempo) ?? MUSIC_TEMPO_OPTIONS[1];
+  const customTempoClean = cleanHumanText(params.customTempo);
+  const tempoPhrase =
+    params.tempo === 'custom' && customTempoClean
+      ? `Темп: ${customTempoClean}`
+      : tempoObj.promptPhrase;
+
   const nuanceObj = params.nuance
     ? MUSIC_NUANCE_OPTIONS.find((n) => n.id === params.nuance)
     : undefined;
+  const customNuanceClean = cleanHumanText(params.customNuance);
+  const nuancePhrase =
+    params.nuance === 'custom' && customNuanceClean
+      ? customNuanceClean
+      : nuanceObj?.promptPhrase;
+
   const targetObj = MUSIC_TARGET_OPTIONS.find((t) => t.id === params.target);
+  const customTargetClean = cleanHumanText(params.customTarget);
   const targetPhrase =
-    targetObj?.promptPhrase ||
-    LEGACY_TARGET_PHRASES[params.target] ||
-    MUSIC_TARGET_OPTIONS[1].promptPhrase;
+    params.target === 'custom' && customTargetClean
+      ? `Музыка предназначена для: ${customTargetClean}.`
+      : targetObj?.promptPhrase ||
+        LEGACY_TARGET_PHRASES[params.target] ||
+        MUSIC_TARGET_OPTIONS[1].promptPhrase;
 
   const worldClean = cleanHumanText(params.worldName);
   const worldPhrase =
     worldClean && worldClean.length >= 2 ? ` для исследования мира «${worldClean}»` : '';
 
-  const moodSentence = secondary
-    ? `Настроение: ${primary.promptPhrase}, с оттенком — ${secondary.promptPhrase}.`
-    : `Настроение: ${primary.promptPhrase}.`;
+  const moodSentence =
+    secondary && params.primaryMood !== 'custom'
+      ? `Настроение: ${primaryMoodPhrase}, с оттенком — ${secondary.promptPhrase}.`
+      : `Настроение: ${primaryMoodPhrase}.`;
 
-  const tempoSentence = nuanceObj
-    ? `${tempoObj.promptPhrase}, ${nuanceObj.promptPhrase}.`
-    : `${tempoObj.promptPhrase}.`;
+  const tempoSentence = nuancePhrase
+    ? `${tempoPhrase}, ${nuancePhrase}.`
+    : `${tempoPhrase}.`;
 
   const descClean = cleanHumanText(params.description);
   const ideaSentence = descClean ? `Особое пожелание: ${descClean}.` : '';

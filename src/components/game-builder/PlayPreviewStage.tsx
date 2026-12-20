@@ -81,6 +81,7 @@ interface PlayPreviewStageProps {
   onReturnToArtwork?: () => void;
   showIntroStory?: boolean;
   introVoicePreviewEnabled?: boolean;
+  prototypeMode?: boolean;
 }
 
 function tryLockLandscapeOrientation() {
@@ -125,6 +126,7 @@ export function PlayPreviewStage({
   onReturnToArtwork,
   showIntroStory = true,
   introVoicePreviewEnabled = true,
+  prototypeMode = false,
 }: PlayPreviewStageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -588,6 +590,7 @@ export function PlayPreviewStage({
       initialState: autoStartLevel ? 'playing' : 'menu',
       initialLevelIndex: activeLevelIndex,
       showHitboxes,
+      prototypeMode,
       allowPhysicsDiagnostics: allowDebugToggles,
       useExternalThemedHud: !neutralTestMode,
       onStateChange: (nextSnap) => {
@@ -655,6 +658,10 @@ export function PlayPreviewStage({
   useEffect(() => {
     engineRef.current?.setShowHitboxes(showHitboxes);
   }, [showHitboxes]);
+
+  useEffect(() => {
+    engineRef.current?.setPrototypeMode?.(prototypeMode);
+  }, [prototypeMode]);
 
   // Sync launch phase & reset rapid-click lock when mode changes
   useEffect(() => {
@@ -773,6 +780,7 @@ export function PlayPreviewStage({
     const intro = cfg.introStory;
     const hasEnabledIntro = Boolean(
       showIntroStory &&
+        !prototypeMode &&
         !neutralTestMode &&
         !autoStartLevel &&
         intro?.enabled &&
@@ -785,7 +793,7 @@ export function PlayPreviewStage({
       setIntroScreenOpen(true);
       return;
     }
-    if (isFromMenu && !neutralTestMode && !autoStartLevel) {
+    if (isFromMenu && !prototypeMode && !neutralTestMode && !autoStartLevel) {
       if (missionBriefingOpen || launchInProgressRef.current) return;
       tryLockLandscapeOrientation();
       openMissionBriefingOrStart(levelIdx);
@@ -835,39 +843,58 @@ export function PlayPreviewStage({
                 : 'space-y-3'
       }
     >
-      {/* Proportionally enlarged ambient background (no stretching, leaves subtle dark margin on extreme edges) */}
-      {ambientBgUrl && (fillContainer || standaloneFullscreen) && containerAspect !== 'exact' && (
-        <div
-          aria-hidden="true"
-          data-testid="ambient-stage-backdrop"
-          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
-        >
-          <img
-            src={ambientBgUrl}
-            alt=""
-            className={
-              containerAspect === 'wider'
-                ? 'w-[92%] h-full object-cover object-center blur-[2.5px] brightness-[0.82] saturate-[1.05]'
-                : 'w-full h-[92%] object-cover object-center blur-[2.5px] brightness-[0.82] saturate-[1.05]'
-            }
-            style={
-              containerAspect === 'wider'
-                ? {
-                    WebkitMaskImage:
-                      'linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%)',
-                    maskImage:
-                      'linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%)',
-                  }
-                : {
-                    WebkitMaskImage:
-                      'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
-                    maskImage:
-                      'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
-                  }
-            }
-          />
-        </div>
-      )}
+      {/* Proportionally enlarged ambient background driven by runnerGame.display */}
+      {(() => {
+        if (prototypeMode || !ambientBgUrl || !(fillContainer || standaloneFullscreen) || containerAspect === 'exact') {
+          return null;
+        }
+        const disp = project.runnerGame?.display;
+        const bgFit = disp?.backgroundFit === 'soft-margin' ? 'soft-margin' : 'cover-bleed';
+        const startFit = disp?.startScreenFit === 'cover-fill' ? 'cover-fill' : 'ambient-fill';
+        const edgeMargin = Math.max(0, Math.min(8, typeof disp?.edgeMarginPct === 'number' ? disp.edgeMarginPct : 2));
+        const isCoverFill = snap.mode === 'menu' ? startFit === 'cover-fill' : bgFit === 'cover-bleed';
+        const insetStyle =
+          bgFit === 'soft-margin' && snap.mode !== 'menu' && edgeMargin > 0
+            ? { padding: `${edgeMargin}%` }
+            : undefined;
+        return (
+          <div
+            aria-hidden="true"
+            data-testid="ambient-stage-backdrop"
+            style={insetStyle}
+            className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
+          >
+            <img
+              src={ambientBgUrl}
+              alt=""
+              className={
+                isCoverFill
+                  ? 'w-full h-full object-cover object-center'
+                  : containerAspect === 'wider'
+                    ? 'w-[92%] h-full object-cover object-center'
+                    : 'w-full h-[92%] object-cover object-center'
+              }
+              style={
+                isCoverFill
+                  ? undefined
+                  : containerAspect === 'wider'
+                    ? {
+                        WebkitMaskImage:
+                          'linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%)',
+                        maskImage:
+                          'linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%)',
+                      }
+                    : {
+                        WebkitMaskImage:
+                          'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
+                        maskImage:
+                          'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
+                      }
+              }
+            />
+          </div>
+        );
+      })()}
       {isFullscreenPlay && !editorPlaytestMinimal && !standaloneFullscreen && !fillContainer && (
         <div className="w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] flex flex-wrap items-center justify-between gap-2 text-white">
           <div className="flex items-center gap-2 min-w-0">
@@ -1181,25 +1208,39 @@ export function PlayPreviewStage({
                 <button
                   type="button"
                   onClick={() => handleLaunch(0)}
-                  style={{
-                    backgroundColor: btnMetrics.bg,
-                    color: btnMetrics.fg,
-                    fontSize: `${btnMetrics.fontSizePx}px`,
-                    lineHeight: '1.2',
-                    padding: btnMetrics.paddingCss,
-                    maxWidth: `${btnMetrics.maxWidthPx}px`,
-                    borderRadius: `${btnMetrics.radiusPx}px`,
-                    border: btnMetrics.borderCss,
-                    boxShadow: btnMetrics.boxShadowCss,
-                    fontFamily: 'Rubik, Onest, sans-serif',
-                    fontWeight: 800,
-                    whiteSpace: 'normal',
-                    textAlign: 'center',
-                    overflowWrap: 'anywhere',
-                  }}
+                  style={
+                    prototypeMode
+                      ? {
+                          backgroundColor: '#14B8A6',
+                          color: '#FFFFFF',
+                          fontSize: '20px',
+                          lineHeight: '1.2',
+                          padding: '12px 28px',
+                          borderRadius: '6px',
+                          border: '2px solid #0F766E',
+                          fontFamily: 'Onest, sans-serif',
+                          fontWeight: 700,
+                        }
+                      : {
+                          backgroundColor: btnMetrics.bg,
+                          color: btnMetrics.fg,
+                          fontSize: `${btnMetrics.fontSizePx}px`,
+                          lineHeight: '1.2',
+                          padding: btnMetrics.paddingCss,
+                          maxWidth: `${btnMetrics.maxWidthPx}px`,
+                          borderRadius: `${btnMetrics.radiusPx}px`,
+                          border: btnMetrics.borderCss,
+                          boxShadow: btnMetrics.boxShadowCss,
+                          fontFamily: 'Rubik, Onest, sans-serif',
+                          fontWeight: 800,
+                          whiteSpace: 'normal',
+                          textAlign: 'center',
+                          overflowWrap: 'anywhere',
+                        }
+                  }
                   className="cursor-pointer transition-[filter,transform] hover:brightness-105 active:translate-y-[3px]"
                 >
-                  {sc.buttonText || 'Начать игру'}
+                  {prototypeMode ? 'Запустить блоки' : sc.buttonText || 'Начать игру'}
                 </button>
               </div>
             </div>
@@ -1216,16 +1257,29 @@ export function PlayPreviewStage({
                     setLevelSelectContext('menu');
                     setLevelSelectOpen(true);
                   }}
-                  style={{
-                    background: uiTokens.panelBg,
-                    color: uiTokens.panelText,
-                    border: `2px solid ${uiTokens.accentColor}`,
-                    boxShadow: '0 8px 22px rgba(0,0,0,0.32)',
-                    fontFamily: 'Rubik, Onest, sans-serif',
-                  }}
-                  className="px-4 py-2 rounded-2xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                  style={
+                    prototypeMode
+                      ? {
+                          background: '#E2E8F0',
+                          color: '#0F172A',
+                          border: '2px solid #64748B',
+                          fontFamily: 'Onest, sans-serif',
+                        }
+                      : {
+                          background: uiTokens.panelBg,
+                          color: uiTokens.panelText,
+                          border: `2px solid ${uiTokens.accentColor}`,
+                          boxShadow: '0 8px 22px rgba(0,0,0,0.32)',
+                          fontFamily: 'Rubik, Onest, sans-serif',
+                        }
+                  }
+                  className={
+                    prototypeMode
+                      ? 'px-3.5 py-1.5 rounded-md text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer'
+                      : 'px-4 py-2 rounded-2xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.98]'
+                  }
                 >
-                  <Layers className="w-3.5 h-3.5" style={{ color: uiTokens.accentColor }} />
+                  <Layers className="w-3.5 h-3.5" style={{ color: prototypeMode ? '#334155' : uiTokens.accentColor }} />
                   <span>Выбор уровня ({cfg.levels.length})</span>
                 </button>
               </div>
@@ -1268,6 +1322,7 @@ export function PlayPreviewStage({
                 : undefined
             }
             suppressPauseOverlay={introScreenOpen || missionBriefingOpen || levelSelectOpen}
+            neutralPrototypeMode={prototypeMode}
             onTogglePause={() => {
               engineRef.current?.togglePause();
               canvasRef.current?.focus({ preventScroll: true });

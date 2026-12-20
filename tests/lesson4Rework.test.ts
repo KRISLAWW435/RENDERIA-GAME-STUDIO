@@ -17,6 +17,7 @@ import {
   evaluateLesson4PeerPlaytests,
   evaluateLesson4RewardEligibility,
   getLesson4State,
+  getRunnerDisplayConfig,
   isLevelMarkedPassed,
   runLesson4PreReleaseCheck,
   setLevelManualPassed,
@@ -122,9 +123,9 @@ function fillDesignerAnswers(project: ReturnType<typeof createNewProject>) {
   });
 }
 
-test('Scenario 1 (8-step order & regular student): sound before testing, manual checkboxes, poster, designer questions, peer test, 15 cyberons', () => {
+test('Scenario 1 (9-step order & regular student): sound, optional boss, graybox experiment, playtest/adaptation, poster, designer questions, peer test, 15 cyberons', () => {
   assert.equal(MISSION_04_V3.title, LESSON4_TITLE);
-  assert.equal(MISSION_04_V3.steps.length, 8);
+  assert.equal(MISSION_04_V3.steps.length, 9);
   assert.equal(LESSON4_INTRO_TEXT.length, 2);
   assert.equal(LESSON4_MAX_COINS, 20);
   assert.equal(LESSON4_REWARD.amount, 15);
@@ -135,6 +136,7 @@ test('Scenario 1 (8-step order & regular student): sound before testing, manual 
     'm4-s1-adventure',
     'm4-s2-sound',
     'm4-s3-boss-level',
+    'm4-s3b-graybox',
     'm4-s4-playtest',
     'm4-s5-poster',
     'm4-s6-designer-questions',
@@ -142,6 +144,7 @@ test('Scenario 1 (8-step order & regular student): sound before testing, manual 
     'm4-s8-release',
   ]);
   assert.ok(ids.indexOf('m4-s2-sound') < ids.indexOf('m4-s4-playtest'));
+  assert.ok(ids.indexOf('m4-s3b-graybox') < ids.indexOf('m4-s4-playtest'));
 
   let proj = createNewProject('София', 'Иванова');
   proj.runnerGame.startScreen.title = 'Звёздный Лис';
@@ -519,7 +522,129 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     restoreDoc();
     setMemoryStoreForTests(null);
   }
+});test('Scenario 8 (Graybox prototype mode, non-distorted mockups, screen adaptation persistence & HTML export)', async () => {
+  // Graybox step gating is soft/non-blocking and step exists before playtest
+  const gStep = getM4Step('m4-s3b-graybox');
+  let proj = createNewProject('Милана', 'Петрова');
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, gStep).canAdvance, true);
+
+  // Display config defaults & normalization clamping
+  assert.deepEqual(getRunnerDisplayConfig(proj), {
+    backgroundFit: 'cover-bleed',
+    startScreenFit: 'ambient-fill',
+    edgeMarginPct: 2,
+    touchMoveSide: 'left',
+    touchButtonScale: 'normal',
+    touchButtonOpacity: 'medium',
+  });
+  proj.runnerGame.display = {
+    backgroundFit: 'soft-margin',
+    startScreenFit: 'cover-fill',
+    edgeMarginPct: 42,
+    touchMoveSide: 'right',
+    touchButtonScale: 'large',
+    touchButtonOpacity: 'solid',
+  };
+  const normalized = normalizeLoadedProject(proj);
+  assert.deepEqual(getRunnerDisplayConfig(normalized), {
+    backgroundFit: 'soft-margin',
+    startScreenFit: 'cover-fill',
+    edgeMarginPct: 8,
+    touchMoveSide: 'right',
+    touchButtonScale: 'large',
+    touchButtonOpacity: 'solid',
+  });
+
+  // Engine supports prototypeMode and runtime setPrototypeMode toggle
+  const runtimeSrc = readFile('src/engine/runnerRuntimeScript.ts');
+  assert.ok(runtimeSrc.includes('drawPrototypeGameplay'));
+  assert.ok(runtimeSrc.includes('drawPrototypeStartMenu'));
+  assert.ok(runtimeSrc.includes('setPrototypeMode'));
+  assert.ok(runtimeSrc.includes('audioMuted'));
+
+  const gameRuntimeSrc = readFile('src/engine/gameRuntime.ts');
+  assert.ok(gameRuntimeSrc.includes('prototypeMode?: boolean'));
+  assert.ok(gameRuntimeSrc.includes('setPrototypeMode?: (val: boolean) => void'));
+
+  // Lesson 4 Graybox step UI contracts (no time mentions)
+  const grayboxSrc = readFile('src/components/mission-runner/steps/Lesson4GrayboxStep.tsx');
+  assert.ok(grayboxSrc.includes('lesson4-graybox-methodology'));
+  assert.ok(grayboxSrc.includes('lesson4-inline-compare-panel'));
+  assert.ok(grayboxSrc.includes('lesson4-launch-graybox-btn'));
+  assert.ok(grayboxSrc.includes('lesson4-launch-full-compare-btn'));
+  assert.ok(grayboxSrc.includes('LESSON4_GRAYBOX_ROLE_LEGEND'));
+  assert.ok(grayboxSrc.includes('LESSON4_GRAYBOX_FAVORITE_PARTS'));
+  assert.ok(grayboxSrc.includes('Что тебе больше всего нравится в дизайне твоей игры и почему?'));
+  assert.equal(grayboxSrc.includes('ни за что не убрал'), false);
+  assert.equal(/[0-9]+\s*(–|-)?\s*[0-9]*\s*мин/.test(grayboxSrc), false);
+
+  // Themed HUD is suppressed in prototype mode so only neutral overlays show
+  const overlaySrc = readFile('src/components/game-builder/GameUiStageOverlay.tsx');
+  assert.ok(overlaySrc.includes('neutralPrototypeMode'));
+  assert.ok(overlaySrc.includes('prototype-neutral-overlay'));
+
+  // PlayPreviewStage removes blurred duplicate backdrop
+  const stageSrc = readFile('src/components/game-builder/PlayPreviewStage.tsx');
+  assert.equal(stageSrc.includes('blur-[2.5px]'), false);
+
+  // DevicePlaytestFrame uses ResizeObserver inscribed frame box & prototype toggle & button customization
+  const frameSrc = readFile('src/components/game-builder/DevicePlaytestFrame.tsx');
+  assert.ok(frameSrc.includes('ResizeObserver'));
+  assert.ok(frameSrc.includes('mockupFrameStyle'));
+  assert.ok(frameSrc.includes('mockup-prototype-toggle'));
+  assert.ok(frameSrc.includes('mockup-toggle-stubs-btn'));
+  assert.ok(frameSrc.includes('mockup-toggle-design-btn'));
+  assert.ok(frameSrc.includes('touchButtonScale'));
+  assert.ok(frameSrc.includes('touchButtonOpacity'));
+  assert.ok(frameSrc.includes('onChangeTouchMoveSide'));
+
+  // Playtest step contains crisp live mini-previews, device checkmarks & touch button settings
+  const playtestSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
+  assert.ok(playtestSrc.includes('lesson4-adaptation-task'));
+  assert.ok(playtestSrc.includes('Lesson4AdaptationPreviewGrid'));
+  assert.ok(playtestSrc.includes('TouchButtonsLivePreview'));
+  assert.ok(playtestSrc.includes('lesson4-touch-settings-panel'));
+  assert.ok(playtestSrc.includes('lesson4-adapt-touch-right'));
+  assert.ok(playtestSrc.includes('lesson4-adapt-bg-margin'));
+  assert.ok(playtestSrc.includes('Протестировать на компьютере'));
+  assert.ok(playtestSrc.includes('Протестировать на телефоне'));
+  assert.ok(playtestSrc.includes('Протестировать на планшете'));
+  assert.equal(/[0-9]+\s*(–|-)?\s*[0-9]*\s*мин/.test(playtestSrc), false);
+
+  const previewGridSrc = readFile('src/components/mission-runner/steps/Lesson4AdaptationPreviewGrid.tsx');
+  assert.ok(previewGridSrc.includes('adaptation-mini-preview-${device}'));
+  assert.ok(previewGridSrc.includes("id: 'desktop'"));
+  assert.ok(previewGridSrc.includes("id: 'phone'"));
+  assert.ok(previewGridSrc.includes("id: 'tablet'"));
+  assert.ok(previewGridSrc.includes('touch-buttons-live-preview-overlay'));
+  assert.equal(previewGridSrc.includes('blur('), false);
+  assert.equal(previewGridSrc.includes('blur-['), false);
+
+  // HTML export embeds chosen adaptation & touch side/scale/opacity settings without blur
+  setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
+  const restoreDoc = installCanvasDocStub();
+  try {
+    normalized.runnerGame.startScreen.title = 'Адаптивная игра';
+    normalized.runnerGame.levels = ensureLesson3Level2FromLevel1(normalized.runnerGame);
+    normalized.runnerGame.display = {
+      backgroundFit: 'soft-margin',
+      startScreenFit: 'cover-fill',
+      edgeMarginPct: 4,
+      touchMoveSide: 'right',
+      touchButtonScale: 'large',
+      touchButtonOpacity: 'solid',
+    };
+    const htmlRes = await buildStandaloneGameHtml(normalized);
+    assert.ok(htmlRes.html.includes('bg-fit-soft-margin'));
+    assert.ok(htmlRes.html.includes('start-fit-cover-fill'));
+    assert.ok(htmlRes.html.includes('touch-move-right'));
+    assert.ok(htmlRes.html.includes('touch-scale-large'));
+    assert.ok(htmlRes.html.includes('touch-opacity-solid'));
+    assert.ok(htmlRes.html.includes('left: 4vw;'));
+    assert.ok(htmlRes.html.includes('DISPLAY_CFG'));
+    assert.equal(htmlRes.html.includes('filter: blur(2.5px)'), false);
+  } finally {
+    restoreDoc();
+    setMemoryStoreForTests(null);
+  }
 });
-
-
-

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Box,
   Coins,
   Crown,
   Gamepad2,
@@ -111,7 +112,8 @@ export function Lesson4AdventureStep({
     { icon: BookOpen, label: 'Карта приключения', tag: '', color: 'text-[#168E86]' },
     { icon: Volume2, label: 'Музыка, озвучка и звуки', tag: '', color: 'text-[#168E86]' },
     { icon: Crown, label: 'Босс (+5 киберонов)', tag: 'По желанию', color: 'text-[#6E52B8]' },
-    { icon: Gamepad2, label: 'Тест игры (ПК и телефон)', tag: '', color: 'text-[#168E86]' },
+    { icon: Box, label: 'Игра без дизайна (эксперимент)', tag: 'Новое', color: 'text-[#168E86]' },
+    { icon: Gamepad2, label: 'Тест и адаптация экранов', tag: '', color: 'text-[#168E86]' },
     { icon: Image, label: 'Афиша игры (промпт + PNG)', tag: '', color: 'text-[#168E86]' },
     { icon: MessageSquareText, label: 'Вопросы геймдизайнера', tag: '', color: 'text-[#168E86]' },
     { icon: Users, label: 'Тест друга', tag: '', color: 'text-[#168E86]' },

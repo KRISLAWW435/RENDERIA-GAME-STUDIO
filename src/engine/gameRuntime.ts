@@ -154,6 +154,7 @@ export interface RunnerEngineInstance {
   respawnAtCheckpoint?: () => void;
   togglePause: () => void;
   setShowHitboxes: (val: boolean) => void;
+  setPrototypeMode?: (val: boolean) => void;
   getPhysicsDiagnostics?: () => PhysicsDiagnosticsSnapshot;
   updateConfig: (
     nextCfg: RunnerGameConfig,
@@ -187,6 +188,7 @@ export function createRunnerEngineInstance(options: {
   initialState?: 'menu' | 'playing';
   initialLevelIndex?: number;
   showHitboxes?: boolean;
+  prototypeMode?: boolean;
   allowPhysicsDiagnostics?: boolean;
   useExternalThemedHud?: boolean;
   requireFocusForKeyboard?: boolean;

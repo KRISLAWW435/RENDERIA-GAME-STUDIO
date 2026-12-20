@@ -143,8 +143,10 @@ export const STANDALONE_RUNNER_JS = `
       } catch (e) {}
     }
 
+    var audioMuted = false;
+
     function playSfx(eventName, overridePresetId) {
-      if (!audioConfig || !audioConfig.enabled) return;
+      if (audioMuted || !audioConfig || !audioConfig.enabled) return;
       var sv = typeof audioConfig.sfxVolume === 'number' ? audioConfig.sfxVolume : 0.7;
       if (sv <= 0.01) return;
       if (onSfx) {
@@ -272,7 +274,7 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function startMusic(musicId) {
-      if (!audioConfig || !audioConfig.enabled || !musicId || musicId === 'none') {
+      if (audioMuted || !audioConfig || !audioConfig.enabled || !musicId || musicId === 'none') {
         stopMusic();
         return;
       }
@@ -323,7 +325,7 @@ export const STANDALONE_RUNNER_JS = `
 
     function startAtmosphere(atmoId) {
       var id = atmoId || 'none';
-      if (!audioConfig || !audioConfig.enabled || id === 'none') {
+      if (audioMuted || !audioConfig || !audioConfig.enabled || id === 'none') {
         stopAtmosphere();
         return;
       }
@@ -364,6 +366,15 @@ export const STANDALONE_RUNNER_JS = `
       stopMusic: stopMusic,
       startAtmosphere: startAtmosphere,
       stopAtmosphere: stopAtmosphere,
+      setMuted: function(val) {
+        audioMuted = Boolean(val);
+        if (audioMuted) {
+          stopMusic();
+          stopAtmosphere();
+        } else {
+          ensureCtx();
+        }
+      },
       setConfig: function(nextCfg, nextCustom) {
         audioConfig = nextCfg;
         if (nextCustom) {
@@ -374,7 +385,7 @@ export const STANDALONE_RUNNER_JS = `
             }
           }
         }
-        if (!audioConfig || !audioConfig.enabled) {
+        if (audioMuted || !audioConfig || !audioConfig.enabled) {
           stopMusic();
           stopAtmosphere();
           return;
@@ -398,6 +409,7 @@ export const STANDALONE_RUNNER_JS = `
     var onStateChange = options.onStateChange || function(){};
     var onAssetStatusChange = options.onAssetStatusChange || function(){};
     var showHitboxes = Boolean(options.showHitboxes);
+    var prototypeMode = Boolean(options.prototypeMode);
     var allowPhysicsDiagnostics = options.allowPhysicsDiagnostics !== false;
     var requireFocusForKeyboard = Boolean(options.requireFocusForKeyboard);
     var startMode = options.initialState || 'menu';
@@ -637,6 +649,9 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     var audio = createAudioController(projectConfig.audio, options.customAudioData || {}, options.onSfx);
+    if (prototypeMode && audio.setMuted) {
+      audio.setMuted(true);
+    }
 
     var initMaxLives = (projectConfig.character && projectConfig.character.gameplay && projectConfig.character.gameplay.maxHp) || projectConfig.lives || 3;
     var initStartLives = (typeof projectConfig.startLives === 'number' && projectConfig.startLives > 0)
@@ -763,6 +778,7 @@ export const STANDALONE_RUNNER_JS = `
     };
 
     function spawnParticles(px, py, color, count, speed, grav) {
+      if (prototypeMode) return;
       var n = Math.min(24, Math.max(1, count || 8));
       var spd = speed || 130;
       var gVal = typeof grav === 'number' ? grav : 260;
@@ -787,7 +803,7 @@ export const STANDALONE_RUNNER_JS = `
     }
 
     function spawnMeleeEffectParticles(px, py, facing, effectType, color, isHitImpact) {
-      if (!effectType || effectType === 'none') return;
+      if (prototypeMode || !effectType || effectType === 'none') return;
       var dir = facing === -1 ? -1 : 1;
       var col = color || '#FACC15';
       var count = effectType === 'sparks' ? (isHitImpact ? 12 : 16) : effectType === 'starburst' ? 12 : effectType === 'shockwave' ? 10 : effectType === 'slashes' ? 8 : 6;
@@ -8699,6 +8715,321 @@ export const STANDALONE_RUNNER_JS = `
       ctx.restore();
     }
 
+    function drawPrototypeGrid(scrollX) {
+      ctx.fillStyle = '#F1F5F9';
+      ctx.fillRect(0, 0, W, H);
+      var step = 45;
+      var ox = -((scrollX || 0) % step);
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (var gx = ox; gx < W; gx += step) {
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, H);
+      }
+      for (var gy = 0; gy < H; gy += step) {
+        ctx.moveTo(0, gy);
+        ctx.lineTo(W, gy);
+      }
+      ctx.stroke();
+    }
+
+    function drawPrototypeStartMenu() {
+      ctx.save();
+      drawPrototypeGrid(0);
+      var sc = projectConfig.startScreen || {};
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 2;
+      ctx.fillRect(W / 2 - 260, H / 2 - 125, 520, 250);
+      ctx.strokeRect(W / 2 - 260, H / 2 - 125, 520, 250);
+
+      ctx.fillStyle = '#475569';
+      ctx.font = '700 13px Onest, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('РЕЖИМ БЕЗ ДИЗАЙНА · ПРОСТЫЕ ЦВЕТНЫЕ БЛОКИ', W / 2, H / 2 - 80);
+
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '800 32px Onest, sans-serif';
+      ctx.fillText(String(sc.title || 'Моя игра').slice(0, 32), W / 2, H / 2 - 26);
+
+      // Neutral hero block preview
+      ctx.fillStyle = '#14B8A6';
+      ctx.strokeStyle = '#0F766E';
+      ctx.lineWidth = 2;
+      ctx.fillRect(W / 2 - 22, H / 2 + 2, 44, 54);
+      ctx.strokeRect(W / 2 - 22, H / 2 + 2, 44, 54);
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = '600 13px Onest, sans-serif';
+      ctx.fillText('Нет картинок, фона, музыки и эффектов — только механика', W / 2, H / 2 + 88);
+      ctx.restore();
+    }
+
+    function drawPrototypeGameplay() {
+      var lvl = currentLevel();
+      var isPlat = isPlatformerLevel(lvl);
+      ctx.save();
+      drawPrototypeGrid(isPlat ? state.scrollX : 0);
+
+      if (isPlat) {
+        // Solid terrain & platforms
+        for (var pti = 0; pti < state.solidTiles.length; pti++) {
+          var pst = state.solidTiles[pti];
+          var ptx = pst.x - state.scrollX;
+          if (ptx < -pst.w - 10 || ptx > W + 10) continue;
+          if (pst.isSolidActive === false) {
+            ctx.save();
+            ctx.strokeStyle = '#94A3B8';
+            ctx.lineWidth = 1.5;
+            if (typeof ctx.setLineDash === 'function') ctx.setLineDash([4, 4]);
+            ctx.strokeRect(ptx + 1, pst.y + 1, pst.w - 2, pst.h - 2);
+            ctx.restore();
+            continue;
+          }
+          ctx.fillStyle = pst.platformType === 'fragile' ? '#94A3B8' : '#78716C';
+          ctx.strokeStyle = '#57534E';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(ptx, pst.y, pst.w, pst.h);
+          ctx.strokeRect(ptx, pst.y, pst.w, pst.h);
+        }
+
+        // Moving platforms
+        if (state.movingPlatforms) {
+          for (var pmi = 0; pmi < state.movingPlatforms.length; pmi++) {
+            var pmp = state.movingPlatforms[pmi];
+            var pmx = pmp.x - state.scrollX;
+            if (pmx < -pmp.w - 10 || pmx > W + 10) continue;
+            ctx.fillStyle = '#475569';
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 1.5;
+            ctx.fillRect(pmx, pmp.y, pmp.w, pmp.h);
+            ctx.strokeRect(pmx, pmp.y, pmp.w, pmp.h);
+          }
+        }
+
+        // Springs
+        for (var pspi = 0; pspi < state.springs.length; pspi++) {
+          var psp = state.springs[pspi];
+          var pspx = psp.x - state.scrollX;
+          if (pspx < -60 || pspx > W + 60) continue;
+          ctx.fillStyle = '#10B981';
+          ctx.strokeStyle = '#047857';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(pspx, psp.y + psp.h * 0.55, psp.w, psp.h * 0.45);
+          ctx.strokeRect(pspx, psp.y + psp.h * 0.55, psp.w, psp.h * 0.45);
+        }
+
+        // Checkpoints
+        for (var pcpi = 0; pcpi < state.checkpoints.length; pcpi++) {
+          var pcp = state.checkpoints[pcpi];
+          var pcpx = pcp.x - state.scrollX;
+          if (pcpx < -60 || pcpx > W + 60) continue;
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(pcpx + pcp.w * 0.45, pcp.y + 4, 4, pcp.h - 4);
+          ctx.fillStyle = pcp.activated ? '#14B8A6' : '#94A3B8';
+          ctx.fillRect(pcpx + pcp.w * 0.45 + 4, pcp.y + 6, 18, 12);
+        }
+
+        // Finish portal
+        if (state.portalBox) {
+          var pfpx = state.portalBox.drawX - state.scrollX;
+          var pw = Math.max(42, state.portalBox.w || 46);
+          var ph = Math.max(76, state.portalBox.h || 84);
+          var pfy = state.portalBox.footY - ph;
+          ctx.fillStyle = '#8B5CF6';
+          ctx.strokeStyle = '#6D28D9';
+          ctx.lineWidth = 2;
+          ctx.fillRect(pfpx, pfy, pw, ph);
+          ctx.strokeRect(pfpx, pfy, pw, ph);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '700 10px Onest, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('ФИНИШ', pfpx + pw / 2, pfy + ph / 2 + 3);
+        }
+      } else {
+        // Runner flat ground plane
+        ctx.fillStyle = '#78716C';
+        ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+        ctx.strokeStyle = '#57534E';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, GROUND_Y);
+        ctx.lineTo(W, GROUND_Y);
+        ctx.stroke();
+
+        // Runner finish portal
+        var pFinX = PLAYER_X + (state.levelLength - state.scrollX);
+        if (pFinX < W + 120) {
+          ctx.fillStyle = '#8B5CF6';
+          ctx.strokeStyle = '#6D28D9';
+          ctx.lineWidth = 2;
+          ctx.fillRect(pFinX, GROUND_Y - 120, 56, 120);
+          ctx.strokeRect(pFinX, GROUND_Y - 120, 56, 120);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '700 10px Onest, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('ФИНИШ', pFinX + 28, GROUND_Y - 56);
+        }
+      }
+
+      // Collectibles (yellow diamonds/circles)
+      for (var piCol = 0; piCol < state.items.length; piCol++) {
+        var pit = state.items[piCol];
+        if (pit.collected) continue;
+        var pisx = worldToScreenX(pit.x);
+        if (pisx < -60 || pisx > W + 60) continue;
+        var pcx = pisx + pit.w * 0.5;
+        var pcy = pit.y + pit.h * 0.5;
+        var pr = Math.max(8, Math.min(pit.w, pit.h) * 0.34);
+        ctx.fillStyle = '#FACC15';
+        ctx.strokeStyle = '#CA8A04';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(pcx, pcy - pr);
+        ctx.lineTo(pcx + pr, pcy);
+        ctx.lineTo(pcx, pcy + pr);
+        ctx.lineTo(pcx - pr, pcy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Obstacles / hazards (orange-red triangles / blocks)
+      for (var pjObs = 0; pjObs < state.obstacles.length; pjObs++) {
+        var pob = state.obstacles[pjObs];
+        if (pob.hazardType === 'bomb' && pob.bombState === 'exploded') continue;
+        var pox = worldToScreenX(pob.x);
+        if (pox < -80 || pox > W + 80) continue;
+        ctx.fillStyle = '#F97316';
+        ctx.strokeStyle = '#C2410C';
+        ctx.lineWidth = 2;
+        if (pob.hazardType === 'bomb') {
+          ctx.beginPath();
+          ctx.arc(pox + pob.w * 0.5, pob.y + pob.h * 0.5, Math.min(pob.w, pob.h) * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(pox + pob.w * 0.5, pob.y + 4);
+          ctx.lineTo(pox + pob.w - 3, pob.y + pob.h);
+          ctx.lineTo(pox + 3, pob.y + pob.h);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
+      // Enemies (solid red blocks)
+      for (var pkEn = 0; pkEn < state.enemies.length; pkEn++) {
+        var pen = state.enemies[pkEn];
+        if (pen.dead || pen.dying) continue;
+        var pex = worldToScreenX(pen.x);
+        if (pex < -140 || pex > W + 140) continue;
+        ctx.fillStyle = pen.tier === 'boss' ? '#DC2626' : '#EF4444';
+        ctx.strokeStyle = '#991B1B';
+        ctx.lineWidth = 2;
+        ctx.fillRect(pex, pen.y, pen.w, pen.h);
+        ctx.strokeRect(pex, pen.y, pen.w, pen.h);
+        if (pen.tier === 'boss' && pen.maxHp > 0) {
+          var bhpRatio = clampNum(pen.hp / pen.maxHp, 0, 1);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(pex, pen.y - 12, pen.w, 6);
+          ctx.fillStyle = '#DC2626';
+          ctx.fillRect(pex, pen.y - 12, pen.w * bhpRatio, 6);
+        }
+      }
+
+      // Hero projectiles
+      if (state.heroProjectiles) {
+        for (var php = 0; php < state.heroProjectiles.length; php++) {
+          var phpr = state.heroProjectiles[php];
+          var phpx = worldToScreenX(phpr.x);
+          ctx.fillStyle = '#0EA5E9';
+          ctx.strokeStyle = '#0369A1';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(phpx, phpr.y, Math.max(5, phpr.r || 6), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
+      // Enemy projectiles
+      for (var pep = 0; pep < state.projectiles.length; pep++) {
+        var pepr = state.projectiles[pep];
+        var pepx = worldToScreenX(pepr.x);
+        ctx.fillStyle = '#DC2626';
+        ctx.beginPath();
+        ctx.arc(pepx, pepr.y, Math.max(5, pepr.r || 6), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Player hitbox block (teal)
+      var phb = getPlayerHitbox();
+      var phbScreenX = isPlat ? (phb.x - state.scrollX) : phb.x;
+      ctx.fillStyle = (state.hitAnimTimer || 0) > 0 ? '#FCA5A5' : '#14B8A6';
+      ctx.strokeStyle = '#0F766E';
+      ctx.lineWidth = 2;
+      ctx.fillRect(phbScreenX, phb.y, phb.w, phb.h);
+      ctx.strokeRect(phbScreenX, phb.y, phb.w, phb.h);
+      // Facing notch
+      var dirFace = state.facing === -1 ? -1 : 1;
+      ctx.fillStyle = '#0F766E';
+      ctx.fillRect(
+        dirFace > 0 ? phbScreenX + phb.w - 10 : phbScreenX + 4,
+        phb.y + 10,
+        6,
+        6
+      );
+
+      // Attack reach block when attacking
+      if ((state.attackAnimTimer || 0) > 0) {
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.55)';
+        ctx.strokeStyle = '#0369A1';
+        ctx.lineWidth = 1.5;
+        var atkX = dirFace > 0 ? phbScreenX + phb.w : phbScreenX - 38;
+        ctx.fillRect(atkX, phb.y + 8, 38, phb.h - 16);
+        ctx.strokeRect(atkX, phb.y + 8, 38, phb.h - 16);
+      }
+
+      // Minimal neutral HUD banner
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(W / 2 - 140, 12, 280, 26);
+      ctx.strokeRect(W / 2 - 140, 12, 280, 26);
+      ctx.fillStyle = '#334155';
+      ctx.font = '700 11px Onest, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('БЕЗ ДИЗАЙНА · ТОЛЬКО МЕХАНИКА', W / 2, 29);
+
+      // Simple top-left stats
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.fillRect(14, 12, 168, 28);
+      ctx.strokeRect(14, 12, 168, 28);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '700 12px Onest, sans-serif';
+      ctx.fillText('Жизни: ' + state.lives + '  ·  Счёт: ' + state.score, 22, 30);
+
+      // Simple progress bar
+      var pPct = isPlat
+        ? Math.min(1, state.playerX / Math.max(1, state.levelLength))
+        : Math.min(1, state.scrollX / Math.max(1, state.levelLength));
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.fillRect(W - 194, 12, 180, 26);
+      ctx.strokeRect(W - 194, 12, 180, 26);
+      ctx.fillStyle = '#64748B';
+      ctx.fillRect(W - 190, 16, Math.round(172 * pPct), 18);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '700 11px Onest, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Уровень ' + (state.levelIndex + 1) + '/' + projectConfig.levels.length, W - 104, 29);
+
+      ctx.restore();
+    }
+
     function render(now) {
       if (destroyed) return;
       var rawDt = (now - lastTime) / 1000;
@@ -8712,8 +9043,13 @@ export const STANDALONE_RUNNER_JS = `
 
       syncCanvasBackingResolution();
       ctx.clearRect(0, 0, W, H);
-      if (state.mode === 'menu') drawStartMenu();
-      else drawGameplay();
+      if (prototypeMode) {
+        if (state.mode === 'menu') drawPrototypeStartMenu();
+        else drawPrototypeGameplay();
+      } else {
+        if (state.mode === 'menu') drawStartMenu();
+        else drawGameplay();
+      }
 
       rafId = requestAnimationFrame(render);
     }
@@ -8735,6 +9071,23 @@ export const STANDALONE_RUNNER_JS = `
       togglePause: togglePause,
       setShowHitboxes: function(val) {
         showHitboxes = allowPhysicsDiagnostics ? Boolean(val) : false;
+      },
+      setPrototypeMode: function(val) {
+        var next = Boolean(val);
+        if (prototypeMode === next) return;
+        prototypeMode = next;
+        if (prototypeMode) {
+          state.particles = [];
+          if (audio.setMuted) audio.setMuted(true);
+        } else {
+          if (audio.setMuted) audio.setMuted(false);
+          if (state.mode === 'playing') {
+            audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
+            audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
+          } else if (state.mode === 'menu') {
+            audio.startMusic(projectConfig.audio.menuMusicId);
+          }
+        }
       },
       getPhysicsDiagnostics: function() {
         return {

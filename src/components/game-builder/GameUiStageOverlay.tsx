@@ -82,6 +82,7 @@ interface GameUiStageOverlayProps {
   levels?: Array<{ id: string; name: string }>;
   previewAllowNextOnVictory?: boolean;
   suppressPauseOverlay?: boolean;
+  neutralPrototypeMode?: boolean;
   onTogglePause: () => void;
   onContinue: () => void;
   onRestartLevel: () => void;
@@ -99,6 +100,7 @@ export function GameUiStageOverlay({
   levels,
   previewAllowNextOnVictory = false,
   suppressPauseOverlay = false,
+  neutralPrototypeMode = false,
   onTogglePause,
   onContinue,
   onRestartLevel,
@@ -242,6 +244,78 @@ export function GameUiStageOverlay({
     snap.mode === 'levelComplete' ||
     snap.mode === 'gameOver' ||
     snap.mode === 'victory';
+
+  if (neutralPrototypeMode) {
+    if (!isOverlayOpen) {
+      return null;
+    }
+    return (
+      <div
+        className="pointer-events-auto absolute top-0 left-0 z-20 flex items-center justify-center bg-slate-900/55"
+        data-testid="prototype-neutral-overlay"
+        style={{
+          width: `${LOGICAL_STAGE_WIDTH}px`,
+          height: `${LOGICAL_STAGE_HEIGHT}px`,
+          transform: `scale(${stageScale})`,
+          transformOrigin: 'top left',
+        }}
+      >
+        <div className="w-[380px] max-w-[90%] rounded-lg bg-white border-2 border-slate-500 p-6 text-center space-y-4 font-sans text-slate-900 shadow-none">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            Режим заглушек (без дизайна)
+          </div>
+          <h3 className="text-xl font-bold text-slate-900">
+            {snap.mode === 'paused'
+              ? 'Пауза'
+              : snap.mode === 'levelComplete'
+                ? 'Уровень пройден'
+                : snap.mode === 'gameOver'
+                  ? snap.timeUp
+                    ? 'Время вышло'
+                    : 'Поражение'
+                  : 'Все уровни пройдены'}
+          </h3>
+          <div className="text-sm text-slate-600 tabular-nums">
+            Счёт: {snap.score} · Жизни: {livesClamped}/{maxLives}
+          </div>
+          <div className="flex flex-col gap-2">
+            {snap.mode === 'paused' && (
+              <button
+                type="button"
+                onClick={onContinue}
+                className="w-full py-2.5 px-4 rounded bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold cursor-pointer"
+              >
+                Продолжить
+              </button>
+            )}
+            {(snap.mode === 'levelComplete' || (snap.mode === 'victory' && previewAllowNextOnVictory)) && (
+              <button
+                type="button"
+                onClick={onNextLevel}
+                className="w-full py-2.5 px-4 rounded bg-slate-800 hover:bg-slate-900 text-white text-sm font-bold cursor-pointer"
+              >
+                Следующий уровень →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={snap.mode === 'victory' ? onRestartGame : onRestartLevel}
+              className="w-full py-2.5 px-4 rounded bg-slate-200 hover:bg-slate-300 text-slate-900 text-sm font-bold cursor-pointer border border-slate-400"
+            >
+              {snap.mode === 'paused' ? 'Начать уровень заново' : 'Пройти заново'}
+            </button>
+            <button
+              type="button"
+              onClick={onReturnToMenu}
+              className="w-full py-2 px-4 rounded bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer border border-slate-300"
+            >
+              Вернуться в меню
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

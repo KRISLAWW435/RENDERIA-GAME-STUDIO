@@ -13,9 +13,13 @@ import {
   Wrench,
 } from 'lucide-react';
 import {
+  LESSON4_ADAPTATION_CHECKLIST,
   LESSON4_MISSION_ID,
+  LESSON4_TOUCH_OPACITY_OPTIONS,
+  LESSON4_TOUCH_SCALE_OPTIONS,
   awardLesson4Level3Bonus,
   getLesson4State,
+  getRunnerDisplayConfig,
   isLevelMarkedPassed,
   setLevelManualPassed,
   updateLevelTestRecord,
@@ -26,13 +30,23 @@ import {
   ensureLesson3Level2FromLevel1,
   unlockAchievementOnce,
 } from '../../../storage/projectFactory';
-import type { Project, RunnerLevelConfig, SaveStatus } from '../../../types/project';
+import type {
+  Project,
+  RunnerDisplayConfig,
+  RunnerLevelConfig,
+  SaveStatus,
+} from '../../../types/project';
 import { soundFx } from '../../../utils/soundFx';
 import {
   DevicePlaytestFrame,
   type PlaytestDeviceMode,
 } from '../../game-builder/DevicePlaytestFrame';
 import { TilemapEditor } from '../../game-builder/TilemapEditor';
+import {
+  Lesson4AdaptationPreviewGrid,
+  TouchButtonsLivePreview,
+  type AdaptationPreviewScene,
+} from './Lesson4AdaptationPreviewGrid';
 import { Lesson4EditorTaskOverlay } from './Lesson4EditorTaskOverlay';
 
 interface Lesson4PlaytestStepProps {
@@ -53,6 +67,8 @@ export function Lesson4PlaytestStep({
   onOpenStartScreenEditor,
 }: Lesson4PlaytestStepProps) {
   const l4 = getLesson4State(project);
+  const displayCfg = getRunnerDisplayConfig(project);
+  const adaptationChecked = l4.adaptationTaskChecked ?? [];
   const hasL3 = (project.runnerGame.levels || []).length >= 3;
   const [editorLevelIdx, setEditorLevelIdx] = useState<LevelIdx | null>(null);
   const [previewSession, setPreviewSession] = useState<{
@@ -62,6 +78,37 @@ export function Lesson4PlaytestStep({
     nonce: number;
   } | null>(null);
   const [engineHintLevel, setEngineHintLevel] = useState<Record<number, boolean>>({});
+  const [adaptPreviewScene, setAdaptPreviewScene] = useState<AdaptationPreviewScene>('level');
+
+  const updateDisplayConfig = useCallback(
+    (patch: Partial<RunnerDisplayConfig>) => {
+      onUpdateProject((prev) => ({
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          display: {
+            ...getRunnerDisplayConfig(prev),
+            ...patch,
+          },
+        },
+      }));
+    },
+    [onUpdateProject],
+  );
+
+  const toggleAdaptationCheck = (id: string) => {
+    soundFx.playClick();
+    onUpdateProject((prev) =>
+      withLesson4State(prev, (prevL4) => {
+        const list = prevL4.adaptationTaskChecked ?? [];
+        return {
+          adaptationTaskChecked: list.includes(id)
+            ? list.filter((x) => x !== id)
+            : [...list, id],
+        };
+      }),
+    );
+  };
 
   // Safely ensure Level 2 exists without modifying Level 1
   useEffect(() => {
@@ -245,10 +292,10 @@ export function Lesson4PlaytestStep({
               type="button"
               data-testid="lesson4-launch-full-game-btn"
               onClick={() => handleLaunchFullGame('desktop')}
-              className="btn-game btn-game-primary min-h-[48px] px-5 py-2.5 text-sm inline-flex items-center gap-2"
+              className="btn-game btn-game-primary min-h-[48px] px-4 py-2.5 text-xs sm:text-sm inline-flex items-center gap-2"
             >
               <Monitor className="w-4 h-4" />
-              <span>Играть с начала (ПК)</span>
+              <span>Протестировать на компьютере</span>
             </button>
             <button
               type="button"
@@ -257,7 +304,7 @@ export function Lesson4PlaytestStep({
               className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#263D45] hover:bg-[#1A2C32] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
             >
               <Smartphone className="w-4 h-4 text-[#4EE1D2]" />
-              <span>Превью на телефоне</span>
+              <span>Протестировать на телефоне</span>
             </button>
             <button
               type="button"
@@ -266,9 +313,284 @@ export function Lesson4PlaytestStep({
               className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-white hover:bg-[#EAF8F6] border border-[#20B5A7]/45 text-[#116E67] text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
             >
               <Tablet className="w-4 h-4" />
-              <span>Планшет</span>
+              <span>Протестировать на планшете</span>
             </button>
           </div>
+        </div>
+      </section>
+
+      {/* Screen Adaptation Task, Live 3-Device Mini-Previews & Touch Controls Settings */}
+      <section
+        data-testid="lesson4-adaptation-task"
+        className="rounded-3xl bg-white border border-[#DFE9E7] p-5 sm:p-6 space-y-5"
+      >
+        <div className="space-y-1.5 max-w-3xl">
+          <h3 className="font-display font-extrabold text-lg text-[#263D45]">
+            Задача: адаптируй игру под компьютер, телефон и планшет
+          </h3>
+          <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
+            <strong>Зачем это нужно?</strong> У игроков разные экраны: компьютер (16:9), вытянутый телефон (19.5:9) и планшет (4:3). Игровой мир нельзя растягивать, иначе герой станет плоским или вытянутым! Поэтому под экран подстраивается <strong>только задний фон</strong> — чётко, без размытия и повторного дублирования. Попробуй варианты ниже и сразу посмотри в мини-превью, как меняется игра.
+          </p>
+        </div>
+
+        {/* Part 1: Background & Start Screen Adaptation Controls */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {/* Background Fit */}
+          <div className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4 space-y-2.5">
+            <div className="text-xs font-extrabold text-[#263D45]">1. Задний фон в игре</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                data-testid="lesson4-adapt-bg-cover"
+                onClick={() => {
+                  soundFx.playClick();
+                  setAdaptPreviewScene('level');
+                  updateDisplayConfig({ backgroundFit: 'cover-bleed' });
+                }}
+                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                  displayCfg.backgroundFit === 'cover-bleed'
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                    : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                }`}
+              >
+                На весь экран без дыр
+              </button>
+              <button
+                type="button"
+                data-testid="lesson4-adapt-bg-margin"
+                onClick={() => {
+                  soundFx.playClick();
+                  setAdaptPreviewScene('level');
+                  updateDisplayConfig({ backgroundFit: 'soft-margin' });
+                }}
+                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                  displayCfg.backgroundFit === 'soft-margin'
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                    : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                }`}
+              >
+                С небольшим отступом
+              </button>
+            </div>
+            {displayCfg.backgroundFit === 'soft-margin' && (
+              <div className="pt-1 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[#4C656C]">
+                  <span>Размер отступа по краям</span>
+                  <span>{displayCfg.edgeMarginPct}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={8}
+                  step={1}
+                  value={displayCfg.edgeMarginPct}
+                  onChange={(e) => {
+                    setAdaptPreviewScene('level');
+                    updateDisplayConfig({ edgeMarginPct: Number(e.target.value) });
+                  }}
+                  className="w-full accent-[#20B5A7]"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Start Screen Fit */}
+          <div className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4 space-y-2.5">
+            <div className="text-xs font-extrabold text-[#263D45]">2. Стартовая заставка</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                data-testid="lesson4-adapt-start-ambient"
+                onClick={() => {
+                  soundFx.playClick();
+                  setAdaptPreviewScene('menu');
+                  updateDisplayConfig({ startScreenFit: 'ambient-fill' });
+                }}
+                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                  displayCfg.startScreenFit === 'ambient-fill'
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                    : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                }`}
+              >
+                Формат 16:9 без обрезки
+              </button>
+              <button
+                type="button"
+                data-testid="lesson4-adapt-start-cover"
+                onClick={() => {
+                  soundFx.playClick();
+                  setAdaptPreviewScene('menu');
+                  updateDisplayConfig({ startScreenFit: 'cover-fill' });
+                }}
+                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                  displayCfg.startScreenFit === 'cover-fill'
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                    : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                }`}
+              >
+                На весь экран без дыр
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Live 3-Device Mini-Preview Grid (PC, Phone, Tablet) */}
+        <Lesson4AdaptationPreviewGrid
+          project={project}
+          displayCfg={displayCfg}
+          scene={adaptPreviewScene}
+          onChangeScene={setAdaptPreviewScene}
+          checkedIds={adaptationChecked}
+          onToggleCheck={toggleAdaptationCheck}
+          onLaunchDevice={handleLaunchFullGame}
+        />
+
+        {/* Part 2: Touch Controls Customization with Explanation & Live Phone Preview */}
+        <div
+          data-testid="lesson4-touch-settings-panel"
+          className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4 sm:p-5 space-y-4"
+        >
+          <div className="space-y-1 max-w-3xl">
+            <h4 className="font-display font-extrabold text-base text-[#263D45]">
+              3. Настройки кнопок для телефона и планшета
+            </h4>
+            <p className="text-xs text-[#4C656C] leading-relaxed">
+              <strong>Для чего это нужно?</strong> Разным игрокам удобно держать телефон по-разному: правшам обычно легче бегать левым пальцем и прыгать правым, а левшам — наоборот. Размер и прозрачность помогают, чтобы кнопки легко нажимались и при этом не закрывали героя, врагов и ловушки.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-center">
+            <div className="space-y-3.5">
+              {/* Side */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-extrabold text-[#263D45]">
+                  Где находятся кнопки движения ← →?
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="lesson4-adapt-touch-left"
+                    onClick={() => {
+                      soundFx.playClick();
+                      updateDisplayConfig({ touchMoveSide: 'left' });
+                    }}
+                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                      displayCfg.touchMoveSide === 'left'
+                        ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                        : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                    }`}
+                  >
+                    ← → слева (стандарт)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="lesson4-adapt-touch-right"
+                    onClick={() => {
+                      soundFx.playClick();
+                      updateDisplayConfig({ touchMoveSide: 'right' });
+                    }}
+                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                      displayCfg.touchMoveSide === 'right'
+                        ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                        : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                    }`}
+                  >
+                    ← → справа (зеркально)
+                  </button>
+                </div>
+              </div>
+
+              {/* Scale */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-extrabold text-[#263D45]">Размер кнопок</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {LESSON4_TOUCH_SCALE_OPTIONS.map((opt) => {
+                    const active = displayCfg.touchButtonScale === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`lesson4-adapt-scale-${opt.id}`}
+                        onClick={() => {
+                          soundFx.playClick();
+                          updateDisplayConfig({ touchButtonScale: opt.id });
+                        }}
+                        className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                            : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold">{opt.label}</div>
+                        <div className="text-[10px] opacity-80 leading-tight">{opt.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Opacity */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-extrabold text-[#263D45]">Прозрачность кнопок</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {LESSON4_TOUCH_OPACITY_OPTIONS.map((opt) => {
+                    const active = displayCfg.touchButtonOpacity === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`lesson4-adapt-opacity-${opt.id}`}
+                        onClick={() => {
+                          soundFx.playClick();
+                          updateDisplayConfig({ touchButtonOpacity: opt.id });
+                        }}
+                        className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                            : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold">{opt.label}</div>
+                        <div className="text-[10px] opacity-80 leading-tight">{opt.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="text-[11px] text-[#667D82] leading-snug">
+                Все настройки экрана и кнопок сохраняются в проекте, превью и итоговом HTML-файле.
+              </div>
+            </div>
+
+            <TouchButtonsLivePreview project={project} displayCfg={displayCfg} />
+          </div>
+        </div>
+
+        {/* Self-check checklist */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+          {LESSON4_ADAPTATION_CHECKLIST.map((item) => {
+            const checked = adaptationChecked.includes(item.id);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => toggleAdaptationCheck(item.id)}
+                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
+                  checked
+                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/50'
+                }`}
+              >
+                {checked ? (
+                  <CheckSquare className="w-4 h-4 text-[#20B5A7] shrink-0" />
+                ) : (
+                  <Square className="w-4 h-4 text-[#9AAEB2] shrink-0" />
+                )}
+                <span className="text-xs font-semibold leading-snug">{item.label}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -434,6 +756,7 @@ export function Lesson4PlaytestStep({
           }
           onClose={() => setPreviewSession(null)}
           onEngineSnapshot={handleEngineSnapshot}
+          onChangeTouchMoveSide={(side) => updateDisplayConfig({ touchMoveSide: side })}
         />
       )}
 

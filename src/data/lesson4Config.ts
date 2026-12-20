@@ -5,6 +5,7 @@ import type {
   Lesson4PeerEmojiRating,
   Lesson4ProgressState,
   Project,
+  RunnerDisplayConfig,
 } from '../types/project';
 import { awardCoinsIdempotent, unlockAchievementOnce } from '../storage/projectFactory';
 import { LESSON4_LEVEL3_BONUS_REWARD, LESSON4_REWARD } from './rewardsConfig';
@@ -99,6 +100,103 @@ export const LESSON4_MOOD_OPTIONS = [
 export const LESSON4_FEEDBACK_MOOD_LABELS: Record<string, string> = Object.fromEntries(
   LESSON4_MOOD_OPTIONS.map((o) => [o.id, `${o.emoji} ${o.label}`]),
 );
+
+export const DEFAULT_RUNNER_DISPLAY_CONFIG: Required<RunnerDisplayConfig> = {
+  backgroundFit: 'cover-bleed',
+  startScreenFit: 'ambient-fill',
+  edgeMarginPct: 2,
+  touchMoveSide: 'left',
+  touchButtonScale: 'normal',
+  touchButtonOpacity: 'medium',
+};
+
+export function normalizeRunnerDisplayConfig(raw?: RunnerDisplayConfig): Required<RunnerDisplayConfig> {
+  const marginRaw = typeof raw?.edgeMarginPct === 'number' && Number.isFinite(raw.edgeMarginPct)
+    ? raw.edgeMarginPct
+    : DEFAULT_RUNNER_DISPLAY_CONFIG.edgeMarginPct;
+  const scaleRaw = raw?.touchButtonScale;
+  const opacityRaw = raw?.touchButtonOpacity;
+  return {
+    backgroundFit: raw?.backgroundFit === 'soft-margin' ? 'soft-margin' : 'cover-bleed',
+    startScreenFit: raw?.startScreenFit === 'cover-fill' ? 'cover-fill' : 'ambient-fill',
+    edgeMarginPct: Math.max(0, Math.min(8, Math.round(marginRaw))),
+    touchMoveSide: raw?.touchMoveSide === 'right' ? 'right' : 'left',
+    touchButtonScale: scaleRaw === 'compact' || scaleRaw === 'large' ? scaleRaw : 'normal',
+    touchButtonOpacity: opacityRaw === 'light' || opacityRaw === 'solid' ? opacityRaw : 'medium',
+  };
+}
+
+export const LESSON4_TOUCH_SCALE_OPTIONS = [
+  { id: 'compact' as const, label: 'Компактные', cssScale: 0.85, desc: 'Больше места для игры' },
+  { id: 'normal' as const, label: 'Обычные', cssScale: 1, desc: 'Золотая середина' },
+  { id: 'large' as const, label: 'Крупные', cssScale: 1.15, desc: 'Легко попадать пальцем' },
+] as const;
+
+export const LESSON4_TOUCH_OPACITY_OPTIONS = [
+  { id: 'light' as const, label: 'Лёгкие', cssOpacity: 0.62, desc: 'Меньше закрывают фон' },
+  { id: 'medium' as const, label: 'Средние', cssOpacity: 0.85, desc: 'И видно, и удобно' },
+  { id: 'solid' as const, label: 'Чёткие', cssOpacity: 1, desc: 'Максимально яркие' },
+] as const;
+
+export function getRunnerDisplayConfig(project: Project): Required<RunnerDisplayConfig> {
+  return normalizeRunnerDisplayConfig(project.runnerGame?.display);
+}
+
+export const LESSON4_GRAYBOX_ROLE_LEGEND = [
+  { id: 'hero', label: 'Герой', color: '#14B8A6', border: '#0F766E', desc: 'Бирюзовый блок (ты им управляешь)' },
+  { id: 'ground', label: 'Земля и платформы', color: '#78716C', border: '#57534E', desc: 'Серые твёрдые блоки' },
+  { id: 'enemy', label: 'Враги и опасности', color: '#EF4444', border: '#B91C1C', desc: 'Красные / оранжевые блоки' },
+  { id: 'collectible', label: 'Монетки и бонусы', color: '#FACC15', border: '#CA8A04', desc: 'Жёлтые ромбики / кружки' },
+  { id: 'portal', label: 'Финиш / портал', color: '#8B5CF6', border: '#6D28D9', desc: 'Фиолетовый блок выхода' },
+  { id: 'attack', label: 'Удар / снаряд', color: '#0EA5E9', border: '#0369A1', desc: 'Голубая фигура атаки' },
+] as const;
+
+export const LESSON4_GRAYBOX_OBSERVATIONS = [
+  { id: 'harder-to-read', label: 'Без картинок сложнее сразу понять, что опасно, а что полезно' },
+  { id: 'less-emotion', label: 'Без музыки и звуков игра кажется тихой и не передаёт настроение' },
+  { id: 'mechanics-work', label: 'Прыжки, платформы и цели работают даже на простых блоках' },
+  { id: 'no-hit-feel', label: 'Без эффектов и звуков удара хуже чувствуется попадание' },
+  { id: 'proud-of-design', label: 'Стало видно, как много работы я вложил(а) в стиль, героя и мир!' },
+] as const;
+
+export const LESSON4_GRAYBOX_TAKEAWAYS = [
+  {
+    id: 'atmosphere',
+    title: 'Настроение и живой мир',
+    desc: 'Фон, герой, музыка и история превращают сухие блоки в настоящее приключение.',
+  },
+  {
+    id: 'clarity',
+    title: 'Понятность для игрока',
+    desc: 'Дизайн подсказывает без слов, где опасность, что собирать и куда бежать.',
+  },
+  {
+    id: 'feedback',
+    title: 'Отклик и эмоции',
+    desc: 'Звуки удара, урона, монеток и эффекты дают почувствовать каждое действие.',
+  },
+  {
+    id: 'all',
+    title: 'Всё вместе!',
+    desc: 'Механика — это скелет игры, а мой дизайн и звук делают её любимой игрой.',
+  },
+] as const;
+
+export const LESSON4_GRAYBOX_FAVORITE_PARTS = [
+  { id: 'hero', label: 'Мой герой и его анимации' },
+  { id: 'world', label: 'Мир, фон и краски' },
+  { id: 'objects', label: 'Платформы, враги и предметы' },
+  { id: 'start-screen', label: 'Стартовая заставка и кнопка' },
+  { id: 'ui-hud', label: 'Интерфейс (сердечки, очки, меню)' },
+  { id: 'sound-fx', label: 'Музыка, голос и звуки ударов' },
+] as const;
+
+export const LESSON4_ADAPTATION_CHECKLIST = [
+  { id: 'bg-no-gaps', label: 'Фон заполняет весь экран без пустых чёрных дыр (или с мягким отступом)' },
+  { id: 'hero-not-stretched', label: 'На телефоне и планшете герой и платформы не растянуты' },
+  { id: 'start-screen-ok', label: 'Стартовая заставка аккуратно смотрится и на ПК, и на телефоне' },
+  { id: 'touch-side-tested', label: 'Выбрал(а) и проверил(а) удобную сторону кнопок движения (слева или справа)' },
+] as const;
 
 export function getLesson4State(project: Project): Lesson4ProgressState {
   return project.missions?.[LESSON4_MISSION_ID]?.lesson4 ?? {};
@@ -770,12 +868,12 @@ export function evaluateLesson4RewardEligibility(project: Project): Lesson4Rewar
   );
 
   const missing: string[] = [];
-  if (!level1Passed) missing.push('Отметить Уровень 1 пройденным (Шаг 4)');
-  if (!level2Passed) missing.push('Отметить Уровень 2 пройденным (Шаг 4)');
-  if (!posterDone) missing.push('Загрузить афишу игры (Шаг 5)');
-  if (!designerQuestionsDone) missing.push('Заполнить ответы геймдизайнера (Шаг 6)');
-  if (!exportReady) missing.push('Скачать финальную HTML-игру или пакет для галереи (Шаг 8)');
-  else if (!releaseReady) missing.push('Устранить ошибки предрелизной проверки (Шаг 8)');
+  if (!level1Passed) missing.push('Отметить Уровень 1 пройденным (Шаг 5)');
+  if (!level2Passed) missing.push('Отметить Уровень 2 пройденным (Шаг 5)');
+  if (!posterDone) missing.push('Загрузить афишу игры (Шаг 6)');
+  if (!designerQuestionsDone) missing.push('Заполнить ответы геймдизайнера (Шаг 7)');
+  if (!exportReady) missing.push('Скачать финальную HTML-игру или пакет для галереи (Шаг 9)');
+  else if (!releaseReady) missing.push('Устранить ошибки предрелизной проверки (Шаг 9)');
 
   return {
     level1Passed,
@@ -942,10 +1040,21 @@ export function buildLesson4StudentReportText(project: Project): string {
     `   - Афиша игры (PNG): ${hasPoster ? 'Загружена' : 'Не загружена'}`,
     `   - Пакет для галереи школы: ${l4.galleryExportedAt ? `Экспортирован (${formatDateRu(l4.galleryExportedAt)})` : 'Ещё не экспортирован'}`,
     '',
-    '2. Проверка уровней',
+    '2. Проверка уровней и эксперимент «без дизайна»',
     `   - Уровень 1: ${l1Ok ? 'Пройден' : 'Не отмечен'} ${l4.level1Test?.manualPassed ? '(отметка ученика)' : ''}`,
     `   - Уровень 2: ${l2Ok ? 'Пройден' : 'Не отмечен'} ${l4.level2Test?.manualPassed ? '(отметка ученика)' : ''}`,
     `   - Уровень 3 (босс, +5): ${hasL3 ? (l3Ok ? 'Создан и пройден' : 'Создан') : 'Не создавался'}`,
+    `   - Эксперимент без дизайна: ${l4.grayboxTested ? 'Выполнен' : 'Не запускался'}`,
+    ...(l4.grayboxMainTakeaway ? [`   - Главный вывод про дизайн: ${LESSON4_GRAYBOX_TAKEAWAYS.find((t) => t.id === l4.grayboxMainTakeaway)?.title || l4.grayboxMainTakeaway}`] : []),
+    ...(l4.grayboxFavoriteParts?.length
+      ? [
+          `   - Больше всего нравится в дизайне: ${l4.grayboxFavoriteParts
+            .map((id) => LESSON4_GRAYBOX_FAVORITE_PARTS.find((p) => p.id === id)?.label || id)
+            .join(', ')}`,
+        ]
+      : []),
+    ...(l4.grayboxReflectionText?.trim() ? [`   - Что нравится в дизайне (своими словами): ${l4.grayboxReflectionText.trim()}`] : []),
+    `   - Адаптация экранов: фон=${getRunnerDisplayConfig(project).backgroundFit}, заставка=${getRunnerDisplayConfig(project).startScreenFit}, кнопки=${getRunnerDisplayConfig(project).touchMoveSide === 'right' ? 'справа' : 'слева'} (размер: ${getRunnerDisplayConfig(project).touchButtonScale}, прозрачность: ${getRunnerDisplayConfig(project).touchButtonOpacity})`,
     `   - Полный тест игры: ${l4.fullRunTested ? 'Выполнен' : 'Не выполнялся'}`,
     '',
     '3. Вопросы геймдизайнера',

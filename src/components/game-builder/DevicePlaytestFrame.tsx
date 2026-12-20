@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Box,
   ChevronDown,
   ChevronUp,
   HelpCircle,
@@ -10,6 +11,7 @@ import {
   Monitor,
   RotateCw,
   Smartphone,
+  Sparkles,
   Swords,
   Tablet,
   X,
@@ -89,6 +91,9 @@ interface DevicePlaytestFrameProps {
   previewTarget?: 'menu' | 'level';
   autoStartLevel?: boolean;
   initialDevice?: PlaytestDeviceMode;
+  prototypeMode?: boolean;
+  onTogglePrototypeMode?: (next: boolean) => void;
+  onChangeTouchMoveSide?: (side: 'left' | 'right') => void;
   onClose?: () => void;
   onEngineSnapshot?: (snap: RunnerEngineSnapshot) => void;
   onLevelCompleted?: () => void;
@@ -116,6 +121,9 @@ export function DevicePlaytestFrame({
   previewTarget = 'menu',
   autoStartLevel = false,
   initialDevice = 'desktop',
+  prototypeMode = false,
+  onTogglePrototypeMode,
+  onChangeTouchMoveSide,
   onClose,
   onEngineSnapshot,
   onLevelCompleted,
@@ -126,7 +134,11 @@ export function DevicePlaytestFrame({
   const [phonePresetId, setPhonePresetId] = useState<string>('iphone15');
   const [tabletPresetId, setTabletPresetId] = useState<string>('ipad');
   const [orientation, setOrientation] = useState<PhoneOrientationMode>('landscape');
-  const [controlLayout, setControlLayout] = useState<TouchControlLayout>('standard-left-move');
+  const [controlLayout, setControlLayout] = useState<TouchControlLayout>(
+    project.runnerGame?.display?.touchMoveSide === 'right'
+      ? 'mirrored-left-attack'
+      : 'standard-left-move',
+  );
   const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [activeDir, setActiveDir] = useState<'left' | 'right' | null>(null);
@@ -134,9 +146,39 @@ export function DevicePlaytestFrame({
   const [attackPressed, setAttackPressed] = useState(false);
   const [isPlayingMode, setIsPlayingMode] = useState(false);
   const [isRealTouch, setIsRealTouch] = useState(false);
+  const [stageBounds, setStageBounds] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const controlsApiRef = useRef<PlayPreviewControlsApi | null>(null);
   const dpadZoneRef = useRef<HTMLDivElement>(null);
+  const mockupContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const saved = project.runnerGame?.display?.touchMoveSide === 'right'
+      ? 'mirrored-left-attack'
+      : 'standard-left-move';
+    setControlLayout(saved);
+  }, [project.runnerGame?.display?.touchMoveSide]);
+
+  useEffect(() => {
+    if (device === 'desktop') return;
+    const el = mockupContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const cw = el.clientWidth;
+      const ch = el.clientHeight;
+      if (cw > 0 && ch > 0) {
+        setStageBounds((prev) => (prev.w === cw && prev.h === ch ? prev : { w: cw, h: ch }));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [device, orientation, guideOpen]);
 
   useEffect(() => {
     const touchDetected =
@@ -246,10 +288,39 @@ export function DevicePlaytestFrame({
     device === 'phone' && orientation === 'portrait' && !portraitDismissed;
   const showTouchOverlay = (device === 'phone' || device === 'tablet') && !showRotatePrompt;
 
-  // Aspect ratio CSS for realistic phone / tablet screen
+  // Aspect ratio & exact inscribed frame box so phone / tablet mockup never stretches
   const screenW = orientation === 'landscape' ? activePreset.landscapeW : activePreset.landscapeH;
   const screenH = orientation === 'landscape' ? activePreset.landscapeH : activePreset.landscapeW;
   const screenAspect = `${screenW} / ${screenH}`;
+  const bezelPadPx = device === 'tablet' ? 32 : 24;
+  const ratio = screenW / Math.max(1, screenH);
+  const maxInnerW = Math.max(180, stageBounds.w - bezelPadPx - 8);
+  const maxInnerH = Math.max(140, stageBounds.h - bezelPadPx - 8);
+  let fittedInnerW = Math.min(maxInnerW, orientation === 'landscape' ? 920 : 420);
+  let fittedInnerH = fittedInnerW / ratio;
+  if (fittedInnerH > maxInnerH) {
+    fittedInnerH = maxInnerH;
+    fittedInnerW = fittedInnerH * ratio;
+  }
+  const mockupFrameStyle =
+    stageBounds.w > 0 && stageBounds.h > 0
+      ? {
+          width: `${Math.round(fittedInnerW + bezelPadPx)}px`,
+          height: `${Math.round(fittedInnerH + bezelPadPx)}px`,
+          flexShrink: 0,
+        }
+      : {
+          aspectRatio: screenAspect,
+          width: orientation === 'portrait' ? 'auto' : 'min(100%, 920px)',
+          height: orientation === 'portrait' ? 'min(100%, 620px)' : 'auto',
+          maxHeight: '100%',
+          maxWidth: '100%',
+        };
+
+  const applyControlLayout = (next: TouchControlLayout) => {
+    setControlLayout(next);
+    onChangeTouchMoveSide?.(next === 'mirrored-left-attack' ? 'right' : 'left');
+  };
 
   // Reusable translucent sliding Left / Right D-pad (supports tap AND horizontal thumb drag!)
   const renderSlidingDpad = () => (
@@ -440,30 +511,65 @@ export function DevicePlaytestFrame({
 
           {/* Standard vs Mirrored Touch Control Layout Switcher */}
           {(device === 'phone' || device === 'tablet') && (
-            <div className="hidden lg:flex items-center gap-0.5 rounded-xl bg-white/8 p-0.5 border border-white/10">
+            <div className="flex items-center gap-0.5 rounded-xl bg-white/8 p-0.5 border border-white/10">
               <button
                 type="button"
-                onClick={() => setControlLayout('standard-left-move')}
-                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                onClick={() => applyControlLayout('standard-left-move')}
+                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
                   controlLayout === 'standard-left-move'
                     ? 'bg-[#20B5A7]/90 text-white'
                     : 'text-white/70 hover:bg-white/10'
                 }`}
                 title="Стандарт мобильных игр: бег слева, прыжок и атака справа"
               >
-                ← → слева (стандарт)
+                ← → слева
               </button>
               <button
                 type="button"
-                onClick={() => setControlLayout('mirrored-left-attack')}
-                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                onClick={() => applyControlLayout('mirrored-left-attack')}
+                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
                   controlLayout === 'mirrored-left-attack'
                     ? 'bg-[#F28C69]/90 text-white'
                     : 'text-white/70 hover:bg-white/10'
                 }`}
                 title="Альтернатива: атака слева, стрелки и прыжок справа"
               >
-                Атака слева
+                ← → справа
+              </button>
+            </div>
+          )}
+
+          {/* Optional Prototype (No Design) vs Full Design live switcher */}
+          {onTogglePrototypeMode && (
+            <div
+              data-testid="mockup-prototype-toggle"
+              className="flex items-center gap-1 rounded-xl bg-white/15 p-1 border border-white/25 shadow-sm"
+            >
+              <button
+                type="button"
+                data-testid="mockup-toggle-stubs-btn"
+                onClick={() => onTogglePrototypeMode(true)}
+                className={`min-h-[32px] px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  prototypeMode
+                    ? 'bg-slate-100 text-slate-900 shadow-sm'
+                    : 'text-white/80 hover:bg-white/10'
+                }`}
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span>Заглушки (без дизайна)</span>
+              </button>
+              <button
+                type="button"
+                data-testid="mockup-toggle-design-btn"
+                onClick={() => onTogglePrototypeMode(false)}
+                className={`min-h-[32px] px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  !prototypeMode
+                    ? 'bg-[#20B5A7] text-white shadow-sm'
+                    : 'text-white/80 hover:bg-white/10'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Мой дизайн и звук</span>
               </button>
             </div>
           )}
@@ -531,6 +637,7 @@ export function DevicePlaytestFrame({
               autoStartLevel={autoStartLevel}
               allowDebugToggles={false}
               defaultShowSafeZones={false}
+              prototypeMode={prototypeMode}
               hideToolbarControls={true}
               suppressPortraitOverlay={true}
               standaloneFullscreen={false}
@@ -542,21 +649,18 @@ export function DevicePlaytestFrame({
           </div>
         ) : (
           /* Realistic Phone / Tablet Physical Mockup */
-          <div className="flex-1 min-h-0 w-full flex items-center justify-center">
+          <div
+            ref={mockupContainerRef}
+            className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden"
+          >
             <div
               data-testid={device === 'tablet' ? 'realistic-tablet-mockup' : 'realistic-phone-mockup'}
-              className={`relative flex items-center justify-center bg-gradient-to-b from-[#2A353B] via-[#1C2428] to-[#283238] shadow-[0_28px_80px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.22)] transition-all duration-300 ${
+              className={`relative flex items-center justify-center bg-gradient-to-b from-[#2A353B] via-[#1C2428] to-[#283238] shadow-[0_28px_80px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.22)] transition-[width,height] duration-200 ${
                 device === 'tablet'
-                  ? 'rounded-[34px] p-3.5 sm:p-4 border-[3px] border-[#4A5B63]'
-                  : 'rounded-[42px] p-2.5 sm:p-3 border-[3px] border-[#52656E]'
+                  ? 'rounded-[34px] p-4 border-[3px] border-[#4A5B63]'
+                  : 'rounded-[42px] p-3 border-[3px] border-[#52656E]'
               }`}
-              style={{
-                aspectRatio: screenAspect,
-                width: orientation === 'portrait' ? 'auto' : 'min(100%, 920px)',
-                height: orientation === 'portrait' ? 'min(100%, 620px)' : 'auto',
-                maxHeight: '100%',
-                maxWidth: '100%',
-              }}
+              style={mockupFrameStyle}
             >
               {/* Physical Side Hardware Buttons on Phone */}
               {device === 'phone' && orientation === 'landscape' && (
@@ -682,6 +786,7 @@ export function DevicePlaytestFrame({
                       autoStartLevel={autoStartLevel}
                       allowDebugToggles={false}
                       defaultShowSafeZones={false}
+                      prototypeMode={prototypeMode}
                       fillContainer={true}
                       hideToolbarControls={true}
                       hideBottomControls={true}
@@ -699,39 +804,70 @@ export function DevicePlaytestFrame({
                 )}
 
                 {/* Translucent Overlaid Mobile Game Controls (directly ON the bottom corners of the game!) */}
-                {showTouchOverlay && (
-                  <div
-                    data-testid="mockup-touch-overlay"
-                    className={`pointer-events-none absolute inset-x-0 bottom-0 z-40 flex items-end justify-between transition-opacity duration-200 ${
-                      isPlayingMode ? 'opacity-95' : 'opacity-70'
-                    } ${
-                      orientation === 'landscape'
-                        ? 'px-6 sm:px-9 pb-5 sm:pb-6'
-                        : 'px-4 pb-7'
-                    }`}
-                  >
-                    {controlLayout === 'standard-left-move' ? (
-                      <>
-                        {/* Left Thumb: Sliding D-pad (← / →) */}
-                        <div className="flex items-end">{renderSlidingDpad()}</div>
-                        {/* Right Thumb: Curved Arcade Cluster (Attack up-left, Jump lower-right) */}
-                        <div className="flex items-end gap-2.5 sm:gap-3">
-                          {hasAttack && <div className="mb-4 sm:mb-5">{renderAttackButton()}</div>}
-                          {renderJumpButton()}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        {/* Mirrored Layout: Left Attack / Right D-pad + Jump */}
-                        <div className="flex items-end">{renderAttackButton()}</div>
-                        <div className="flex items-end gap-2.5 sm:gap-3">
-                          <div className="mb-1">{renderSlidingDpad()}</div>
-                          {renderJumpButton()}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
+                {showTouchOverlay && (() => {
+                  const disp = project.runnerGame?.display;
+                  const btnScale =
+                    disp?.touchButtonScale === 'compact'
+                      ? 0.85
+                      : disp?.touchButtonScale === 'large'
+                        ? 1.15
+                        : 1;
+                  const baseOpacity =
+                    disp?.touchButtonOpacity === 'light'
+                      ? 0.62
+                      : disp?.touchButtonOpacity === 'solid'
+                        ? 1
+                        : 0.85;
+                  const effectiveOpacity = isPlayingMode ? baseOpacity : Math.max(0.5, baseOpacity * 0.8);
+                  return (
+                    <div
+                      data-testid="mockup-touch-overlay"
+                      style={{ opacity: effectiveOpacity }}
+                      className={`pointer-events-none absolute inset-x-0 bottom-0 z-40 flex items-end justify-between transition-opacity duration-200 ${
+                        orientation === 'landscape'
+                          ? 'px-6 sm:px-9 pb-5 sm:pb-6'
+                          : 'px-4 pb-7'
+                      }`}
+                    >
+                      {controlLayout === 'standard-left-move' ? (
+                        <>
+                          {/* Left Thumb: Sliding D-pad (← / →) */}
+                          <div
+                            className="flex items-end origin-bottom-left transition-transform duration-150"
+                            style={{ transform: `scale(${btnScale})` }}
+                          >
+                            {renderSlidingDpad()}
+                          </div>
+                          {/* Right Thumb: Curved Arcade Cluster (Attack up-left, Jump lower-right) */}
+                          <div
+                            className="flex items-end gap-2.5 sm:gap-3 origin-bottom-right transition-transform duration-150"
+                            style={{ transform: `scale(${btnScale})` }}
+                          >
+                            {hasAttack && <div className="mb-4 sm:mb-5">{renderAttackButton()}</div>}
+                            {renderJumpButton()}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          {/* Mirrored Layout: Left Attack / Right D-pad + Jump */}
+                          <div
+                            className="flex items-end origin-bottom-left transition-transform duration-150"
+                            style={{ transform: `scale(${btnScale})` }}
+                          >
+                            {renderAttackButton()}
+                          </div>
+                          <div
+                            className="flex items-end gap-2.5 sm:gap-3 origin-bottom-right transition-transform duration-150"
+                            style={{ transform: `scale(${btnScale})` }}
+                          >
+                            <div className="mb-1">{renderSlidingDpad()}</div>
+                            {renderJumpButton()}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Subtle Home Indicator Bar */}
                 <span
@@ -745,15 +881,21 @@ export function DevicePlaytestFrame({
 
         {/* Concise Status Caption Underneath */}
         <p className="shrink-0 text-[11px] text-white/70 text-center max-w-[780px] leading-snug">
-          {device === 'desktop'
-            ? 'Режим «Компьютер». Переключи на «Телефон» или «Планшет» сверху, чтобы проверить реальный макет экрана и сенсорное управление.'
-            : `${activePreset.label} (${screenW}×${screenH}, ${activePreset.ratioLabel}) · ${
-                orientation === 'landscape' ? 'горизонтально' : 'вертикально'
-              } · ${
-                controlLayout === 'standard-left-move'
-                  ? 'стандартная раскладка: ← → слева (можно водить пальцем), Атака и Прыжок справа'
-                  : 'альтернативная раскладка: Атака слева, ← → и Прыжок справа'
-              }${isRealTouch ? ' · обнаружен сенсорный экран' : ''}`}
+          {onTogglePrototypeMode
+            ? `Переключатель сверху меняет режим прямо во время игры: ${
+                prototypeMode
+                  ? 'сейчас показаны простые заглушки без спрайтов, интерфейса и звука.'
+                  : 'сейчас включены твой дизайн, интерфейс, эффекты и звук!'
+              }`
+            : device === 'desktop'
+              ? 'Режим «Компьютер». Переключи на «Телефон» или «Планшет» сверху, чтобы проверить реальный макет экрана и сенсорное управление.'
+              : `${activePreset.label} (${screenW}×${screenH}, ${activePreset.ratioLabel}) · ${
+                  orientation === 'landscape' ? 'горизонтально' : 'вертикально'
+                } · ${
+                  controlLayout === 'standard-left-move'
+                    ? 'стандартная раскладка: ← → слева (можно водить пальцем), Атака и Прыжок справа'
+                    : 'альтернативная раскладка: Атака слева, ← → и Прыжок справа'
+                }${isRealTouch ? ' · обнаружен сенсорный экран' : ''}`}
         </p>
       </div>
     </div>

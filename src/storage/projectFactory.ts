@@ -992,6 +992,14 @@ export function createDefaultRunnerGame(
     },
     gameRules: createDefaultGameRules(),
     uiConfig: createDefaultGameUiConfig(undefined, themeId),
+    display: {
+      backgroundFit: 'cover-bleed',
+      startScreenFit: 'ambient-fill',
+      edgeMarginPct: 2,
+      touchMoveSide: 'left',
+      touchButtonScale: 'normal',
+      touchButtonOpacity: 'medium',
+    },
   };
 }
 
@@ -2195,6 +2203,33 @@ export function normalizeLoadedProject(project: Project): Project {
         project.runnerGame?.uiConfig,
         project.runnerGame?.themeId,
       ),
+      display: {
+        backgroundFit:
+          project.runnerGame?.display?.backgroundFit === 'soft-margin'
+            ? 'soft-margin'
+            : 'cover-bleed',
+        startScreenFit:
+          project.runnerGame?.display?.startScreenFit === 'cover-fill'
+            ? 'cover-fill'
+            : 'ambient-fill',
+        edgeMarginPct:
+          typeof project.runnerGame?.display?.edgeMarginPct === 'number' &&
+          Number.isFinite(project.runnerGame.display.edgeMarginPct)
+            ? Math.max(0, Math.min(8, Math.round(project.runnerGame.display.edgeMarginPct)))
+            : 2,
+        touchMoveSide:
+          project.runnerGame?.display?.touchMoveSide === 'right' ? 'right' : 'left',
+        touchButtonScale:
+          project.runnerGame?.display?.touchButtonScale === 'compact' ||
+          project.runnerGame?.display?.touchButtonScale === 'large'
+            ? project.runnerGame.display.touchButtonScale
+            : 'normal',
+        touchButtonOpacity:
+          project.runnerGame?.display?.touchButtonOpacity === 'light' ||
+          project.runnerGame?.display?.touchButtonOpacity === 'solid'
+            ? project.runnerGame.display.touchButtonOpacity
+            : 'medium',
+      },
       ...(() => {
         const existingIntro = project.runnerGame?.introStory;
         const legacyL3 = nextMissions?.['mission-03']?.lesson3;

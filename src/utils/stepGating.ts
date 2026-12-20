@@ -923,6 +923,32 @@ export function evaluateStepRequirements(
     };
   }
 
+  if (step.interactionType === 'lesson4-graybox') {
+    const l4 = getLesson4State(project);
+    const explored = Boolean(l4.grayboxTested);
+    const reflected = Boolean(
+      l4.grayboxMainTakeaway ||
+        (l4.grayboxFavoriteParts && l4.grayboxFavoriteParts.length > 0) ||
+        (l4.grayboxReflectionText || '').trim().length >= 5,
+    );
+    return {
+      canAdvance: true,
+      missingItems: [],
+      checklistItems: [
+        {
+          id: 'l4-graybox-played',
+          label: 'Игра запущена в режиме «без дизайна» (цветные блоки)',
+          done: explored,
+        },
+        {
+          id: 'l4-graybox-takeaway',
+          label: 'Сделан вывод, на что влияет дизайн игры',
+          done: reflected,
+        },
+      ],
+    };
+  }
+
   if (step.interactionType === 'lesson4-playtest') {
     const l4 = getLesson4State(project);
     const l1Passed = isLevelMarkedPassed(l4.level1Test);

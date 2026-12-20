@@ -95,6 +95,7 @@ import { Lesson3PanoramaStep } from './steps/Lesson3PanoramaStep';
 import { Lesson3SoundStep } from './steps/Lesson3SoundStep';
 import { Lesson4AdventureStep } from './steps/Lesson4AdventureStep';
 import { Lesson4BossLevelStep } from './steps/Lesson4BossLevelStep';
+import { Lesson4GrayboxStep } from './steps/Lesson4GrayboxStep';
 import { Lesson4DesignerQuestionsStep } from './steps/Lesson4DesignerQuestionsStep';
 import { Lesson4KnowledgeStep } from './steps/Lesson4KnowledgeStep';
 import { Lesson4PeerPlaytestStep } from './steps/Lesson4PeerPlaytestStep';
@@ -2542,6 +2543,13 @@ export function MissionRunner({
               const target = steps.find((s) => s.id === stepId);
               if (target) goToStep(target);
             }}
+          />
+        )}
+
+        {currentStep.interactionType === 'lesson4-graybox' && (
+          <Lesson4GrayboxStep
+            project={project}
+            onUpdateProject={onUpdateProject}
           />
         )}
 

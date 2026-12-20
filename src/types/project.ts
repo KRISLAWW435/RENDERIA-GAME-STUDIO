@@ -35,6 +35,7 @@ export type InteractionType =
   | 'lesson3-level2'
   | 'lesson3-complete'
   | 'lesson4-adventure'
+  | 'lesson4-graybox'
   | 'lesson4-playtest'
   | 'lesson4-boss-level'
   | 'lesson4-sound'
@@ -905,6 +906,21 @@ export interface GameUiConfig {
   visibility: GameUiVisibility;
 }
 
+export type RunnerBackgroundFitMode = 'cover-bleed' | 'soft-margin';
+export type RunnerStartScreenFitMode = 'ambient-fill' | 'cover-fill';
+export type RunnerTouchMoveSide = 'left' | 'right';
+export type RunnerTouchButtonScale = 'compact' | 'normal' | 'large';
+export type RunnerTouchButtonOpacity = 'light' | 'medium' | 'solid';
+
+export interface RunnerDisplayConfig {
+  backgroundFit?: RunnerBackgroundFitMode;
+  startScreenFit?: RunnerStartScreenFitMode;
+  edgeMarginPct?: number;
+  touchMoveSide?: RunnerTouchMoveSide;
+  touchButtonScale?: RunnerTouchButtonScale;
+  touchButtonOpacity?: RunnerTouchButtonOpacity;
+}
+
 export interface RunnerGameConfig {
   themeId: ThemeId;
   gameplayMode?: GamePlayMode;
@@ -919,6 +935,7 @@ export interface RunnerGameConfig {
   objectSettings?: Record<string, ObjectItemSettings>;
   uiConfig?: GameUiConfig;
   introStory?: GameIntroStoryConfig;
+  display?: RunnerDisplayConfig;
 }
 
 export interface BuildEventRecord {
@@ -1091,13 +1108,18 @@ export type Lesson3QuestId =
 
 export interface Lesson3MusicIdeaState {
   primaryMood: string;
+  customMood?: string;
   secondaryMood?: string;
   style: string;
   customStyle?: string;
   instruments: string[];
+  customInstruments?: string;
   tempo: string;
+  customTempo?: string;
   nuance?: string;
-  target: 'menu' | 'level' | 'both' | 'boss' | 'finale';
+  customNuance?: string;
+  target: 'menu' | 'level' | 'both' | 'boss' | 'finale' | 'custom';
+  customTarget?: string;
   description: string;
   generatedPrompt: string;
   variantSeed?: number;
@@ -1310,6 +1332,13 @@ export interface Lesson4CourseFeedback {
 
 export interface Lesson4ProgressState {
   introViewed?: boolean;
+  grayboxTested?: boolean;
+  fullCompareTested?: boolean;
+  grayboxObservations?: string[];
+  grayboxMainTakeaway?: string;
+  grayboxFavoriteParts?: string[];
+  grayboxReflectionText?: string;
+  adaptationTaskChecked?: string[];
   level1Test?: Lesson4LevelTestRecord;
   level2Test?: Lesson4LevelTestRecord;
   level3Test?: Lesson4LevelTestRecord;

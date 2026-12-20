@@ -284,6 +284,23 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     cfg.levels[0]?.backgroundRef ||
     cfg.startScreen.backgroundRef ||
     'preset:bg:forest';
+  const displayCfg = {
+    backgroundFit: cfg.display?.backgroundFit === 'soft-margin' ? 'soft-margin' : 'cover-bleed',
+    startScreenFit: cfg.display?.startScreenFit === 'cover-fill' ? 'cover-fill' : 'ambient-fill',
+    edgeMarginPct:
+      typeof cfg.display?.edgeMarginPct === 'number' && Number.isFinite(cfg.display.edgeMarginPct)
+        ? Math.max(0, Math.min(8, Math.round(cfg.display.edgeMarginPct)))
+        : 2,
+    touchMoveSide: cfg.display?.touchMoveSide === 'right' ? 'right' : 'left',
+    touchButtonScale:
+      cfg.display?.touchButtonScale === 'compact' || cfg.display?.touchButtonScale === 'large'
+        ? cfg.display.touchButtonScale
+        : 'normal',
+    touchButtonOpacity:
+      cfg.display?.touchButtonOpacity === 'light' || cfg.display?.touchButtonOpacity === 'solid'
+        ? cfg.display.touchButtonOpacity
+        : 'medium',
+  };
 
   const html = `<!doctype html>
 <html lang="ru">
@@ -574,7 +591,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       z-index: 0;
       object-fit: cover;
       object-position: center;
-      filter: blur(2.5px) brightness(0.82) saturate(1.05);
+      filter: none;
     }
     .shell.is-touch-device.is-fullscreen .topbar,
     .shell.is-touch-device:fullscreen .topbar,
@@ -623,10 +640,57 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       .shell:not(.is-touch-device) .jump-btn,
       .shell:not(.is-touch-device) .attack-btn { min-height: 40px; font-size: 14px; }
     }
+    /* Adaptive background & touch controls side driven by project runnerGame.display */
+    .shell.is-touch-device.is-fullscreen.bg-fit-cover-bleed:not(.is-menu-mode) .ambient-bg,
+    .shell.is-touch-device:fullscreen.bg-fit-cover-bleed:not(.is-menu-mode) .ambient-bg,
+    .shell.is-touch-device.is-fullscreen.start-fit-cover-fill.is-menu-mode .ambient-bg,
+    .shell.is-touch-device:fullscreen.start-fit-cover-fill.is-menu-mode .ambient-bg {
+      display: block;
+      inset: 0;
+      left: 0; right: 0; top: 0; bottom: 0;
+      width: 100vw;
+      height: 100dvh;
+      filter: none;
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+    .shell.is-touch-device.is-fullscreen.bg-fit-soft-margin:not(.is-menu-mode) .ambient-bg,
+    .shell.is-touch-device:fullscreen.bg-fit-soft-margin:not(.is-menu-mode) .ambient-bg {
+      display: block;
+      left: ${displayCfg.edgeMarginPct}vw;
+      right: ${displayCfg.edgeMarginPct}vw;
+      top: ${displayCfg.edgeMarginPct}dvh;
+      bottom: ${displayCfg.edgeMarginPct}dvh;
+      width: calc(100vw - ${displayCfg.edgeMarginPct * 2}vw);
+      height: calc(100dvh - ${displayCfg.edgeMarginPct * 2}dvh);
+    }
+    .shell.is-touch-device.touch-move-right .touch-bar {
+      flex-direction: row-reverse;
+    }
+    .shell.is-touch-device.touch-move-right .touch-actions {
+      flex-direction: row-reverse;
+    }
+    .shell.is-touch-device.touch-scale-compact .touch-bar {
+      transform: scale(0.85);
+      transform-origin: bottom center;
+    }
+    .shell.is-touch-device.touch-scale-large .touch-bar {
+      transform: scale(1.15);
+      transform-origin: bottom center;
+    }
+    .shell.is-touch-device.touch-opacity-light .touch-bar {
+      opacity: 0.62;
+    }
+    .shell.is-touch-device.touch-opacity-medium .touch-bar {
+      opacity: 0.85;
+    }
+    .shell.is-touch-device.touch-opacity-solid .touch-bar {
+      opacity: 1;
+    }
   </style>
 </head>
 <body>
-  <div id="gameShell" class="shell">
+  <div id="gameShell" class="shell is-menu-mode bg-fit-${displayCfg.backgroundFit} start-fit-${displayCfg.startScreenFit} touch-move-${displayCfg.touchMoveSide} touch-scale-${displayCfg.touchButtonScale} touch-opacity-${displayCfg.touchButtonOpacity}">
     <div class="topbar">
       <div class="title-wrap">
         <div class="game-title">${safeTitle}</div>
@@ -768,6 +832,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var GAME_CONFIG = ${JSON.stringify(cfg).replace(/</g, '\\u003c')};
       var ASSET_URLS = ${JSON.stringify(assetUrls).replace(/</g, '\\u003c')};
       var CUSTOM_AUDIO = ${JSON.stringify(customAudioData).replace(/</g, '\\u003c')};
+      var DISPLAY_CFG = ${JSON.stringify(displayCfg).replace(/</g, '\\u003c')};
       var UI_CFG = ${exportedUi.configJson};
       var UI_ICONS = ${exportedUi.iconsJson};
 
@@ -1014,6 +1079,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
               : 'Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P';
           }
           menuSlot.style.display = snap.mode === 'menu' ? 'block' : 'none';
+          if (gameShell) {
+            gameShell.classList.toggle('is-menu-mode', snap.mode === 'menu' || snap.mode === 'ready');
+          }
           if (menuLevelSelectWrap) {
             menuLevelSelectWrap.style.display = snap.mode === 'menu' ? 'block' : 'none';
           }

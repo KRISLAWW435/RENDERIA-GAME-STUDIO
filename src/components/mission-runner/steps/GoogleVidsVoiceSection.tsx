@@ -550,111 +550,230 @@ export function GoogleVidsVoiceSection({
       {/* Main Google Vids Creation Workflow + Visual 5-Step Guide + MP4 Upload */}
       {!textOnlyChosen && (!hasSavedAudio || showReplaceUploader) && (
         <div className="space-y-5">
-          {/* Section 3: Clear Pre-Action Plan + LARGE Google Vids Launch Card + Guide Modal Trigger */}
+          {/* Section 3: Clear Pre-Action Plan (left) + Inline Visual Instruction (right) */}
           <div
             data-testid="google-vids-cta-card"
-            className="rounded-2xl border-2 border-[#6E52B8]/40 bg-[#F5F2FC] p-5 space-y-4"
+            className="rounded-2xl border-2 border-[#6E52B8]/40 bg-[#F5F2FC] p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
           >
-            <div className="space-y-2">
-              <h5 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
-                Создать озвучку в Google Vids — сначала прочитай план действий!
-              </h5>
-              <ol className="space-y-1.5 text-xs sm:text-sm font-semibold text-[#263D45]">
-                <li className="flex items-start gap-2">
-                  <span className="w-5 h-5 rounded-md bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                    1
-                  </span>
-                  <span>Проверь свой текст истории выше и отметь галочку, что прочитал(а) его перед копированием.</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="w-5 h-5 rounded-md bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                    2
-                  </span>
-                  <span>Нажми большую кнопку <strong>«Открыть инструкцию»</strong> — там пошагово показано, куда нажимать.</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="w-5 h-5 rounded-md bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                    3
-                  </span>
-                  <span>Нажми <strong>«Нажми, чтобы открыть Google Vids»</strong>, озвучь историю и скачай видео MP4, затем загрузи его ниже.</span>
-                </li>
-              </ol>
-            </div>
+            {/* Left column: steps, read check & launch actions */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="space-y-2">
+                <h5 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                  Создать озвучку в Google Vids — сначала прочитай план действий!
+                </h5>
+                <ol className="space-y-2 text-xs sm:text-sm font-semibold text-[#263D45]">
+                  <li className="flex items-start gap-2">
+                    <span className="w-5 h-5 rounded-md bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                      1
+                    </span>
+                    <span>Проверь свой текст истории выше и отметь галочку, что прочитал(а) его перед копированием.</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="w-5 h-5 rounded-md bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                      2
+                    </span>
+                    <span>Пролистай инструкцию <strong>прямо справа</strong> (или открой её крупно кнопкой ниже) — там пошагово показано, куда нажимать.</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="w-5 h-5 rounded-md bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                      3
+                    </span>
+                    <span>Нажми <strong>«Нажми, чтобы открыть Google Vids»</strong>, озвучь историю и скачай видео MP4, затем загрузи его ниже.</span>
+                  </li>
+                </ol>
+              </div>
 
-            {/* Soft Read-Before-Copy Check */}
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                data-testid="vids-story-read-check"
-                onClick={() => {
-                  soundFx.playClick();
-                  setCopyReadHint(false);
-                  setStoryReadChecked((v) => !v);
-                }}
-                className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border text-left text-xs sm:text-sm font-bold flex items-center gap-2.5 cursor-pointer transition-colors ${
-                  storyReadChecked
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                    : 'bg-white border-[#9679DD]/45 text-[#263D45] hover:border-[#6E52B8]'
-                }`}
-              >
-                {storyReadChecked ? (
-                  <CheckSquare className="w-4 h-4 text-[#168E86] shrink-0" aria-hidden="true" />
-                ) : (
-                  <UncheckedSquare className="w-4 h-4 text-[#6E52B8] shrink-0" aria-hidden="true" />
+              {/* Soft Read-Before-Copy Check */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  data-testid="vids-story-read-check"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setCopyReadHint(false);
+                    setStoryReadChecked((v) => !v);
+                  }}
+                  className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border text-left text-xs sm:text-sm font-bold flex items-center gap-2.5 cursor-pointer transition-colors ${
+                    storyReadChecked
+                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                      : 'bg-white border-[#9679DD]/45 text-[#263D45] hover:border-[#6E52B8]'
+                  }`}
+                >
+                  {storyReadChecked ? (
+                    <CheckSquare className="w-4 h-4 text-[#168E86] shrink-0" aria-hidden="true" />
+                  ) : (
+                    <UncheckedSquare className="w-4 h-4 text-[#6E52B8] shrink-0" aria-hidden="true" />
+                  )}
+                  <span>Я прочитал(а) текст истории и проверил(а), что в нём нет ошибок</span>
+                </button>
+                {copyReadHint && !storyReadChecked && (
+                  <p className="text-xs font-bold text-[#9A6300]">
+                    Текст скопирован! Не забудь перечитать его, чтобы озвучка звучала без опечаток.
+                  </p>
                 )}
-                <span>Я прочитал(а) текст истории и проверил(а), что в нём нет ошибок</span>
-              </button>
-              {copyReadHint && !storyReadChecked && (
-                <p className="text-xs font-bold text-[#9A6300]">
-                  Текст скопирован! Не забудь перечитать его, чтобы озвучка звучала без опечаток.
-                </p>
-              )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row flex-wrap items-stretch gap-2.5">
+                <button
+                  type="button"
+                  data-testid="copy-story-for-vids-top-btn"
+                  onClick={() => {
+                    if (!storyReadChecked) setCopyReadHint(true);
+                    void handleCopyStory();
+                  }}
+                  className={`min-h-[46px] px-4 py-2.5 rounded-xl border-2 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
+                    storyReadChecked
+                      ? 'bg-[#20B5A7] border-[#20B5A7] text-white hover:bg-[#168E86]'
+                      : 'border-[#9679DD]/60 bg-white hover:bg-[#FAF8FE] text-[#4B3687]'
+                  }`}
+                >
+                  <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{copiedNotice ? 'Текст скопирован!' : 'Скопировать текст'}</span>
+                </button>
+
+                <a
+                  href={GOOGLE_VIDS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="open-google-vids-btn"
+                  onClick={() => soundFx.playClick()}
+                  className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-xs"
+                >
+                  <span>Нажми, чтобы открыть Google Vids</span>
+                  <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
+                </a>
+
+                <button
+                  type="button"
+                  data-testid="open-google-vids-guide-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setGuideModalOpen(true);
+                  }}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-[#6E52B8]/60 bg-white hover:bg-[#FAF8FE] text-xs font-extrabold text-[#4B3687] inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                >
+                  <BookOpen className="w-4 h-4 shrink-0 text-[#6E52B8]" aria-hidden="true" />
+                  <span>Открыть инструкцию крупно</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-stretch gap-3">
-              <button
-                type="button"
-                data-testid="open-google-vids-guide-btn"
-                onClick={() => {
-                  soundFx.playClick();
-                  setGuideStepIdx(0);
-                  setGuideModalOpen(true);
-                }}
-                className="min-h-[50px] px-5 py-3 rounded-xl border-2 border-[#6E52B8] bg-white hover:bg-[#FAF8FE] text-sm font-extrabold text-[#4B3687] inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
-              >
-                <BookOpen className="w-5 h-5 shrink-0 text-[#6E52B8]" aria-hidden="true" />
-                <span>Открыть инструкцию</span>
-              </button>
+            {/* Right column: inline visual 5-step instruction right beside the steps */}
+            {(() => {
+              const inlineStep =
+                GOOGLE_VIDS_GUIDE_STEPS[guideStepIdx] ?? GOOGLE_VIDS_GUIDE_STEPS[0];
+              const totalInlineSteps = GOOGLE_VIDS_GUIDE_STEPS.length;
+              return (
+                <div
+                  data-testid="google-vids-inline-instruction"
+                  className="lg:col-span-7 rounded-2xl border border-[#D8CDF2] bg-white p-4 space-y-3 shadow-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EFEAFB]">
+                    <div className="flex items-center gap-2">
+                      <BookOpen className="w-4 h-4 text-[#6E52B8] shrink-0" aria-hidden="true" />
+                      <span className="font-display font-extrabold text-sm text-[#263D45]">
+                        Инструкция: шаг {inlineStep.stepNumber} из {totalInlineSteps}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {GOOGLE_VIDS_GUIDE_STEPS.map((st, idx) => {
+                        const isCurrent = idx === guideStepIdx;
+                        return (
+                          <button
+                            key={st.stepNumber}
+                            type="button"
+                            data-testid={`google-vids-inline-step-btn-${st.stepNumber}`}
+                            onClick={() => {
+                              soundFx.playClick();
+                              setGuideStepIdx(idx);
+                            }}
+                            aria-label={`Шаг ${st.stepNumber}: ${st.title}`}
+                            className={`w-7 h-7 rounded-lg text-xs font-extrabold tabular-nums border cursor-pointer transition-colors ${
+                              isCurrent
+                                ? 'bg-[#6E52B8] border-[#6E52B8] text-white'
+                                : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#9679DD]'
+                            }`}
+                          >
+                            {st.stepNumber}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-              <button
-                type="button"
-                data-testid="copy-story-for-vids-top-btn"
-                onClick={() => {
-                  if (!storyReadChecked) setCopyReadHint(true);
-                  void handleCopyStory();
-                }}
-                className={`min-h-[50px] px-5 py-3 rounded-xl border-2 text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
-                  storyReadChecked
-                    ? 'bg-[#20B5A7] border-[#20B5A7] text-white hover:bg-[#168E86]'
-                    : 'border-[#9679DD]/60 bg-white hover:bg-[#FAF8FE] text-[#4B3687]'
-                }`}
-              >
-                <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{copiedNotice ? 'Текст скопирован!' : 'Скопировать текст'}</span>
-              </button>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-lg bg-[#6E52B8] text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0 tabular-nums">
+                        {inlineStep.stepNumber}
+                      </span>
+                      <h6 className="font-display font-extrabold text-sm text-[#263D45]">
+                        {inlineStep.title}
+                      </h6>
+                    </div>
 
-              <a
-                href={GOOGLE_VIDS_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="open-google-vids-btn"
-                onClick={() => soundFx.playClick()}
-                className="min-h-[50px] px-5 py-3 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-xs"
-              >
-                <span>Нажми, чтобы открыть Google Vids</span>
-                <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
-              </a>
-            </div>
+                    <GuideIllustration
+                      imagePath={inlineStep.imagePath}
+                      alt={inlineStep.imageAlt}
+                      caption={inlineStep.imageCaption}
+                    />
+
+                    <div className="space-y-1.5">
+                      {inlineStep.paragraphs.map((p, idx) => (
+                        <p key={idx} className="text-xs text-[#263D45] leading-relaxed">
+                          {p}
+                        </p>
+                      ))}
+                      {inlineStep.bullets && (
+                        <ul className="list-disc pl-5 space-y-0.5 text-[11px] text-[#4C656C]">
+                          {inlineStep.bullets.map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EFEAFB]">
+                    <button
+                      type="button"
+                      disabled={guideStepIdx === 0}
+                      onClick={() => {
+                        soundFx.playClick();
+                        setGuideStepIdx((i) => Math.max(0, i - 1));
+                      }}
+                      className="min-h-[34px] px-3 py-1 rounded-lg border border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#6E52B8] disabled:opacity-45 text-xs font-bold text-[#263D45] inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Назад</span>
+                    </button>
+
+                    {inlineStep.hasCopyStoryAction && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyStory()}
+                        className="min-h-[34px] px-3 py-1 rounded-lg bg-[#EAF8F6] border border-[#20B5A7] text-[11px] font-extrabold text-[#116E67] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{copiedNotice ? 'Скопировано!' : 'Скопировать текст'}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={guideStepIdx >= totalInlineSteps - 1}
+                      onClick={() => {
+                        soundFx.playClick();
+                        setGuideStepIdx((i) => Math.min(totalInlineSteps - 1, i + 1));
+                      }}
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-[#6E52B8] hover:bg-[#5B41A1] disabled:opacity-45 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <span>Следующий шаг</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Section 5: Large MP4 Upload & Automatic Audio Extraction Dropzone */}

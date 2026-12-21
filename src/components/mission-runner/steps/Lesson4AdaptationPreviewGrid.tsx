@@ -5,6 +5,7 @@ import {
   ArrowUp,
   CheckCircle2,
   CheckSquare,
+  Layers,
   Monitor,
   Play,
   Smartphone,
@@ -16,9 +17,21 @@ import {
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
-import { resolveButtonMetrics } from '../../../engine/startScreenLayout';
+import {
+  LOGICAL_STAGE_HEIGHT,
+  LOGICAL_STAGE_WIDTH,
+  computeStartScreenZones,
+  getStartScreenFontFamily,
+  getStartScreenFontWeight,
+  resolveButtonMetrics,
+} from '../../../engine/startScreenLayout';
 import { getAllProjectBlobs } from '../../../storage/indexeddb';
-import type { Project, RunnerDisplayConfig } from '../../../types/project';
+import type {
+  Project,
+  RunnerDisplayConfig,
+  RunnerStartScreenConfig,
+} from '../../../types/project';
+import { normalizeGameUiConfig, resolveGameUiTokens } from '../../../utils/gameUiThemes';
 import type { PlaytestDeviceMode } from '../../game-builder/DevicePlaytestFrame';
 
 export type AdaptationPreviewScene = 'level' | 'menu';
@@ -270,16 +283,217 @@ function MiniTouchOverlay({
   );
 }
 
+interface StartScreenMiniLayerProps {
+  startScreen: RunnerStartScreenConfig;
+  uiTokens: ReturnType<typeof resolveGameUiTokens>;
+  levelCount: number;
+  bgUrl: string;
+  isCoverMode: boolean;
+}
+
+function StartScreenMiniLayer({
+  startScreen,
+  uiTokens,
+  levelCount,
+  bgUrl,
+  isCoverMode,
+}: StartScreenMiniLayerProps) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const measure = () => {
+      const cw = el.clientWidth;
+      const ch = el.clientHeight;
+      if (cw > 0 && ch > 0) {
+        setBox((prev) => (prev.w === cw && prev.h === ch ? prev : { w: cw, h: ch }));
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  const zones = useMemo(() => computeStartScreenZones(startScreen), [startScreen]);
+  const btnMetrics = useMemo(() => resolveButtonMetrics(startScreen), [startScreen]);
+
+  const scaleX = box.w > 0 ? box.w / LOGICAL_STAGE_WIDTH : 0.22;
+  const scaleY = box.h > 0 ? box.h / LOGICAL_STAGE_HEIGHT : 0.22;
+  const stageScale = isCoverMode ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY);
+
+  const fontFamily = getStartScreenFontFamily(startScreen.titleFont, startScreen.titleStyle);
+  const fontWeight = getStartScreenFontWeight(startScreen.titleFont, startScreen.titleStyle);
+  const tEffect =
+    startScreen.titleEffect || (startScreen.titleStyle === 'bold' ? 'outline' : 'shadow-3d');
+  const hasBacking = tEffect === 'pill-backing' || Boolean(startScreen.titleBacking);
+  const titleColor = startScreen.titleColor || '#FFFFFF';
+  const titleAlignTranslate =
+    zones.titleAlign === 'center'
+      ? '-50%'
+      : zones.titleAlign === 'right'
+        ? '-100%'
+        : '0%';
+  const rawSubtitle = startScreen.subtitle?.trim() || '';
+  const subFontFamily = getStartScreenFontFamily(startScreen.subtitleFont || 'onest', 'clean');
+  const subSize = Math.max(12, Math.min(34, startScreen.subtitleFontSize ?? 18));
+  const subX = startScreen.subtitlePos
+    ? startScreen.subtitlePos.x * LOGICAL_STAGE_WIDTH
+    : zones.subtitleDefaultCenterX;
+  const subY = startScreen.subtitlePos
+    ? startScreen.subtitlePos.y * LOGICAL_STAGE_HEIGHT
+    : zones.subtitleDefaultTopY;
+
+  return (
+    <div ref={wrapRef} className="relative w-full h-full overflow-hidden bg-[#0B161C]">
+      {/* Exact 960x540 scaled start screen stage matching PlayPreviewStage.tsx 1:1 */}
+      <div
+        className="pointer-events-none absolute left-1/2 top-1/2"
+        style={{
+          width: `${LOGICAL_STAGE_WIDTH}px`,
+          height: `${LOGICAL_STAGE_HEIGHT}px`,
+          transform: `translate(-50%, -50%) scale(${stageScale})`,
+          transformOrigin: 'center center',
+        }}
+      >
+        {bgUrl ? (
+          <img
+            src={bgUrl}
+            alt=""
+            className="w-full h-full object-cover object-center"
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-b from-[#2B7C85] to-[#1A4D53]" />
+        )}
+
+        {/* Real Title at its exact zone coordinate & style (no fake dark pill unless pill-backing is on) */}
+        <div
+          style={{
+            position: 'absolute',
+            left: `${zones.titleX}px`,
+            top: `${zones.titleY}px`,
+            width: 'max-content',
+            maxWidth: `${zones.maxTextWidth}px`,
+            transform: `translate(${titleAlignTranslate}, -78%)`,
+            textAlign: zones.titleAlign,
+            fontFamily,
+            fontWeight,
+            fontSize: `${zones.baseFontSize}px`,
+            lineHeight: 1.08,
+            color: titleColor,
+            WebkitTextStroke: tEffect === 'outline' ? '6px rgba(20, 36, 44, 0.9)' : undefined,
+            paintOrder: tEffect === 'outline' ? 'stroke fill' : undefined,
+            textShadow:
+              tEffect === 'shadow-3d'
+                ? '0 4px 0 rgba(20, 36, 44, 0.72), 0 0 12px rgba(15, 28, 34, 0.74)'
+                : tEffect === 'outline'
+                  ? 'none'
+                  : '0 2px 12px rgba(15, 28, 34, 0.74)',
+            backgroundColor: hasBacking ? 'rgba(20, 34, 40, 0.58)' : undefined,
+            border: hasBacking ? '1.5px solid rgba(255, 255, 255, 0.24)' : undefined,
+            borderRadius: hasBacking ? '16px' : undefined,
+            padding: hasBacking ? '10px 22px' : undefined,
+            display: 'inline-block',
+          }}
+        >
+          {startScreen.title || 'Название игры'}
+        </div>
+
+        {/* Real Subtitle if present */}
+        {rawSubtitle && (
+          <div
+            style={{
+              position: 'absolute',
+              left: `${subX}px`,
+              top: `${subY}px`,
+              maxWidth: `${zones.maxTextWidth}px`,
+              transform: 'translateX(-50%)',
+              textAlign: 'center',
+              fontFamily: subFontFamily,
+              fontWeight: startScreen.subtitleWeight || '600',
+              fontStyle: startScreen.subtitleItalic ? 'italic' : 'normal',
+              fontSize: `${subSize}px`,
+              lineHeight: 1.25,
+              color: startScreen.subtitleColor || '#FFFFFF',
+              textShadow: '0 2px 8px rgba(15, 28, 34, 0.78)',
+            }}
+          >
+            {rawSubtitle}
+          </div>
+        )}
+
+        {/* Real CTA Button at exact zones.buttonSlotStyle */}
+        <div
+          style={{
+            position: 'absolute',
+            ...zones.buttonSlotStyle,
+          }}
+        >
+          <div
+            style={{
+              transform: `scale(${btnMetrics.scale})`,
+              transformOrigin: zones.buttonSlotStyle.transformOrigin,
+            }}
+          >
+            <div
+              style={{
+                backgroundColor: btnMetrics.bg,
+                color: btnMetrics.fg,
+                fontSize: `${btnMetrics.fontSizePx}px`,
+                lineHeight: '1.2',
+                padding: btnMetrics.paddingCss,
+                maxWidth: `${btnMetrics.maxWidthPx}px`,
+                borderRadius: `${btnMetrics.radiusPx}px`,
+                border: btnMetrics.borderCss,
+                boxShadow: btnMetrics.boxShadowCss,
+                fontFamily: 'Rubik, Onest, sans-serif',
+                fontWeight: 800,
+                whiteSpace: 'normal',
+                textAlign: 'center',
+                overflowWrap: 'anywhere',
+              }}
+            >
+              {startScreen.buttonText || 'Начать игру'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Real pinned top-right "Выбор уровня (N)" badge matching PlayPreviewStage.tsx */}
+      {levelCount > 1 && (
+        <div
+          style={{
+            background: uiTokens.panelBg,
+            color: uiTokens.panelText,
+            border: `1px solid ${uiTokens.accentColor}`,
+            fontFamily: 'Rubik, Onest, sans-serif',
+          }}
+          className="pointer-events-none absolute top-1.5 right-2 z-20 px-1.5 py-0.5 rounded-full text-[6.5px] font-extrabold inline-flex items-center gap-0.5 shadow-sm"
+        >
+          <Layers className="w-2 h-2" style={{ color: uiTokens.accentColor }} />
+          <span>Выбор уровня ({levelCount})</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface SingleScreenPreviewProps {
   device: PlaytestDeviceMode;
   scene: AdaptationPreviewScene;
   displayCfg: Required<RunnerDisplayConfig>;
+  startScreen: RunnerStartScreenConfig;
+  uiTokens: ReturnType<typeof resolveGameUiTokens>;
+  levelCount: number;
   levelBgUrl: string;
   startBgUrl: string;
   heroUrl: string;
-  gameTitle: string;
-  buttonText: string;
-  btnMetrics: ReturnType<typeof resolveButtonMetrics>;
   hasAttack: boolean;
 }
 
@@ -287,12 +501,12 @@ function SingleDeviceViewport({
   device,
   scene,
   displayCfg,
+  startScreen,
+  uiTokens,
+  levelCount,
   levelBgUrl,
   startBgUrl,
   heroUrl,
-  gameTitle,
-  buttonText,
-  btnMetrics,
   hasAttack,
 }: SingleScreenPreviewProps) {
   const isMenu = scene === 'menu';
@@ -329,7 +543,15 @@ function SingleDeviceViewport({
           style={{ padding: `${marginPct}%` }}
         >
           <div className="relative aspect-[16/9] max-w-full max-h-full w-full overflow-hidden rounded-[4px] border border-white/15 bg-[#122026]">
-            {bgUrl ? (
+            {isMenu ? (
+              <StartScreenMiniLayer
+                startScreen={startScreen}
+                uiTokens={uiTokens}
+                levelCount={levelCount}
+                bgUrl={bgUrl}
+                isCoverMode={false}
+              />
+            ) : bgUrl ? (
               <img
                 src={bgUrl}
                 alt=""
@@ -340,6 +562,14 @@ function SingleDeviceViewport({
             )}
           </div>
         </div>
+      ) : isMenu ? (
+        <StartScreenMiniLayer
+          startScreen={startScreen}
+          uiTokens={uiTokens}
+          levelCount={levelCount}
+          bgUrl={bgUrl}
+          isCoverMode={true}
+        />
       ) : (
         <div className="w-full h-full bg-[#0B161C]">
           {bgUrl ? (
@@ -365,29 +595,8 @@ function SingleDeviceViewport({
         </div>
       )}
 
-      {/* Scene Content: Hero standing proportionally OR real-styled Start Screen Title + CTA */}
-      {isMenu ? (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-2.5 text-center">
-          <div
-            className={`px-1.5 py-0.5 rounded bg-slate-950/45 text-white font-display font-extrabold leading-tight max-w-[94%] break-words ${
-              device === 'tablet' ? 'text-[8.5px]' : device === 'phone' ? 'text-[8.5px]' : 'text-[9.5px]'
-            }`}
-          >
-            {gameTitle || 'Моя игра'}
-          </div>
-          <div
-            style={{
-              backgroundColor: btnMetrics.bg,
-              color: btnMetrics.fg,
-              borderRadius: `${Math.min(btnMetrics.radiusPx, 999)}px`,
-              border: btnMetrics.borderCss,
-            }}
-            className="px-2.5 py-0.5 text-[7.5px] font-extrabold shadow-sm whitespace-nowrap"
-          >
-            {buttonText || 'Начать игру'}
-          </div>
-        </div>
-      ) : (
+      {/* Level View Hero standing proportionally */}
+      {!isMenu && (
         <div className="pointer-events-none absolute inset-x-0 bottom-[14%] flex flex-col items-center">
           {heroUrl ? (
             <img
@@ -446,12 +655,12 @@ export function Lesson4AdaptationPreviewGrid({
   onLaunchDevice,
 }: Lesson4AdaptationPreviewGridProps) {
   const { levelBgUrl, startBgUrl, heroUrl } = useProjectPreviewAssets(project);
-  const gameTitle = project.runnerGame.startScreen.title || 'Моя игра';
-  const buttonText = project.runnerGame.startScreen.buttonText || 'Начать игру';
-  const btnMetrics = useMemo(
-    () => resolveButtonMetrics(project.runnerGame.startScreen),
-    [project.runnerGame.startScreen],
+  const startScreen = project.runnerGame.startScreen;
+  const uiTokens = useMemo(
+    () => resolveGameUiTokens(normalizeGameUiConfig(project.runnerGame.uiConfig)),
+    [project.runnerGame.uiConfig],
   );
+  const levelCount = (project.runnerGame.levels || []).length;
   const hasAttack = Boolean(
     project.runnerGame.character.poses?.attack ||
       project.runnerGame.character.gameplay?.attacks?.some(
@@ -568,19 +777,27 @@ export function Lesson4AdaptationPreviewGrid({
                   {checked && <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />}
                 </div>
 
-                {/* Vertical alignment box so 19.5:9, 16:9, and 4:3 look authentic side by side */}
-                <div className="h-[132px] sm:h-[144px] flex items-center justify-center rounded-xl bg-[#EEF3F2] p-2">
-                  <div className={dev.id === 'tablet' ? 'w-[82%] max-w-[172px]' : 'w-full'}>
+                {/* Consistent fixed-height preview box so desktop (16:9), phone (19.5:9) and tablet (4:3) all fit completely inside */}
+                <div className="h-[156px] sm:h-[164px] flex items-center justify-center rounded-xl bg-[#EEF3F2] p-2.5 overflow-hidden">
+                  <div
+                    className={
+                      dev.id === 'desktop'
+                        ? 'w-full max-w-[224px]'
+                        : dev.id === 'tablet'
+                          ? 'w-full max-w-[168px]'
+                          : 'w-full max-w-[252px]'
+                    }
+                  >
                     <SingleDeviceViewport
                       device={dev.id}
                       scene={scene}
                       displayCfg={displayCfg}
+                      startScreen={startScreen}
+                      uiTokens={uiTokens}
+                      levelCount={levelCount}
                       levelBgUrl={levelBgUrl}
                       startBgUrl={startBgUrl}
                       heroUrl={heroUrl}
-                      gameTitle={gameTitle}
-                      buttonText={buttonText}
-                      btnMetrics={btnMetrics}
                       hasAttack={hasAttack}
                     />
                   </div>

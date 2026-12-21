@@ -166,7 +166,6 @@ export function DevicePlaytestFrame({
   }, [project.runnerGame?.display?.touchMoveSide]);
 
   useEffect(() => {
-    if (device === 'desktop') return;
     const el = mockupContainerRef.current;
     if (!el) return;
     const measure = () => {
@@ -311,6 +310,22 @@ export function DevicePlaytestFrame({
       : 0.85;
   const scaledOuterW = Math.round(deviceOuterW * figmaScale);
   const scaledOuterH = Math.round(deviceOuterH * figmaScale);
+  // Figma-style inscribed 16:9 desktop monitor size so desktop preview never clips vertically or horizontally
+  const deskAvailW = Math.max(300, stageBounds.w - 28);
+  const deskAvailH = Math.max(170, stageBounds.h - 28);
+  const deskRatio = 16 / 9;
+  let deskScreenW = stageBounds.w > 0 ? Math.min(1120, deskAvailW) : 960;
+  let deskScreenH = deskScreenW / deskRatio;
+  if (stageBounds.h > 0 && deskScreenH > deskAvailH) {
+    deskScreenH = deskAvailH;
+    deskScreenW = deskScreenH * deskRatio;
+  }
+  const desktopFrameStyle = {
+    width: `${Math.floor(deskScreenW)}px`,
+    height: `${Math.floor(deskScreenH)}px`,
+    flexShrink: 0,
+  };
+
   const mockupFrameStyle = {
     width: `${deviceOuterW}px`,
     height: `${deviceOuterH}px`,
@@ -634,24 +649,38 @@ export function DevicePlaytestFrame({
       <div className="flex-1 min-h-0 w-full flex flex-col md:flex-row overflow-hidden bg-[radial-gradient(circle_at_50%_40%,#162C35_0%,#0B1519_75%)]">
       <div className="flex-1 min-h-0 min-w-0 flex flex-col items-center justify-center p-3 sm:p-4 gap-2 overflow-hidden">
         {device === 'desktop' ? (
-          /* Desktop Mode — Clean full preview stage */
-          <div className="w-full max-w-[1040px] max-h-full rounded-2xl overflow-hidden bg-[#122026] border border-white/15 shadow-2xl p-2 sm:p-2.5">
-            <PlayPreviewStage
-              project={project}
-              activeLevelIndex={activeLevelIndex}
-              previewTarget={previewTarget}
-              autoStartLevel={autoStartLevel}
-              allowDebugToggles={false}
-              defaultShowSafeZones={false}
-              prototypeMode={prototypeMode}
-              hideToolbarControls={true}
-              suppressPortraitOverlay={true}
-              standaloneFullscreen={false}
-              onCloseFullscreen={onClose}
-              onEngineSnapshot={handleEngineSnapshot}
-              onLevelCompleted={onLevelCompleted}
-              onLaunchPhaseChange={onLaunchPhaseChange}
-            />
+          /* Desktop Mode — Inscribed 16:9 monitor viewport that always fits 100% on screen */
+          <div
+            ref={mockupContainerRef}
+            className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden"
+          >
+            <div
+              data-testid="realistic-desktop-mockup"
+              style={desktopFrameStyle}
+              className="relative rounded-2xl overflow-hidden bg-[#122026] border-[3px] border-[#3B4E56] shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
+            >
+              <PlayPreviewStage
+                project={project}
+                activeLevelIndex={activeLevelIndex}
+                previewTarget={previewTarget}
+                autoStartLevel={autoStartLevel}
+                allowDebugToggles={false}
+                defaultShowSafeZones={false}
+                prototypeMode={prototypeMode}
+                fillContainer={true}
+                hideToolbarControls={true}
+                hideBottomControls={true}
+                suppressPortraitOverlay={true}
+                standaloneFullscreen={false}
+                onCloseFullscreen={onClose}
+                onEngineSnapshot={handleEngineSnapshot}
+                onLevelCompleted={onLevelCompleted}
+                onLaunchPhaseChange={onLaunchPhaseChange}
+                onControlsApiReady={(api) => {
+                  controlsApiRef.current = api;
+                }}
+              />
+            </div>
           </div>
         ) : (
           /* Realistic Fixed-Size Phone / Tablet Physical Mockup (scaled uniformly like Figma) */

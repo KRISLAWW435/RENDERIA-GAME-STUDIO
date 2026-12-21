@@ -162,6 +162,59 @@ export function GameIntroOverlay({
   const bodyTextRef = useRef(bodyText);
   bodyTextRef.current = bodyText;
   const overlayStartedAudioRef = useRef(false);
+  const [typedCount, setTypedCount] = useState<number>(() => bodyText.length);
+  const [isTyping, setIsTyping] = useState<boolean>(false);
+  const typeTimerRef = useRef<number | null>(null);
+
+  const stopTypewriter = useCallback((revealAll: boolean) => {
+    if (typeTimerRef.current !== null) {
+      window.clearTimeout(typeTimerRef.current);
+      typeTimerRef.current = null;
+    }
+    setIsTyping(false);
+    if (revealAll) setTypedCount(bodyTextRef.current.length);
+  }, []);
+
+  useEffect(() => {
+    if (typeTimerRef.current !== null) {
+      window.clearTimeout(typeTimerRef.current);
+      typeTimerRef.current = null;
+    }
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!bodyText || reduced) {
+      setTypedCount(bodyText.length);
+      setIsTyping(false);
+      return;
+    }
+    let idx = 0;
+    setTypedCount(0);
+    setIsTyping(true);
+    const step = () => {
+      idx += 1;
+      setTypedCount(idx);
+      if (idx >= bodyText.length) {
+        typeTimerRef.current = null;
+        setIsTyping(false);
+        return;
+      }
+      const ch = bodyText[idx - 1];
+      const nextCh = bodyText[idx];
+      const isSentenceEnd =
+        (ch === '.' || ch === '!' || ch === '?') && (nextCh === ' ' || nextCh === '\n');
+      const isComma = (ch === ',' || ch === ';' || ch === ':' || ch === '—') && nextCh === ' ';
+      const delay = isSentenceEnd ? 115 : isComma ? 60 : 28;
+      typeTimerRef.current = window.setTimeout(step, delay);
+    };
+    typeTimerRef.current = window.setTimeout(step, 120);
+    return () => {
+      if (typeTimerRef.current !== null) {
+        window.clearTimeout(typeTimerRef.current);
+        typeTimerRef.current = null;
+      }
+    };
+  }, [bodyText]);
 
   useEffect(() => {
     setVoiceMuted(!voicePreviewEnabled);
@@ -231,12 +284,14 @@ export function GameIntroOverlay({
   }, []);
 
   const handleStartClick = () => {
+    stopTypewriter(true);
     overlayStartedAudioRef.current = false;
     introVoice.stop();
     onStartAdventure();
   };
 
   const handleSkipClick = () => {
+    stopTypewriter(true);
     overlayStartedAudioRef.current = false;
     introVoice.stop();
     onSkip();
@@ -579,10 +634,14 @@ export function GameIntroOverlay({
             />
           </div>
 
-          {/* Story Narrative (adaptive sizing, no internal vertical scrollbar) */}
+          {/* Story Narrative (moderate typewriter effect with reserved height so panel never jumps) */}
           <p
             data-testid="game-intro-story-text"
-            className="relative whitespace-pre-line font-medium"
+            onClick={() => {
+              if (isTyping) stopTypewriter(true);
+            }}
+            title={isTyping ? 'Нажми, чтобы показать весь текст сразу' : undefined}
+            className={`relative whitespace-pre-line font-medium ${isTyping ? 'cursor-pointer' : ''}`}
             style={{
               color: visual.textColor,
               fontSize: `${bodyFontSizePx}px`,
@@ -590,7 +649,19 @@ export function GameIntroOverlay({
               overflowY: 'visible',
             }}
           >
-            {bodyText}
+            <span className="invisible" aria-hidden="true">
+              {bodyText}
+            </span>
+            <span className="absolute inset-0">
+              {bodyText.slice(0, typedCount)}
+              {isTyping && (
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-[2px] h-[0.95em] ml-[1px] align-[-0.12em] rounded-full animate-pulse"
+                  style={{ backgroundColor: visual.accentColor }}
+                />
+              )}
+            </span>
           </p>
 
           {/* Action Buttons */}

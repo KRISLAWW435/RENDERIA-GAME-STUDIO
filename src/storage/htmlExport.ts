@@ -498,6 +498,19 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       pointer-events: none;
       animation: rgsMotePulse 2.8s ease-in-out infinite;
     }
+    @keyframes rgsCaretBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.15; }
+    }
+    .rgs-type-caret {
+      display: inline-block;
+      width: 2px;
+      height: 0.95em;
+      margin-left: 1px;
+      vertical-align: -0.12em;
+      border-radius: 9999px;
+      animation: rgsCaretBlink 0.75s ease-in-out infinite;
+    }
     .touch-actions {
       display: flex; align-items: flex-end; gap: 10px;
     }
@@ -1503,6 +1516,72 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         engine.startGame(startIdx);
       }
 
+      var storyTypeTimer = null;
+      var storyTypeFullText = '';
+      var storyTypeTypedEl = null;
+      var storyTypeCaretEl = null;
+      function stopStoryTypewriter(revealAll) {
+        if (storyTypeTimer !== null) {
+          clearTimeout(storyTypeTimer);
+          storyTypeTimer = null;
+        }
+        if (storyTypeCaretEl && storyTypeCaretEl.parentNode) {
+          storyTypeCaretEl.parentNode.removeChild(storyTypeCaretEl);
+        }
+        storyTypeCaretEl = null;
+        if (revealAll && storyTypeTypedEl) {
+          storyTypeTypedEl.textContent = storyTypeFullText;
+        }
+      }
+      function startStoryTypewriter(containerEl, text) {
+        stopStoryTypewriter(false);
+        storyTypeFullText = String(text || '');
+        if (!containerEl) return;
+        containerEl.innerHTML = '';
+        var reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        if (!storyTypeFullText || reduced) {
+          containerEl.textContent = storyTypeFullText;
+          storyTypeTypedEl = null;
+          return;
+        }
+        var reserve = document.createElement('span');
+        reserve.setAttribute('aria-hidden', 'true');
+        reserve.style.visibility = 'hidden';
+        reserve.textContent = storyTypeFullText;
+        var overlay = document.createElement('span');
+        overlay.style.cssText = 'position:absolute;inset:0;';
+        var typedNode = document.createElement('span');
+        var caret = document.createElement('span');
+        caret.setAttribute('aria-hidden', 'true');
+        caret.className = 'rgs-type-caret';
+        caret.style.background = ${JSON.stringify(introVisual.accentColor)};
+        overlay.appendChild(typedNode);
+        overlay.appendChild(caret);
+        containerEl.appendChild(reserve);
+        containerEl.appendChild(overlay);
+        containerEl.style.cursor = 'pointer';
+        storyTypeTypedEl = typedNode;
+        storyTypeCaretEl = caret;
+        var idx = 0;
+        function step() {
+          idx += 1;
+          typedNode.textContent = storyTypeFullText.slice(0, idx);
+          if (idx >= storyTypeFullText.length) {
+            storyTypeTimer = null;
+            if (caret.parentNode) caret.parentNode.removeChild(caret);
+            storyTypeCaretEl = null;
+            containerEl.style.cursor = 'default';
+            return;
+          }
+          var ch = storyTypeFullText[idx - 1];
+          var nextCh = storyTypeFullText[idx];
+          var isEnd = (ch === '.' || ch === '!' || ch === '?') && (nextCh === ' ' || nextCh === '\\n');
+          var isPause = (ch === ',' || ch === ';' || ch === ':' || ch === '—') && nextCh === ' ';
+          storyTypeTimer = setTimeout(step, isEnd ? 115 : (isPause ? 60 : 28));
+        }
+        storyTypeTimer = setTimeout(step, 120);
+      }
+
       function openMissionBriefingModal(levelIdx) {
         if (typeof levelIdx === 'number' && levelIdx >= 0) {
           selectedStartLevelIdx = levelIdx;
@@ -1516,6 +1595,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         storyOpen = false;
         briefingOpen = true;
         closeLevelSelectModal();
+        stopStoryTypewriter(true);
         stopIntroVoice();
         if (storyIntroModal) storyIntroModal.style.display = 'none';
         if (missionBriefingMeta) {
@@ -1608,6 +1688,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           updateIntroVoiceBtnLabel();
           storyIntroModal.style.display = 'block';
           syncStageScale();
+          if (storyIntroText) startStoryTypewriter(storyIntroText, displayText);
           startIntroVoice();
           return;
         }
@@ -1627,6 +1708,14 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           introVoiceMuted = false;
           updateIntroVoiceBtnLabel();
           startIntroVoice();
+        });
+      }
+      if (storyIntroText) {
+        storyIntroText.addEventListener('click', function() {
+          if (storyTypeTimer !== null) {
+            stopStoryTypewriter(true);
+            storyIntroText.style.cursor = 'default';
+          }
         });
       }
       if (storySkipBtn) storySkipBtn.addEventListener('click', openMissionBriefingModal);

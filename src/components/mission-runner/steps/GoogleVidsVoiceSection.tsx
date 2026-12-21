@@ -637,7 +637,7 @@ export function GoogleVidsVoiceSection({
                   rel="noopener noreferrer"
                   data-testid="open-google-vids-btn"
                   onClick={() => soundFx.playClick()}
-                  className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-xs"
+                  className="min-h-[50px] px-4 py-2.5 rounded-xl bg-[#6E52B8] hover:bg-[#5B41A1] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-xs"
                 >
                   <span>Нажми, чтобы открыть Google Vids</span>
                   <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />

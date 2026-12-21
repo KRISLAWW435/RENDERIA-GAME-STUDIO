@@ -153,6 +153,8 @@ export interface RunnerEngineInstance {
   setControl?: (dir: 'left' | 'right', active: boolean) => void;
   respawnAtCheckpoint?: () => void;
   togglePause: () => void;
+  unlockAudio?: () => void;
+  setMusicDucked?: (ducked: boolean) => void;
   setShowHitboxes: (val: boolean) => void;
   setPrototypeMode?: (val: boolean) => void;
   getPhysicsDiagnostics?: () => PhysicsDiagnosticsSnapshot;
@@ -187,6 +189,7 @@ export function createRunnerEngineInstance(options: {
   customAudioData: Record<string, string>;
   initialState?: 'menu' | 'playing';
   initialLevelIndex?: number;
+  autoStartMenuAudio?: boolean;
   showHitboxes?: boolean;
   prototypeMode?: boolean;
   allowPhysicsDiagnostics?: boolean;

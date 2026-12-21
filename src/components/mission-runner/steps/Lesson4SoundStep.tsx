@@ -505,22 +505,36 @@ export function Lesson4SoundStep({
     setPlayingMusicSlot(null);
     onUpdateProject((prev) => {
       const next = withLesson4State(prev, { soundMusicMode: mode });
+      const prevAudio = next.runnerGame.audio;
       if (mode === 'single') {
-        const chosen = next.runnerGame.audio.menuMusicId || 'adventure';
+        const chosen = prevAudio.gameplayMusicId || prevAudio.menuMusicId || 'adventure';
         return {
           ...next,
           runnerGame: {
             ...next.runnerGame,
             audio: {
-              ...next.runnerGame.audio,
+              ...prevAudio,
               enabled: true,
+              musicLoop: prevAudio.musicLoop ?? true,
               menuMusicId: chosen,
               gameplayMusicId: chosen,
             },
           },
         };
       }
-      return next;
+      return {
+        ...next,
+        runnerGame: {
+          ...next.runnerGame,
+          audio: {
+            ...prevAudio,
+            enabled: true,
+            musicLoop: prevAudio.musicLoop ?? true,
+            menuMusicId: prevAudio.menuMusicId || 'calm',
+            gameplayMusicId: prevAudio.gameplayMusicId || 'adventure',
+          },
+        },
+      };
     });
   };
 
@@ -532,10 +546,27 @@ export function Lesson4SoundStep({
       const prevAudio = prev.runnerGame.audio;
       const nextAudio =
         musicMode === 'single'
-          ? { ...prevAudio, enabled: true, menuMusicId: ref, gameplayMusicId: ref }
+          ? {
+              ...prevAudio,
+              enabled: true,
+              musicLoop: true,
+              menuMusicId: ref,
+              gameplayMusicId: ref,
+            }
           : slot === 'menu'
-            ? { ...prevAudio, enabled: true, menuMusicId: ref }
-            : { ...prevAudio, enabled: true, gameplayMusicId: ref };
+            ? {
+                ...prevAudio,
+                enabled: true,
+                menuMusicId: ref,
+                gameplayMusicId: prevAudio.gameplayMusicId || 'adventure',
+              }
+            : {
+                ...prevAudio,
+                enabled: true,
+                musicLoop: true,
+                menuMusicId: prevAudio.menuMusicId || 'calm',
+                gameplayMusicId: ref,
+              };
       return {
         ...prev,
         runnerGame: {
@@ -544,6 +575,20 @@ export function Lesson4SoundStep({
         },
       };
     });
+  };
+
+  const toggleGameplayMusicLoop = () => {
+    soundFx.playClick();
+    onUpdateProject((prev) => ({
+      ...prev,
+      runnerGame: {
+        ...prev.runnerGame,
+        audio: {
+          ...prev.runnerGame.audio,
+          musicLoop: prev.runnerGame.audio.musicLoop === false,
+        },
+      },
+    }));
   };
 
   const assignTrackToBothSlots = (ref: string) => {
@@ -558,6 +603,7 @@ export function Lesson4SoundStep({
         audio: {
           ...prev.runnerGame.audio,
           enabled: true,
+          musicLoop: true,
           menuMusicId: ref,
           gameplayMusicId: ref,
         },
@@ -573,10 +619,16 @@ export function Lesson4SoundStep({
       const prevAudio = prev.runnerGame.audio;
       const nextAudio =
         musicMode === 'single'
-          ? { ...prevAudio, enabled: true, menuMusicId: 'adventure', gameplayMusicId: 'adventure' }
+          ? {
+              ...prevAudio,
+              enabled: true,
+              musicLoop: true,
+              menuMusicId: 'adventure',
+              gameplayMusicId: 'adventure',
+            }
           : slot === 'menu'
-            ? { ...prevAudio, enabled: true, menuMusicId: 'adventure' }
-            : { ...prevAudio, enabled: true, gameplayMusicId: 'adventure' };
+            ? { ...prevAudio, enabled: true, menuMusicId: 'calm' }
+            : { ...prevAudio, enabled: true, musicLoop: true, gameplayMusicId: 'adventure' };
       return {
         ...prev,
         runnerGame: {
@@ -624,14 +676,46 @@ export function Lesson4SoundStep({
         label: slot === 'menu' ? 'Музыка меню / игры' : 'Музыка уровней',
         createdAt: new Date().toISOString(),
       };
+      setMusicPicked(true);
+      studioAudio.stopMusic();
+      setPlayingMusicSlot(null);
+      const nowIso = new Date().toISOString();
       onUpdateProject((prev) => {
         const prevAudio = prev.runnerGame.audio;
+        const nextCustomMeta = {
+          ...(prevAudio.customAudioMeta || {}),
+          [ref]: {
+            fileName: file.name,
+            sourceService: 'Google Flow Music / Загружено',
+            createdAt: nowIso,
+          },
+        };
         const nextAudio =
           musicMode === 'single'
-            ? { ...prevAudio, enabled: true, menuMusicId: ref, gameplayMusicId: ref }
+            ? {
+                ...prevAudio,
+                enabled: true,
+                musicLoop: true,
+                menuMusicId: ref,
+                gameplayMusicId: ref,
+                customAudioMeta: nextCustomMeta,
+              }
             : slot === 'menu'
-              ? { ...prevAudio, enabled: true, menuMusicId: ref }
-              : { ...prevAudio, enabled: true, gameplayMusicId: ref };
+              ? {
+                  ...prevAudio,
+                  enabled: true,
+                  menuMusicId: ref,
+                  gameplayMusicId: prevAudio.gameplayMusicId || 'adventure',
+                  customAudioMeta: nextCustomMeta,
+                }
+              : {
+                  ...prevAudio,
+                  enabled: true,
+                  musicLoop: true,
+                  menuMusicId: prevAudio.menuMusicId || 'calm',
+                  gameplayMusicId: ref,
+                  customAudioMeta: nextCustomMeta,
+                };
         return {
           ...prev,
           assets: [record, ...prev.assets],
@@ -868,12 +952,16 @@ export function Lesson4SoundStep({
   };
 
   const renderMusicSlot = (slot: 'menu' | 'gameplay', title: string, subtitle: string) => {
-    const activeRef = slot === 'menu' ? audio.menuMusicId || 'adventure' : audio.gameplayMusicId || 'adventure';
-    const otherRef = slot === 'menu' ? audio.gameplayMusicId || 'adventure' : audio.menuMusicId || 'adventure';
+    const activeRef =
+      slot === 'menu' ? audio.menuMusicId || 'calm' : audio.gameplayMusicId || 'adventure';
+    const otherRef =
+      slot === 'menu' ? audio.gameplayMusicId || 'adventure' : audio.menuMusicId || 'calm';
     const isCustom = activeRef.startsWith('blob:');
     const isSharedWithOther = musicMode === 'dual' && activeRef === otherRef;
     const isPlaying = playingMusicSlot === slot;
     const isDragging = dragMusicSlot === slot;
+    const loopEnabled = audio.musicLoop !== false;
+    const showLoopControl = slot === 'gameplay' || musicMode === 'single';
     return (
       <div
         data-testid={`lesson4-music-slot-${slot}`}
@@ -885,11 +973,26 @@ export function Lesson4SoundStep({
             <div className="text-[11px] text-[#5B737B]">{subtitle}</div>
             {isSharedWithOther && (
               <div className="text-[11px] font-bold text-[#116E67] mt-0.5">
-                Этот же трек сейчас назначен и для меню, и для игры.
+                Этот же трек сейчас назначен и для заставок, и для уровней.
               </div>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {showLoopControl && (
+              <button
+                type="button"
+                data-testid="lesson4-music-loop-toggle"
+                onClick={toggleGameplayMusicLoop}
+                className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  loopEnabled
+                    ? 'border-[#20B5A7]/60 bg-[#EAF8F6] text-[#116E67]'
+                    : 'border-[#DFE9E7] bg-white text-[#5B737B]'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>{loopEnabled ? 'Повтор: Вкл. (по кругу)' : 'Повтор: Выкл.'}</span>
+              </button>
+            )}
             {musicMode === 'dual' && !isSharedWithOther && (
               <button
                 type="button"
@@ -1283,9 +1386,9 @@ export function Lesson4SoundStep({
               {([
                 {
                   kind: 'menu' as const,
-                  title: 'A. Музыка главного меню',
+                  title: 'A. Музыка меню и всех заставок',
                   subtitle:
-                    'Спокойнее и мелодичнее — создаёт первое впечатление об игре и подходит для долгого прослушивания с плавным повтором.',
+                    'Спокойнее и мелодичнее — звучит на стартовом экране, в истории вступления, перед миссией и везде, кроме самих уровней.',
                   text: menuPromptText,
                   edited: Boolean(musicIdea.menuPromptEdited),
                   copyLabel: 'Скопировать промпт меню',
@@ -1296,9 +1399,9 @@ export function Lesson4SoundStep({
                 },
                 {
                   kind: 'gameplay' as const,
-                  title: 'B. Музыка игрового процесса',
+                  title: 'B. Музыка игрового процесса (для уровней)',
                   subtitle:
-                    'Более живая и собранная — поддерживает движение на уровнях, не мешает управлению и плавно повторяется по кругу.',
+                    'Более живая и собранная — включается на уровнях и автоматически повторяется по кругу, пока идёт игра.',
                   text: gameplayPromptText,
                   edited: Boolean(musicIdea.gameplayPromptEdited),
                   copyLabel: 'Скопировать промпт игры',
@@ -1483,19 +1586,19 @@ export function Lesson4SoundStep({
           renderMusicSlot(
             'menu',
             'Общая музыка игры (сюда загружаем MP3)',
-            'Звучит в главном меню, вступлении и на всех уровнях',
+            'Звучит в главном меню, на всех заставках и повторно по кругу на уровнях',
           )
         ) : (
           <div className="space-y-3">
             {renderMusicSlot(
               'menu',
-              'Музыка меню и вступления (сюда загружаем MP3)',
-              'Встречает игрока на стартовом экране',
+              'Вторая музыка: меню и все заставки (везде, кроме уровня)',
+              'Включается на стартовом экране, в истории вступления, на карточке миссии, в выборе уровня, на паузе и на экране итогов',
             )}
             {renderMusicSlot(
               'gameplay',
-              'Музыка во время игры (сюда загружаем MP3)',
-              'Включается на всех уровнях',
+              'Музыка для уровня (играет повторно по кругу)',
+              'Включается только во время прохождения уровней и автоматически повторяется по кругу',
             )}
           </div>
         )}

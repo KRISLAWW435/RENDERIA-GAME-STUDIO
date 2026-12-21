@@ -7,6 +7,10 @@ export const STANDALONE_RUNNER_JS = `
     var bgmMaxSteps = null;
     var activeMusicId = null;
     var customEl = null;
+    var customSrcUrl = null;
+    var customPlayBlocked = false;
+    var customPlayPending = false;
+    var musicDucked = false;
     var atmoTimer = null;
     var atmoStep = 0;
     var activeAtmoId = null;
@@ -33,7 +37,8 @@ export const STANDALONE_RUNNER_JS = `
 
     function getScaledMusicVol() {
       var mv = audioConfig && typeof audioConfig.musicVolume === 'number' ? audioConfig.musicVolume : 0.45;
-      return Math.max(0, Math.min(1, mv * 0.78));
+      var duckMult = musicDucked ? 0.3 : 1;
+      return Math.max(0, Math.min(1, mv * 0.78 * duckMult));
     }
 
     function getAtmosphereVol() {
@@ -269,8 +274,39 @@ export const STANDALONE_RUNNER_JS = `
     function stopMusic() {
       if (bgmTimer !== null) { clearInterval(bgmTimer); bgmTimer = null; }
       if (customEl) { customEl.pause(); customEl.currentTime = 0; customEl = null; }
+      customSrcUrl = null;
+      customPlayBlocked = false;
+      customPlayPending = false;
       bgmMaxSteps = null;
       activeMusicId = null;
+    }
+
+    function playCustomMusicEl(el) {
+      if (!el) return;
+      try {
+        customPlayPending = true;
+        var p = el.play();
+        if (p && typeof p.then === 'function') {
+          p.then(function() {
+            if (customEl === el) {
+              customPlayPending = false;
+              customPlayBlocked = false;
+            }
+          }, function() {
+            if (customEl === el) {
+              customPlayPending = false;
+              customPlayBlocked = true;
+            }
+          });
+        } else {
+          customPlayPending = false;
+        }
+      } catch (e) {
+        if (customEl === el) {
+          customPlayPending = false;
+          customPlayBlocked = true;
+        }
+      }
     }
 
     function startMusic(musicId) {
@@ -279,20 +315,43 @@ export const STANDALONE_RUNNER_JS = `
         return;
       }
       var shouldLoop = audioConfig.musicLoop !== false;
-      if (activeMusicId === musicId && (bgmTimer !== null || customEl)) {
-        if (customEl) {
+      var customSrc = (musicId && customAudioData && customAudioData[musicId]) || '';
+      if (activeMusicId === musicId) {
+        if (customSrc && customEl && customSrcUrl === customSrc) {
           customEl.loop = shouldLoop;
           customEl.volume = getScaledMusicVol();
+          if (!customPlayPending && (customEl.paused || customPlayBlocked)) {
+            customPlayBlocked = false;
+            playCustomMusicEl(customEl);
+          }
+          return;
         }
-        return;
+        if (!customSrc && bgmTimer !== null) {
+          ensureCtx();
+          return;
+        }
       }
       stopMusic();
       activeMusicId = musicId;
-      if (musicId && customAudioData && customAudioData[musicId]) {
-        customEl = new Audio(customAudioData[musicId]);
-        customEl.loop = shouldLoop;
-        customEl.volume = getScaledMusicVol();
-        customEl.play().catch(function(){});
+      if (customSrc) {
+        var el = new Audio(customSrc);
+        el.loop = shouldLoop;
+        el.volume = getScaledMusicVol();
+        el.onended = function() {
+          if (customEl !== el) return;
+          if (audioConfig && audioConfig.musicLoop !== false) {
+            try {
+              el.currentTime = 0;
+              playCustomMusicEl(el);
+            } catch (e) {}
+          } else {
+            stopMusic();
+          }
+        };
+        customEl = el;
+        customSrcUrl = customSrc;
+        customPlayBlocked = false;
+        playCustomMusicEl(el);
         return;
       }
       var preset = MUSIC_MAP[musicId] || MUSIC_MAP.adventure;
@@ -366,6 +425,27 @@ export const STANDALONE_RUNNER_JS = `
       stopMusic: stopMusic,
       startAtmosphere: startAtmosphere,
       stopAtmosphere: stopAtmosphere,
+      getActiveMusicId: function() { return activeMusicId; },
+      unlockAudio: function() {
+        ensureCtx();
+        if (audioMuted || !audioConfig || !audioConfig.enabled) return;
+        if (customEl) {
+          customEl.loop = audioConfig.musicLoop !== false;
+          customEl.volume = getScaledMusicVol();
+          if (!customPlayPending && (customEl.paused || customPlayBlocked)) {
+            customPlayBlocked = false;
+            playCustomMusicEl(customEl);
+          }
+        } else if (activeMusicId && bgmTimer === null) {
+          startMusic(activeMusicId);
+        }
+      },
+      setMusicDucked: function(val) {
+        musicDucked = Boolean(val);
+        if (customEl) {
+          customEl.volume = getScaledMusicVol();
+        }
+      },
       setMuted: function(val) {
         audioMuted = Boolean(val);
         if (audioMuted) {
@@ -390,6 +470,14 @@ export const STANDALONE_RUNNER_JS = `
           stopAtmosphere();
           return;
         }
+        if (activeMusicId) {
+          var nextCustomSrc = (customAudioData && customAudioData[activeMusicId]) || '';
+          if (nextCustomSrc && (!customEl || customSrcUrl !== nextCustomSrc)) {
+            startMusic(activeMusicId);
+          } else if (!nextCustomSrc && customEl) {
+            startMusic(activeMusicId);
+          }
+        }
         if (customEl) {
           customEl.loop = audioConfig.musicLoop !== false;
           customEl.volume = getScaledMusicVol();
@@ -412,6 +500,8 @@ export const STANDALONE_RUNNER_JS = `
     var prototypeMode = Boolean(options.prototypeMode);
     var allowPhysicsDiagnostics = options.allowPhysicsDiagnostics !== false;
     var requireFocusForKeyboard = Boolean(options.requireFocusForKeyboard);
+    var autoStartMenuAudio = Boolean(options.autoStartMenuAudio);
+    var audioSessionUnlocked = autoStartMenuAudio;
     var startMode = options.initialState || 'menu';
     var initialLevelIndex = options.initialLevelIndex || 0;
 
@@ -2577,11 +2667,51 @@ export const STANDALONE_RUNNER_JS = `
       };
     }
 
+    function resolveMenuMusicId() {
+      var a = projectConfig && projectConfig.audio;
+      if (!a) return 'calm';
+      if (a.menuMusicId === 'none') return 'none';
+      return a.menuMusicId || 'calm';
+    }
+
+    function resolveGameplayMusicId() {
+      var a = projectConfig && projectConfig.audio;
+      if (!a) return 'adventure';
+      if (a.gameplayMusicId === 'none') return 'none';
+      return a.gameplayMusicId || 'adventure';
+    }
+
+    function startNonLevelMusic(forceUnlock) {
+      audio.stopAtmosphere();
+      if (forceUnlock) audioSessionUnlocked = true;
+      if (prototypeMode || !projectConfig.audio || !projectConfig.audio.enabled) return;
+      if (!audioSessionUnlocked) return;
+      audio.startMusic(resolveMenuMusicId());
+    }
+
+    function startGameplayMusic() {
+      audioSessionUnlocked = true;
+      if (prototypeMode || !projectConfig.audio || !projectConfig.audio.enabled) return;
+      audio.startMusic(resolveGameplayMusicId());
+      audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
+    }
+
     function tryStartMenuAudio() {
-      if (state.mode !== 'menu') return;
-      if (!projectConfig.audio || !projectConfig.audio.enabled) return;
-      if (projectConfig.audio.menuMusicId) {
-        audio.startMusic(projectConfig.audio.menuMusicId);
+      if (state.mode === 'playing') return;
+      startNonLevelMusic(true);
+    }
+
+    function unlockAudio() {
+      audioSessionUnlocked = true;
+      if (prototypeMode || !projectConfig.audio || !projectConfig.audio.enabled) return;
+      if (state.mode === 'playing') {
+        if (audio.getActiveMusicId && audio.getActiveMusicId() !== resolveGameplayMusicId()) {
+          startGameplayMusic();
+        } else if (audio.unlockAudio) {
+          audio.unlockAudio();
+        }
+      } else {
+        tryStartMenuAudio();
       }
     }
 
@@ -2865,8 +2995,7 @@ export const STANDALONE_RUNNER_JS = `
       buildLevelEntities(currentLevel());
       state.mode = 'playing';
       audio.playSfx('game_start');
-      audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
-      audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
+      startGameplayMusic();
       notifyState();
     }
 
@@ -2882,17 +3011,14 @@ export const STANDALONE_RUNNER_JS = `
       buildLevelEntities(currentLevel());
       state.mode = 'playing';
       audio.playSfx('game_start');
-      audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
-      audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
+      startGameplayMusic();
       notifyState();
     }
 
     function returnToMenu() {
       buildLevelEntities(currentLevel());
       state.mode = 'menu';
-      audio.stopMusic();
-      audio.stopAtmosphere();
-      tryStartMenuAudio();
+      startNonLevelMusic(true);
       notifyState();
     }
 
@@ -2903,14 +3029,12 @@ export const STANDALONE_RUNNER_JS = `
         state.levelStartCoins = state.totalCoinsCount;
         buildLevelEntities(currentLevel());
         state.mode = 'playing';
-        audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
-        audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
+        startGameplayMusic();
         notifyState();
       } else {
         state.mode = 'victory';
-        audio.stopMusic();
-        audio.stopAtmosphere();
         audio.playSfx('victory');
+        startNonLevelMusic(true);
         notifyState();
       }
     }
@@ -2918,21 +3042,17 @@ export const STANDALONE_RUNNER_JS = `
     function togglePause() {
       if (state.mode === 'playing') {
         state.mode = 'paused';
-        audio.stopMusic();
-        audio.stopAtmosphere();
+        startNonLevelMusic(true);
         notifyState();
       } else if (state.mode === 'paused') {
         state.mode = 'playing';
-        audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
-        audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
+        startGameplayMusic();
         notifyState();
       }
     }
 
     function handleGestureUnlock() {
-      if (state.mode === 'menu') {
-        tryStartMenuAudio();
-      }
+      unlockAudio();
     }
 
     function handleCanvasPointerDown(e) {
@@ -3127,9 +3247,8 @@ export const STANDALONE_RUNNER_JS = `
           state.heroSlashBox = null;
           state.animState = 'death';
           state.mode = 'gameOver';
-          audio.stopMusic();
-          audio.stopAtmosphere();
           audio.playSfx('game_over');
+          startNonLevelMusic(true);
         } else {
           state.hitAnimTimer = ss.hitDurationSec;
           state.hitAnimClock = 0;
@@ -4126,9 +4245,8 @@ export const STANDALONE_RUNNER_JS = `
           state.attackAnimTimer = 0;
           state.animState = 'death';
           state.mode = 'gameOver';
-          audio.stopMusic();
-          audio.stopAtmosphere();
           audio.playSfx('game_over');
+          startNonLevelMusic(true);
         } else {
           state.hitAnimTimer = ssAbyss.hitDurationSec;
           state.hitAnimClock = 0;
@@ -4298,11 +4416,11 @@ export const STANDALONE_RUNNER_JS = `
             if (state.levelIndex + 1 < projectConfig.levels.length) {
               state.mode = 'levelComplete';
               audio.playSfx('level_complete');
+              startNonLevelMusic(true);
             } else {
               state.mode = 'victory';
-              audio.stopMusic();
-              audio.stopAtmosphere();
               audio.playSfx('victory');
+              startNonLevelMusic(true);
             }
             notifyState();
             return;
@@ -4492,11 +4610,11 @@ export const STANDALONE_RUNNER_JS = `
         if (state.levelIndex + 1 < projectConfig.levels.length) {
           state.mode = 'levelComplete';
           audio.playSfx('level_complete');
+          startNonLevelMusic(true);
         } else {
           state.mode = 'victory';
-          audio.stopMusic();
-          audio.stopAtmosphere();
           audio.playSfx('victory');
+          startNonLevelMusic(true);
         }
         notifyState();
       }
@@ -5015,11 +5133,11 @@ export const STANDALONE_RUNNER_JS = `
           if (state.levelIndex + 1 < projectConfig.levels.length) {
             state.mode = 'levelComplete';
             audio.playSfx('level_complete');
+            startNonLevelMusic(true);
           } else {
             state.mode = 'victory';
-            audio.stopMusic();
-            audio.stopAtmosphere();
             audio.playSfx('victory');
+            startNonLevelMusic(true);
           }
           notifyState();
         }
@@ -5055,17 +5173,16 @@ export const STANDALONE_RUNNER_JS = `
             if (state.levelIndex + 1 < projectConfig.levels.length) {
               state.mode = 'levelComplete';
               audio.playSfx('level_complete');
+              startNonLevelMusic(true);
             } else {
               state.mode = 'victory';
-              audio.stopMusic();
-              audio.stopAtmosphere();
               audio.playSfx('victory');
+              startNonLevelMusic(true);
             }
           } else {
             state.mode = 'gameOver';
-            audio.stopMusic();
-            audio.stopAtmosphere();
             audio.playSfx('game_over');
+            startNonLevelMusic(true);
           }
           notifyState();
           return;
@@ -5230,11 +5347,11 @@ export const STANDALONE_RUNNER_JS = `
             if (state.levelIndex + 1 < projectConfig.levels.length) {
               state.mode = 'levelComplete';
               audio.playSfx('level_complete');
+              startNonLevelMusic(true);
             } else {
               state.mode = 'victory';
-              audio.stopMusic();
-              audio.stopAtmosphere();
               audio.playSfx('victory');
+              startNonLevelMusic(true);
             }
             notifyState();
             return;
@@ -5335,11 +5452,11 @@ export const STANDALONE_RUNNER_JS = `
         if (state.levelIndex + 1 < projectConfig.levels.length) {
           state.mode = 'levelComplete';
           audio.playSfx('level_complete');
+          startNonLevelMusic(true);
         } else {
           state.mode = 'victory';
-          audio.stopMusic();
-          audio.stopAtmosphere();
           audio.playSfx('victory');
+          startNonLevelMusic(true);
         }
         notifyState();
       }
@@ -9057,6 +9174,11 @@ export const STANDALONE_RUNNER_JS = `
     prewarmHeroAssets();
     notifyState();
     notifyAssetStatus();
+    if (startMode === 'playing') {
+      startGameplayMusic();
+    } else if (autoStartMenuAudio) {
+      tryStartMenuAudio();
+    }
     rafId = requestAnimationFrame(render);
 
     return {
@@ -9069,6 +9191,10 @@ export const STANDALONE_RUNNER_JS = `
       setControl: setControl,
       respawnAtCheckpoint: respawnAtCheckpoint,
       togglePause: togglePause,
+      unlockAudio: unlockAudio,
+      setMusicDucked: function(val) {
+        if (audio.setMusicDucked) audio.setMusicDucked(val);
+      },
       setShowHitboxes: function(val) {
         showHitboxes = allowPhysicsDiagnostics ? Boolean(val) : false;
       },
@@ -9082,10 +9208,9 @@ export const STANDALONE_RUNNER_JS = `
         } else {
           if (audio.setMuted) audio.setMuted(false);
           if (state.mode === 'playing') {
-            audio.startMusic(projectConfig.audio.gameplayMusicId || 'adventure');
-            audio.startAtmosphere(projectConfig.audio.atmosphereId || 'none');
-          } else if (state.mode === 'menu') {
-            audio.startMusic(projectConfig.audio.menuMusicId);
+            startGameplayMusic();
+          } else {
+            startNonLevelMusic(false);
           }
         }
       },
@@ -9126,6 +9251,19 @@ export const STANDALONE_RUNNER_JS = `
         state.heroAssetWaitSec = 0;
         prewarmHeroAssets();
         audio.setConfig(nextCfg.audio, nextCustomAudio);
+        if (!prototypeMode && projectConfig.audio && projectConfig.audio.enabled) {
+          if (state.mode === 'playing') {
+            var desiredGameMusic = resolveGameplayMusicId();
+            if (!audio.getActiveMusicId || audio.getActiveMusicId() !== desiredGameMusic) {
+              audio.startMusic(desiredGameMusic);
+            }
+          } else if (audioSessionUnlocked) {
+            var desiredMenuMusic = resolveMenuMusicId();
+            if (!audio.getActiveMusicId || audio.getActiveMusicId() !== desiredMenuMusic) {
+              audio.startMusic(desiredMenuMusic);
+            }
+          }
+        }
         if (state.levelIndex >= projectConfig.levels.length) {
           state.levelIndex = Math.max(0, projectConfig.levels.length - 1);
         }

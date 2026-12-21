@@ -323,6 +323,7 @@ export function PlayPreviewStage({
 
   const assetIdsSignature = project.assets.map((a) => a.assetId).join('|');
   const introAudioAssetId = project.runnerGame.introStory?.audioAssetId || '';
+  const audioTracksSignature = `${project.runnerGame.audio?.menuMusicId || ''}|${project.runnerGame.audio?.gameplayMusicId || ''}`;
   const blobUrlCacheRef = useRef<{ projectId: string; map: Record<string, string> }>({
     projectId: '',
     map: {},
@@ -363,7 +364,7 @@ export function PlayPreviewStage({
     return () => {
       active = false;
     };
-  }, [project.projectId, assetIdsSignature, introAudioAssetId, blobReloadNonce]);
+  }, [project.projectId, assetIdsSignature, introAudioAssetId, audioTracksSignature, blobReloadNonce]);
 
   useEffect(() => {
     return () => {
@@ -613,6 +614,10 @@ export function PlayPreviewStage({
       customAudioData: engineAudioMap,
       initialState: autoStartLevel ? 'playing' : 'menu',
       initialLevelIndex: activeLevelIndex,
+      autoStartMenuAudio:
+        Boolean(fillContainer || standaloneFullscreen || fullscreenOnly) &&
+        !autoStartLevel &&
+        !prototypeMode,
       showHitboxes,
       prototypeMode,
       allowPhysicsDiagnostics: allowDebugToggles,
@@ -659,7 +664,11 @@ export function PlayPreviewStage({
       attack: () => engine.attack?.(),
       togglePause: () => engine.togglePause(),
     });
+    const unsubVoiceDuck = introVoice.subscribe((voiceSt) => {
+      engine.setMusicDucked?.(voiceSt === 'speaking');
+    });
     return () => {
+      unsubVoiceDuck();
       onControlsApiReadyRef.current?.(null);
       introVoice.stop();
       engine.destroy();
@@ -800,6 +809,7 @@ export function PlayPreviewStage({
   };
 
   const handleLaunch = (levelIdx = 0) => {
+    engineRef.current?.unlockAudio?.();
     const isFromMenu = snap.mode === 'menu';
     const intro = cfg.introStory;
     const hasEnabledIntro = Boolean(
@@ -827,6 +837,7 @@ export function PlayPreviewStage({
   };
 
   const enterFullscreenTest = () => {
+    engineRef.current?.unlockAudio?.();
     tryLockLandscapeOrientation();
     setIsFullscreenPlay(true);
     const el = containerRef.current;
@@ -855,6 +866,7 @@ export function PlayPreviewStage({
   return (
     <div
       ref={containerRef}
+      onPointerDownCapture={() => engineRef.current?.unlockAudio?.()}
       className={
         fillContainer
           ? 'relative w-full h-full flex items-center justify-center bg-[#091318] overflow-hidden'

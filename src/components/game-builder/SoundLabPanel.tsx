@@ -114,6 +114,9 @@ export function SoundLabPanel({
     onUpdateProject((prev) => {
       const nextAudio = {
         ...prev.runnerGame.audio,
+        enabled: true,
+        musicLoop:
+          target === 'gameplay' || target === 'both' ? true : (prev.runnerGame.audio.musicLoop ?? true),
         menuMusicId: target === 'menu' || target === 'both' ? ref : prev.runnerGame.audio.menuMusicId,
         gameplayMusicId:
           target === 'gameplay' || target === 'both' ? ref : prev.runnerGame.audio.gameplayMusicId,

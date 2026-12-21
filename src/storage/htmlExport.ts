@@ -1007,6 +1007,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           } catch(e) {}
           introVoiceAudio = null;
         }
+        if (typeof engine !== 'undefined' && engine && engine.setMusicDucked) {
+          engine.setMusicDucked(false);
+        }
       }
 
       function updateIntroVoiceBtnLabel() {
@@ -1027,9 +1030,21 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           var audio = new Audio(CUSTOM_AUDIO[audioRef]);
           introVoiceAudio = audio;
           audio.onended = function() {
-            if (introVoiceNonce === myNonce) introVoiceAudio = null;
+            if (introVoiceNonce === myNonce) {
+              introVoiceAudio = null;
+              if (typeof engine !== 'undefined' && engine && engine.setMusicDucked) {
+                engine.setMusicDucked(false);
+              }
+            }
           };
-          audio.play().catch(function(){});
+          if (typeof engine !== 'undefined' && engine && engine.setMusicDucked) {
+            engine.setMusicDucked(true);
+          }
+          audio.play().catch(function(){
+            if (typeof engine !== 'undefined' && engine && engine.setMusicDucked) {
+              engine.setMusicDucked(false);
+            }
+          });
         } catch(e) {}
       }
       var prevLives = -1;
@@ -1080,6 +1095,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         assetUrls: ASSET_URLS,
         customAudioData: CUSTOM_AUDIO,
         initialState: 'menu',
+        autoStartMenuAudio: true,
         allowPhysicsDiagnostics: false,
         useExternalThemedHud: true,
         onStateChange: function(snap) {
@@ -1436,6 +1452,14 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           }
         }
       });
+
+      function unlockGameAudioFromGesture() {
+        if (engine && engine.unlockAudio) {
+          engine.unlockAudio();
+        }
+      }
+      document.addEventListener('pointerdown', unlockGameAudioFromGesture, true);
+      document.addEventListener('keydown', unlockGameAudioFromGesture, true);
 
       function closeLevelSelectModal() {
         levelSelectOpen = false;

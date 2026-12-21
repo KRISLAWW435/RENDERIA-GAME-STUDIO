@@ -816,4 +816,196 @@ test('Scenario 10 (Lesson 4 optional Level 3, Step 5 adaptation + touch quiz + f
   assert.equal(evaluateStepRequirements(legacy, MISSION_04_V3, s4).canAdvance, true);
 });
 
+test('Scenario 11 (Menu & screensaver music plays everywhere outside levels, gameplay music loops repeatedly, Step 4 & export contracts)', async () => {
+  const { STANDALONE_RUNNER_JS } = await import('../src/engine/runnerRuntimeScript.ts');
+
+  const l4SoundSrc = readFile('src/components/mission-runner/steps/Lesson4SoundStep.tsx');
+  assert.ok(l4SoundSrc.includes('lesson4-music-loop-toggle'));
+  assert.ok(l4SoundSrc.includes('Вторая музыка: меню и все заставки (везде, кроме уровня)'));
+  assert.ok(l4SoundSrc.includes('Музыка для уровня (играет повторно по кругу)'));
+  assert.ok(l4SoundSrc.includes('musicLoop: true'));
+
+  const stageSrc = readFile('src/components/game-builder/PlayPreviewStage.tsx');
+  assert.ok(stageSrc.includes('autoStartMenuAudio'));
+  assert.ok(stageSrc.includes('onPointerDownCapture={() => engineRef.current?.unlockAudio?.()}'));
+  assert.ok(stageSrc.includes('setMusicDucked'));
+
+  // Runtime engine behavioral test with Audio stub (simulating autoplay block + retry + state transitions)
+  const g = globalThis as Record<string, unknown>;
+  const prevWin = g.window;
+  const prevPerf = g.performance;
+  const prevRaf = g.requestAnimationFrame;
+  const prevCancel = g.cancelAnimationFrame;
+  const prevAudio = g.Audio;
+  const prevEngine = g.RenderiaRunnerEngine;
+
+  let blockNextPlay = true;
+  const audioLog: Array<{ src: string; loop: boolean; played: boolean; paused: boolean; volume: number }> = [];
+  class FakeAudio {
+    src: string;
+    loop = false;
+    volume = 1;
+    paused = true;
+    currentTime = 0;
+    onended: (() => void) | null = null;
+    constructor(src: string) {
+      this.src = src;
+    }
+    play() {
+      if (blockNextPlay) {
+        this.paused = true;
+        audioLog.push({ src: this.src, loop: this.loop, played: false, paused: true, volume: this.volume });
+        return Promise.reject(new Error('NotAllowedError'));
+      }
+      this.paused = false;
+      audioLog.push({ src: this.src, loop: this.loop, played: true, paused: false, volume: this.volume });
+      return Promise.resolve();
+    }
+    pause() {
+      this.paused = true;
+    }
+  }
+
+  g.Audio = FakeAudio;
+  g.performance = { now: () => 0 };
+  g.requestAnimationFrame = () => 1;
+  g.cancelAnimationFrame = () => {};
+  const fakeWindow: Record<string, unknown> = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    devicePixelRatio: 1,
+  };
+  g.window = fakeWindow;
+
+  try {
+    const fn = new Function(STANDALONE_RUNNER_JS);
+    fn();
+    const factory = (g.RenderiaRunnerEngine || fakeWindow.RenderiaRunnerEngine) as {
+      createRunnerEngine: (opts: Record<string, unknown>) => {
+        startGame: (idx?: number) => void;
+        togglePause: () => void;
+        nextLevel: () => void;
+        returnToMenu: () => void;
+        unlockAudio: () => void;
+        setMusicDucked: (val: boolean) => void;
+        destroy: () => void;
+      };
+    };
+
+    const proj = createNewProject('Ксения', 'Морозова');
+    proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
+    proj.runnerGame.audio.enabled = true;
+    proj.runnerGame.audio.musicLoop = true;
+    proj.runnerGame.audio.menuMusicId = 'blob:menu-track';
+    proj.runnerGame.audio.gameplayMusicId = 'blob:level-track';
+
+    const fakeCanvas = {
+      width: 960,
+      height: 540,
+      clientWidth: 960,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: () => ({
+        clearRect: () => {},
+        fillRect: () => {},
+        strokeRect: () => {},
+        fillText: () => {},
+        beginPath: () => {},
+        closePath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        quadraticCurveTo: () => {},
+        arc: () => {},
+        fill: () => {},
+        stroke: () => {},
+        save: () => {},
+        restore: () => {},
+        setTransform: () => {},
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        measureText: () => ({ width: 20 }),
+      }),
+    };
+
+    let lastSnap: { mode: string } = { mode: 'menu' };
+    const engine = factory.createRunnerEngine({
+      canvas: fakeCanvas,
+      config: proj.runnerGame,
+      assetUrls: {},
+      customAudioData: {
+        'blob:menu-track': 'data:audio/mpeg;base64,MENU',
+        'blob:level-track': 'data:audio/mpeg;base64,LEVEL',
+      },
+      initialState: 'menu',
+      autoStartMenuAudio: true,
+      onStateChange: (s: { mode: string }) => {
+        lastSnap = s;
+      },
+    });
+
+    // Wait macrotask for initial blocked promise rejection
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(lastSnap.mode, 'menu');
+    assert.equal(audioLog.length, 1);
+    assert.equal(audioLog[0].src, 'data:audio/mpeg;base64,MENU');
+    assert.equal(audioLog[0].played, false);
+
+    // User gesture unlocks -> menu music retries cleanly without deadlock!
+    blockNextPlay = false;
+    engine.unlockAudio();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(audioLog[audioLog.length - 1].src, 'data:audio/mpeg;base64,MENU');
+    assert.equal(audioLog[audioLog.length - 1].played, true);
+    assert.equal(audioLog[audioLog.length - 1].loop, true);
+
+    // Enter Level 1 -> gameplay music plays & loops
+    engine.startGame(0);
+    assert.equal(lastSnap.mode, 'playing');
+    assert.equal(audioLog[audioLog.length - 1].src, 'data:audio/mpeg;base64,LEVEL');
+    assert.equal(audioLog[audioLog.length - 1].loop, true);
+
+    // Pause -> non-level menu music plays!
+    engine.togglePause();
+    assert.equal(lastSnap.mode, 'paused');
+    assert.equal(audioLog[audioLog.length - 1].src, 'data:audio/mpeg;base64,MENU');
+    assert.equal(audioLog[audioLog.length - 1].played, true);
+
+    // Resume -> gameplay music returns!
+    engine.togglePause();
+    assert.equal(lastSnap.mode, 'playing');
+    assert.equal(audioLog[audioLog.length - 1].src, 'data:audio/mpeg;base64,LEVEL');
+
+    // Advance past final level -> victory screen plays non-level menu music!
+    engine.nextLevel(); // level 2
+    assert.equal(lastSnap.mode, 'playing');
+    engine.nextLevel(); // victory
+    assert.equal(lastSnap.mode, 'victory');
+    assert.equal(audioLog[audioLog.length - 1].src, 'data:audio/mpeg;base64,MENU');
+
+    engine.destroy();
+
+    // Standalone HTML export embeds autoStartMenuAudio + global unlock listeners + ducking
+    setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
+    const restoreDoc = installCanvasDocStub();
+    try {
+      const exported = await buildStandaloneGameHtml(proj);
+      assert.ok(exported.html.includes('autoStartMenuAudio: true'));
+      assert.ok(exported.html.includes('unlockGameAudioFromGesture'));
+      assert.ok(exported.html.includes('setMusicDucked'));
+    } finally {
+      restoreDoc();
+      setMemoryStoreForTests(null);
+    }
+  } finally {
+    g.window = prevWin;
+    g.performance = prevPerf;
+    g.requestAnimationFrame = prevRaf;
+    g.cancelAnimationFrame = prevCancel;
+    g.Audio = prevAudio;
+    if (prevEngine === undefined) delete g.RenderiaRunnerEngine;
+    else g.RenderiaRunnerEngine = prevEngine;
+  }
+});
+
+
 

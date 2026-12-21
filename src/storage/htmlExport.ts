@@ -17,6 +17,7 @@ import { getBuiltinEnemyFrameRefs } from '../utils/enemySprites';
 import { resolveGameIntroVisualStyle } from '../utils/gameIntroTheme';
 import { buildExportedGameUiBundle } from '../utils/gameUiExportHtml';
 import { resolveEffectiveHeroConfig } from '../utils/heroConfig';
+import { sanitizeIntroStoryText } from '../utils/heroPromptBuilder';
 import {
   describeLevelGoalForChild,
   resolveLevelPrimaryGoal,
@@ -286,10 +287,17 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     'preset:bg:forest';
   const displayCfg = {
     backgroundFit: cfg.display?.backgroundFit === 'soft-margin' ? 'soft-margin' : 'cover-bleed',
-    startScreenFit: cfg.display?.startScreenFit === 'cover-fill' ? 'cover-fill' : 'ambient-fill',
+    startScreenFit:
+      cfg.display?.startScreenFit === 'ambient-fill'
+        ? 'ambient-fill'
+        : cfg.display?.startScreenFit === 'cover-fill'
+          ? 'cover-fill'
+          : cfg.display?.backgroundFit === 'soft-margin'
+            ? 'ambient-fill'
+            : 'cover-fill',
     edgeMarginPct:
       typeof cfg.display?.edgeMarginPct === 'number' && Number.isFinite(cfg.display.edgeMarginPct)
-        ? Math.max(0, Math.min(8, Math.round(cfg.display.edgeMarginPct)))
+        ? Math.max(1, Math.min(5, Math.round(cfg.display.edgeMarginPct)))
         : 2,
     touchMoveSide: cfg.display?.touchMoveSide === 'right' ? 'right' : 'left',
     touchButtonScale:
@@ -300,6 +308,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       cfg.display?.touchButtonOpacity === 'light' || cfg.display?.touchButtonOpacity === 'solid'
         ? cfg.display.touchButtonOpacity
         : 'medium',
+    touchControlsEnabled: cfg.display?.touchControlsEnabled !== false,
   };
 
   const html = `<!doctype html>
@@ -587,11 +596,20 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     .ambient-bg {
       display: none;
       position: fixed;
-      pointer-events: none;
-      z-index: 0;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
       object-fit: cover;
       object-position: center;
-      filter: none;
+      transform: scale(1.25);
+      filter: blur(28px);
+      opacity: 0.72;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .shell.is-touch-device.is-fullscreen.bg-fit-cover-bleed:not(.is-menu-mode) .ambient-bg,
+    .shell.is-touch-device:fullscreen.bg-fit-cover-bleed:not(.is-menu-mode) .ambient-bg {
+      display: block;
     }
     .shell.is-touch-device.is-fullscreen .topbar,
     .shell.is-touch-device:fullscreen .topbar,
@@ -599,26 +617,6 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     .shell.is-touch-device:fullscreen .stage {
       position: relative;
       z-index: 1;
-    }
-    .shell.is-touch-device.is-fullscreen.is-wider-than-16-9 .ambient-bg,
-    .shell.is-touch-device:fullscreen.is-wider-than-16-9 .ambient-bg {
-      display: block;
-      top: 0; bottom: 0;
-      left: 4vw; right: 4vw;
-      width: 92vw;
-      height: 100dvh;
-      -webkit-mask-image: linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%);
-      mask-image: linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%);
-    }
-    .shell.is-touch-device.is-fullscreen.is-taller-than-16-9 .ambient-bg,
-    .shell.is-touch-device:fullscreen.is-taller-than-16-9 .ambient-bg {
-      display: block;
-      left: 0; right: 0;
-      top: 4dvh; bottom: 4dvh;
-      width: 100vw;
-      height: 92dvh;
-      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%);
-      mask-image: linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%);
     }
     .shell.is-touch-device.is-fullscreen .stage,
     .shell.is-touch-device:fullscreen .stage {
@@ -640,29 +638,21 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       .shell:not(.is-touch-device) .jump-btn,
       .shell:not(.is-touch-device) .attack-btn { min-height: 40px; font-size: 14px; }
     }
-    /* Adaptive background & touch controls side driven by project runnerGame.display */
-    .shell.is-touch-device.is-fullscreen.bg-fit-cover-bleed:not(.is-menu-mode) .ambient-bg,
-    .shell.is-touch-device:fullscreen.bg-fit-cover-bleed:not(.is-menu-mode) .ambient-bg,
-    .shell.is-touch-device.is-fullscreen.start-fit-cover-fill.is-menu-mode .ambient-bg,
-    .shell.is-touch-device:fullscreen.start-fit-cover-fill.is-menu-mode .ambient-bg {
-      display: block;
-      inset: 0;
-      left: 0; right: 0; top: 0; bottom: 0;
-      width: 100vw;
-      height: 100dvh;
-      filter: none;
-      -webkit-mask-image: none;
-      mask-image: none;
+    /* Adaptive background & touch controls driven by unified runnerGame.display mode */
+    .shell.is-touch-device.is-fullscreen.bg-fit-soft-margin .stage,
+    .shell.is-touch-device:fullscreen.bg-fit-soft-margin .stage {
+      width: min(calc(100vw - ${displayCfg.edgeMarginPct * 2}vw), calc((100dvh - 46px - ${displayCfg.edgeMarginPct * 2}dvh) * 16 / 9));
+      height: min(calc(100dvh - 46px - ${displayCfg.edgeMarginPct * 2}dvh), calc((100vw - ${displayCfg.edgeMarginPct * 2}vw) * 9 / 16));
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
     }
-    .shell.is-touch-device.is-fullscreen.bg-fit-soft-margin:not(.is-menu-mode) .ambient-bg,
-    .shell.is-touch-device:fullscreen.bg-fit-soft-margin:not(.is-menu-mode) .ambient-bg {
-      display: block;
-      left: ${displayCfg.edgeMarginPct}vw;
-      right: ${displayCfg.edgeMarginPct}vw;
-      top: ${displayCfg.edgeMarginPct}dvh;
-      bottom: ${displayCfg.edgeMarginPct}dvh;
-      width: calc(100vw - ${displayCfg.edgeMarginPct * 2}vw);
-      height: calc(100dvh - ${displayCfg.edgeMarginPct * 2}dvh);
+    .shell.is-touch-device.is-fullscreen.bg-fit-cover-bleed.is-menu-mode .stage,
+    .shell.is-touch-device:fullscreen.bg-fit-cover-bleed.is-menu-mode .stage {
+      width: max(100vw, calc((100dvh - 46px) * 16 / 9));
+      height: max(calc(100dvh - 46px), calc(100vw * 9 / 16));
+      max-width: none;
+      max-height: none;
+      box-shadow: none;
     }
     .shell.is-touch-device.touch-move-right .touch-bar {
       flex-direction: row-reverse;
@@ -687,10 +677,13 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     .shell.is-touch-device.touch-opacity-solid .touch-bar {
       opacity: 1;
     }
+    .shell.touch-controls-disabled .touch-bar {
+      display: none !important;
+    }
   </style>
 </head>
 <body>
-  <div id="gameShell" class="shell is-menu-mode bg-fit-${displayCfg.backgroundFit} start-fit-${displayCfg.startScreenFit} touch-move-${displayCfg.touchMoveSide} touch-scale-${displayCfg.touchButtonScale} touch-opacity-${displayCfg.touchButtonOpacity}">
+  <div id="gameShell" class="shell is-menu-mode bg-fit-${displayCfg.backgroundFit} start-fit-${displayCfg.startScreenFit} touch-move-${displayCfg.touchMoveSide} touch-scale-${displayCfg.touchButtonScale} touch-opacity-${displayCfg.touchButtonOpacity}${displayCfg.touchControlsEnabled ? '' : ' touch-controls-disabled'}">
     <div class="topbar">
       <div class="title-wrap">
         <div class="game-title">${safeTitle}</div>
@@ -829,7 +822,17 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
   </script>
   <script>
     (function() {
-      var GAME_CONFIG = ${JSON.stringify(cfg).replace(/</g, '\\u003c')};
+      var GAME_CONFIG = ${JSON.stringify(
+        cfg.introStory?.text
+          ? {
+              ...cfg,
+              introStory: {
+                ...cfg.introStory,
+                text: sanitizeIntroStoryText(cfg.introStory.text),
+              },
+            }
+          : cfg,
+      ).replace(/</g, '\\u003c')};
       var ASSET_URLS = ${JSON.stringify(assetUrls).replace(/</g, '\\u003c')};
       var CUSTOM_AUDIO = ${JSON.stringify(customAudioData).replace(/</g, '\\u003c')};
       var DISPLAY_CFG = ${JSON.stringify(displayCfg).replace(/</g, '\\u003c')};

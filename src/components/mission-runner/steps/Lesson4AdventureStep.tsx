@@ -95,23 +95,25 @@ export function Lesson4AdventureStep({
       icon: MapIcon,
       optional: false,
     },
-    {
-      id: 'lvl3',
-      title: 'Уровень 3 · Босс',
-      subtitle: 'Финальный бой (+5 киберонов)',
-      badge: hasL3 ? (l3Done ? 'Бонус +5 ✓' : 'Создан') : 'По желанию',
-      badgeClass: hasL3
-        ? 'bg-[#F5F2FC] text-[#4B3687] border-[#9679DD]/50'
-        : 'bg-[#F5F2FC]/60 text-[#6E52B8] border-[#9679DD]/30',
-      icon: Crown,
-      optional: true,
-    },
+    ...(hasL3
+      ? [
+          {
+            id: 'lvl3',
+            title: 'Уровень 3 · Босс',
+            subtitle: 'Дополнение (+5 киберонов)',
+            badge: l3Done ? 'Бонус +5 ✓' : 'Включён',
+            badgeClass: 'bg-[#F5F2FC] text-[#4B3687] border-[#9679DD]/50',
+            icon: Crown,
+            optional: true,
+          },
+        ]
+      : []),
   ];
 
   const roadmapPreview = [
     { icon: BookOpen, label: 'Карта приключения', tag: '', color: 'text-[#168E86]' },
     { icon: Volume2, label: 'Музыка, озвучка и звуки', tag: '', color: 'text-[#168E86]' },
-    { icon: Crown, label: 'Босс (+5 киберонов)', tag: 'По желанию', color: 'text-[#6E52B8]' },
+    { icon: Crown, label: 'Дополнение: босс (+5)', tag: 'По желанию', color: 'text-[#6E52B8]' },
     { icon: Box, label: 'Игра без дизайна (эксперимент)', tag: 'Новое', color: 'text-[#168E86]' },
     { icon: Gamepad2, label: 'Тест и адаптация экранов', tag: '', color: 'text-[#168E86]' },
     { icon: Image, label: 'Афиша игры (промпт + PNG)', tag: '', color: 'text-[#168E86]' },
@@ -245,6 +247,15 @@ export function Lesson4AdventureStep({
             );
           })}
         </div>
+
+        {!hasL3 && (
+          <div className="rounded-2xl bg-[#FAF9FE] border border-dashed border-[#9679DD]/45 px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs text-[#4B3687]">
+            <Crown className="w-4 h-4 text-[#6E52B8] shrink-0" />
+            <span>
+              <strong>Основная игра — это 2 уровня.</strong> Уровень 3 с боссом не обязателен: его можно включить как дополнение на шаге 3 (+5 киберонов).
+            </span>
+          </div>
+        )}
       </section>
 
       <div className="flex justify-end">

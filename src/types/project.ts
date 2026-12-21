@@ -919,6 +919,7 @@ export interface RunnerDisplayConfig {
   touchMoveSide?: RunnerTouchMoveSide;
   touchButtonScale?: RunnerTouchButtonScale;
   touchButtonOpacity?: RunnerTouchButtonOpacity;
+  touchControlsEnabled?: boolean;
 }
 
 export interface RunnerGameConfig {
@@ -1123,6 +1124,10 @@ export interface Lesson3MusicIdeaState {
   description: string;
   generatedPrompt: string;
   variantSeed?: number;
+  menuPrompt?: string;
+  gameplayPrompt?: string;
+  menuPromptEdited?: boolean;
+  gameplayPromptEdited?: boolean;
 }
 
 export interface Lesson3QuizAnswerRecord {
@@ -1339,6 +1344,9 @@ export interface Lesson4ProgressState {
   grayboxFavoriteParts?: string[];
   grayboxReflectionText?: string;
   adaptationTaskChecked?: string[];
+  touchPlacementAnswer?: string;
+  testedDevices?: Array<'desktop' | 'phone' | 'tablet'>;
+  fullGamePlayableConfirmed?: boolean;
   level1Test?: Lesson4LevelTestRecord;
   level2Test?: Lesson4LevelTestRecord;
   level3Test?: Lesson4LevelTestRecord;

@@ -26,6 +26,7 @@ import { getMarkSpriteKey } from '../../../utils/spriteAssets';
 import { SpriteImage } from '../../common/SpriteImage';
 import { DevicePlaytestFrame } from '../../game-builder/DevicePlaytestFrame';
 import { PlayPreviewStage } from '../../game-builder/PlayPreviewStage';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
 
 interface Lesson4GrayboxStepProps {
   project: Project;
@@ -44,6 +45,19 @@ export function Lesson4GrayboxStep({
   const mainTakeaway = l4.grayboxMainTakeaway ?? '';
   const favoriteParts = l4.grayboxFavoriteParts ?? [];
   const reflectionText = l4.grayboxReflectionText ?? '';
+
+  const experimentStarted = Boolean(
+    l4.grayboxTested ||
+      l4.fullCompareTested ||
+      observations.length > 0 ||
+      mainTakeaway ||
+      favoriteParts.length > 0 ||
+      reflectionText.trim().length > 0,
+  );
+  const takeawayUnlocked = Boolean(observations.length > 0 || mainTakeaway);
+  const favoriteUnlocked = Boolean(
+    mainTakeaway || favoriteParts.length > 0 || reflectionText.trim().length > 0,
+  );
 
   const openPreview = (startAsPrototype: boolean) => {
     soundFx.playClick();
@@ -246,6 +260,13 @@ export function Lesson4GrayboxStep({
       </section>
 
       {/* Methodological Comparison: Mechanics vs Design */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-graybox-stage-compare"
+        unlocked={experimentStarted}
+        completed={Boolean(l4.fullCompareTested)}
+        lockHint="Сначала попробуй игру выше в режиме «Заглушки (без дизайна)» — тогда откроется сравнение!"
+      >
       <section
         data-testid="lesson4-graybox-methodology"
         className="grid grid-cols-1 lg:grid-cols-2 gap-4"
@@ -294,8 +315,16 @@ export function Lesson4GrayboxStep({
           </ul>
         </div>
       </section>
+      </Lesson3SequentialStage>
 
       {/* Observations & Methodological Reflection Question */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-graybox-stage-reflection"
+        unlocked={experimentStarted}
+        completed={favoriteUnlocked}
+        lockHint="Сначала нажми на сцену и сравни режимы выше — тогда откроются вопросы эксперимента!"
+      >
       <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 sm:p-6 space-y-5">
         <div className="flex items-start gap-2.5">
           <Sparkles className="w-5 h-5 text-[#20B5A7] shrink-0 mt-0.5" />
@@ -342,6 +371,13 @@ export function Lesson4GrayboxStep({
         </div>
 
         {/* Main Takeaway Choice */}
+        <Lesson3SequentialStage
+          subtleLocked
+          testId="lesson4-graybox-stage-takeaway"
+          unlocked={takeawayUnlocked}
+          completed={Boolean(mainTakeaway)}
+          lockHint="Отметь хотя бы 1 наблюдение в пункте 1 — тогда откроется главный вывод!"
+        >
         <div className="space-y-2">
           <div className="text-xs font-extrabold text-[#263D45]">
             2. На что, по-твоему, сильнее всего повлиял твой дизайн?
@@ -371,8 +407,15 @@ export function Lesson4GrayboxStep({
             })}
           </div>
         </div>
+        </Lesson3SequentialStage>
 
         {/* Positive Reflection: What do you like most in your design? */}
+        <Lesson3SequentialStage
+          subtleLocked
+          testId="lesson4-graybox-stage-favorite"
+          unlocked={favoriteUnlocked}
+          lockHint="Выбери главный вывод в пункте 2 — тогда откроется финальный вопрос!"
+        >
         <div className="rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/60 p-4 space-y-3">
           <div className="space-y-1">
             <label
@@ -422,7 +465,9 @@ export function Lesson4GrayboxStep({
             className="w-full rounded-xl border border-[#E5D7B2] bg-white px-3.5 py-2.5 text-xs sm:text-sm text-[#263D45] focus:outline-none focus:border-[#20B5A7]"
           />
         </div>
+        </Lesson3SequentialStage>
       </section>
+      </Lesson3SequentialStage>
 
       {previewOpen && (
         <DevicePlaytestFrame

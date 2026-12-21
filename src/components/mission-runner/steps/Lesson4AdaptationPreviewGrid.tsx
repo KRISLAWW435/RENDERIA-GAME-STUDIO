@@ -16,6 +16,7 @@ import {
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../../assets/starterLibrary';
+import { resolveButtonMetrics } from '../../../engine/startScreenLayout';
 import { getAllProjectBlobs } from '../../../storage/indexeddb';
 import type { Project, RunnerDisplayConfig } from '../../../types/project';
 import type { PlaytestDeviceMode } from '../../game-builder/DevicePlaytestFrame';
@@ -278,6 +279,7 @@ interface SingleScreenPreviewProps {
   heroUrl: string;
   gameTitle: string;
   buttonText: string;
+  btnMetrics: ReturnType<typeof resolveButtonMetrics>;
   hasAttack: boolean;
 }
 
@@ -290,17 +292,17 @@ function SingleDeviceViewport({
   heroUrl,
   gameTitle,
   buttonText,
+  btnMetrics,
   hasAttack,
 }: SingleScreenPreviewProps) {
   const isMenu = scene === 'menu';
   const bgUrl = isMenu ? startBgUrl : levelBgUrl;
-  const isFullCover = isMenu
-    ? displayCfg.startScreenFit === 'cover-fill'
-    : displayCfg.backgroundFit === 'cover-bleed';
-  const marginPct = !isMenu && displayCfg.backgroundFit === 'soft-margin' ? displayCfg.edgeMarginPct : 0;
+  const isSoftMargin = displayCfg.backgroundFit === 'soft-margin';
+  const marginPct = isSoftMargin
+    ? Math.max(1, Math.min(5, displayCfg.edgeMarginPct || 2))
+    : 0;
   const isExact16by9 = device === 'desktop';
 
-  // Single crisp background layer — zero blur, zero duplicate stacked images!
   const aspectClass =
     device === 'desktop'
       ? 'aspect-[16/9]'
@@ -310,22 +312,23 @@ function SingleDeviceViewport({
 
   const frameClass =
     device === 'desktop'
-      ? 'rounded-lg border-[3px] border-[#334155] bg-[#0B1519]'
+      ? 'rounded-lg border-[3px] border-[#334155] bg-[#0B161C]'
       : device === 'phone'
-        ? 'rounded-[18px] border-[4px] border-[#334155] bg-[#0B1519]'
-        : 'rounded-[14px] border-[5px] border-[#334155] bg-[#0B1519]';
-
-  const useCentered16by9Frame = !isExact16by9 && isMenu && displayCfg.startScreenFit === 'ambient-fill';
+        ? 'rounded-[18px] border-[4px] border-[#334155] bg-[#0B161C]'
+        : 'rounded-[14px] border-[5px] border-[#334155] bg-[#0B161C]';
 
   return (
     <div
       data-testid={`adaptation-mini-preview-${device}`}
       className={`relative w-full ${aspectClass} ${frameClass} overflow-hidden shadow-sm`}
     >
-      {/* Single crisp image surface: NO blur, NO duplicated second background */}
-      {useCentered16by9Frame ? (
-        <div className="w-full h-full flex items-center justify-center bg-[#122026]">
-          <div className="relative aspect-[16/9] h-full max-w-full max-h-full overflow-hidden">
+      {/* Unified 2-mode background surface matching fullscreen preview (zero sharp duplicates) */}
+      {isSoftMargin ? (
+        <div
+          className="w-full h-full flex items-center justify-center bg-[#0B161C] transition-[padding] duration-150"
+          style={{ padding: `${marginPct}%` }}
+        >
+          <div className="relative aspect-[16/9] max-w-full max-h-full w-full overflow-hidden rounded-[4px] border border-white/15 bg-[#122026]">
             {bgUrl ? (
               <img
                 src={bgUrl}
@@ -338,30 +341,21 @@ function SingleDeviceViewport({
           </div>
         </div>
       ) : (
-        <div
-          className="w-full h-full flex items-center justify-center bg-[#0F1B20] transition-[padding] duration-150"
-          style={marginPct > 0 ? { padding: `${marginPct}%` } : undefined}
-        >
-          <div
-            className={`relative w-full h-full overflow-hidden ${
-              marginPct > 0 ? 'rounded-[4px] ring-1 ring-white/25' : ''
-            }`}
-          >
-            {bgUrl ? (
-              <img
-                src={bgUrl}
-                alt=""
-                className={`w-full h-full ${isFullCover || marginPct > 0 ? 'object-cover' : 'object-contain'} object-center`}
-              />
-            ) : (
-              <div className="w-full h-full bg-gradient-to-b from-[#2B7C85] to-[#1A4D53]" />
-            )}
-          </div>
+        <div className="w-full h-full bg-[#0B161C]">
+          {bgUrl ? (
+            <img
+              src={bgUrl}
+              alt=""
+              className="w-full h-full object-cover object-center"
+            />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-b from-[#2B7C85] to-[#1A4D53]" />
+          )}
         </div>
       )}
 
       {/* Subtle 16:9 safe playfield frame guide on Phone/Tablet in level view */}
-      {!isMenu && !isExact16by9 && (
+      {!isMenu && !isExact16by9 && !isSoftMargin && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div
             className={`${
@@ -371,13 +365,25 @@ function SingleDeviceViewport({
         </div>
       )}
 
-      {/* Scene Content: Hero standing proportionally OR Start Screen Title + CTA */}
+      {/* Scene Content: Hero standing proportionally OR real-styled Start Screen Title + CTA */}
       {isMenu ? (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center">
-          <div className="px-2 py-0.5 rounded bg-slate-950/55 text-white font-display font-extrabold text-[9px] sm:text-[10px] leading-tight truncate max-w-[88%]">
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-2.5 text-center">
+          <div
+            className={`px-1.5 py-0.5 rounded bg-slate-950/45 text-white font-display font-extrabold leading-tight max-w-[94%] break-words ${
+              device === 'tablet' ? 'text-[8.5px]' : device === 'phone' ? 'text-[8.5px]' : 'text-[9.5px]'
+            }`}
+          >
             {gameTitle || 'Моя игра'}
           </div>
-          <div className="px-2.5 py-0.5 rounded-full bg-[#20B5A7] border border-white/75 text-white text-[8px] font-extrabold shadow-sm">
+          <div
+            style={{
+              backgroundColor: btnMetrics.bg,
+              color: btnMetrics.fg,
+              borderRadius: `${Math.min(btnMetrics.radiusPx, 999)}px`,
+              border: btnMetrics.borderCss,
+            }}
+            className="px-2.5 py-0.5 text-[7.5px] font-extrabold shadow-sm whitespace-nowrap"
+          >
             {buttonText || 'Начать игру'}
           </div>
         </div>
@@ -411,9 +417,11 @@ function SingleDeviceViewport({
       )}
 
       {/* Miniature touch controls on Phone / Tablet during level view */}
-      {!isMenu && (device === 'phone' || device === 'tablet') && (
-        <MiniTouchOverlay displayCfg={displayCfg} hasAttack={hasAttack} size="mini" />
-      )}
+      {!isMenu &&
+        displayCfg.touchControlsEnabled !== false &&
+        (device === 'phone' || device === 'tablet') && (
+          <MiniTouchOverlay displayCfg={displayCfg} hasAttack={hasAttack} size="mini" />
+        )}
     </div>
   );
 }
@@ -440,6 +448,10 @@ export function Lesson4AdaptationPreviewGrid({
   const { levelBgUrl, startBgUrl, heroUrl } = useProjectPreviewAssets(project);
   const gameTitle = project.runnerGame.startScreen.title || 'Моя игра';
   const buttonText = project.runnerGame.startScreen.buttonText || 'Начать игру';
+  const btnMetrics = useMemo(
+    () => resolveButtonMetrics(project.runnerGame.startScreen),
+    [project.runnerGame.startScreen],
+  );
   const hasAttack = Boolean(
     project.runnerGame.character.poses?.attack ||
       project.runnerGame.character.gameplay?.attacks?.some(
@@ -486,7 +498,7 @@ export function Lesson4AdaptationPreviewGrid({
   ];
 
   const isBgCover = displayCfg.backgroundFit === 'cover-bleed';
-  const isStartCover = displayCfg.startScreenFit === 'cover-fill';
+  const safeMarginPct = Math.max(1, Math.min(5, displayCfg.edgeMarginPct || 2));
 
   return (
     <div
@@ -499,13 +511,9 @@ export function Lesson4AdaptationPreviewGrid({
             Мини-превью: как игра адаптируется прямо сейчас
           </div>
           <div className="text-[11px] text-[#5B737B]">
-            {scene === 'level'
-              ? isBgCover
-                ? 'Выбран фон «На весь экран»: одна чёткая картинка заполняет весь экран без размытия и дыр.'
-                : `Выбран фон с отступом ${displayCfg.edgeMarginPct}% по краям — герой внутри не растягивается.`
-              : isStartCover
-                ? 'Стартовая заставка заполняет экран пропорционально без размытия.'
-                : 'Стартовая заставка сохраняет формат 16:9 без обрезки по бокам.'}
+            {isBgCover
+              ? 'Фон на весь экран — без чёрных полос и дублей, а герой и предметы внутри остаются ровными.'
+              : `Маленькие отступы ${safeMarginPct}% по краям — весь кадр 16:9 виден целиком.`}
           </div>
         </div>
 
@@ -562,7 +570,7 @@ export function Lesson4AdaptationPreviewGrid({
 
                 {/* Vertical alignment box so 19.5:9, 16:9, and 4:3 look authentic side by side */}
                 <div className="h-[132px] sm:h-[144px] flex items-center justify-center rounded-xl bg-[#EEF3F2] p-2">
-                  <div className={dev.id === 'tablet' ? 'w-[80%] max-w-[165px]' : 'w-full'}>
+                  <div className={dev.id === 'tablet' ? 'w-[82%] max-w-[172px]' : 'w-full'}>
                     <SingleDeviceViewport
                       device={dev.id}
                       scene={scene}
@@ -572,6 +580,7 @@ export function Lesson4AdaptationPreviewGrid({
                       heroUrl={heroUrl}
                       gameTitle={gameTitle}
                       buttonText={buttonText}
+                      btnMetrics={btnMetrics}
                       hasAttack={hasAttack}
                     />
                   </div>
@@ -631,7 +640,10 @@ export function TouchButtonsLivePreview({
         (a) => a === 'melee' || a === 'ranged',
       ),
   );
-  const marginPct = displayCfg.backgroundFit === 'soft-margin' ? displayCfg.edgeMarginPct : 0;
+  const marginPct =
+    displayCfg.backgroundFit === 'soft-margin'
+      ? Math.max(1, Math.min(5, displayCfg.edgeMarginPct || 2))
+      : 0;
 
   return (
     <div
@@ -690,11 +702,19 @@ export function TouchButtonsLivePreview({
           className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 w-[7px] h-10 rounded-full bg-black/90"
         />
 
-        <MiniTouchOverlay displayCfg={displayCfg} hasAttack={hasAttack} size="large" />
+        {displayCfg.touchControlsEnabled !== false ? (
+          <MiniTouchOverlay displayCfg={displayCfg} hasAttack={hasAttack} size="large" />
+        ) : (
+          <div className="absolute inset-0 flex items-end justify-center pb-3 pointer-events-none">
+            <span className="px-3 py-1 rounded-full bg-slate-950/75 text-white text-[11px] font-bold">
+              Сенсорные кнопки сейчас выключены — включи их слева
+            </span>
+          </div>
+        )}
       </div>
 
       <p className="text-[11px] text-[#5B737B] leading-snug">
-        Проверь, чтобы кнопки не закрывали героя и чтобы тебе было удобно дотягиваться до них большими пальцами!
+        Проверь, чтобы кнопки лежали в нижних углах, не закрывали героя и чтобы до них было удобно дотягиваться большими пальцами!
       </p>
     </div>
   );

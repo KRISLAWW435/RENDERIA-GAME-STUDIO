@@ -317,6 +317,158 @@ export function isCorruptedHeroDescription(raw: string): boolean {
   return tokens.length >= 2 && uniqueCount < tokens.length;
 }
 
+export const GENERIC_HERO_BRIEF_TERMS = [
+  'герой',
+  'твой герой',
+  'наш герой',
+  'наш отважный герой',
+  'главный герой',
+  'оригинальный игровой герой',
+  'персонаж',
+  'животное',
+  'человек',
+  'робот',
+  'существо',
+  'птица',
+  'птица / крылатое существо',
+  'сказочное существо',
+  'фантастическое существо',
+  'исследователь',
+  'смелый исследователь',
+  'быстрый курьер',
+  'искатель сокровищ',
+  'хранитель мира',
+  'весёлый изобретатель',
+  'веселый изобретатель',
+  'отважный путешественник',
+  'свой вариант',
+];
+
+export const HERO_VISUAL_OR_STATS_PATTERN =
+  /[,();]|молодой взрослый|реб[ёе]нок|подросток|взрослый|\d+\s*(?:лет|год|хп|hp|ур|уров)|возраст|рост|вес|сила|ловкост|скорост|здоровь|брон|хвост|крылышк|крыль|рюкзак|куртк|кед|кроссов|очки|визор|волос|ушки|шлем|плащ|жилет|шерст|шарф|цвет|оттен|бирюзов|золотист|фиолетов|кораллов|небесн|изумруд|графит|белоснеж|веснушк|улыбк|глаза|лап|ног|рук|клюв|рог|(?:^|[\s,.;:!?«»"'()-])по имени(?=$|[\s,.;:!?«»"'()-])|(?:^|[\s,.;:!?«»"'()-])или(?=$|[\s,.;:!?«»"'()-])|(?:^|[\s,.;:!?«»"'()-])с\s+(?:рюкзак|крыл|хвост|очк|шлем|плащ|шарф|куртк|меч|лук|посох|щит|фонар|компас|карт|ключ)[а-яё]*(?=$|[\s,.;:!?«»"'()-])|(?:^|[\s,.;:!?«»"'()-])в\s+(?:куртк|плащ|шлем|очк|шапк|костюм|брон|жилет|кроссов|кед|шарф)[а-яё]*(?=$|[\s,.;:!?«»"'()-])/i;
+
+const STORY_HERO_DESC_HINT_RE =
+  /молодой взрослый|реб[ёе]нок|подросток|взрослый|\d+\s*(?:лет|год|хп|hp|ур|уров)|возраст|рост|вес|брон|хвост|крылышк|крыль|рюкзак|куртк|кед|кроссов|очки|визор|волос|ушки|шлем|плащ|жилет|шерст|шарф|бирюзов|золотист|фиолетов|кораллов|небесн|изумруд|графит|белоснеж|веснушк|улыбк|оригинальный игровой герой|весёлый изобретатель|веселый изобретатель|смелый исследователь|быстрый курьер|искатель сокровищ|хранитель мира|отважный путешественник|птица\s*\/\s*крылатое существо|сказочное существо|фантастическое существо|свой вариант|(?:^|[\s,.;:!?«»"'()-])(?:исследователь|изобретатель|животное|существо|персонаж)(?=$|[\s,.;:!?«»"'()-])|(?:^|[\s,.;:!?«»"'()-])с\s+(?:рюкзак|крыл|хвост|очк|шлем|плащ|шарф|куртк|меч|лук|посох|щит|фонар|компас|карт|ключ)[а-яё]*(?=$|[\s,.;:!?«»"'()-])|(?:^|[\s,.;:!?«»"'()-])в\s+(?:куртк|плащ|шлем|очк|шапк|костюм|брон|жилет|кроссов|кед|шарф)[а-яё]*(?=$|[\s,.;:!?«»"'()-])/i;
+
+const STORY_CLAUSE_GUARD_RE =
+  /(?:^|[\s,.;:!?«»"'()-])(?:когда|где|куда|откуда|почему|зачем|что|чтобы|если|пока|хотя|но|ведь|однако|и\s+тут|после|перед|вдруг)(?=$|[\s,.;:!?«»"'()-])/i;
+
+const STORY_HERO_LEAD_VERBS =
+  'решает|решил|решила|решается|отправляется|отправился|отправилась|выходит|вышел|вышла|набирается|делает|спешит|устремляется|встаёт|встает|идёт|идет|пошёл|пошел|пошла|покидает|начинает|хочет|мечтает|берёт|берет|оказывается|слышит|узнаёт|узнает|видит|находит|попадает|пробирается|прорывается|движется|бросает|готов|готова|должен|должна|может|не\\s+оставляет|проверяет|ищет|защищает';
+
+const STORY_LEAD_IN_RE = new RegExp(
+  `(^|[.!?…\\n]\\s*|[,;]\\s+)(Однажды|Теперь|Лишь|Только|Но|но)\\s+([^.!?\\n]{3,220}?)\\s+(?=(?:${STORY_HERO_LEAD_VERBS})(?=$|[\\s,.;:!?«»"'()-]))`,
+  'g',
+);
+
+const STORY_SENTENCE_START_HERO_RE = new RegExp(
+  `(^|[.!?…\\n]\\s*)([^.!?\\n]{3,220}?)\\s+(?=(?:${STORY_HERO_LEAD_VERBS})(?=$|[\\s,.;:!?«»"'()-]))`,
+  'g',
+);
+
+const STORY_SMOG_LI_RE =
+  /(Сможет ли|Удастся ли)\s+([^.!?…\n]{3,220}?)\s+(?=(?:дойти|выбраться|найти|открыть|спасти|вернуть|победить|пройти|преодолеть|раскрыть|отыскать|собрать)(?=$|[\s,.;:!?«»"'()-]))/g;
+
+const STORY_NAMED_DUMP_RE =
+  /(^|[.!?…\n]\s*)(Однажды\s+|Теперь\s+|Лишь\s+|Только\s+|но\s+|Но\s+)?([^.!?\n]{3,200}?\s+по\s+имени\s+[^.!?\n,;:]{2,80}?)(?=\s+[а-яё]{3,}|\s*[,.;!?…\n]|$)/gi;
+
+function isLeakedHeroDescriptionPhrase(rawPhrase: string): boolean {
+  const phrase = rawPhrase.trim().replace(/\s+/g, ' ');
+  if (!phrase) return false;
+  const lower = phrase.toLowerCase();
+  if (
+    lower === 'наш герой' ||
+    lower === 'главный герой' ||
+    lower === 'путешественник' ||
+    lower === 'герой' ||
+    lower === 'он' ||
+    lower === 'она'
+  ) {
+    return false;
+  }
+  if (STORY_CLAUSE_GUARD_RE.test(phrase)) return false;
+
+  const namedParts = phrase.split(/(?:^|\s)по\s+имени(?:\s|$)/i);
+  if (namedParts.length >= 2) {
+    const before = (namedParts[0] || '').trim();
+    const after = namedParts.slice(1).join(' ').trim();
+    if (
+      before.includes(',') ||
+      STORY_HERO_DESC_HINT_RE.test(before) ||
+      STORY_HERO_DESC_HINT_RE.test(after) ||
+      GENERIC_HERO_BRIEF_TERMS.includes(before.toLowerCase()) ||
+      GENERIC_HERO_BRIEF_TERMS.includes(after.toLowerCase()) ||
+      after.split(/\s+/).filter(Boolean).length > 2
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  if (STORY_HERO_DESC_HINT_RE.test(phrase)) return true;
+
+  if (phrase.includes(',')) {
+    const parts = phrase.split(',').map((p) => p.trim()).filter(Boolean);
+    const nonGenericSafe = new Set([
+      'герой',
+      'твой герой',
+      'наш герой',
+      'наш отважный герой',
+      'главный герой',
+    ]);
+    if (
+      parts.length >= 2 &&
+      parts.some(
+        (p) =>
+          GENERIC_HERO_BRIEF_TERMS.includes(p.toLowerCase()) &&
+          !nonGenericSafe.has(p.toLowerCase()),
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Replaces leaked raw hero descriptions (e.g. "животное, молодой взрослый, весёлый изобретатель,
+ * хвост или крылышки по имени Исследователь с рюкзаком") inside intro story texts with a clean
+ * generalized phrase ("наш герой" / "Наш герой"), while leaving normal names and child-written
+ * stories untouched.
+ */
+export function sanitizeIntroStoryText(rawText: string): string {
+  const input = typeof rawText === 'string' ? rawText : '';
+  if (!input.trim()) return input;
+
+  let out = input;
+
+  out = out.replace(STORY_LEAD_IN_RE, (full, prefix: string, leadIn: string, subject: string) => {
+    if (!isLeakedHeroDescriptionPhrase(subject)) return full;
+    return `${prefix}${leadIn} наш герой `;
+  });
+
+  out = out.replace(STORY_SMOG_LI_RE, (full, leadIn: string, subject: string) => {
+    if (!isLeakedHeroDescriptionPhrase(subject)) return full;
+    return `${leadIn} наш герой `;
+  });
+
+  out = out.replace(STORY_NAMED_DUMP_RE, (full, prefix: string, leadIn: string | undefined, subject: string) => {
+    if (!isLeakedHeroDescriptionPhrase(subject)) return full;
+    if (leadIn) {
+      return `${prefix}${leadIn}наш герой`;
+    }
+    return `${prefix}Наш герой`;
+  });
+
+  out = out.replace(STORY_SENTENCE_START_HERO_RE, (full, prefix: string, subject: string) => {
+    if (!isLeakedHeroDescriptionPhrase(subject)) return full;
+    return `${prefix}Наш герой `;
+  });
+
+  return out;
+}
+
 export function summarizeHeroAppearance(
   briefHeroText: string,
   app: HeroAppearanceConfig,

@@ -216,11 +216,26 @@ export function PlayPreviewStage({
       }
       if (fillContainer) {
         if (cw > 0 && ch > 0) {
-          let w = cw;
-          let h = cw / targetRatio;
-          if (h > ch) {
-            h = ch;
-            w = ch * targetRatio;
+          const disp = project.runnerGame?.display;
+          const isSoftMargin = disp?.backgroundFit === 'soft-margin';
+          const useMenuCover = snap.mode === 'menu' && !prototypeMode && !isSoftMargin;
+          const bgMargin = isSoftMargin
+            ? Math.max(1, Math.min(5, typeof disp?.edgeMarginPct === 'number' ? disp.edgeMarginPct : 2))
+            : 0;
+          const availW = Math.max(100, cw * (1 - (bgMargin * 2) / 100));
+          const availH = Math.max(100, ch * (1 - (bgMargin * 2) / 100));
+
+          let w = availW;
+          let h = availW / targetRatio;
+          if (useMenuCover) {
+            // Single crisp full-bleed menu frame (zero black bars, zero duplication, zero stretched hero)
+            if (h < ch) {
+              h = ch;
+              w = ch * targetRatio;
+            }
+          } else if (h > availH) {
+            h = availH;
+            w = availH * targetRatio;
           }
           const nextW = Math.floor(w);
           const nextH = Math.floor(h);
@@ -245,7 +260,16 @@ export function PlayPreviewStage({
     }
     window.addEventListener('resize', updateScale);
     return () => window.removeEventListener('resize', updateScale);
-  }, [fillContainer, standaloneFullscreen, isFullscreenPlay]);
+  }, [
+    fillContainer,
+    standaloneFullscreen,
+    isFullscreenPlay,
+    snap.mode,
+    prototypeMode,
+    project.runnerGame?.display?.backgroundFit,
+    project.runnerGame?.display?.startScreenFit,
+    project.runnerGame?.display?.edgeMarginPct,
+  ]);
 
   // Sync Escape key & native browser fullscreen exit
   useEffect(() => {
@@ -843,55 +867,31 @@ export function PlayPreviewStage({
                 : 'space-y-3'
       }
     >
-      {/* Proportionally enlarged ambient background driven by runnerGame.display */}
+      {/* Adaptive backdrop: soft ambient color continuation ONLY for outer side/top bars in full-bleed gameplay mode, solid dark frame for small-margin mode */}
       {(() => {
-        if (prototypeMode || !ambientBgUrl || !(fillContainer || standaloneFullscreen) || containerAspect === 'exact') {
+        if (prototypeMode || !(fillContainer || standaloneFullscreen) || containerAspect === 'exact') {
           return null;
         }
         const disp = project.runnerGame?.display;
-        const bgFit = disp?.backgroundFit === 'soft-margin' ? 'soft-margin' : 'cover-bleed';
-        const startFit = disp?.startScreenFit === 'cover-fill' ? 'cover-fill' : 'ambient-fill';
-        const edgeMargin = Math.max(0, Math.min(8, typeof disp?.edgeMarginPct === 'number' ? disp.edgeMarginPct : 2));
-        const isCoverFill = snap.mode === 'menu' ? startFit === 'cover-fill' : bgFit === 'cover-bleed';
-        const insetStyle =
-          bgFit === 'soft-margin' && snap.mode !== 'menu' && edgeMargin > 0
-            ? { padding: `${edgeMargin}%` }
-            : undefined;
+        const isSmallMargin = disp?.backgroundFit === 'soft-margin';
+        const showSoftAmbientExtension =
+          !isSmallMargin && snap.mode !== 'menu' && Boolean(ambientBgUrl);
         return (
           <div
             aria-hidden="true"
             data-testid="ambient-stage-backdrop"
-            style={insetStyle}
-            className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
+            className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0B161C]"
           >
-            <img
-              src={ambientBgUrl}
-              alt=""
-              className={
-                isCoverFill
-                  ? 'w-full h-full object-cover object-center'
-                  : containerAspect === 'wider'
-                    ? 'w-[92%] h-full object-cover object-center'
-                    : 'w-full h-[92%] object-cover object-center'
-              }
-              style={
-                isCoverFill
-                  ? undefined
-                  : containerAspect === 'wider'
-                    ? {
-                        WebkitMaskImage:
-                          'linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%)',
-                        maskImage:
-                          'linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%)',
-                      }
-                    : {
-                        WebkitMaskImage:
-                          'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
-                        maskImage:
-                          'linear-gradient(to bottom, transparent 0%, black 8%, black 92%, transparent 100%)',
-                      }
-              }
-            />
+            {showSoftAmbientExtension && (
+              <>
+                <img
+                  src={ambientBgUrl}
+                  alt=""
+                  className="w-full h-full object-cover object-center scale-125 blur-2xl opacity-85"
+                />
+                <div className="absolute inset-0 bg-[#091318]/22" />
+              </>
+            )}
           </div>
         );
       })()}
@@ -1052,6 +1052,49 @@ export function PlayPreviewStage({
       </div>
       )}
 
+      {/* Visible-viewport pinned level select button during full-bleed menu cover */}
+      {(fillContainer || standaloneFullscreen) &&
+        snap.mode === 'menu' &&
+        hasMultipleLevels &&
+        !introScreenOpen &&
+        !missionBriefingOpen &&
+        !levelSelectOpen && (
+          <div className="pointer-events-auto absolute top-3 right-3.5 z-30">
+            <button
+              type="button"
+              data-testid="menu-level-select-btn"
+              onClick={() => {
+                setLevelSelectContext('menu');
+                setLevelSelectOpen(true);
+              }}
+              style={
+                prototypeMode
+                  ? {
+                      background: '#E2E8F0',
+                      color: '#0F172A',
+                      border: '2px solid #64748B',
+                      fontFamily: 'Onest, sans-serif',
+                    }
+                  : {
+                      background: uiTokens.panelBg,
+                      color: uiTokens.panelText,
+                      border: `2px solid ${uiTokens.accentColor}`,
+                      boxShadow: '0 8px 22px rgba(0,0,0,0.32)',
+                      fontFamily: 'Rubik, Onest, sans-serif',
+                    }
+              }
+              className={
+                prototypeMode
+                  ? 'px-3 py-1.5 rounded-md text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer'
+                  : 'px-3.5 py-1.5 rounded-2xl text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.98]'
+              }
+            >
+              <Layers className="w-3.5 h-3.5" style={{ color: prototypeMode ? '#334155' : uiTokens.accentColor }} />
+              <span>Выбор уровня ({cfg.levels.length})</span>
+            </button>
+          </div>
+        )}
+
       {/* 16:9 Canvas Stage */}
       <div
         ref={stageRef}
@@ -1063,7 +1106,11 @@ export function PlayPreviewStage({
         className={
           fillContainer
             ? `relative z-10 shrink-0 overflow-hidden bg-[#091318] select-none ${
-                ambientBgUrl && containerAspect !== 'exact' ? 'shadow-[0_0_28px_rgba(0,0,0,0.45)]' : ''
+                project.runnerGame?.display?.backgroundFit === 'soft-margin'
+                  ? 'rounded-[10px] border border-white/15 shadow-lg'
+                  : ambientBgUrl && containerAspect !== 'exact'
+                    ? 'shadow-[0_0_24px_rgba(0,0,0,0.35)]'
+                    : ''
               }`
             : standaloneFullscreen
               ? `relative z-10 aspect-video w-[min(100vw,calc(100dvh*16/9))] h-[min(100dvh,calc(100vw*9/16))] max-w-full max-h-full overflow-hidden bg-[#091318] select-none ${
@@ -1245,11 +1292,15 @@ export function PlayPreviewStage({
               </div>
             </div>
 
-            {hasMultipleLevels && !introScreenOpen && !missionBriefingOpen && !levelSelectOpen && (
-              <div
-                className="pointer-events-auto"
-                style={{ position: 'absolute', top: '16px', right: '20px' }}
-              >
+            {!(fillContainer || standaloneFullscreen) &&
+              hasMultipleLevels &&
+              !introScreenOpen &&
+              !missionBriefingOpen &&
+              !levelSelectOpen && (
+                <div
+                  className="pointer-events-auto"
+                  style={{ position: 'absolute', top: '16px', right: '20px' }}
+                >
                 <button
                   type="button"
                   data-testid="menu-level-select-btn"

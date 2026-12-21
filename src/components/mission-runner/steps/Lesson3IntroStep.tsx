@@ -36,6 +36,7 @@ import {
   resolveGameIntroVisualStyle,
 } from '../../../utils/gameIntroTheme';
 import { getGameUiThemePreset } from '../../../utils/gameUiThemes';
+import { sanitizeIntroStoryText } from '../../../utils/heroPromptBuilder';
 import {
   STORY_TONE_PRESETS,
   buildGameIntroStoryDraft,
@@ -238,7 +239,7 @@ export function Lesson3IntroStep({
     variantIndex: 0,
   });
 
-  const savedText = (savedIntro?.text || m3Lesson?.storyText || '').trim();
+  const savedText = sanitizeIntroStoryText((savedIntro?.text || m3Lesson?.storyText || '').trim());
   const savedTitle = (savedIntro?.title || m3Lesson?.storyTitle || '').trim();
   const matchesKnownDraft = useMemo(() => {
     if (!savedText) return false;
@@ -385,7 +386,7 @@ export function Lesson3IntroStep({
   const persistStory = (overrides: PersistOverrides = {}) => {
     const nextEnabled = overrides.enabled ?? storyEnabled;
     const nextTitle = overrides.title ?? storyTitle;
-    const nextText = overrides.text ?? storyText;
+    const nextText = sanitizeIntroStoryText(overrides.text ?? storyText);
     const nextPreset = overrides.preset ?? presetId;
     const nextBgRef = overrides.bgRef ?? storyBgRef;
     const nextContrast = overrides.panelContrast ?? panelContrast;
@@ -687,7 +688,7 @@ export function Lesson3IntroStep({
       variantIndex,
     });
     const cleanTitle = storyTitle.trim() || fallbackDraft.title;
-    const cleanText = storyText.trim() || fallbackDraft.text;
+    const cleanText = sanitizeIntroStoryText(storyText.trim() || fallbackDraft.text);
     onUpdateProject((prev) => {
       const prevM3 = prev.missions['mission-03'] ?? {
         missionId: 'mission-03',
@@ -774,7 +775,7 @@ export function Lesson3IntroStep({
         introStory: {
           enabled: storyEnabled,
           title: storyTitle.trim() || 'Начало приключения',
-          text: storyText.trim(),
+          text: sanitizeIntroStoryText(storyText.trim()),
           ...(storyBgRef ? { backgroundAssetId: storyBgRef } : {}),
           panelContrast,
           storyThemeId,

@@ -29,6 +29,7 @@ import {
 } from '../src/storage/projectFactory.ts';
 import { buildNarrationText, clampVoiceRate } from '../src/audio/introVoiceEngine.ts';
 import { resolveProjectHeroIdleCandidates } from '../src/utils/heroConfig.ts';
+import { sanitizeIntroStoryText } from '../src/utils/heroPromptBuilder.ts';
 import { buildStandaloneGameHtml } from '../src/storage/htmlExport.ts';
 import {
   buildGameIntroStoryDraft,
@@ -623,6 +624,114 @@ test('Lesson 3 Stage 0: 5 concrete story directions build personalized game-open
     typeof buildLevel2StoryDraft({ brief: proj.gameBrief, runnerGame: proj.runnerGame }).text,
     'string',
   );
+});
+
+test('Intro story sanitizer cleans legacy raw hero descriptions without harming normal stories', () => {
+  const legacyScreenshotStory =
+    'В краю «Остров облаков» ходили легенды о далёких землях, куда ещё не ступала нога путника. Однажды животное, молодой взрослый, весёлый изобретатель, хвост или крылышки по имени Исследователь с рюкзаком решает проверить, какие чудеса и загадки прячутся за горизонтом. Говорят, среди древних троп встречаются редкие находки (золотая монета). Так начинается большое путешествие!';
+
+  const cleaned = sanitizeIntroStoryText(legacyScreenshotStory);
+  assert.equal(
+    cleaned,
+    'В краю «Остров облаков» ходили легенды о далёких землях, куда ещё не ступала нога путника. Однажды наш герой решает проверить, какие чудеса и загадки прячутся за горизонтом. Говорят, среди древних троп встречаются редкие находки (золотая монета). Так начинается большое путешествие!',
+  );
+
+  // Additional legacy shapes
+  assert.equal(
+    sanitizeIntroStoryText(
+      'Животное, молодой взрослый, весёлый изобретатель по имени Исследователь с рюкзаком отправляется в путь.',
+    ),
+    'Наш герой отправляется в путь.',
+  );
+  assert.equal(
+    sanitizeIntroStoryText(
+      'Однажды Исследователь с рюкзаком решает проверить, что скрывается впереди.',
+    ),
+    'Однажды наш герой решает проверить, что скрывается впереди.',
+  );
+  assert.equal(
+    sanitizeIntroStoryText(
+      'Только весёлый изобретатель с рюкзаком может встать на пути угрозы.',
+    ),
+    'Только наш герой может встать на пути угрозы.',
+  );
+  assert.equal(
+    sanitizeIntroStoryText(
+      'Сможет ли животное, молодой взрослый по имени Исследователь с рюкзаком дойти до выхода?',
+    ),
+    'Сможет ли наш герой дойти до выхода?',
+  );
+  assert.equal(
+    sanitizeIntroStoryText(
+      'Однажды человек, подросток, в кожаной куртке и очках по имени Смелый исследователь отправился в пещеру.',
+    ),
+    'Однажды наш герой отправился в пещеру.',
+  );
+
+  // Normal child-written stories and clean proper names stay untouched
+  const normalKidStories = [
+    'Однажды лис Рыжик пошёл искать ключи.',
+    'Однажды кот по имени Барсик нашёл старую карту.',
+    'Друзья, наш герой решает проверить, куда ведёт тропа.',
+    'Однажды, когда стемнело, герой вышел из дома.',
+    'Старинная история, написанная ребёнком ранее.',
+    'Далеко за горизонтом раскинулся Серебряный лес с удивительными открытиями. Искринка отправляется в путь, чтобы вернуть свет.',
+    '',
+  ];
+  for (const story of normalKidStories) {
+    assert.equal(sanitizeIntroStoryText(story), story);
+  }
+
+  // Already-saved project is automatically cleaned by normalizeLoadedProject
+  const savedProj = createNewProject('Миша', 'Соколов');
+  savedProj.runnerGame.introStory = {
+    enabled: true,
+    title: 'Тайны края «Остров облаков»',
+    text: legacyScreenshotStory,
+  };
+  savedProj.missions['mission-03'] = {
+    missionId: 'mission-03',
+    status: 'in_progress',
+    steps: {},
+    lesson3: {
+      storyText: legacyScreenshotStory,
+    },
+  };
+  const normalized = normalizeLoadedProject(savedProj);
+  assert.ok(normalized.runnerGame.introStory?.text.includes('Однажды наш герой решает проверить'));
+  assert.ok(!normalized.runnerGame.introStory?.text.includes('молодой взрослый'));
+  assert.ok(!normalized.runnerGame.introStory?.text.includes('Исследователь с рюкзаком'));
+  assert.ok(
+    normalized.missions['mission-03']?.lesson3?.storyText?.includes(
+      'Однажды наш герой решает проверить',
+    ),
+  );
+  assert.ok(
+    !normalized.missions['mission-03']?.lesson3?.storyText?.includes('хвост или крылышки'),
+  );
+
+  // Generator itself never leaks descriptive brief/name strings
+  const uglyBriefProj = createNewProject('Аня', 'Петрова');
+  uglyBriefProj.gameBrief = {
+    ...uglyBriefProj.gameBrief,
+    world: 'Остров облаков',
+    hero: 'животное, молодой взрослый, весёлый изобретатель, хвост или крылышки',
+  };
+  uglyBriefProj.runnerGame.character.name = 'Исследователь с рюкзаком';
+  for (let v = 0; v < 5; v++) {
+    const draft = buildGameIntroStoryDraft({
+      brief: uglyBriefProj.gameBrief,
+      runnerGame: uglyBriefProj.runnerGame,
+      presetId: 'explore',
+      variantIndex: v,
+    });
+    assert.ok(!draft.text.toLowerCase().includes('животное'));
+    assert.ok(!draft.text.toLowerCase().includes('молодой взрослый'));
+    assert.ok(!draft.text.toLowerCase().includes('изобретатель'));
+    assert.ok(!draft.text.toLowerCase().includes('крылышк'));
+    assert.ok(!draft.text.toLowerCase().includes('рюкзак'));
+    assert.ok(!draft.text.toLowerCase().includes('по имени'));
+  }
 });
 
 test('Lesson 3 Attack Workshop: 6 locomotion cards, confidence gating, creature-specific ideas, and single explicit background color', () => {

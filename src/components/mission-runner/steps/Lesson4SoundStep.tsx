@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   Check,
-  CheckSquare,
   Copy,
+  CopyPlus,
   ExternalLink,
   Loader2,
   Mic,
@@ -16,6 +16,7 @@ import {
   Sparkles,
   Square,
   Swords,
+  Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -52,19 +53,18 @@ import type {
   Project,
 } from '../../../types/project';
 import { validateUploadedAudioFile } from '../../../utils/audioValidation';
+import { sanitizeIntroStoryText } from '../../../utils/heroPromptBuilder';
 import {
-  MUSIC_INSTRUMENT_OPTIONS,
+  MUSIC_DIRECTOR_TARGET_OPTIONS,
   MUSIC_MOOD_OPTIONS,
-  MUSIC_NUANCE_OPTIONS,
-  MUSIC_STYLE_OPTIONS,
-  MUSIC_TARGET_OPTIONS,
-  MUSIC_TEMPO_OPTIONS,
+  buildDirectorMusicPrompts,
   buildMusicGenerationPrompt,
 } from '../../../utils/soundPromptBuilder';
 import { soundFx } from '../../../utils/soundFx';
 import { getMarkSpriteKey } from '../../../utils/spriteAssets';
 import { SpriteImage } from '../../common/SpriteImage';
 import { GoogleVidsVoiceSection } from './GoogleVidsVoiceSection';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
 
 interface Lesson4SoundStepProps {
   project: Project;
@@ -72,29 +72,6 @@ interface Lesson4SoundStepProps {
 }
 
 type AttackKind = 'melee' | 'ranged';
-
-const PROMPT_CHECK_CRITERIA: Array<{ id: string; title: string; hint: string }> = [
-  {
-    id: 'mood',
-    title: 'Понятно настроение',
-    hint: 'В тексте описано, какая музыка нужна по эмоциям (весёлая, загадочная, эпичная...).',
-  },
-  {
-    id: 'style-inst',
-    title: 'Есть жанр и инструменты',
-    hint: 'Указаны стиль и любимые инструменты (или твой собственный вариант).',
-  },
-  {
-    id: 'tempo',
-    title: 'Подходит темп',
-    hint: 'Скорость мелодии подходит твоему уровню и не мешает играть.',
-  },
-  {
-    id: 'background',
-    title: 'Без слов и для нужного экрана',
-    hint: 'Понятно, где звучит трек (меню/уровень), без вокала и с плавным повтором.',
-  },
-];
 
 async function copyTextSafe(text: string): Promise<boolean> {
   try {
@@ -139,14 +116,9 @@ export function Lesson4SoundStep({
   const [statusError, setStatusError] = useState<string | null>(null);
   const [storyEditorOpen, setStoryEditorOpen] = useState(false);
   const [promptCopied, setPromptCopied] = useState(false);
-  const [customInstrumentOpen, setCustomInstrumentOpen] = useState(() =>
-    Boolean(
-      (l4.soundMusicIdea ?? project.missions?.['mission-03']?.lesson3?.soundMusicIdea)
-        ?.customInstruments,
-    ),
-  );
-  const [promptChecks, setPromptChecks] = useState<Record<string, boolean>>({});
-  const [promptManuallyEdited, setPromptManuallyEdited] = useState(false);
+  const [copiedPromptKind, setCopiedPromptKind] = useState<'menu' | 'gameplay' | null>(null);
+  const [musicPicked, setMusicPicked] = useState(false);
+  const [voiceSkipped, setVoiceSkipped] = useState(false);
 
   // Hero SFX preview state (shows the student's actual hero attacking/taking damage)
   const [heroSprites, setHeroSprites] = useState<{
@@ -162,6 +134,11 @@ export function Lesson4SoundStep({
   const [damageAnimKey, setDamageAnimKey] = useState(0);
   const damageTimerRef = useRef<number | null>(null);
 
+  const sanitizedIntroStoryText = useMemo(
+    () => sanitizeIntroStoryText(intro?.text || ''),
+    [intro?.text],
+  );
+
   const initialMusicIdea: Lesson3MusicIdeaState = useMemo(() => {
     const saved = l4.soundMusicIdea ?? project.missions?.['mission-03']?.lesson3?.soundMusicIdea;
     if (saved) return saved;
@@ -176,19 +153,41 @@ export function Lesson4SoundStep({
       variantSeed: 0,
       generatedPrompt: '',
     };
+    const prompts = buildDirectorMusicPrompts({
+      primaryMood: base.primaryMood,
+      customMood: base.customMood,
+      description: base.description,
+      gameTitle: project.runnerGame.startScreen.title || project.gameBrief?.title,
+      worldName: project.gameBrief?.world,
+      genre: project.gameBrief?.genre,
+      visualStyle: project.gameBrief?.visualStyle,
+      storyTitle: intro?.title,
+      storyText: sanitizedIntroStoryText,
+      goal: project.gameBrief?.goal,
+      themeId: project.runnerGame.levels[0]?.themeId || project.runnerGame.themeId,
+    });
     return {
       ...base,
-      generatedPrompt: buildMusicGenerationPrompt({
-        ...base,
-        worldName: project.gameBrief?.world,
-      }),
+      menuPrompt: prompts.menuPrompt,
+      gameplayPrompt: prompts.gameplayPrompt,
+      generatedPrompt: prompts.gameplayPrompt,
     };
-  }, [l4.soundMusicIdea, project.missions, project.gameBrief?.world]);
+  }, [
+    l4.soundMusicIdea,
+    project.missions,
+    project.gameBrief?.title,
+    project.gameBrief?.world,
+    project.gameBrief?.genre,
+    project.gameBrief?.visualStyle,
+    project.gameBrief?.goal,
+    project.runnerGame.startScreen.title,
+    project.runnerGame.levels,
+    project.runnerGame.themeId,
+    intro?.title,
+    sanitizedIntroStoryText,
+  ]);
 
   const [musicIdea, setMusicIdea] = useState<Lesson3MusicIdeaState>(initialMusicIdea);
-  const [promptDraft, setPromptDraft] = useState<string>(
-    () => initialMusicIdea.generatedPrompt || '',
-  );
 
   const defaultAttackKind: AttackKind = useMemo(() => {
     const attacks = project.runnerGame.character.gameplay?.attacks || [];
@@ -206,31 +205,49 @@ export function Lesson4SoundStep({
       : 'single';
   }, [l4.soundMusicMode, audio.menuMusicId, audio.gameplayMusicId]);
 
-  const generatedMusicPrompt = useMemo(
+  const directorTarget: 'menu' | 'level' | 'both' =
+    musicIdea.target === 'menu' || musicIdea.target === 'level' ? musicIdea.target : 'both';
+
+  const directorPrompts = useMemo(
     () =>
-      buildMusicGenerationPrompt({
+      buildDirectorMusicPrompts({
         primaryMood: musicIdea.primaryMood,
         customMood: musicIdea.customMood,
-        secondaryMood: musicIdea.secondaryMood,
-        style: musicIdea.style,
-        customStyle: musicIdea.customStyle,
-        instruments: musicIdea.instruments,
-        customInstruments: musicIdea.customInstruments,
-        tempo: musicIdea.tempo,
-        customTempo: musicIdea.customTempo,
-        nuance: musicIdea.nuance,
-        customNuance: musicIdea.customNuance,
-        target: musicIdea.target,
-        customTarget: musicIdea.customTarget,
         description: musicIdea.description,
+        gameTitle: project.runnerGame.startScreen.title || project.gameBrief?.title,
         worldName: project.gameBrief?.world,
-        variantSeed: 0,
+        genre: project.gameBrief?.genre,
+        visualStyle: project.gameBrief?.visualStyle,
+        storyTitle: intro?.title,
+        storyText: sanitizedIntroStoryText,
+        goal: project.gameBrief?.goal,
+        themeId: project.runnerGame.levels[0]?.themeId || project.runnerGame.themeId,
       }),
-    [musicIdea, project.gameBrief?.world],
+    [
+      musicIdea.primaryMood,
+      musicIdea.customMood,
+      musicIdea.description,
+      project.runnerGame.startScreen.title,
+      project.gameBrief?.title,
+      project.gameBrief?.world,
+      project.gameBrief?.genre,
+      project.gameBrief?.visualStyle,
+      project.gameBrief?.goal,
+      project.runnerGame.levels,
+      project.runnerGame.themeId,
+      intro?.title,
+      sanitizedIntroStoryText,
+    ],
   );
 
-  const activePromptText = promptManuallyEdited ? promptDraft : generatedMusicPrompt;
-  const checkedPromptCount = PROMPT_CHECK_CRITERIA.filter((c) => promptChecks[c.id]).length;
+  const menuPromptText =
+    musicIdea.menuPromptEdited && musicIdea.menuPrompt !== undefined
+      ? musicIdea.menuPrompt
+      : directorPrompts.menuPrompt;
+  const gameplayPromptText =
+    musicIdea.gameplayPromptEdited && musicIdea.gameplayPrompt !== undefined
+      ? musicIdea.gameplayPrompt
+      : directorPrompts.gameplayPrompt;
 
   // Resolve hero sprites (idle, attack, hit, projectile) for live SFX preview
   useEffect(() => {
@@ -389,69 +406,87 @@ export function Lesson4SoundStep({
       ...patch,
       variantSeed: 0,
     };
-    const nextPrompt = buildMusicGenerationPrompt({
+    const nextPrompts = buildDirectorMusicPrompts({
       primaryMood: merged.primaryMood,
       customMood: merged.customMood,
-      secondaryMood: merged.secondaryMood,
-      style: merged.style,
-      customStyle: merged.customStyle,
-      instruments: merged.instruments,
-      customInstruments: merged.customInstruments,
-      tempo: merged.tempo,
-      customTempo: merged.customTempo,
-      nuance: merged.nuance,
-      customNuance: merged.customNuance,
+      description: merged.description,
+      gameTitle: project.runnerGame.startScreen.title || project.gameBrief?.title,
+      worldName: project.gameBrief?.world,
+      genre: project.gameBrief?.genre,
+      visualStyle: project.gameBrief?.visualStyle,
+      storyTitle: intro?.title,
+      storyText: sanitizedIntroStoryText,
+      goal: project.gameBrief?.goal,
+      themeId: project.runnerGame.levels[0]?.themeId || project.runnerGame.themeId,
+    });
+    const nextMenuPrompt =
+      merged.menuPromptEdited && merged.menuPrompt !== undefined
+        ? merged.menuPrompt
+        : nextPrompts.menuPrompt;
+    const nextGameplayPrompt =
+      merged.gameplayPromptEdited && merged.gameplayPrompt !== undefined
+        ? merged.gameplayPrompt
+        : nextPrompts.gameplayPrompt;
+    const legacyFallback = buildMusicGenerationPrompt({
+      primaryMood: merged.primaryMood,
+      customMood: merged.customMood,
+      style: merged.style || 'adventure',
+      instruments: merged.instruments || [],
+      tempo: merged.tempo || 'medium',
       target: merged.target,
-      customTarget: merged.customTarget,
       description: merged.description,
       worldName: project.gameBrief?.world,
       variantSeed: 0,
     });
-    const nextIdea: Lesson3MusicIdeaState = { ...merged, generatedPrompt: nextPrompt };
+    const nextIdea: Lesson3MusicIdeaState = {
+      ...merged,
+      menuPrompt: nextMenuPrompt,
+      gameplayPrompt: nextGameplayPrompt,
+      generatedPrompt:
+        (merged.target === 'menu' ? nextMenuPrompt : nextGameplayPrompt) || legacyFallback,
+    };
     setMusicIdea(nextIdea);
-    setPromptDraft(nextPrompt);
-    setPromptManuallyEdited(false);
-    setPromptCopied(false);
+    setCopiedPromptKind(null);
     onUpdateProject((prev) => withLesson4State(prev, { soundMusicIdea: nextIdea }));
   };
 
-  const handlePromptDraftChange = (value: string) => {
-    setPromptManuallyEdited(true);
-    setPromptDraft(value);
-    setPromptCopied(false);
-    const nextIdea: Lesson3MusicIdeaState = { ...musicIdea, generatedPrompt: value };
-    setMusicIdea(nextIdea);
-    onUpdateProject((prev) => withLesson4State(prev, { soundMusicIdea: nextIdea }));
-  };
-
-  const handleResetPromptToBuilder = () => {
-    soundFx.playClick();
-    setPromptManuallyEdited(false);
-    setPromptDraft(generatedMusicPrompt);
-    setPromptCopied(false);
+  const handlePromptTextChange = (kind: 'menu' | 'gameplay', value: string) => {
+    setCopiedPromptKind(null);
     const nextIdea: Lesson3MusicIdeaState = {
       ...musicIdea,
-      generatedPrompt: generatedMusicPrompt,
+      ...(kind === 'menu'
+        ? { menuPrompt: value, menuPromptEdited: true }
+        : { gameplayPrompt: value, gameplayPromptEdited: true }),
+      generatedPrompt: value,
     };
     setMusicIdea(nextIdea);
     onUpdateProject((prev) => withLesson4State(prev, { soundMusicIdea: nextIdea }));
   };
 
-  const toggleInstrument = (instrumentId: string) => {
+  const handleResetPrompt = (kind: 'menu' | 'gameplay') => {
     soundFx.playClick();
-    const exists = musicIdea.instruments.includes(instrumentId);
-    const nextList = exists
-      ? musicIdea.instruments.filter((id) => id !== instrumentId)
-      : [...musicIdea.instruments, instrumentId];
-    commitMusicIdea({ instruments: nextList });
+    setCopiedPromptKind(null);
+    const nextIdea: Lesson3MusicIdeaState = {
+      ...musicIdea,
+      ...(kind === 'menu'
+        ? { menuPrompt: directorPrompts.menuPrompt, menuPromptEdited: false }
+        : { gameplayPrompt: directorPrompts.gameplayPrompt, gameplayPromptEdited: false }),
+      generatedPrompt:
+        kind === 'menu' ? directorPrompts.menuPrompt : directorPrompts.gameplayPrompt,
+    };
+    setMusicIdea(nextIdea);
+    onUpdateProject((prev) => withLesson4State(prev, { soundMusicIdea: nextIdea }));
   };
 
-  const handleCopyMusicPrompt = async () => {
-    const ok = await copyTextSafe(activePromptText);
+  const handleCopyPrompt = async (kind: 'menu' | 'gameplay', text: string) => {
+    const ok = await copyTextSafe(text);
     if (ok) {
       soundFx.playSuccess();
       setPromptCopied(true);
-      window.setTimeout(() => setPromptCopied(false), 2600);
+      setCopiedPromptKind(kind);
+      window.setTimeout(() => {
+        setCopiedPromptKind((cur) => (cur === kind ? null : cur));
+      }, 2600);
     }
   };
 
@@ -490,6 +525,7 @@ export function Lesson4SoundStep({
   };
 
   const applyMusicRef = (slot: 'menu' | 'gameplay', ref: string) => {
+    setMusicPicked(true);
     studioAudio.stopMusic();
     setPlayingMusicSlot(null);
     onUpdateProject((prev) => {
@@ -500,6 +536,47 @@ export function Lesson4SoundStep({
           : slot === 'menu'
             ? { ...prevAudio, enabled: true, menuMusicId: ref }
             : { ...prevAudio, enabled: true, gameplayMusicId: ref };
+      return {
+        ...prev,
+        runnerGame: {
+          ...prev.runnerGame,
+          audio: nextAudio,
+        },
+      };
+    });
+  };
+
+  const assignTrackToBothSlots = (ref: string) => {
+    setMusicPicked(true);
+    studioAudio.stopMusic();
+    setPlayingMusicSlot(null);
+    soundFx.playSuccess();
+    onUpdateProject((prev) => ({
+      ...prev,
+      runnerGame: {
+        ...prev.runnerGame,
+        audio: {
+          ...prev.runnerGame.audio,
+          enabled: true,
+          menuMusicId: ref,
+          gameplayMusicId: ref,
+        },
+      },
+    }));
+  };
+
+  const handleRemoveMusicFromSlot = (slot: 'menu' | 'gameplay') => {
+    studioAudio.stopMusic();
+    setPlayingMusicSlot(null);
+    soundFx.playClick();
+    onUpdateProject((prev) => {
+      const prevAudio = prev.runnerGame.audio;
+      const nextAudio =
+        musicMode === 'single'
+          ? { ...prevAudio, enabled: true, menuMusicId: 'adventure', gameplayMusicId: 'adventure' }
+          : slot === 'menu'
+            ? { ...prevAudio, enabled: true, menuMusicId: 'adventure' }
+            : { ...prevAudio, enabled: true, gameplayMusicId: 'adventure' };
       return {
         ...prev,
         runnerGame: {
@@ -658,6 +735,7 @@ export function Lesson4SoundStep({
   };
 
   const handleChooseTextOnly = () => {
+    setVoiceSkipped(true);
     introVoice.stop();
     onUpdateProject((prev) => ({
       ...prev,
@@ -791,7 +869,9 @@ export function Lesson4SoundStep({
 
   const renderMusicSlot = (slot: 'menu' | 'gameplay', title: string, subtitle: string) => {
     const activeRef = slot === 'menu' ? audio.menuMusicId || 'adventure' : audio.gameplayMusicId || 'adventure';
+    const otherRef = slot === 'menu' ? audio.gameplayMusicId || 'adventure' : audio.menuMusicId || 'adventure';
     const isCustom = activeRef.startsWith('blob:');
+    const isSharedWithOther = musicMode === 'dual' && activeRef === otherRef;
     const isPlaying = playingMusicSlot === slot;
     const isDragging = dragMusicSlot === slot;
     return (
@@ -803,19 +883,37 @@ export function Lesson4SoundStep({
           <div>
             <div className="text-sm font-display font-extrabold text-[#263D45]">{title}</div>
             <div className="text-[11px] text-[#5B737B]">{subtitle}</div>
+            {isSharedWithOther && (
+              <div className="text-[11px] font-bold text-[#116E67] mt-0.5">
+                Этот же трек сейчас назначен и для меню, и для игры.
+              </div>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => togglePlayMusic(slot, activeRef)}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
-              isPlaying
-                ? 'bg-[#263D45] text-white'
-                : 'bg-[#20B5A7] hover:bg-[#168E86] text-white'
-            }`}
-          >
-            {isPlaying ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-            <span>{isPlaying ? 'Стоп' : 'Послушать'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {musicMode === 'dual' && !isSharedWithOther && (
+              <button
+                type="button"
+                data-testid={`lesson4-music-share-${slot}-btn`}
+                onClick={() => assignTrackToBothSlots(activeRef)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#20B5A7]/60 bg-white hover:bg-[#EAF8F6] text-[11px] font-extrabold text-[#116E67] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <CopyPlus className="w-3.5 h-3.5 shrink-0" />
+                <span>{slot === 'menu' ? 'Поставить и для игры' : 'Поставить и для меню'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => togglePlayMusic(slot, activeRef)}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
+                isPlaying
+                  ? 'bg-[#263D45] text-white'
+                  : 'bg-[#20B5A7] hover:bg-[#168E86] text-white'
+              }`}
+            >
+              {isPlaying ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+              <span>{isPlaying ? 'Стоп' : 'Послушать'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Highlighted MP3 Upload Dropzone */}
@@ -873,14 +971,25 @@ export function Lesson4SoundStep({
             </label>
 
             {isCustom && (
-              <button
-                type="button"
-                onClick={() => applyMusicRef(slot, 'adventure')}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:bg-[#FFF2EC] text-xs font-bold text-[#667D82] inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Вернуть стандартный</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  data-testid={`lesson4-music-remove-${slot}-btn`}
+                  onClick={() => handleRemoveMusicFromSlot(slot)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#F28C69]/60 bg-white hover:bg-[#FFF2EC] text-xs font-bold text-[#9B3B1E] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Удалить</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyMusicRef(slot, 'adventure')}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DFE9E7] bg-white hover:bg-[#FFF2EC] text-xs font-bold text-[#667D82] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Вернуть стандартный</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -916,7 +1025,22 @@ export function Lesson4SoundStep({
   };
 
   const savedStoryTitle = intro?.title || '';
-  const savedStoryText = intro?.text || '';
+  const savedStoryText = sanitizeIntroStoryText(intro?.text || '');
+
+  const musicTaskDone = Boolean(
+    musicPicked ||
+      promptCopied ||
+      l4.soundMusicMode ||
+      l4.soundMusicIdea ||
+      audio.menuMusicId?.startsWith('blob:') ||
+      audio.gameplayMusicId?.startsWith('blob:') ||
+      project.missions?.['mission-03']?.lesson3?.soundMusicSelected,
+  );
+  const voiceTaskDone = Boolean(
+    voiceSkipped ||
+      intro?.audioAssetId ||
+      intro?.voiceEnabled === false,
+  );
 
   return (
     <div className="space-y-6" data-testid="lesson4-sound-step">
@@ -995,10 +1119,10 @@ export function Lesson4SoundStep({
                 <span>Создаём свою музыку бесплатно</span>
               </div>
               <h4 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
-                Собери промпт и создай трек на flowmusic.app
+                Побудь музыкальным режиссёром — создай промпты для flowmusic.app
               </h4>
               <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-                Выбери жанр, настроение, инструменты и атмосферу ниже. Промпт соберётся сам — останется скопировать его, вставить в Google Flow Music и скачать MP3.
+                Просто выбери настроение и экран — студия сама подготовит два разных описания музыки с учётом твоей игры. Тебе не нужно знать жанры, темпы или названия инструментов.
               </p>
             </div>
             <a
@@ -1015,12 +1139,12 @@ export function Lesson4SoundStep({
             </a>
           </div>
 
-          {/* Simple Interactive Prompt Constructor */}
-          <div data-testid="lesson4-music-prompt-builder" className="space-y-4">
-            {/* 1. Mood */}
+          {/* Simplified 3-Step Music Director */}
+          <div data-testid="lesson4-music-prompt-builder" className="space-y-5">
+            {/* Step 1: Visual Mood Cards */}
             <div className="space-y-2">
-              <div className="text-xs font-extrabold text-[#263D45]">
-                Шаг 1. Выбери настроение музыки (или впиши своё):
+              <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                1. Какое настроение у твоей игры?
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
                 {MUSIC_MOOD_OPTIONS.map((mood) => {
@@ -1034,17 +1158,18 @@ export function Lesson4SoundStep({
                         soundFx.playClick();
                         commitMusicIdea({ primaryMood: mood.id });
                       }}
-                      className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                      className={`rounded-xl border-2 p-2.5 text-left transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] shadow-xs'
+                          ? 'bg-[#EAF8F6] text-[#116E67] shadow-xs'
                           : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/50'
                       }`}
+                      style={active ? { borderColor: mood.accentHex } : undefined}
                     >
                       <div className="text-xs font-extrabold flex items-center gap-1.5">
                         <span aria-hidden="true">{mood.badge}</span>
                         <span className="truncate">{mood.label}</span>
                       </div>
-                      <div className="text-[10px] opacity-80 leading-snug mt-0.5 line-clamp-1">
+                      <div className="text-[10px] opacity-80 leading-snug mt-0.5 line-clamp-2">
                         {mood.description}
                       </div>
                     </button>
@@ -1057,7 +1182,7 @@ export function Lesson4SoundStep({
                     soundFx.playClick();
                     commitMusicIdea({ primaryMood: 'custom' });
                   }}
-                  className={`rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                  className={`rounded-xl border-2 p-2.5 text-left transition-colors cursor-pointer ${
                     musicIdea.primaryMood === 'custom'
                       ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] shadow-xs'
                       : 'bg-white border-dashed border-[#20B5A7]/60 text-[#263D45] hover:border-[#20B5A7]'
@@ -1067,8 +1192,8 @@ export function Lesson4SoundStep({
                     <PenLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span className="truncate">Свой вариант</span>
                   </div>
-                  <div className="text-[10px] opacity-80 leading-snug mt-0.5 line-clamp-1">
-                    Опиши сам(а)
+                  <div className="text-[10px] opacity-80 leading-snug mt-0.5 line-clamp-2">
+                    Опиши атмосферу своими словами
                   </div>
                 </button>
               </div>
@@ -1078,410 +1203,186 @@ export function Lesson4SoundStep({
                   data-testid="l4-music-mood-custom-input"
                   value={musicIdea.customMood || ''}
                   onChange={(e) => commitMusicIdea({ customMood: e.target.value })}
-                  placeholder="Напиши своё настроение, например: сказочно-космическое и немного смешное"
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#20B5A7]/60 bg-white text-xs text-[#263D45] focus:outline-hidden focus:border-[#20B5A7]"
+                  placeholder="Например: сказочно-космическое и немного смешное"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#20B5A7]/60 bg-white text-xs sm:text-sm text-[#263D45] focus:outline-hidden focus:border-[#20B5A7]"
                 />
               )}
             </div>
 
-            {/* 2. Genre / Style */}
-            <div className="space-y-2">
-              <div className="text-xs font-extrabold text-[#263D45]">
-                Шаг 2. Выбери жанр и звучание (или впиши свой):
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {MUSIC_STYLE_OPTIONS.map((styleOpt) => {
-                  const active = musicIdea.style === styleOpt.id;
-                  return (
-                    <button
-                      key={styleOpt.id}
-                      type="button"
-                      data-testid={`l4-music-style-${styleOpt.id}`}
-                      onClick={() => {
-                        soundFx.playClick();
-                        commitMusicIdea({ style: styleOpt.id });
-                      }}
-                      className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
-                        active
-                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
-                          : styleOpt.id === 'custom'
-                            ? 'bg-white border-dashed border-[#20B5A7]/70 text-[#263D45] hover:border-[#20B5A7]'
-                            : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/60'
-                      }`}
-                    >
-                      {styleOpt.id === 'custom' && (
-                        <PenLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      )}
-                      <span>{styleOpt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {musicIdea.style === 'custom' && (
-                <input
-                  type="text"
-                  data-testid="l4-music-style-custom-input"
-                  value={musicIdea.customStyle || ''}
-                  onChange={(e) => commitMusicIdea({ customStyle: e.target.value })}
-                  placeholder="Напиши свой жанр, например: лёгкий джаз или космический синтвейв"
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#20B5A7]/60 bg-white text-xs text-[#263D45] focus:outline-hidden focus:border-[#20B5A7]"
-                />
-              )}
-            </div>
-
-            {/* 3. Atmosphere / Nuance + Tempo */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <div className="text-xs font-extrabold text-[#263D45]">
-                  Шаг 3. Атмосфера и оттенок (или свой):
+            {/* Step 2: Target Screen Selector + Optional Idea */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              <div className="lg:col-span-7 space-y-2">
+                <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                  2. Для чего сейчас делаем музыку?
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {MUSIC_NUANCE_OPTIONS.map((nuance) => {
-                    const active = musicIdea.nuance === nuance.id;
-                    return (
-                      <button
-                        key={nuance.id}
-                        type="button"
-                        onClick={() => {
-                          soundFx.playClick();
-                          commitMusicIdea({ nuance: active ? undefined : nuance.id });
-                        }}
-                        className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer ${
-                          active
-                            ? 'bg-[#EFEAFB] border-[#6E52B8] text-[#4B3687]'
-                            : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]'
-                        }`}
-                      >
-                        {nuance.label}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    data-testid="l4-music-nuance-custom"
-                    onClick={() => {
-                      soundFx.playClick();
-                      commitMusicIdea({
-                        nuance: musicIdea.nuance === 'custom' ? undefined : 'custom',
-                      });
-                    }}
-                    className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer inline-flex items-center gap-1 ${
-                      musicIdea.nuance === 'custom'
-                        ? 'bg-[#EFEAFB] border-[#6E52B8] text-[#4B3687]'
-                        : 'bg-white border-dashed border-[#9679DD] text-[#263D45] hover:border-[#6E52B8]'
-                    }`}
-                  >
-                    <PenLine className="w-3 h-3 shrink-0" aria-hidden="true" />
-                    <span>Свой вариант</span>
-                  </button>
-                </div>
-                {musicIdea.nuance === 'custom' && (
-                  <input
-                    type="text"
-                    data-testid="l4-music-nuance-custom-input"
-                    value={musicIdea.customNuance || ''}
-                    onChange={(e) => commitMusicIdea({ customNuance: e.target.value })}
-                    placeholder="Например: воздушная, снежная или слегка смешная"
-                    className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#9679DD]/70 bg-white text-xs text-[#263D45] focus:outline-hidden focus:border-[#6E52B8]"
-                  />
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-xs font-extrabold text-[#263D45]">
-                  Шаг 4. Темп (скорость музыки или свой):
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {MUSIC_TEMPO_OPTIONS.map((tempo) => {
-                    const active = musicIdea.tempo === tempo.id;
-                    return (
-                      <button
-                        key={tempo.id}
-                        type="button"
-                        onClick={() => {
-                          soundFx.playClick();
-                          commitMusicIdea({ tempo: tempo.id });
-                        }}
-                        className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer ${
-                          active
-                            ? 'bg-[#FFF9E8] border-[#D99B16] text-[#7D5700]'
-                            : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#F3C54A]'
-                        }`}
-                      >
-                        {tempo.label}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    data-testid="l4-music-tempo-custom"
-                    onClick={() => {
-                      soundFx.playClick();
-                      commitMusicIdea({ tempo: 'custom' });
-                    }}
-                    className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer inline-flex items-center gap-1 ${
-                      musicIdea.tempo === 'custom'
-                        ? 'bg-[#FFF9E8] border-[#D99B16] text-[#7D5700]'
-                        : 'bg-white border-dashed border-[#D99B16]/70 text-[#263D45] hover:border-[#D99B16]'
-                    }`}
-                  >
-                    <PenLine className="w-3 h-3 shrink-0" aria-hidden="true" />
-                    <span>Свой вариант</span>
-                  </button>
-                </div>
-                {musicIdea.tempo === 'custom' && (
-                  <input
-                    type="text"
-                    data-testid="l4-music-tempo-custom-input"
-                    value={musicIdea.customTempo || ''}
-                    onChange={(e) => commitMusicIdea({ customTempo: e.target.value })}
-                    placeholder="Например: сначала спокойный, потом ускоряется"
-                    className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#D99B16]/70 bg-white text-xs text-[#263D45] focus:outline-hidden focus:border-[#D99B16]"
-                  />
-                )}
-              </div>
-            </div>
-
-            {/* 4. Instruments */}
-            <div className="space-y-2">
-              <div className="text-xs font-extrabold text-[#263D45]">
-                Шаг 5. Выбери инструменты (можно несколько и свои):
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {MUSIC_INSTRUMENT_OPTIONS.map((inst) => {
-                  const active = musicIdea.instruments.includes(inst.id);
-                  return (
-                    <button
-                      key={inst.id}
-                      type="button"
-                      onClick={() => toggleInstrument(inst.id)}
-                      className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer ${
-                        active
-                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                          : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/60'
-                      }`}
-                    >
-                      {active ? '✓ ' : ''}
-                      {inst.label}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  data-testid="l4-music-instruments-custom"
-                  onClick={() => {
-                    soundFx.playClick();
-                    setCustomInstrumentOpen((v) => !v);
-                  }}
-                  className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-bold cursor-pointer inline-flex items-center gap-1 ${
-                    customInstrumentOpen || Boolean(musicIdea.customInstruments?.trim())
-                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                      : 'bg-white border-dashed border-[#20B5A7]/70 text-[#263D45] hover:border-[#20B5A7]'
-                  }`}
-                >
-                  <PenLine className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>Свой вариант</span>
-                </button>
-              </div>
-              {(customInstrumentOpen || Boolean(musicIdea.customInstruments?.trim())) && (
-                <input
-                  type="text"
-                  data-testid="l4-music-instruments-custom-input"
-                  value={musicIdea.customInstruments || ''}
-                  onChange={(e) => commitMusicIdea({ customInstruments: e.target.value })}
-                  placeholder="Впиши свои инструменты через запятую, например: арфа, укулеле, ксилофон"
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#20B5A7]/60 bg-white text-xs text-[#263D45] focus:outline-hidden focus:border-[#20B5A7]"
-                />
-              )}
-            </div>
-
-            {/* 5. Target & Custom Wish */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <div className="text-xs font-extrabold text-[#263D45]">
-                  Шаг 6. Где будет звучать этот трек?
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {MUSIC_TARGET_OPTIONS.map((opt) => {
-                    const active = musicIdea.target === opt.id;
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {MUSIC_DIRECTOR_TARGET_OPTIONS.map((opt) => {
+                    const active = directorTarget === opt.id;
                     return (
                       <button
                         key={opt.id}
                         type="button"
+                        data-testid={`l4-music-target-${opt.id}`}
                         onClick={() => {
                           soundFx.playClick();
                           commitMusicIdea({ target: opt.id });
-                          if (opt.id === 'both' && musicMode !== 'single') setMode('single');
-                          if (opt.id !== 'both' && musicMode !== 'dual') setMode('dual');
+                          if (opt.id === 'both' && musicMode !== 'dual') {
+                            setMode('dual');
+                          }
                         }}
-                        className={`rounded-xl border p-2 text-left cursor-pointer ${
+                        className={`rounded-xl border-2 p-3 text-left cursor-pointer transition-colors ${
                           active
-                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] shadow-xs'
                             : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/60'
                         }`}
                       >
-                        <div className="text-[11px] font-extrabold leading-snug">{opt.label}</div>
+                        <div className="text-xs font-extrabold flex items-center gap-1.5">
+                          <span aria-hidden="true">{opt.badge}</span>
+                          <span>{opt.label}</span>
+                        </div>
+                        <div className="text-[10px] opacity-80 leading-snug mt-1">
+                          {opt.description}
+                        </div>
                       </button>
                     );
                   })}
-                  <button
-                    type="button"
-                    data-testid="l4-music-target-custom"
-                    onClick={() => {
-                      soundFx.playClick();
-                      commitMusicIdea({ target: 'custom' });
-                    }}
-                    className={`rounded-xl border p-2 text-left cursor-pointer flex items-center gap-1.5 ${
-                      musicIdea.target === 'custom'
-                        ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                        : 'bg-white border-dashed border-[#20B5A7]/70 text-[#263D45] hover:border-[#20B5A7]'
-                    }`}
-                  >
-                    <PenLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="text-[11px] font-extrabold leading-snug">Свой вариант</span>
-                  </button>
                 </div>
-                {musicIdea.target === 'custom' && (
-                  <input
-                    type="text"
-                    data-testid="l4-music-target-custom-input"
-                    value={musicIdea.customTarget || ''}
-                    onChange={(e) => commitMusicIdea({ customTarget: e.target.value })}
-                    placeholder="Например: для секретного уровня или битвы с боссом"
-                    className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-[#20B5A7]/60 bg-white text-xs text-[#263D45] focus:outline-hidden focus:border-[#20B5A7]"
-                  />
-                )}
               </div>
 
-              <label className="block space-y-2">
-                <span className="text-xs font-extrabold text-[#263D45]">
-                  Своя деталь (необязательно):
+              <label className="lg:col-span-5 block space-y-2">
+                <span className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                  3. Дополнительные пожелания (необязательно)
                 </span>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
+                  data-testid="l4-music-wish-input"
                   value={musicIdea.description}
                   onChange={(e) => commitMusicIdea({ description: e.target.value })}
-                  placeholder="Например: звуки зимнего ветра или космические искорки"
-                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-white text-xs text-[#263D45] focus:outline-hidden focus:border-[#20B5A7]"
+                  placeholder="Например: лёгкий шум дождя, волшебные искры или ощущение скорости"
+                  className="w-full min-h-[74px] px-3.5 py-2.5 rounded-xl border border-[#DFE9E7] bg-white text-xs sm:text-sm text-[#263D45] focus:outline-hidden focus:border-[#20B5A7] resize-y"
                 />
               </label>
             </div>
 
-            {/* Self-check criteria BEFORE the prompt */}
-            <div
-              data-testid="lesson4-prompt-selfcheck"
-              className="rounded-2xl bg-[#FFF9E8] border border-[#F3C54A] p-4 space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="space-y-0.5">
-                  <div className="text-xs sm:text-sm font-display font-extrabold text-[#7D5700]">
-                    Проверь свой промпт перед тем, как копировать!
-                  </div>
-                  <p className="text-[11px] sm:text-xs text-[#7D570A]">
-                    Промпт собран из твоих ответов. Оцени его по критериям ниже и измени текст по желанию прямо в окне.
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-lg bg-white border border-[#F3C54A] text-[11px] font-extrabold text-[#7D5700] tabular-nums">
-                  {checkedPromptCount} из {PROMPT_CHECK_CRITERIA.length}
-                </span>
+            {/* Auto-included Game Context Note */}
+            {directorPrompts.usedContextLabels.length > 0 && (
+              <div
+                data-testid="lesson4-music-context-summary"
+                className="rounded-xl bg-[#F4FBF9] border border-[#20B5A7]/30 px-3.5 py-2 text-[11px] sm:text-xs text-[#116E67] font-semibold"
+              >
+                В промпты автоматически добавлены данные твоей игры:{' '}
+                <strong className="text-[#263D45]">
+                  {directorPrompts.usedContextLabels.join(', ')}
+                </strong>
+                .
               </div>
+            )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {PROMPT_CHECK_CRITERIA.map((criterion) => {
-                  const checked = Boolean(promptChecks[criterion.id]);
-                  return (
-                    <button
-                      key={criterion.id}
-                      type="button"
-                      data-testid={`l4-prompt-check-${criterion.id}`}
-                      onClick={() => {
-                        soundFx.playClick();
-                        setPromptChecks((prev) => ({
-                          ...prev,
-                          [criterion.id]: !prev[criterion.id],
-                        }));
-                      }}
-                      className={`rounded-xl border p-2.5 text-left flex items-start gap-2 cursor-pointer transition-colors ${
-                        checked
-                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                          : 'bg-white border-[#F3C54A]/65 text-[#263D45] hover:border-[#D99B16]'
-                      }`}
-                    >
-                      {checked ? (
-                        <CheckSquare className="w-4 h-4 text-[#168E86] shrink-0 mt-0.5" aria-hidden="true" />
-                      ) : (
-                        <Square className="w-4 h-4 text-[#D99B16] shrink-0 mt-0.5" aria-hidden="true" />
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-xs font-extrabold leading-snug">
-                          {criterion.title}
-                        </div>
-                        <div className="text-[10px] opacity-85 leading-snug mt-0.5">
-                          {criterion.hint}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Editable Prompt Preview & Copy (NO "Другой вариант" button) */}
-            <div className="rounded-2xl bg-white border-2 border-[#20B5A7]/45 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-extrabold text-[#116E67]">
-                  Твой готовый промпт (можешь отредактировать его прямо здесь):
-                </div>
-                {promptManuallyEdited && (
-                  <button
-                    type="button"
-                    data-testid="lesson4-reset-music-prompt-btn"
-                    onClick={handleResetPromptToBuilder}
-                    className="text-xs font-bold text-[#5B737B] hover:text-[#116E67] inline-flex items-center gap-1 cursor-pointer"
+            {/* Two Independent Prompt Cards (A: Menu, B: Gameplay) */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              {([
+                {
+                  kind: 'menu' as const,
+                  title: 'A. Музыка главного меню',
+                  subtitle:
+                    'Спокойнее и мелодичнее — создаёт первое впечатление об игре и подходит для долгого прослушивания с плавным повтором.',
+                  text: menuPromptText,
+                  edited: Boolean(musicIdea.menuPromptEdited),
+                  copyLabel: 'Скопировать промпт меню',
+                  accentClass: 'border-[#9679DD]/55 bg-[#FAF9FE]',
+                  badgeClass: 'text-[#4B3687]',
+                  orderClass: directorTarget === 'level' ? 'xl:order-2' : 'xl:order-1',
+                  highlighted: directorTarget === 'menu' || directorTarget === 'both',
+                },
+                {
+                  kind: 'gameplay' as const,
+                  title: 'B. Музыка игрового процесса',
+                  subtitle:
+                    'Более живая и собранная — поддерживает движение на уровнях, не мешает управлению и плавно повторяется по кругу.',
+                  text: gameplayPromptText,
+                  edited: Boolean(musicIdea.gameplayPromptEdited),
+                  copyLabel: 'Скопировать промпт игры',
+                  accentClass: 'border-[#20B5A7]/55 bg-[#F4FBF9]',
+                  badgeClass: 'text-[#116E67]',
+                  orderClass: directorTarget === 'level' ? 'xl:order-1' : 'xl:order-2',
+                  highlighted: directorTarget === 'level' || directorTarget === 'both',
+                },
+              ]).map((card) => {
+                const isCopied = copiedPromptKind === card.kind;
+                return (
+                  <div
+                    key={card.kind}
+                    data-testid={`lesson4-music-prompt-card-${card.kind}`}
+                    className={`rounded-2xl border-2 p-4 space-y-3 transition-opacity ${card.orderClass} ${
+                      card.highlighted
+                        ? card.accentClass
+                        : 'border-[#DFE9E7] bg-white opacity-90'
+                    }`}
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Вернуть текст из ответов</span>
-                  </button>
-                )}
-              </div>
-              <textarea
-                data-testid="lesson4-music-prompt-text"
-                rows={4}
-                value={activePromptText}
-                onChange={(e) => handlePromptDraftChange(e.target.value)}
-                aria-label="Текст промпта для генерации музыки"
-                className="w-full rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] focus:border-[#20B5A7] focus:bg-white focus:outline-hidden p-3 text-xs sm:text-sm text-[#263D45] leading-relaxed resize-y"
-              />
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  data-testid="lesson4-copy-music-prompt-btn"
-                  onClick={() => void handleCopyMusicPrompt()}
-                  className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#263D45] hover:bg-[#1B2C32] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  {promptCopied ? (
-                    <>
-                      <Check className="w-4 h-4 text-[#4AE0D2]" />
-                      <span>Промпт скопирован!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" />
-                      <span>Скопировать промпт</span>
-                    </>
-                  )}
-                </button>
-                <a
-                  href={FLOW_MUSIC_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => soundFx.playClick()}
-                  className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2"
-                >
-                  <span>Открыть flowmusic.app</span>
-                  <ExternalLink className="w-4 h-4" />
-                </a>
-              </div>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className={`text-sm font-display font-extrabold ${card.badgeClass}`}>
+                          {card.title}
+                        </div>
+                        <p className="text-[11px] text-[#4C656C] leading-snug">
+                          {card.subtitle}
+                        </p>
+                      </div>
+                      {card.edited && (
+                        <button
+                          type="button"
+                          data-testid={`lesson4-reset-${card.kind}-prompt-btn`}
+                          onClick={() => handleResetPrompt(card.kind)}
+                          className="text-[11px] font-bold text-[#5B737B] hover:text-[#116E67] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Вернуть автотекст</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <textarea
+                      data-testid={`lesson4-music-prompt-${card.kind}-text`}
+                      rows={5}
+                      value={card.text}
+                      onChange={(e) => handlePromptTextChange(card.kind, e.target.value)}
+                      aria-label={`Текст промпта: ${card.title}`}
+                      className="w-full rounded-xl bg-white border border-[#DFE9E7] focus:border-[#20B5A7] focus:outline-hidden p-3 text-xs sm:text-sm text-[#263D45] leading-relaxed resize-y"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        data-testid={`lesson4-copy-${card.kind}-prompt-btn`}
+                        onClick={() => void handleCopyPrompt(card.kind, card.text)}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-[#263D45] hover:bg-[#1B2C32] text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="w-4 h-4 text-[#4AE0D2]" />
+                            <span>Скопировано!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4" />
+                            <span>{card.copyLabel}</span>
+                          </>
+                        )}
+                      </button>
+                      <a
+                        href={FLOW_MUSIC_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => soundFx.playClick()}
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#168E86] text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+                      >
+                        <span>flowmusic.app</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -1601,6 +1502,13 @@ export function Lesson4SoundStep({
       </section>
 
       {/* SECTION 2: Google Vids Voiceover (Moved prominently from Lesson 3) */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-sound-stage-voice"
+        unlocked={musicTaskDone}
+        completed={voiceTaskDone}
+        lockHint="Сначала выбери, создай или загрузи фоновую музыку в задании 1 — тогда откроется озвучка!"
+      >
       <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -1612,13 +1520,28 @@ export function Lesson4SoundStep({
               Необязательно
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setStoryEditorOpen((v) => !v)}
-            className="text-xs font-bold text-[#6E52B8] hover:underline cursor-pointer"
-          >
-            {storyEditorOpen ? 'Скрыть редактор текста' : 'Изменить текст истории'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {musicTaskDone && !voiceTaskDone && (
+              <button
+                type="button"
+                data-testid="lesson4-skip-voice-btn"
+                onClick={() => {
+                  soundFx.playClick();
+                  handleChooseTextOnly();
+                }}
+                className="min-h-[32px] px-3 py-1 rounded-xl border border-[#9679DD]/40 bg-[#FAF9FE] hover:bg-[#EFEAFB] text-xs font-extrabold text-[#4B3687] cursor-pointer"
+              >
+                Пропустить озвучку → к звукам
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setStoryEditorOpen((v) => !v)}
+              className="text-xs font-bold text-[#6E52B8] hover:underline cursor-pointer"
+            >
+              {storyEditorOpen ? 'Скрыть редактор текста' : 'Изменить текст истории'}
+            </button>
+          </div>
         </div>
 
         {/* Always-visible saved story text from Lesson 3 */}
@@ -1733,8 +1656,19 @@ export function Lesson4SoundStep({
           onConfirmKeepOldAudio={handleConfirmKeepOldAudio}
         />
       </section>
+      </Lesson3SequentialStage>
 
       {/* SECTION 3: Only 2 Game Sound Effects */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-sound-stage-sfx"
+        unlocked={musicTaskDone && voiceTaskDone}
+        lockHint={
+          !musicTaskDone
+            ? 'Сначала выполни задания 1 и 2 выше — тогда откроются звуковые эффекты!'
+            : 'Загрузи озвучку или нажми «Пропустить озвучку → к звуковым эффектам» выше!'
+        }
+      >
       <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-4">
         <div className="flex items-center gap-2">
           <Volume2 className="w-5 h-5 text-[#168E86]" />
@@ -2105,6 +2039,7 @@ export function Lesson4SoundStep({
           </div>
         </div>
       </section>
+      </Lesson3SequentialStage>
     </div>
   );
 }

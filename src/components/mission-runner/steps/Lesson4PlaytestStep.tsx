@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowRight,
   CheckCircle2,
   CheckSquare,
   Coins,
   Crown,
+  Gamepad2,
+  HelpCircle,
   Home,
+  Maximize2,
   Monitor,
   Play,
   Smartphone,
@@ -16,6 +20,7 @@ import {
   LESSON4_ADAPTATION_CHECKLIST,
   LESSON4_MISSION_ID,
   LESSON4_TOUCH_OPACITY_OPTIONS,
+  LESSON4_TOUCH_PLACEMENT_QUESTION,
   LESSON4_TOUCH_SCALE_OPTIONS,
   awardLesson4Level3Bonus,
   getLesson4State,
@@ -43,17 +48,20 @@ import {
 } from '../../game-builder/DevicePlaytestFrame';
 import { TilemapEditor } from '../../game-builder/TilemapEditor';
 import {
+  DEVICE_CHECK_IDS,
   Lesson4AdaptationPreviewGrid,
   TouchButtonsLivePreview,
   type AdaptationPreviewScene,
 } from './Lesson4AdaptationPreviewGrid';
 import { Lesson4EditorTaskOverlay } from './Lesson4EditorTaskOverlay';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
 
 interface Lesson4PlaytestStepProps {
   project: Project;
   saveStatus?: SaveStatus;
   onSaveProjectNow?: () => Promise<void> | void;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
+  onGoToStepId?: (stepId: string) => void;
   onOpenStartScreenEditor?: () => void;
 }
 
@@ -64,11 +72,13 @@ export function Lesson4PlaytestStep({
   saveStatus = 'saved',
   onSaveProjectNow,
   onUpdateProject,
+  onGoToStepId,
   onOpenStartScreenEditor,
 }: Lesson4PlaytestStepProps) {
   const l4 = getLesson4State(project);
   const displayCfg = getRunnerDisplayConfig(project);
   const adaptationChecked = l4.adaptationTaskChecked ?? [];
+  const testedDevices = l4.testedDevices ?? [];
   const hasL3 = (project.runnerGame.levels || []).length >= 3;
   const [editorLevelIdx, setEditorLevelIdx] = useState<LevelIdx | null>(null);
   const [previewSession, setPreviewSession] = useState<{
@@ -79,6 +89,7 @@ export function Lesson4PlaytestStep({
   } | null>(null);
   const [engineHintLevel, setEngineHintLevel] = useState<Record<number, boolean>>({});
   const [adaptPreviewScene, setAdaptPreviewScene] = useState<AdaptationPreviewScene>('level');
+  const [bgTouched, setBgTouched] = useState(false);
 
   const updateDisplayConfig = useCallback(
     (patch: Partial<RunnerDisplayConfig>) => {
@@ -107,6 +118,36 @@ export function Lesson4PlaytestStep({
             : [...list, id],
         };
       }),
+    );
+  };
+
+  const recordTestedDevice = useCallback(
+    (device: PlaytestDeviceMode) => {
+      onUpdateProject((prev) =>
+        withLesson4State(prev, (prevL4) => {
+          const existing = prevL4.testedDevices ?? [];
+          if (existing.includes(device)) return {};
+          return { testedDevices: [...existing, device] };
+        }),
+      );
+    },
+    [onUpdateProject],
+  );
+
+  const handleSelectTouchQuizAnswer = (optionId: string, correct: boolean) => {
+    if (correct) soundFx.playSuccess();
+    else soundFx.playClick();
+    onUpdateProject((prev) =>
+      withLesson4State(prev, { touchPlacementAnswer: optionId }),
+    );
+  };
+
+  const toggleFullGameConfirmed = () => {
+    const nextVal = !l4.fullGamePlayableConfirmed;
+    if (nextVal) soundFx.playSuccess();
+    else soundFx.playClick();
+    onUpdateProject((prev) =>
+      withLesson4State(prev, { fullGamePlayableConfirmed: nextVal }),
     );
   };
 
@@ -159,7 +200,15 @@ export function Lesson4PlaytestStep({
 
   const handleLaunchFullGame = (device: PlaytestDeviceMode = 'desktop') => {
     soundFx.playClick();
-    onUpdateProject((prev) => withLesson4State(prev, { fullRunTested: true }));
+    onUpdateProject((prev) =>
+      withLesson4State(prev, (prevL4) => {
+        const existing = prevL4.testedDevices ?? [];
+        return {
+          fullRunTested: true,
+          testedDevices: existing.includes(device) ? existing : [...existing, device],
+        };
+      }),
+    );
     setPreviewSession({ mode: 'full', levelIdx: 0, device, nonce: Date.now() });
   };
 
@@ -215,7 +264,38 @@ export function Lesson4PlaytestStep({
   const l1Done = isLevelMarkedPassed(l4.level1Test);
   const l2Done = isLevelMarkedPassed(l4.level2Test);
   const l3Done = isLevelMarkedPassed(l4.level3Test);
+  const fullGameConfirmed = Boolean(l4.fullGamePlayableConfirmed);
   const requiredPassedCount = (l1Done ? 1 : 0) + (l2Done ? 1 : 0);
+
+  const selectedQuizOpt = LESSON4_TOUCH_PLACEMENT_QUESTION.options.find(
+    (o) => o.id === l4.touchPlacementAnswer,
+  );
+  const quizAnsweredCorrect = Boolean(selectedQuizOpt?.correct);
+
+  const allDevicesChecked =
+    adaptationChecked.includes(DEVICE_CHECK_IDS.desktop) &&
+    adaptationChecked.includes(DEVICE_CHECK_IDS.phone) &&
+    adaptationChecked.includes(DEVICE_CHECK_IDS.tablet);
+
+  const touchSectionUnlocked = Boolean(
+    bgTouched ||
+      adaptationChecked.length > 0 ||
+      l4.touchPlacementAnswer ||
+      l4.fullRunTested ||
+      l1Done ||
+      l2Done,
+  );
+
+  const fullscreenSectionUnlocked = Boolean(
+    quizAnsweredCorrect || l4.fullRunTested || l1Done || l2Done || allDevicesChecked,
+  );
+
+  const canGoToStep6FromOverlay =
+    allDevicesChecked &&
+    adaptationChecked.includes('touch-side-tested') &&
+    l1Done &&
+    l2Done &&
+    fullGameConfirmed;
 
   const levelCards: Array<{
     idx: LevelIdx;
@@ -249,7 +329,7 @@ export function Lesson4PlaytestStep({
           {
             idx: 2 as LevelIdx,
             label: 'Уровень 3 · Босс',
-            role: 'Бонусный финальный бой (+5 киберонов)',
+            role: 'Дополнительный финальный бой (+5 киберонов)',
             optional: true,
             done: l3Done,
             level: project.runnerGame.levels[2],
@@ -264,177 +344,117 @@ export function Lesson4PlaytestStep({
 
   return (
     <div className="space-y-5" data-testid="lesson4-playtest-step">
-      {/* Main Full-Game Playtest Hero (with PC / Phone / Tablet launcher) */}
-      <section className="rounded-3xl bg-gradient-to-br from-[#EAF8F6] via-white to-[#FFFDF4] border border-[#20B5A7]/40 p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white border border-[#20B5A7]/30 text-[11px] font-extrabold text-[#116E67]">
-              {requiredPassedCount === 2 ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#20B5A7]" />
-              ) : (
-                <Play className="w-3.5 h-3.5 text-[#D97706]" />
-              )}
-              <span>
-                {requiredPassedCount === 2
-                  ? 'Оба обязательных уровня отмечены пройденными!'
-                  : `Отмечено обязательных уровней: ${requiredPassedCount} из 2`}
-              </span>
-            </div>
-            <h2 className="font-display font-extrabold text-xl text-[#263D45]">
-              Запусти всю игру с самого начала
-            </h2>
-            <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-              Игра откроется с главного меню, со всей твоей музыкой и вступлением! Проверь, удобно ли играть на компьютере, телефоне и планшете. Когда пройдёшь уровень — просто поставь галочку ниже.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="lesson4-launch-full-game-btn"
-              onClick={() => handleLaunchFullGame('desktop')}
-              className="btn-game btn-game-primary min-h-[48px] px-4 py-2.5 text-xs sm:text-sm inline-flex items-center gap-2"
-            >
-              <Monitor className="w-4 h-4" />
-              <span>Протестировать на компьютере</span>
-            </button>
-            <button
-              type="button"
-              data-testid="lesson4-launch-phone-preview-btn"
-              onClick={() => handleLaunchFullGame('phone')}
-              className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#263D45] hover:bg-[#1A2C32] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Smartphone className="w-4 h-4 text-[#4EE1D2]" />
-              <span>Протестировать на телефоне</span>
-            </button>
-            <button
-              type="button"
-              data-testid="lesson4-launch-tablet-preview-btn"
-              onClick={() => handleLaunchFullGame('tablet')}
-              className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-white hover:bg-[#EAF8F6] border border-[#20B5A7]/45 text-[#116E67] text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Tablet className="w-4 h-4" />
-              <span>Протестировать на планшете</span>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Screen Adaptation Task, Live 3-Device Mini-Previews & Touch Controls Settings */}
+      {/* 1. Background & Adaptation Task with Methodology + Mini-Preview Grid Directly Below */}
       <section
         data-testid="lesson4-adaptation-task"
         className="rounded-3xl bg-white border border-[#DFE9E7] p-5 sm:p-6 space-y-5"
       >
-        <div className="space-y-1.5 max-w-3xl">
-          <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-            Задача: адаптируй игру под компьютер, телефон и планшет
-          </h3>
+        <div className="space-y-2 max-w-3xl">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#EAF8F6] border border-[#20B5A7]/30 text-[11px] font-extrabold text-[#116E67]">
+            <Monitor className="w-3.5 h-3.5" />
+            <span>Задача 1 · Настрой фон и вид игры на разных экранах</span>
+          </div>
+          <h2 className="font-display font-extrabold text-xl text-[#263D45]">
+            Адаптируй игру под компьютер, телефон и планшет
+          </h2>
           <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-            <strong>Зачем это нужно?</strong> У игроков разные экраны: компьютер (16:9), вытянутый телефон (19.5:9) и планшет (4:3). Игровой мир нельзя растягивать, иначе герой станет плоским или вытянутым! Поэтому под экран подстраивается <strong>только задний фон</strong> — чётко, без размытия и повторного дублирования. Попробуй варианты ниже и сразу посмотри в мини-превью, как меняется игра.
+            <strong>Методология:</strong> у игроков разные экраны — широкий компьютер (16:9), вытянутый телефон (19.5:9) и высокий планшет (4:3). Игровой мир нельзя растягивать, иначе герой и платформы станут плоскими. И нельзя ставить вторую копию фона по бокам — тогда появляются двойные деревья и некрасивые швы.
+          </p>
+          <p className="text-xs font-extrabold text-[#116E67] bg-[#EAF8F6]/70 border border-[#20B5A7]/25 rounded-xl px-3.5 py-2">
+            Сейчас проходить уровни до конца не обязательно — просто выбери вид фона и посмотри в мини-превью ниже, чтобы игра везде смотрелась ровно и красиво!
           </p>
         </div>
 
-        {/* Part 1: Background & Start Screen Adaptation Controls */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {/* Background Fit */}
-          <div className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4 space-y-2.5">
-            <div className="text-xs font-extrabold text-[#263D45]">1. Задний фон в игре</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                data-testid="lesson4-adapt-bg-cover"
-                onClick={() => {
-                  soundFx.playClick();
-                  setAdaptPreviewScene('level');
-                  updateDisplayConfig({ backgroundFit: 'cover-bleed' });
-                }}
-                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
-                  displayCfg.backgroundFit === 'cover-bleed'
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                    : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
-                }`}
-              >
-                На весь экран без дыр
-              </button>
-              <button
-                type="button"
-                data-testid="lesson4-adapt-bg-margin"
-                onClick={() => {
-                  soundFx.playClick();
-                  setAdaptPreviewScene('level');
-                  updateDisplayConfig({ backgroundFit: 'soft-margin' });
-                }}
-                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
-                  displayCfg.backgroundFit === 'soft-margin'
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                    : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
-                }`}
-              >
-                С небольшим отступом
-              </button>
+        {/* Unified Background Adaptation Control: ONE simple choice for both start screen and gameplay */}
+        <div className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+              Выбери, как подстроить фон под телефон и планшет:
             </div>
-            {displayCfg.backgroundFit === 'soft-margin' && (
-              <div className="pt-1 space-y-1">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-[#4C656C]">
-                  <span>Размер отступа по краям</span>
-                  <span>{displayCfg.edgeMarginPct}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={8}
-                  step={1}
-                  value={displayCfg.edgeMarginPct}
-                  onChange={(e) => {
-                    setAdaptPreviewScene('level');
-                    updateDisplayConfig({ edgeMarginPct: Number(e.target.value) });
-                  }}
-                  className="w-full accent-[#20B5A7]"
-                />
-              </div>
-            )}
+            <span className="text-[11px] font-semibold text-[#5B737B]">
+              Герой, кнопки и предметы всегда остаются ровными
+            </span>
           </div>
 
-          {/* Start Screen Fit */}
-          <div className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4 space-y-2.5">
-            <div className="text-xs font-extrabold text-[#263D45]">2. Стартовая заставка</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                data-testid="lesson4-adapt-start-ambient"
-                onClick={() => {
-                  soundFx.playClick();
-                  setAdaptPreviewScene('menu');
-                  updateDisplayConfig({ startScreenFit: 'ambient-fill' });
-                }}
-                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
-                  displayCfg.startScreenFit === 'ambient-fill'
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                    : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
-                }`}
-              >
-                Формат 16:9 без обрезки
-              </button>
-              <button
-                type="button"
-                data-testid="lesson4-adapt-start-cover"
-                onClick={() => {
-                  soundFx.playClick();
-                  setAdaptPreviewScene('menu');
-                  updateDisplayConfig({ startScreenFit: 'cover-fill' });
-                }}
-                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
-                  displayCfg.startScreenFit === 'cover-fill'
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                    : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
-                }`}
-              >
-                На весь экран без дыр
-              </button>
-            </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              data-testid="lesson4-adapt-bg-cover"
+              onClick={() => {
+                soundFx.playClick();
+                setBgTouched(true);
+                updateDisplayConfig({
+                  backgroundFit: 'cover-bleed',
+                  startScreenFit: 'cover-fill',
+                });
+              }}
+              className={`min-h-[68px] px-4 py-3 rounded-2xl border-2 text-left cursor-pointer transition-colors ${
+                displayCfg.backgroundFit === 'cover-bleed'
+                  ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                  : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/50'
+              }`}
+            >
+              <div className="text-xs sm:text-sm font-extrabold">
+                1. Фон на весь экран
+              </div>
+              <div className="text-[11px] opacity-85 mt-0.5 leading-snug">
+                Фон тянется до самых краёв экрана без чёрных полос и дублей. Персонаж и предметы внутри не искажаются.
+              </div>
+            </button>
+
+            <button
+              type="button"
+              data-testid="lesson4-adapt-bg-margin"
+              onClick={() => {
+                soundFx.playClick();
+                setBgTouched(true);
+                updateDisplayConfig({
+                  backgroundFit: 'soft-margin',
+                  startScreenFit: 'ambient-fill',
+                  edgeMarginPct: Math.max(1, Math.min(5, displayCfg.edgeMarginPct || 2)),
+                });
+              }}
+              className={`min-h-[68px] px-4 py-3 rounded-2xl border-2 text-left cursor-pointer transition-colors ${
+                displayCfg.backgroundFit === 'soft-margin'
+                  ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                  : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/50'
+              }`}
+            >
+              <div className="text-xs sm:text-sm font-extrabold">
+                2. Маленькие отступы по краям
+              </div>
+              <div className="text-[11px] opacity-85 mt-0.5 leading-snug">
+                По краям экрана остаются аккуратные маленькие поля (1–5%). Весь кадр 16:9 виден целиком.
+              </div>
+            </button>
           </div>
+
+          {displayCfg.backgroundFit === 'soft-margin' && (
+            <div className="rounded-xl bg-white border border-[#DFE9E7] px-3.5 py-2.5 space-y-1.5 max-w-md">
+              <div className="flex items-center justify-between text-[11px] font-bold text-[#263D45]">
+                <span>Размер маленьких отступов по краям</span>
+                <span className="text-[#168E86] font-extrabold">
+                  {Math.max(1, Math.min(5, displayCfg.edgeMarginPct || 2))}%
+                </span>
+              </div>
+              <input
+                type="range"
+                data-testid="lesson4-adapt-margin-slider"
+                min={1}
+                max={5}
+                step={1}
+                value={Math.max(1, Math.min(5, displayCfg.edgeMarginPct || 2))}
+                onChange={(e) => {
+                  setBgTouched(true);
+                  updateDisplayConfig({ edgeMarginPct: Number(e.target.value) });
+                }}
+                className="w-full accent-[#20B5A7]"
+              />
+            </div>
+          )}
         </div>
 
-        {/* Live 3-Device Mini-Preview Grid (PC, Phone, Tablet) */}
+        {/* Live 3-Device Mini-Preview Grid DIRECTLY beneath the task */}
         <Lesson4AdaptationPreviewGrid
           project={project}
           displayCfg={displayCfg}
@@ -445,57 +465,126 @@ export function Lesson4PlaytestStep({
           onLaunchDevice={handleLaunchFullGame}
         />
 
-        {/* Part 2: Touch Controls Customization with Explanation & Live Phone Preview */}
-        <div
+        {/* Start Screen Quick Edit Card */}
+        {onOpenStartScreenEditor && (
+          <div className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Home className="w-4 h-4 text-[#168E86] shrink-0" />
+              <span className="text-xs font-semibold text-[#4C656C]">
+                Стартовый экран: <strong className="text-[#263D45]">{project.runnerGame.startScreen.title || 'Моя игра'}</strong> — если кнопка или заголовок сдвинулись, можно быстро поправить.
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="lesson4-edit-start-screen-btn"
+              onClick={() => {
+                soundFx.playClick();
+                onOpenStartScreenEditor();
+              }}
+              className="min-h-[38px] px-3.5 rounded-xl border border-[#DFE9E7] bg-white hover:bg-[#EAF8F6] hover:border-[#20B5A7]/50 text-xs font-extrabold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Wrench className="w-3.5 h-3.5 text-[#168E86]" />
+              <span>Исправить стартовый экран</span>
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* 2. Touch Buttons Task + Two Layout Options + Methodology & Quiz */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-playtest-stage-adaptation"
+        unlocked={touchSectionUnlocked}
+        completed={quizAnsweredCorrect && displayCfg.touchControlsEnabled}
+        lockHint="Сначала попробуй настройки фона или отметь одно из мини-превью выше — тогда откроется настройка сенсорных кнопок!"
+      >
+        <section
           data-testid="lesson4-touch-settings-panel"
-          className="rounded-2xl bg-[#F8FBFA] border border-[#DFE9E7] p-4 sm:p-5 space-y-4"
+          className="rounded-3xl bg-white border border-[#DFE9E7] p-5 sm:p-6 space-y-5"
         >
-          <div className="space-y-1 max-w-3xl">
-            <h4 className="font-display font-extrabold text-base text-[#263D45]">
-              3. Настройки кнопок для телефона и планшета
-            </h4>
-            <p className="text-xs text-[#4C656C] leading-relaxed">
-              <strong>Для чего это нужно?</strong> Разным игрокам удобно держать телефон по-разному: правшам обычно легче бегать левым пальцем и прыгать правым, а левшам — наоборот. Размер и прозрачность помогают, чтобы кнопки легко нажимались и при этом не закрывали героя, врагов и ловушки.
-            </p>
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#FFF7ED] border border-[#F28C69]/40 text-[11px] font-extrabold text-[#9B3B1E]">
+                <Gamepad2 className="w-3.5 h-3.5" />
+                <span>Задача 2 · Кнопки для сенсорного экрана</span>
+              </div>
+              <h3 className="font-display font-extrabold text-lg text-[#263D45]">
+                А теперь добавь кнопки в игру, чтобы в неё можно было играть на сенсорном экране!
+              </h3>
+              <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
+                На телефоне и планшете нет клавиатуры. Включи сенсорные кнопки и выбери один из двух удобных вариантов расположения — они появятся только во время игры (на заставке они мешать не будут).
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="lesson4-toggle-touch-controls-btn"
+              onClick={() => {
+                soundFx.playSuccess();
+                updateDisplayConfig({ touchControlsEnabled: !displayCfg.touchControlsEnabled });
+              }}
+              className={`min-h-[44px] px-4 py-2 rounded-2xl border text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer shrink-0 transition-colors ${
+                displayCfg.touchControlsEnabled
+                  ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                  : 'bg-[#20B5A7] border-[#20B5A7] text-white'
+              }`}
+            >
+              {displayCfg.touchControlsEnabled ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-[#20B5A7]" />
+                  <span>Кнопки добавлены в игру</span>
+                </>
+              ) : (
+                <>
+                  <Smartphone className="w-4 h-4" />
+                  <span>Добавить кнопки в игру</span>
+                </>
+              )}
+            </button>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-center">
-            <div className="space-y-3.5">
-              {/* Side */}
+            <div className="space-y-4">
+              {/* Two Layout Variants */}
               <div className="space-y-1.5">
                 <div className="text-xs font-extrabold text-[#263D45]">
-                  Где находятся кнопки движения ← →?
+                  Выбери один из двух вариантов расположения:
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     data-testid="lesson4-adapt-touch-left"
                     onClick={() => {
                       soundFx.playClick();
-                      updateDisplayConfig({ touchMoveSide: 'left' });
+                      updateDisplayConfig({ touchMoveSide: 'left', touchControlsEnabled: true });
                     }}
-                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                    className={`min-h-[60px] px-3.5 py-2.5 rounded-2xl border text-left cursor-pointer transition-colors ${
                       displayCfg.touchMoveSide === 'left'
                         ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                        : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/50'
                     }`}
                   >
-                    ← → слева (стандарт)
+                    <div className="text-xs font-extrabold">Вариант 1 · Стандарт</div>
+                    <div className="text-[11px] opacity-85 mt-0.5">
+                      ← → слева, Атака и Прыжок справа
+                    </div>
                   </button>
                   <button
                     type="button"
                     data-testid="lesson4-adapt-touch-right"
                     onClick={() => {
                       soundFx.playClick();
-                      updateDisplayConfig({ touchMoveSide: 'right' });
+                      updateDisplayConfig({ touchMoveSide: 'right', touchControlsEnabled: true });
                     }}
-                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                    className={`min-h-[60px] px-3.5 py-2.5 rounded-2xl border text-left cursor-pointer transition-colors ${
                       displayCfg.touchMoveSide === 'right'
                         ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                        : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/50'
                     }`}
                   >
-                    ← → справа (зеркально)
+                    <div className="text-xs font-extrabold">Вариант 2 · Зеркальный</div>
+                    <div className="text-[11px] opacity-85 mt-0.5">
+                      Атака слева, ← → и Прыжок справа
+                    </div>
                   </button>
                 </div>
               </div>
@@ -518,7 +607,7 @@ export function Lesson4PlaytestStep({
                         className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
                           active
                             ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                            : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                            : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
                         }`}
                       >
                         <div className="text-xs font-extrabold">{opt.label}</div>
@@ -547,7 +636,7 @@ export function Lesson4PlaytestStep({
                         className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
                           active
                             ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                            : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
+                            : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/50'
                         }`}
                       >
                         <div className="text-xs font-extrabold">{opt.label}</div>
@@ -557,190 +646,327 @@ export function Lesson4PlaytestStep({
                   })}
                 </div>
               </div>
-
-              <div className="text-[11px] text-[#667D82] leading-snug">
-                Все настройки экрана и кнопок сохраняются в проекте, превью и итоговом HTML-файле.
-              </div>
             </div>
 
             <TouchButtonsLivePreview project={project} displayCfg={displayCfg} />
           </div>
-        </div>
 
-        {/* Self-check checklist */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-          {LESSON4_ADAPTATION_CHECKLIST.map((item) => {
-            const checked = adaptationChecked.includes(item.id);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => toggleAdaptationCheck(item.id)}
-                className={`min-h-[42px] px-3 py-2 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
-                  checked
-                    ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                    : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/50'
-                }`}
-              >
-                {checked ? (
-                  <CheckSquare className="w-4 h-4 text-[#20B5A7] shrink-0" />
-                ) : (
-                  <Square className="w-4 h-4 text-[#9AAEB2] shrink-0" />
-                )}
-                <span className="text-xs font-semibold leading-snug">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Start Screen Quick Edit Card */}
-      <section className="rounded-2xl bg-white border border-[#DFE9E7] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-[#EAF8F6] text-[#168E86] flex items-center justify-center shrink-0">
-            <Home className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-sm font-extrabold text-[#263D45] truncate">
-              Стартовый экран: {project.runnerGame.startScreen.title || 'Моя игра'}
-            </div>
-            <div className="text-xs text-[#5B737B]">
-              Если кнопка «Начать» или заголовок смотрятся неровно — можно быстро поправить.
-            </div>
-          </div>
-        </div>
-        {onOpenStartScreenEditor && (
-          <button
-            type="button"
-            data-testid="lesson4-edit-start-screen-btn"
-            onClick={() => {
-              soundFx.playClick();
-              onOpenStartScreenEditor();
-            }}
-            className="min-h-[40px] px-4 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EAF8F6] hover:border-[#20B5A7]/50 text-xs font-extrabold text-[#263D45] inline-flex items-center gap-1.5 cursor-pointer"
+          {/* Methodology Explanation + Child Question: Why NOT top or middle? */}
+          <div
+            data-testid="lesson4-touch-position-quiz"
+            className="rounded-2xl bg-[#FAF9FE] border border-[#9679DD]/40 p-4 space-y-3"
           >
-            <Wrench className="w-3.5 h-3.5 text-[#168E86]" />
-            <span>Исправить стартовый экран</span>
-          </button>
-        )}
-      </section>
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#4B3687]">
+                <HelpCircle className="w-4 h-4 text-[#6E52B8]" />
+                <span>Почему кнопки стоят внизу по углам, а не сверху и не посередине?</span>
+              </div>
+              <p className="text-xs text-[#4C656C] leading-relaxed">
+                Когда человек держит телефон двумя руками, его большие пальцы сами ложатся в нижние углы экрана. Сверху до кнопок трудно дотянуться (там обычно сердечки и счёт), а если поставить их посередине — пальцы закроют героя, врагов и платформы!
+              </p>
+            </div>
 
-      {/* Created Levels Checklist & Quick Fix Cards */}
-      <div className={`grid grid-cols-1 ${hasL3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-4`}>
-        {levelCards.map(({ idx, label, role, optional, done, level, editedNote }) => {
-          const sawEngineWin = Boolean(engineHintLevel[idx]);
-          return (
-            <section
-              key={idx}
-              data-testid={`lesson4-level-card-${idx + 1}`}
-              className={`rounded-3xl bg-white border p-5 flex flex-col justify-between gap-4 ${
-                done
-                  ? 'border-[#20B5A7]/60'
-                  : optional
-                    ? 'border-dashed border-[#9679DD]/50'
-                    : 'border-[#DFE9E7]'
-              }`}
-            >
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span
-                    className={`px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 ${
-                      optional
-                        ? 'bg-[#EFEAFB] text-[#4B3687]'
-                        : 'bg-[#EAF8F6] text-[#116E67]'
+            <div className="text-xs font-extrabold text-[#263D45]">
+              Ответь на вопрос: {LESSON4_TOUCH_PLACEMENT_QUESTION.question}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {LESSON4_TOUCH_PLACEMENT_QUESTION.options.map((opt) => {
+                const selected = l4.touchPlacementAnswer === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`lesson4-touch-quiz-${opt.id}`}
+                    onClick={() => handleSelectTouchQuizAnswer(opt.id, opt.correct)}
+                    className={`rounded-xl border p-3 text-left text-xs font-semibold leading-snug cursor-pointer transition-colors ${
+                      selected
+                        ? opt.correct
+                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                          : 'bg-[#FFF5F0] border-[#F28C69] text-[#9B3B1E]'
+                        : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#9679DD]/60'
                     }`}
                   >
-                    {optional && <Crown className="w-3 h-3" />}
-                    <span>{optional ? 'Бонус +5 киберонов' : 'Обязательно'}</span>
-                  </span>
-                  {done && (
-                    <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#116E67]">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Отмечено</span>
-                    </span>
-                  )}
-                </div>
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
 
-                <div>
-                  <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-                    {label} · {level?.name || label}
-                  </h3>
-                  <p className="text-xs text-[#4C656C] mt-0.5">{role}</p>
-                </div>
+            {selectedQuizOpt && (
+              <div
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold ${
+                  selectedQuizOpt.correct
+                    ? 'bg-[#EAF8F6] text-[#116E67] border border-[#20B5A7]/35'
+                    : 'bg-[#FFF5F0] text-[#9B3B1E] border border-[#F28C69]/45'
+                }`}
+              >
+                {selectedQuizOpt.feedback}
+              </div>
+            )}
+          </div>
+        </section>
+      </Lesson3SequentialStage>
 
-                {/* Manual Self-Check Toggle (NEVER blocked by engine detection!) */}
+      {/* 3. Fullscreen Preview Launcher with Docked Task Panel Inside Preview */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-playtest-stage-fullscreen"
+        unlocked={fullscreenSectionUnlocked}
+        completed={allDevicesChecked}
+        lockHint="Ответь на вопрос про расположение кнопок выше — и откроется проверка на весь экран!"
+      >
+        <section className="rounded-3xl bg-gradient-to-br from-[#EAF8F6] via-white to-[#FFFDF4] border border-[#20B5A7]/40 p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white border border-[#20B5A7]/30 text-[11px] font-extrabold text-[#116E67]">
+                <Maximize2 className="w-3.5 h-3.5 text-[#20B5A7]" />
+                <span>Задача 3 · Проверка на весь экран</span>
+              </div>
+              <h3 className="font-display font-extrabold text-xl text-[#263D45]">
+                Открой игру на весь экран и проверь все устройства
+              </h3>
+              <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
+                Справа внутри полноэкранного окна появится список задач: переключай сверху <strong>Компьютер → Телефон → Планшет</strong> и ставь галочки, всё ли ровно работает и удобно ли нажимать кнопки. Когда пройдёшь оба уровня и всё отметишь — прямо там откроется кнопка <strong>«Далее на шаг 6»</strong>!
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="lesson4-launch-full-game-btn"
+                onClick={() => handleLaunchFullGame('desktop')}
+                className="btn-game btn-game-primary min-h-[48px] px-4 py-2.5 text-xs sm:text-sm inline-flex items-center gap-2"
+              >
+                <Maximize2 className="w-4 h-4" />
+                <span>Проверить на весь экран</span>
+              </button>
+              <button
+                type="button"
+                data-testid="lesson4-launch-phone-preview-btn"
+                onClick={() => handleLaunchFullGame('phone')}
+                className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#263D45] hover:bg-[#1A2C32] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Smartphone className="w-4 h-4 text-[#4EE1D2]" />
+                <span>Телефон</span>
+              </button>
+              <button
+                type="button"
+                data-testid="lesson4-launch-tablet-preview-btn"
+                onClick={() => handleLaunchFullGame('tablet')}
+                className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-white hover:bg-[#EAF8F6] border border-[#20B5A7]/45 text-[#116E67] text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Tablet className="w-4 h-4" />
+                <span>Планшет</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Quick mirror of the adaptation self-check checklist on the step page */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+            {LESSON4_ADAPTATION_CHECKLIST.map((item) => {
+              const checked = adaptationChecked.includes(item.id);
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  data-testid={`lesson4-manual-check-level-${idx + 1}`}
-                  onClick={() => toggleManualPass(idx)}
-                  className={`w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-colors ${
-                    done
+                  onClick={() => toggleAdaptationCheck(item.id)}
+                  className={`min-h-[42px] px-3 py-2 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer transition-colors ${
+                    checked
                       ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                      : 'bg-[#FFFDF4] border-[#F3C54A]/70 text-[#4C3A0D] hover:border-[#20B5A7]'
+                      : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/50'
                   }`}
                 >
-                  {done ? (
-                    <CheckSquare className="w-5 h-5 text-[#20B5A7] shrink-0" />
+                  {checked ? (
+                    <CheckSquare className="w-4 h-4 text-[#20B5A7] shrink-0" />
                   ) : (
-                    <Square className="w-5 h-5 text-[#9AAEB2] shrink-0" />
+                    <Square className="w-4 h-4 text-[#9AAEB2] shrink-0" />
                   )}
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold leading-snug">
-                      {done ? 'Я прошёл(а) этот уровень ✓' : 'Отметить: я прошёл(а) уровень'}
+                  <span className="text-xs font-semibold leading-snug">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </Lesson3SequentialStage>
+
+      {/* 4. Two Core Levels Playability Check + Mandatory Final Confirmation */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display font-extrabold text-lg text-[#263D45]">
+              Проверка 2 уровней на проходимость ({requiredPassedCount} из 2)
+            </h3>
+            <p className="text-xs text-[#4C656C]">
+              Базовая игра состоит из 2 уровней. Пройди оба и обязательно отметь ниже, что игру можно пройти до конца.
+            </p>
+          </div>
+          {!hasL3 && (
+            <span className="text-[11px] font-bold text-[#6E52B8] bg-[#FAF9FE] border border-dashed border-[#9679DD]/45 px-3 py-1 rounded-xl">
+              Уровень 3 с боссом — необязательное дополнение на шаге 3 (доп.)
+            </span>
+          )}
+        </div>
+
+        <div className={`grid grid-cols-1 ${hasL3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-4`}>
+          {levelCards.map(({ idx, label, role, optional, done, level, editedNote }) => {
+            const sawEngineWin = Boolean(engineHintLevel[idx]);
+            const cardUnlocked =
+              idx === 0
+                ? true
+                : idx === 1
+                  ? l1Done || l2Done
+                  : l2Done || l3Done;
+            const cardLockHint =
+              idx === 1
+                ? 'Сначала отметь Уровень 1 пройденным — откроется Уровень 2.'
+                : 'Сначала отметь Уровень 2 пройденным — откроется дополнительный Уровень 3.';
+            return (
+              <Lesson3SequentialStage
+                key={idx}
+                subtleLocked
+                testId={`lesson4-level-stage-${idx + 1}`}
+                unlocked={cardUnlocked}
+                completed={done}
+                lockHint={cardLockHint}
+              >
+                <section
+                  data-testid={`lesson4-level-card-${idx + 1}`}
+                  className={`h-full rounded-3xl bg-white border p-5 flex flex-col justify-between gap-4 ${
+                    done
+                      ? 'border-[#20B5A7]/60'
+                      : optional
+                        ? 'border-dashed border-[#9679DD]/50'
+                        : 'border-[#DFE9E7]'
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 ${
+                          optional
+                            ? 'bg-[#EFEAFB] text-[#4B3687]'
+                            : 'bg-[#EAF8F6] text-[#116E67]'
+                        }`}
+                      >
+                        {optional && <Crown className="w-3 h-3" />}
+                        <span>{optional ? 'Бонус +5 киберонов' : 'Обязательно'}</span>
+                      </span>
+                      {done && (
+                        <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#116E67]">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Отмечено</span>
+                        </span>
+                      )}
                     </div>
-                    {optional && !done && (
-                      <div className="text-[10px] font-bold text-[#6E52B8] inline-flex items-center gap-1 mt-0.5">
-                        <Coins className="w-3 h-3" />
-                        <span>Открой +5 бонусных киберонов!</span>
+
+                    <div>
+                      <h4 className="font-display font-extrabold text-lg text-[#263D45]">
+                        {label} · {level?.name || label}
+                      </h4>
+                      <p className="text-xs text-[#4C656C] mt-0.5">{role}</p>
+                    </div>
+
+                    {/* Manual Self-Check Toggle */}
+                    <button
+                      type="button"
+                      data-testid={`lesson4-manual-check-level-${idx + 1}`}
+                      onClick={() => toggleManualPass(idx)}
+                      className={`w-full min-h-[50px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center gap-3 cursor-pointer transition-colors ${
+                        done
+                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+                          : 'bg-[#FFFDF4] border-[#F3C54A]/70 text-[#4C3A0D] hover:border-[#20B5A7]'
+                      }`}
+                    >
+                      {done ? (
+                        <CheckSquare className="w-5 h-5 text-[#20B5A7] shrink-0" />
+                      ) : (
+                        <Square className="w-5 h-5 text-[#9AAEB2] shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold leading-snug">
+                          {done ? 'Я прошёл(а) этот уровень ✓' : 'Отметить: я прошёл(а) уровень'}
+                        </div>
+                        {optional && !done && (
+                          <div className="text-[10px] font-bold text-[#6E52B8] inline-flex items-center gap-1 mt-0.5">
+                            <Coins className="w-3 h-3" />
+                            <span>Открой +5 бонусных киберонов!</span>
+                          </div>
+                        )}
+                      </div>
+                    </button>
+
+                    {sawEngineWin && !done && (
+                      <div className="text-[11px] font-bold text-[#116E67] bg-[#EAF8F6] rounded-xl px-3 py-1.5">
+                        Мы заметили победу! Нажми на галочку выше, чтобы засчитать уровень.
+                      </div>
+                    )}
+
+                    {editedNote && done && (
+                      <div className="text-[11px] text-[#7D5700] bg-[#FFF9E8] rounded-xl px-3 py-1.5">
+                        Ты редактировал(а) уровень после отметки — при желании пробеги ещё раз.
                       </div>
                     )}
                   </div>
-                </button>
 
-                {sawEngineWin && !done && (
-                  <div className="text-[11px] font-bold text-[#116E67] bg-[#EAF8F6] rounded-xl px-3 py-1.5">
-                    Мы заметили победу! Нажми на галочку выше, чтобы засчитать уровень.
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      data-testid={`lesson4-edit-level-${idx + 1}-btn`}
+                      disabled={!level}
+                      onClick={() => {
+                        soundFx.playClick();
+                        setEditorLevelIdx(idx);
+                      }}
+                      className="flex-1 min-w-[130px] min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EAF8F6] hover:border-[#20B5A7]/50 text-xs font-extrabold text-[#263D45] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                    >
+                      <Wrench className="w-3.5 h-3.5 text-[#168E86]" />
+                      <span>Исправить</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`lesson4-test-level-${idx + 1}-btn`}
+                      disabled={!level}
+                      onClick={() => handleLaunchSingleLevel(idx, 'desktop')}
+                      className="flex-1 min-w-[130px] min-h-[42px] px-3 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#19998D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Открыть уровень</span>
+                    </button>
                   </div>
-                )}
+                </section>
+              </Lesson3SequentialStage>
+            );
+          })}
+        </div>
 
-                {editedNote && done && (
-                  <div className="text-[11px] text-[#7D5700] bg-[#FFF9E8] rounded-xl px-3 py-1.5">
-                    Ты редактировал(а) уровень после отметки — при желании пробеги ещё раз.
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  data-testid={`lesson4-edit-level-${idx + 1}-btn`}
-                  disabled={!level}
-                  onClick={() => {
-                    soundFx.playClick();
-                    setEditorLevelIdx(idx);
-                  }}
-                  className="flex-1 min-w-[130px] min-h-[42px] px-3 py-2 rounded-xl border border-[#DFE9E7] bg-[#F8FBFA] hover:bg-[#EAF8F6] hover:border-[#20B5A7]/50 text-xs font-extrabold text-[#263D45] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
-                >
-                  <Wrench className="w-3.5 h-3.5 text-[#168E86]" />
-                  <span>Исправить</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid={`lesson4-test-level-${idx + 1}-btn`}
-                  disabled={!level}
-                  onClick={() => handleLaunchSingleLevel(idx, 'desktop')}
-                  className="flex-1 min-w-[130px] min-h-[42px] px-3 py-2 rounded-xl bg-[#20B5A7] hover:bg-[#19998D] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Открыть уровень</span>
-                </button>
-              </div>
-            </section>
-          );
-        })}
+        {/* Mandatory Explicit Confirmation: Game Works & Can Be Completed to the End */}
+        <button
+          type="button"
+          data-testid="lesson4-confirm-game-completable"
+          onClick={toggleFullGameConfirmed}
+          className={`w-full rounded-2xl border-2 p-4 text-left flex items-center gap-3.5 cursor-pointer transition-colors ${
+            fullGameConfirmed
+              ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
+              : 'bg-[#FFFDF4] border-[#F3C54A] text-[#4C3A0D] hover:border-[#20B5A7]'
+          }`}
+        >
+          {fullGameConfirmed ? (
+            <CheckSquare className="w-6 h-6 text-[#20B5A7] shrink-0" />
+          ) : (
+            <Square className="w-6 h-6 text-[#9AAEB2] shrink-0" />
+          )}
+          <div className="space-y-0.5">
+            <div className="text-sm font-display font-extrabold">
+              Подтверждаю: игра работает, и её можно пройти до конца!
+            </div>
+            <div className="text-xs opacity-85">
+              Обязательная отметка тестировщика: я проверил(а) оба уровня и убедился(лась), что нет тупиков и игра доходит до победы.
+            </div>
+          </div>
+        </button>
       </div>
 
-      {/* Device Playtest Frame Modal */}
+      {/* Device Playtest Frame Modal with Docked Side Task Panel */}
       {previewSession && (
         <DevicePlaytestFrame
           key={`${previewSession.mode}-${previewSession.levelIdx}-${previewSession.nonce}`}
@@ -756,7 +982,149 @@ export function Lesson4PlaytestStep({
           }
           onClose={() => setPreviewSession(null)}
           onEngineSnapshot={handleEngineSnapshot}
+          onDeviceChange={recordTestedDevice}
           onChangeTouchMoveSide={(side) => updateDisplayConfig({ touchMoveSide: side })}
+          taskPanel={({ device, close }) => (
+            <div className="space-y-3.5 text-white" data-testid="lesson4-fullscreen-task-panel">
+              <div className="space-y-1">
+                <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#4EE1D2]">
+                  Задача проверки
+                </div>
+                <h4 className="font-display font-extrabold text-sm sm:text-base leading-snug">
+                  Переключай экраны и ставь галочки
+                </h4>
+                <p className="text-[11px] text-white/75 leading-relaxed">
+                  Переключай форматы сверху: <strong>Компьютер → Телефон → Планшет</strong>. Проверь, что фон без дублей, а кнопки удобные!
+                </p>
+              </div>
+
+              {/* Visited devices pills */}
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  { id: 'desktop' as const, label: 'ПК', icon: Monitor },
+                  { id: 'phone' as const, label: 'Телефон', icon: Smartphone },
+                  { id: 'tablet' as const, label: 'Планшет', icon: Tablet },
+                ]).map((d) => {
+                  const Icon = d.icon;
+                  const seen = testedDevices.includes(d.id) || device === d.id;
+                  return (
+                    <span
+                      key={d.id}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-extrabold border ${
+                        seen
+                          ? 'bg-[#20B5A7]/25 border-[#4EE1D2]/60 text-[#B8F5ED]'
+                          : 'bg-white/5 border-white/15 text-white/55'
+                      }`}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span>{d.label}</span>
+                    </span>
+                  );
+                })}
+              </div>
+
+              {/* Interactive Checklist right inside Fullscreen Preview */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold text-white/80">1. Проверка экранов:</div>
+                {([
+                  { id: DEVICE_CHECK_IDS.desktop, label: 'На компьютере всё ровно' },
+                  { id: DEVICE_CHECK_IDS.phone, label: 'На телефоне фон без дублей, кнопки удобны' },
+                  { id: DEVICE_CHECK_IDS.tablet, label: 'На планшете ничего не растянуто' },
+                  { id: 'touch-side-tested', label: 'Управлять удобно и ничего не мешает' },
+                ]).map((item) => {
+                  const checked = adaptationChecked.includes(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`fullscreen-check-${item.id}`}
+                      onClick={() => toggleAdaptationCheck(item.id)}
+                      className={`w-full px-2.5 py-2 rounded-xl border text-left flex items-start gap-2 cursor-pointer transition-colors ${
+                        checked
+                          ? 'bg-[#20B5A7]/25 border-[#4EE1D2]/70 text-white'
+                          : 'bg-white/5 border-white/15 text-white/80 hover:bg-white/10'
+                      }`}
+                    >
+                      {checked ? (
+                        <CheckSquare className="w-4 h-4 text-[#4EE1D2] shrink-0 mt-0.5" />
+                      ) : (
+                        <Square className="w-4 h-4 text-white/45 shrink-0 mt-0.5" />
+                      )}
+                      <span className="text-[11px] font-semibold leading-snug">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold text-white/80">2. Проходимость уровней:</div>
+                <button
+                  type="button"
+                  onClick={() => toggleManualPass(0)}
+                  className={`w-full px-2.5 py-2 rounded-xl border text-left flex items-center gap-2 cursor-pointer ${
+                    l1Done
+                      ? 'bg-[#20B5A7]/25 border-[#4EE1D2]/70 text-white'
+                      : 'bg-white/5 border-white/15 text-white/80 hover:bg-white/10'
+                  }`}
+                >
+                  {l1Done ? <CheckSquare className="w-4 h-4 text-[#4EE1D2] shrink-0" /> : <Square className="w-4 h-4 text-white/45 shrink-0" />}
+                  <span className="text-[11px] font-semibold">Уровень 1 проходится</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleManualPass(1)}
+                  className={`w-full px-2.5 py-2 rounded-xl border text-left flex items-center gap-2 cursor-pointer ${
+                    l2Done
+                      ? 'bg-[#20B5A7]/25 border-[#4EE1D2]/70 text-white'
+                      : 'bg-white/5 border-white/15 text-white/80 hover:bg-white/10'
+                  }`}
+                >
+                  {l2Done ? <CheckSquare className="w-4 h-4 text-[#4EE1D2] shrink-0" /> : <Square className="w-4 h-4 text-white/45 shrink-0" />}
+                  <span className="text-[11px] font-semibold">Уровень 2 проходится</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleFullGameConfirmed}
+                  className={`w-full px-2.5 py-2 rounded-xl border text-left flex items-start gap-2 cursor-pointer ${
+                    fullGameConfirmed
+                      ? 'bg-[#20B5A7]/25 border-[#4EE1D2]/70 text-white'
+                      : 'bg-[#F3C54A]/15 border-[#F3C54A]/50 text-[#FFF3C4] hover:bg-[#F3C54A]/25'
+                  }`}
+                >
+                  {fullGameConfirmed ? <CheckSquare className="w-4 h-4 text-[#4EE1D2] shrink-0 mt-0.5" /> : <Square className="w-4 h-4 text-[#F3C54A] shrink-0 mt-0.5" />}
+                  <span className="text-[11px] font-bold leading-snug">
+                    Игра работает и проходится до конца!
+                  </span>
+                </button>
+              </div>
+
+              <div className="pt-2 border-t border-white/12 space-y-2">
+                <button
+                  type="button"
+                  data-testid="lesson4-fullscreen-next-step6-btn"
+                  disabled={!canGoToStep6FromOverlay}
+                  onClick={() => {
+                    soundFx.playSuccess();
+                    close();
+                    onGoToStepId?.('m4-s5-poster');
+                  }}
+                  className={`w-full min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all ${
+                    canGoToStep6FromOverlay
+                      ? 'bg-[#20B5A7] hover:bg-[#19998D] text-white cursor-pointer shadow-lg'
+                      : 'bg-white/10 text-white/40 cursor-not-allowed'
+                  }`}
+                >
+                  <span>Далее на шаг 6</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                {!canGoToStep6FromOverlay && (
+                  <p className="text-[10px] text-white/55 text-center leading-snug">
+                    Отметь все пункты выше, чтобы перейти к афише (шаг 6).
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
         />
       )}
 

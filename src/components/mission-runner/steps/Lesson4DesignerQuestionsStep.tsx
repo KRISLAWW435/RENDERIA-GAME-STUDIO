@@ -11,6 +11,7 @@ import {
 } from '../../../data/lesson4Config';
 import type { Lesson4DesignerAnswers, Project } from '../../../types/project';
 import { soundFx } from '../../../utils/soundFx';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
 
 interface Lesson4DesignerQuestionsStepProps {
   project: Project;
@@ -125,7 +126,15 @@ export function Lesson4DesignerQuestionsStep({
       {/* 2 Quick Warm-up Mini-Questions */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {renderMiniQuestion(1, LESSON4_DESIGNER_MINI_Q1, 'miniQ1Choice')}
-        {renderMiniQuestion(2, LESSON4_DESIGNER_MINI_Q2, 'miniQ2Choice')}
+        <Lesson3SequentialStage
+          subtleLocked
+          testId="lesson4-designer-stage-mini-q2"
+          unlocked={summary.miniQ1Correct || summary.miniQ2Correct}
+          completed={summary.miniQ2Correct}
+          lockHint="Сначала правильно ответь на Разминку 1 — тогда откроется второй вопрос!"
+        >
+          {renderMiniQuestion(2, LESSON4_DESIGNER_MINI_Q2, 'miniQ2Choice')}
+        </Lesson3SequentialStage>
       </div>
 
       {/* Optional reminder from Step 4 Experiment ("no design") */}
@@ -157,6 +166,16 @@ export function Lesson4DesignerQuestionsStep({
       )}
 
       {/* Written Reflection Cards */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-designer-stage-written"
+        unlocked={
+          (summary.miniQ1Correct && summary.miniQ2Correct) ||
+          summary.writtenCompleted > 0
+        }
+        completed={summary.writtenCompleted === summary.writtenTotal}
+        lockHint="Сначала ответь правильно на оба вопроса разминки — тогда откроются письменные вопросы!"
+      >
       <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-5">
         <div className="flex items-start gap-2.5">
           <Sparkles className="w-5 h-5 text-[#20B5A7] shrink-0 mt-0.5" />
@@ -171,13 +190,28 @@ export function Lesson4DesignerQuestionsStep({
         </div>
 
         <div className="space-y-4">
-          {LESSON4_DESIGNER_WRITTEN_FIELDS.map((field) => {
+          {LESSON4_DESIGNER_WRITTEN_FIELDS.map((field, idx) => {
             const value = ans[field.key] || '';
             const trimmedLen = value.trim().length;
             const done = trimmedLen >= field.minChars;
+            const prevField = idx > 0 ? LESSON4_DESIGNER_WRITTEN_FIELDS[idx - 1] : null;
+            const prevDone = prevField
+              ? (ans[prevField.key] || '').trim().length >= prevField.minChars
+              : true;
+            const fieldUnlocked =
+              idx === 0 ||
+              prevDone ||
+              trimmedLen > 0;
             return (
-              <div
+              <Lesson3SequentialStage
                 key={field.key}
+                subtleLocked
+                testId={`lesson4-designer-stage-${field.key}`}
+                unlocked={fieldUnlocked}
+                completed={done}
+                lockHint={`Сначала напиши ответ на вопрос ${idx} выше — тогда откроется этот вопрос!`}
+              >
+              <div
                 className={`rounded-2xl border p-4 space-y-2 transition-colors ${
                   done ? 'bg-[#F6FCFB] border-[#20B5A7]/45' : 'bg-[#F8FBFA] border-[#DFE9E7]'
                 }`}
@@ -208,11 +242,19 @@ export function Lesson4DesignerQuestionsStep({
                 />
                 <div className="text-[11px] text-[#667D82]">{field.hint}</div>
               </div>
+              </Lesson3SequentialStage>
             );
           })}
         </div>
 
         {/* Self-rated difficulty 1-5 */}
+        <Lesson3SequentialStage
+          subtleLocked
+          testId="lesson4-designer-stage-rating"
+          unlocked={summary.writtenCompleted === summary.writtenTotal || summary.difficultyRated}
+          completed={summary.difficultyRated}
+          lockHint="Ответь на все 5 вопросов выше — тогда откроется итоговая оценка сложности!"
+        >
         <div className="rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/55 p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
@@ -245,7 +287,9 @@ export function Lesson4DesignerQuestionsStep({
             })}
           </div>
         </div>
+        </Lesson3SequentialStage>
       </section>
+      </Lesson3SequentialStage>
     </div>
   );
 }

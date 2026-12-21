@@ -103,11 +103,12 @@ export const LESSON4_FEEDBACK_MOOD_LABELS: Record<string, string> = Object.fromE
 
 export const DEFAULT_RUNNER_DISPLAY_CONFIG: Required<RunnerDisplayConfig> = {
   backgroundFit: 'cover-bleed',
-  startScreenFit: 'ambient-fill',
+  startScreenFit: 'cover-fill',
   edgeMarginPct: 2,
   touchMoveSide: 'left',
   touchButtonScale: 'normal',
   touchButtonOpacity: 'medium',
+  touchControlsEnabled: true,
 };
 
 export function normalizeRunnerDisplayConfig(raw?: RunnerDisplayConfig): Required<RunnerDisplayConfig> {
@@ -116,13 +117,22 @@ export function normalizeRunnerDisplayConfig(raw?: RunnerDisplayConfig): Require
     : DEFAULT_RUNNER_DISPLAY_CONFIG.edgeMarginPct;
   const scaleRaw = raw?.touchButtonScale;
   const opacityRaw = raw?.touchButtonOpacity;
+  const isSoftMargin = raw?.backgroundFit === 'soft-margin';
   return {
-    backgroundFit: raw?.backgroundFit === 'soft-margin' ? 'soft-margin' : 'cover-bleed',
-    startScreenFit: raw?.startScreenFit === 'cover-fill' ? 'cover-fill' : 'ambient-fill',
-    edgeMarginPct: Math.max(0, Math.min(8, Math.round(marginRaw))),
+    backgroundFit: isSoftMargin ? 'soft-margin' : 'cover-bleed',
+    startScreenFit:
+      raw?.startScreenFit === 'ambient-fill'
+        ? 'ambient-fill'
+        : raw?.startScreenFit === 'cover-fill'
+          ? 'cover-fill'
+          : isSoftMargin
+            ? 'ambient-fill'
+            : 'cover-fill',
+    edgeMarginPct: Math.max(1, Math.min(5, Math.round(marginRaw))),
     touchMoveSide: raw?.touchMoveSide === 'right' ? 'right' : 'left',
     touchButtonScale: scaleRaw === 'compact' || scaleRaw === 'large' ? scaleRaw : 'normal',
     touchButtonOpacity: opacityRaw === 'light' || opacityRaw === 'solid' ? opacityRaw : 'medium',
+    touchControlsEnabled: raw?.touchControlsEnabled !== false,
   };
 }
 
@@ -192,11 +202,35 @@ export const LESSON4_GRAYBOX_FAVORITE_PARTS = [
 ] as const;
 
 export const LESSON4_ADAPTATION_CHECKLIST = [
-  { id: 'bg-no-gaps', label: 'Фон заполняет весь экран без пустых чёрных дыр (или с мягким отступом)' },
+  { id: 'bg-no-gaps', label: 'Фон и заставка выглядят аккуратно, без дублирования и обрезанных краёв' },
   { id: 'hero-not-stretched', label: 'На телефоне и планшете герой и платформы не растянуты' },
   { id: 'start-screen-ok', label: 'Стартовая заставка аккуратно смотрится и на ПК, и на телефоне' },
-  { id: 'touch-side-tested', label: 'Выбрал(а) и проверил(а) удобную сторону кнопок движения (слева или справа)' },
+  { id: 'touch-side-tested', label: 'Кнопки управления включены, удобны и не закрывают героя' },
 ] as const;
+
+export const LESSON4_TOUCH_PLACEMENT_QUESTION = {
+  question: 'Почему сенсорные кнопки не ставят сверху или посередине экрана?',
+  options: [
+    {
+      id: 'thumbs-and-view',
+      label: 'Чтобы большие пальцы удобно доставали, а центр экрана с героем оставался открытым',
+      correct: true,
+      feedback: 'Точно! Большие пальцы сами ложатся в нижние углы, а сверху находятся сердечки и счёт. В центре всегда должно быть видно героя и препятствия!',
+    },
+    {
+      id: 'only-style',
+      label: 'Просто потому что круглые кнопки красивее смотрятся в углах',
+      correct: false,
+      feedback: 'Дело не только в красоте — главное, чтобы до кнопок было удобно доставать пальцами и они не закрывали игру.',
+    },
+    {
+      id: 'center-better',
+      label: 'На самом деле удобнее поставить их прямо на героя в центре',
+      correct: false,
+      feedback: 'Если кнопки будут посередине, рука закроет героя и врагов — игрок не успеет вовремя прыгнуть!',
+    },
+  ],
+} as const;
 
 export function getLesson4State(project: Project): Lesson4ProgressState {
   return project.missions?.[LESSON4_MISSION_ID]?.lesson4 ?? {};

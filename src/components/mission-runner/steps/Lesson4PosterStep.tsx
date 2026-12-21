@@ -24,6 +24,7 @@ import type { AssetRecord, Project } from '../../../types/project';
 import { getProjectDisplayTitle } from '../../../utils/projectStatus';
 import { soundFx } from '../../../utils/soundFx';
 import { GOOGLE_FLOW_URL } from '../../common/AssetBackgroundHelp';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
 
 const QWEN_URL = 'https://chat.qwen.ai/';
 
@@ -66,6 +67,8 @@ export function Lesson4PosterStep({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [posterPreviewUrl, setPosterPreviewUrl] = useState<string | null>(null);
+  const [configInteracted, setConfigInteracted] = useState(false);
+  const [promptActionDone, setPromptActionDone] = useState(false);
 
   const assembledAutoPrompt = buildPosterPrompt({
     gameTitle,
@@ -140,6 +143,7 @@ export function Lesson4PosterStep({
     value: string,
   ) => {
     soundFx.playClick();
+    setConfigInteracted(true);
     setter(value);
     setManualPrompt(null);
     const nextInput = {
@@ -163,6 +167,7 @@ export function Lesson4PosterStep({
       await navigator.clipboard.writeText(activePrompt);
       soundFx.playSuccess();
       setCopied(true);
+      setPromptActionDone(true);
       persistPosterConfig({ assembledPrompt: activePrompt });
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -259,6 +264,13 @@ export function Lesson4PosterStep({
   };
 
   const hasPoster = Boolean(poster?.savedAssetId || l4.posterCompletedAt);
+  const promptUnlocked = Boolean(
+    configInteracted ||
+      poster?.assembledPrompt ||
+      poster?.updatedAt ||
+      hasPoster,
+  );
+  const uploadUnlocked = Boolean(promptActionDone || copied || hasPoster);
   const firstNameOnly = (project.studentFirstName || 'Автор').trim() || 'Автор';
 
   return (
@@ -301,6 +313,7 @@ export function Lesson4PosterStep({
                   type="text"
                   value={gameTitle}
                   onChange={(e) => {
+                    setConfigInteracted(true);
                     setGameTitle(e.target.value);
                     setManualPrompt(null);
                   }}
@@ -315,6 +328,7 @@ export function Lesson4PosterStep({
                   type="text"
                   value={slogan}
                   onChange={(e) => {
+                    setConfigInteracted(true);
                     setSlogan(e.target.value);
                     setManualPrompt(null);
                   }}
@@ -443,6 +457,13 @@ export function Lesson4PosterStep({
           </section>
 
           {/* Ready Editable Prompt & External Links */}
+          <Lesson3SequentialStage
+            subtleLocked
+            testId="lesson4-poster-stage-prompt"
+            unlocked={promptUnlocked}
+            completed={uploadUnlocked}
+            lockHint="Сначала выбери композицию, позу или стиль афиши выше — тогда откроется готовый промпт!"
+          >
           <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display font-extrabold text-base text-[#263D45]">
@@ -482,6 +503,7 @@ export function Lesson4PosterStep({
                 href={GOOGLE_FLOW_URL}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => setPromptActionDone(true)}
                 className="min-h-[42px] px-4 py-2 rounded-xl border border-[#20B5A7]/45 bg-[#EAF8F6] hover:bg-[#D8F2EE] text-xs font-extrabold text-[#116E67] inline-flex items-center gap-1.5"
               >
                 <span>Открыть Google Flow</span>
@@ -491,6 +513,7 @@ export function Lesson4PosterStep({
                 href={QWEN_URL}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => setPromptActionDone(true)}
                 className="min-h-[42px] px-4 py-2 rounded-xl border border-[#9679DD]/45 bg-[#FAF9FE] hover:bg-[#EFEAFB] text-xs font-extrabold text-[#4B3687] inline-flex items-center gap-1.5"
               >
                 <span>Открыть Qwen</span>
@@ -498,10 +521,18 @@ export function Lesson4PosterStep({
               </a>
             </div>
           </section>
+          </Lesson3SequentialStage>
         </div>
 
         {/* Right: Upload PNG & Live School Gallery Card Preview */}
         <div className="xl:col-span-5 space-y-4">
+          <Lesson3SequentialStage
+            subtleLocked
+            testId="lesson4-poster-stage-upload"
+            unlocked={uploadUnlocked}
+            completed={hasPoster}
+            lockHint="Сначала скопируй промпт или открой Google Flow / Qwen — тогда откроется загрузка афиши!"
+          >
           <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-4">
             <h3 className="font-display font-extrabold text-base text-[#263D45]">
               3. Загрузи готовую афишу
@@ -592,6 +623,7 @@ export function Lesson4PosterStep({
               </p>
             </div>
           </section>
+          </Lesson3SequentialStage>
         </div>
       </div>
     </div>

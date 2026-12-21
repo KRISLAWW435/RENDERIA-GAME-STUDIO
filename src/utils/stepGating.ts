@@ -953,6 +953,12 @@ export function evaluateStepRequirements(
     const l4 = getLesson4State(project);
     const l1Passed = isLevelMarkedPassed(l4.level1Test);
     const l2Passed = isLevelMarkedPassed(l4.level2Test);
+    const legacyBothEnginePassed =
+      l4.fullGamePlayableConfirmed === undefined &&
+      l4.level1Test?.lastOutcome === 'passed' &&
+      l4.level2Test?.lastOutcome === 'passed';
+    const gamePlayableConfirmed =
+      l4.fullGamePlayableConfirmed === true || legacyBothEnginePassed;
     const items: DirectorChecklistItem[] = [
       {
         id: 'l4-l1-passed',
@@ -966,10 +972,16 @@ export function evaluateStepRequirements(
         done: l2Passed,
         manual: true,
       },
+      {
+        id: 'l4-full-game-confirmed',
+        label: 'Подтверждено: игра работает и её можно пройти до конца',
+        done: gamePlayableConfirmed,
+        manual: true,
+      },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {
-      canAdvance: l1Passed && l2Passed,
+      canAdvance: l1Passed && l2Passed && gamePlayableConfirmed,
       missingItems: missing,
       checklistItems: items,
     };

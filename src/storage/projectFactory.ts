@@ -41,6 +41,7 @@ import {
   createDefaultStartScreenSceneConfig,
   isCorruptedHeroDescription,
   resolveHeroAppearance,
+  sanitizeIntroStoryText,
   summarizeHeroAppearance,
 } from '../utils/heroPromptBuilder';
 import { clampHeroGameplayConfig } from '../utils/heroConfig';
@@ -994,7 +995,7 @@ export function createDefaultRunnerGame(
     uiConfig: createDefaultGameUiConfig(undefined, themeId),
     display: {
       backgroundFit: 'cover-bleed',
-      startScreenFit: 'ambient-fill',
+      startScreenFit: 'cover-fill',
       edgeMarginPct: 2,
       touchMoveSide: 'left',
       touchButtonScale: 'normal',
@@ -2032,10 +2033,21 @@ export function normalizeLoadedProject(project: Project): Project {
     migratedRules.gameSetupConfigured,
   );
   const migratedMission3 = migrateLegacyMission3Steps(project.missions?.['mission-03']);
+  const rawNextM3 = migratedMission3 ?? project.missions?.['mission-03'];
+  const sanitizedNextM3 =
+    rawNextM3?.lesson3?.storyText
+      ? {
+          ...rawNextM3,
+          lesson3: {
+            ...rawNextM3.lesson3,
+            storyText: sanitizeIntroStoryText(rawNextM3.lesson3.storyText),
+          },
+        }
+      : rawNextM3;
   const nextMissions = {
     ...project.missions,
     ...(migratedMission2 ? { 'mission-02': migratedMission2 } : {}),
-    ...(migratedMission3 ? { 'mission-03': migratedMission3 } : {}),
+    ...(sanitizedNextM3 ? { 'mission-03': sanitizedNextM3 } : {}),
   };
   let nextActiveStepId = project.activeStepId;
   if (project.activeMissionId === 'mission-02' && LEGACY_MISSION2_STEP_MAP[project.activeStepId]) {
@@ -2209,13 +2221,17 @@ export function normalizeLoadedProject(project: Project): Project {
             ? 'soft-margin'
             : 'cover-bleed',
         startScreenFit:
-          project.runnerGame?.display?.startScreenFit === 'cover-fill'
-            ? 'cover-fill'
-            : 'ambient-fill',
+          project.runnerGame?.display?.startScreenFit === 'ambient-fill'
+            ? 'ambient-fill'
+            : project.runnerGame?.display?.startScreenFit === 'cover-fill'
+              ? 'cover-fill'
+              : project.runnerGame?.display?.backgroundFit === 'soft-margin'
+                ? 'ambient-fill'
+                : 'cover-fill',
         edgeMarginPct:
           typeof project.runnerGame?.display?.edgeMarginPct === 'number' &&
           Number.isFinite(project.runnerGame.display.edgeMarginPct)
-            ? Math.max(0, Math.min(8, Math.round(project.runnerGame.display.edgeMarginPct)))
+            ? Math.max(1, Math.min(5, Math.round(project.runnerGame.display.edgeMarginPct)))
             : 2,
         touchMoveSide:
           project.runnerGame?.display?.touchMoveSide === 'right' ? 'right' : 'left',
@@ -2229,6 +2245,7 @@ export function normalizeLoadedProject(project: Project): Project {
           project.runnerGame?.display?.touchButtonOpacity === 'solid'
             ? project.runnerGame.display.touchButtonOpacity
             : 'medium',
+        touchControlsEnabled: project.runnerGame?.display?.touchControlsEnabled !== false,
       },
       ...(() => {
         const existingIntro = project.runnerGame?.introStory;
@@ -2239,7 +2256,7 @@ export function normalizeLoadedProject(project: Project): Project {
           migratedIntroStory = {
             enabled: Boolean(existingIntro.enabled),
             title: existingIntro.title || '',
-            text: existingIntro.text || '',
+            text: sanitizeIntroStoryText(existingIntro.text || ''),
             ...(existingIntro.backgroundAssetId
               ? { backgroundAssetId: existingIntro.backgroundAssetId }
               : {}),
@@ -2317,7 +2334,7 @@ export function normalizeLoadedProject(project: Project): Project {
               legacyLvlStory?.title?.trim() ||
               legacyL3?.storyTitle?.trim() ||
               'Начало приключения',
-            text: legacyLvlStory?.text || legacyL3?.storyText || '',
+            text: sanitizeIntroStoryText(legacyLvlStory?.text || legacyL3?.storyText || ''),
             ...(fallbackBg ? { backgroundAssetId: fallbackBg } : {}),
             ...(legacyL3?.storyPanelContrast
               ? { panelContrast: legacyL3.storyPanelContrast }

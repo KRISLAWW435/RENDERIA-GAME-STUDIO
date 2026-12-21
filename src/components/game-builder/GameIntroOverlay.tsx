@@ -8,6 +8,7 @@ import { introVoice, type IntroVoicePlaybackState } from '../../audio/introVoice
 import { LOGICAL_STAGE_HEIGHT, LOGICAL_STAGE_WIDTH } from '../../engine/startScreenLayout';
 import type { Project } from '../../types/project';
 import { resolveGameIntroVisualStyle } from '../../utils/gameIntroTheme';
+import { sanitizeIntroStoryText } from '../../utils/heroPromptBuilder';
 import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
 
 interface GameIntroOverlayProps {
@@ -143,7 +144,7 @@ export function GameIntroOverlay({
     project.gameBrief.title?.trim() ||
     'Начало приключения';
   const displayTitle = (title ?? intro?.title ?? '').trim() || gameLabel;
-  const displayText = (text ?? intro?.text ?? '').trim();
+  const displayText = sanitizeIntroStoryText((text ?? intro?.text ?? '').trim());
   const bodyText =
     displayText ||
     'Приключение вот-вот начнётся. Собери смелость и сделай первый шаг в игровой мир!';

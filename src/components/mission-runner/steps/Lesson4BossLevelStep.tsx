@@ -36,6 +36,7 @@ import { DevicePlaytestFrame } from '../../game-builder/DevicePlaytestFrame';
 import { TilemapEditor } from '../../game-builder/TilemapEditor';
 import { UnifiedAssetLibraryModal } from '../../library/UnifiedAssetLibraryModal';
 import { Lesson4EditorTaskOverlay } from './Lesson4EditorTaskOverlay';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
 
 interface Lesson4BossLevelStepProps {
   project: Project;
@@ -101,7 +102,7 @@ export function Lesson4BossLevelStep({
   const handleSkip = () => {
     soundFx.playClick();
     onUpdateProject((prev) => withLesson4State(prev, { level3Skipped: true }));
-    onGoToStepId('m4-s4-playtest');
+    onGoToStepId('m4-s3b-graybox');
   };
 
   const updateLevel3 = useCallback(
@@ -225,21 +226,21 @@ export function Lesson4BossLevelStep({
 
   return (
     <div className="space-y-5" data-testid="lesson4-boss-level-step">
-      {/* Optional +5 Bonus Banner */}
-      <div className="rounded-2xl bg-[#FAF9FE] border border-[#9679DD]/45 p-4 flex flex-wrap items-center justify-between gap-3">
+      {/* Base Mode Banner */}
+      <div className="rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          <Crown className="w-5 h-5 text-[#6E52B8] shrink-0 mt-0.5" />
+          <CheckCircle2 className="w-5 h-5 text-[#168E86] shrink-0 mt-0.5" />
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2 py-0.5 rounded-lg bg-[#EFEAFB] text-[#4B3687] text-[10px] font-extrabold uppercase">
-                По желанию · +5 киберонов
+              <span className="px-2 py-0.5 rounded-lg bg-white border border-[#20B5A7]/35 text-[#116E67] text-[10px] font-extrabold uppercase">
+                Базовый вариант · без Уровня 3
               </span>
               <span className="text-xs sm:text-sm font-extrabold text-[#263D45]">
-                Создай и пройди Уровень 3 с боссом — получи до 20 киберонов!
+                Твоя игра уже готова из 2 основных уровней!
               </span>
             </div>
-            <p className="text-xs text-[#5B737B] mt-0.5">
-              Уровни 1 и 2 останутся в безопасности. Этот шаг не обязателен — можешь сразу перейти к общему тесту игры.
+            <p className="text-xs text-[#4C656C] mt-0.5">
+              Создавать Уровень 3 не нужно — главное протестировать 2 уровня и убедиться, что игра проходится до конца. Уровень 3 с боссом включается только по желанию как дополнение (+5 киберонов).
             </p>
           </div>
         </div>
@@ -247,9 +248,9 @@ export function Lesson4BossLevelStep({
           type="button"
           data-testid="lesson4-skip-boss-btn"
           onClick={handleSkip}
-          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#9679DD]/40 hover:bg-[#EFEAFB] text-xs font-extrabold text-[#4B3687] inline-flex items-center gap-1.5 cursor-pointer"
+          className="btn-game btn-game-primary min-h-[42px] px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <span>{level3 ? 'Перейти к тесту игры' : 'Пропустить шаг'}</span>
+          <span>{level3 ? 'Перейти к следующему шагу' : 'Продолжить без Уровня 3'}</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
@@ -262,34 +263,33 @@ export function Lesson4BossLevelStep({
       )}
 
       {!level3 ? (
-        <section className="rounded-3xl bg-white border border-dashed border-[#9679DD]/55 p-6 sm:p-8 text-center space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#EFEAFB] text-[#6E52B8] inline-flex items-center justify-center mx-auto">
-            <Sparkles className="w-7 h-7" />
+        <section className="rounded-3xl bg-[#FAF9FE] border border-dashed border-[#9679DD]/50 p-5 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 max-w-xl">
+            <div className="w-12 h-12 rounded-2xl bg-[#EFEAFB] text-[#6E52B8] inline-flex items-center justify-center shrink-0">
+              <Crown className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#6E52B8]">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Необязательное дополнение · +5 киберонов</span>
+              </div>
+              <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                Включить дополнительный Уровень 3 с боссом
+              </h3>
+              <p className="text-xs text-[#4C656C] leading-relaxed">
+                Если хочешь расширить игру финальным боем, включи это дополнение — мы подготовим арену с выбранным боссом. Уровни 1 и 2 останутся без изменений.
+              </p>
+            </div>
           </div>
-          <div className="max-w-lg mx-auto space-y-1.5">
-            <h3 className="font-display font-extrabold text-xl text-[#263D45]">
-              Хочешь добавить битву с боссом (+5 киберонов)?
-            </h3>
-            <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-              Мы подготовим готовую арену Уровня 3 с выбранным боссом, а ты сможешь изменить её длину, украсить своими материалами и доработать в редакторе на весь экран.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               data-testid="lesson4-create-boss-level-btn"
               onClick={handleCreateLevel3}
-              className="btn-game btn-game-primary min-h-[48px] px-6 py-2.5 text-sm inline-flex items-center gap-2"
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-[#EFEAFB] border border-[#9679DD]/60 text-[#4B3687] text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer"
             >
               <Crown className="w-4 h-4" />
-              <span>Создать Уровень 3 с боссом</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleSkip}
-              className="btn-game btn-game-ghost min-h-[48px] px-5 py-2.5 text-sm"
-            >
-              Пропустить и перейти к тесту
+              <span>Включить Уровень 3</span>
             </button>
           </div>
         </section>
@@ -377,6 +377,12 @@ export function Lesson4BossLevelStep({
           </section>
 
           {/* Length & Final Goal */}
+          <Lesson3SequentialStage
+            subtleLocked
+            testId="lesson4-boss-stage-settings"
+            unlocked={Boolean(activeBossRef)}
+            lockHint="Сначала выбери босса финального уровня выше — тогда откроются настройки арены!"
+          >
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-3">
               <h3 className="font-display font-extrabold text-base text-[#263D45]">
@@ -430,8 +436,15 @@ export function Lesson4BossLevelStep({
               </div>
             </section>
           </div>
+          </Lesson3SequentialStage>
 
           {/* Actions */}
+          <Lesson3SequentialStage
+            subtleLocked
+            testId="lesson4-boss-stage-actions"
+            unlocked={Boolean(activeBossRef)}
+            lockHint="Выбери босса — и откроются кнопки редактора и проверки Уровня 3!"
+          >
           <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 flex flex-wrap items-center gap-2.5">
             <button
               type="button"
@@ -480,6 +493,7 @@ export function Lesson4BossLevelStep({
               <span>Свой объект / враг</span>
             </button>
           </section>
+          </Lesson3SequentialStage>
         </div>
       )}
 

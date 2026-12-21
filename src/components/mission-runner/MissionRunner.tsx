@@ -1100,17 +1100,22 @@ export function MissionRunner({
                         }
                       }}
                       title={canJumpToStep ? s.title : 'Сначала заверши текущий шаг'}
-                      className={`min-w-[36px] h-9 px-2.5 rounded-lg text-xs font-bold tabular-nums transition-colors shrink-0 cursor-pointer ${
+                      className={`min-w-[36px] h-9 px-2.5 rounded-lg text-xs font-bold tabular-nums transition-all shrink-0 inline-flex items-center justify-center gap-1 ${
                         isCurrent
-                          ? 'bg-[#20B5A7] text-white'
+                          ? 'bg-[#20B5A7] text-white cursor-pointer'
                           : isDone
-                            ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40'
+                            ? 'bg-[#EAF8F6] text-[#168E86] border border-[#20B5A7]/40 cursor-pointer'
                             : canJumpToStep
-                              ? 'bg-[#F4F8F7] text-[#667D82] hover:bg-[#E7EFEF]'
-                              : 'bg-[#F4F8F7] text-[#9EB2B6] border border-dashed border-[#D3E0DE] hover:border-[#F3C54A]'
+                              ? 'bg-[#F4F8F7] text-[#667D82] hover:bg-[#E7EFEF] cursor-pointer'
+                              : isLesson4
+                                ? 'bg-[#E9EFEF] text-[#7D9196] border border-dashed border-[#C2D1CF] opacity-50 grayscale cursor-not-allowed hover:opacity-70'
+                                : 'bg-[#F4F8F7] text-[#9EB2B6] border border-dashed border-[#D3E0DE] hover:border-[#F3C54A] cursor-pointer'
                       }`}
                     >
-                      {s.id === 'm4-s3-boss-level' ? `${idx + 1} · доп.` : idx + 1}
+                      {isLesson4 && !canJumpToStep && (
+                        <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{s.id === 'm4-s3-boss-level' ? `${idx + 1} · доп.` : idx + 1}</span>
                     </button>
                     {mission.id === 'mission-03' && s.id === 'm3-s2-platform' && (
                       <span
@@ -2559,6 +2564,10 @@ export function MissionRunner({
             saveStatus={saveStatus}
             onSaveProjectNow={onSaveProjectNow}
             onUpdateProject={onUpdateProject}
+            onGoToStepId={(stepId) => {
+              const target = steps.find((s) => s.id === stepId);
+              if (target) goToStep(target);
+            }}
             onOpenStartScreenEditor={() => {
               setActiveTool('start-screen');
               setToolsModalOpen(true);

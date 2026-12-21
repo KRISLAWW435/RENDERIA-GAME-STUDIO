@@ -94,6 +94,10 @@ interface DevicePlaytestFrameProps {
   prototypeMode?: boolean;
   onTogglePrototypeMode?: (next: boolean) => void;
   onChangeTouchMoveSide?: (side: 'left' | 'right') => void;
+  onDeviceChange?: (device: PlaytestDeviceMode) => void;
+  taskPanel?:
+    | React.ReactNode
+    | ((ctx: { device: PlaytestDeviceMode; close: () => void }) => React.ReactNode);
   onClose?: () => void;
   onEngineSnapshot?: (snap: RunnerEngineSnapshot) => void;
   onLevelCompleted?: () => void;
@@ -124,6 +128,8 @@ export function DevicePlaytestFrame({
   prototypeMode = false,
   onTogglePrototypeMode,
   onChangeTouchMoveSide,
+  onDeviceChange,
+  taskPanel,
   onClose,
   onEngineSnapshot,
   onLevelCompleted,
@@ -286,36 +292,32 @@ export function DevicePlaytestFrame({
 
   const showRotatePrompt =
     device === 'phone' && orientation === 'portrait' && !portraitDismissed;
-  const showTouchOverlay = (device === 'phone' || device === 'tablet') && !showRotatePrompt;
+  const touchEnabled = project.runnerGame?.display?.touchControlsEnabled !== false;
+  const showTouchOverlay =
+    touchEnabled && isPlayingMode && (device === 'phone' || device === 'tablet') && !showRotatePrompt;
 
-  // Aspect ratio & exact inscribed frame box so phone / tablet mockup never stretches
+  // Figma-style fixed real device resolution scaled uniformly so bezels, notch & proportions never change
   const screenW = orientation === 'landscape' ? activePreset.landscapeW : activePreset.landscapeH;
   const screenH = orientation === 'landscape' ? activePreset.landscapeH : activePreset.landscapeW;
-  const screenAspect = `${screenW} / ${screenH}`;
-  const bezelPadPx = device === 'tablet' ? 32 : 24;
-  const ratio = screenW / Math.max(1, screenH);
-  const maxInnerW = Math.max(180, stageBounds.w - bezelPadPx - 8);
-  const maxInnerH = Math.max(140, stageBounds.h - bezelPadPx - 8);
-  let fittedInnerW = Math.min(maxInnerW, orientation === 'landscape' ? 920 : 420);
-  let fittedInnerH = fittedInnerW / ratio;
-  if (fittedInnerH > maxInnerH) {
-    fittedInnerH = maxInnerH;
-    fittedInnerW = fittedInnerH * ratio;
-  }
-  const mockupFrameStyle =
+  const bezelPadX = device === 'tablet' ? 32 : 24;
+  const bezelPadY = device === 'tablet' ? 32 : 24;
+  const deviceOuterW = screenW + bezelPadX;
+  const deviceOuterH = screenH + bezelPadY;
+  const availW = Math.max(240, stageBounds.w - 28);
+  const availH = Math.max(180, stageBounds.h - 48);
+  const figmaScale =
     stageBounds.w > 0 && stageBounds.h > 0
-      ? {
-          width: `${Math.round(fittedInnerW + bezelPadPx)}px`,
-          height: `${Math.round(fittedInnerH + bezelPadPx)}px`,
-          flexShrink: 0,
-        }
-      : {
-          aspectRatio: screenAspect,
-          width: orientation === 'portrait' ? 'auto' : 'min(100%, 920px)',
-          height: orientation === 'portrait' ? 'min(100%, 620px)' : 'auto',
-          maxHeight: '100%',
-          maxWidth: '100%',
-        };
+      ? Math.min(1.08, availW / deviceOuterW, availH / deviceOuterH)
+      : 0.85;
+  const scaledOuterW = Math.round(deviceOuterW * figmaScale);
+  const scaledOuterH = Math.round(deviceOuterH * figmaScale);
+  const mockupFrameStyle = {
+    width: `${deviceOuterW}px`,
+    height: `${deviceOuterH}px`,
+    transform: `scale(${figmaScale})`,
+    transformOrigin: 'center center',
+    flexShrink: 0,
+  };
 
   const applyControlLayout = (next: TouchControlLayout) => {
     setControlLayout(next);
@@ -411,11 +413,11 @@ export function DevicePlaytestFrame({
       className="fixed inset-0 z-[90] flex flex-col bg-[#0B1519] text-white overflow-hidden"
       data-testid="device-playtest-frame"
     >
-      {/* Top Toolbar */}
-      <div className="shrink-0 z-30 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2 bg-[#112026]/95 border-b border-white/10 backdrop-blur-md">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+      {/* Single-row compact Figma-style Top Toolbar */}
+      <div className="shrink-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-4 py-2 bg-[#112026]/95 border-b border-white/10 backdrop-blur-md overflow-x-auto">
+        <div className="flex items-center gap-2 min-w-0 shrink-0">
           {title && (
-            <span className="text-xs sm:text-sm font-extrabold text-white truncate max-w-[160px] sm:max-w-[220px] hidden xl:inline">
+            <span className="text-xs font-extrabold text-white truncate max-w-[160px] hidden 2xl:inline">
               {title}
             </span>
           )}
@@ -428,6 +430,7 @@ export function DevicePlaytestFrame({
                 releaseAllControls();
                 setDevice('desktop');
                 setPortraitDismissed(false);
+                onDeviceChange?.('desktop');
               }}
               className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                 device === 'desktop' ? 'bg-[#20B5A7] text-white' : 'text-white/80 hover:bg-white/10'
@@ -442,6 +445,7 @@ export function DevicePlaytestFrame({
                 releaseAllControls();
                 setDevice('phone');
                 setPortraitDismissed(false);
+                onDeviceChange?.('phone');
               }}
               className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                 device === 'phone' ? 'bg-[#20B5A7] text-white' : 'text-white/80 hover:bg-white/10'
@@ -456,6 +460,7 @@ export function DevicePlaytestFrame({
                 releaseAllControls();
                 setDevice('tablet');
                 setPortraitDismissed(false);
+                onDeviceChange?.('tablet');
               }}
               className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                 device === 'tablet' ? 'bg-[#20B5A7] text-white' : 'text-white/80 hover:bg-white/10'
@@ -575,7 +580,7 @@ export function DevicePlaytestFrame({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => setGuideOpen((v) => !v)}
@@ -625,11 +630,12 @@ export function DevicePlaytestFrame({
         </div>
       )}
 
-      {/* Main Centered Stage Area */}
-      <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center p-3 sm:p-5 gap-2.5 overflow-hidden bg-[radial-gradient(circle_at_50%_40%,#162C35_0%,#0B1519_75%)]">
+      {/* Main Stage Row (docked right task panel on md+ screens so device never shrinks vertically) */}
+      <div className="flex-1 min-h-0 w-full flex flex-col md:flex-row overflow-hidden bg-[radial-gradient(circle_at_50%_40%,#162C35_0%,#0B1519_75%)]">
+      <div className="flex-1 min-h-0 min-w-0 flex flex-col items-center justify-center p-3 sm:p-4 gap-2 overflow-hidden">
         {device === 'desktop' ? (
           /* Desktop Mode — Clean full preview stage */
-          <div className="w-full max-w-[1100px] max-h-full rounded-2xl overflow-hidden bg-[#122026] border border-white/15 shadow-2xl p-2 sm:p-3">
+          <div className="w-full max-w-[1040px] max-h-full rounded-2xl overflow-hidden bg-[#122026] border border-white/15 shadow-2xl p-2 sm:p-2.5">
             <PlayPreviewStage
               project={project}
               activeLevelIndex={activeLevelIndex}
@@ -648,14 +654,24 @@ export function DevicePlaytestFrame({
             />
           </div>
         ) : (
-          /* Realistic Phone / Tablet Physical Mockup */
+          /* Realistic Fixed-Size Phone / Tablet Physical Mockup (scaled uniformly like Figma) */
           <div
             ref={mockupContainerRef}
             className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden"
           >
             <div
+              style={{
+                width: `${scaledOuterW}px`,
+                height: `${scaledOuterH}px`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+            <div
               data-testid={device === 'tablet' ? 'realistic-tablet-mockup' : 'realistic-phone-mockup'}
-              className={`relative flex items-center justify-center bg-gradient-to-b from-[#2A353B] via-[#1C2428] to-[#283238] shadow-[0_28px_80px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.22)] transition-[width,height] duration-200 ${
+              className={`relative flex items-center justify-center bg-gradient-to-b from-[#2A353B] via-[#1C2428] to-[#283238] shadow-[0_28px_80px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.22)] ${
                 device === 'tablet'
                   ? 'rounded-[34px] p-4 border-[3px] border-[#4A5B63]'
                   : 'rounded-[42px] p-3 border-[3px] border-[#52656E]'
@@ -876,6 +892,7 @@ export function DevicePlaytestFrame({
                 />
               </div>
             </div>
+            </div>
           </div>
         )}
 
@@ -897,6 +914,17 @@ export function DevicePlaytestFrame({
                     : 'альтернативная раскладка: Атака слева, ← → и Прыжок справа'
                 }${isRealTouch ? ' · обнаружен сенсорный экран' : ''}`}
         </p>
+      </div>
+      {taskPanel && (
+        <aside
+          data-testid="device-playtest-task-panel"
+          className="shrink-0 w-full md:w-[270px] lg:w-[295px] xl:w-[310px] max-h-[34vh] md:max-h-full overflow-y-auto border-t md:border-t-0 md:border-l border-white/12 bg-[#0F1E24]/95 p-3.5 sm:p-4 backdrop-blur-md z-20"
+        >
+          {typeof taskPanel === 'function'
+            ? taskPanel({ device, close: () => onClose?.() })
+            : taskPanel}
+        </aside>
+      )}
       </div>
     </div>
   );

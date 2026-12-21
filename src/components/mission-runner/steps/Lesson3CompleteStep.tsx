@@ -20,6 +20,7 @@ import {
 } from '../../../data/lesson3Pedagogy';
 import { unlockAchievementOnce } from '../../../storage/projectFactory';
 import type { Project } from '../../../types/project';
+import { sanitizeIntroStoryText } from '../../../utils/heroPromptBuilder';
 import {
   SUPPORTED_BONUS_EFFECTS,
   getMission3CoinsEarned,
@@ -361,7 +362,7 @@ export function Lesson3CompleteStep({
             </div>
             <p className="text-xs text-[#263D45] line-clamp-5 leading-relaxed">
               {project.runnerGame.introStory?.enabled && project.runnerGame.introStory.text
-                ? project.runnerGame.introStory.text
+                ? sanitizeIntroStoryText(project.runnerGame.introStory.text)
                 : 'Уровень 2 готов к игре и сохраняет Уровень 1'}
             </p>
           </div>

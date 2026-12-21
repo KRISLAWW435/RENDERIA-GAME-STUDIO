@@ -35,6 +35,7 @@ import type { Project } from '../../../types/project';
 import { getProjectDisplayTitle } from '../../../utils/projectStatus';
 import { soundFx } from '../../../utils/soundFx';
 import { DevicePlaytestFrame } from '../../game-builder/DevicePlaytestFrame';
+import { Lesson3SequentialStage } from './Lesson3SequentialStage';
 
 interface Lesson4ReleaseStepProps {
   project: Project;
@@ -299,6 +300,13 @@ export function Lesson4ReleaseStep({
       </section>
 
       {/* 2. Standalone HTML & Backup ZIP Downloads */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-release-stage-download"
+        unlocked={report.allRequiredOk || eligibility.exportReady}
+        completed={Boolean(project.lastHtmlExportAt || l4.htmlPreviewChecked)}
+        lockHint="Сначала исправь все обязательные пункты проверки выше — тогда откроется скачивание игры!"
+      >
       <section className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -361,8 +369,16 @@ export function Lesson4ReleaseStep({
           </p>
         )}
       </section>
+      </Lesson3SequentialStage>
 
       {/* 3. School Gallery Package Exporter (Variant B — Privacy Safe!) */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-release-stage-gallery"
+        unlocked={report.allRequiredOk || eligibility.exportReady}
+        completed={Boolean(l4.galleryExportedAt)}
+        lockHint="Сначала заверши обязательную проверку выше — тогда откроется пакет для галереи школы!"
+      >
       <section
         data-testid="lesson4-gallery-export-section"
         className="rounded-3xl bg-gradient-to-br from-[#F4FBF9] via-white to-[#FAF9FE] border border-[#20B5A7]/45 p-5 space-y-4"
@@ -491,8 +507,16 @@ export function Lesson4ReleaseStep({
           </div>
         </div>
       </section>
+      </Lesson3SequentialStage>
 
       {/* 4. Reward Claim (15 base + up to +5 L3 Boss Bonus = 20!) & Student Report */}
+      <Lesson3SequentialStage
+        subtleLocked
+        testId="lesson4-release-stage-reward"
+        unlocked={eligibility.eligible || eligibility.alreadyClaimed}
+        completed={eligibility.alreadyClaimed}
+        lockHint="Сначала скачай HTML-игру или пакет для галереи — тогда откроются награда и отчёт ученика!"
+      >
       <section className="rounded-3xl bg-gradient-to-br from-[#FFFDF4] via-white to-[#EAF8F6] border border-[#F3C54A]/70 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -587,6 +611,7 @@ export function Lesson4ReleaseStep({
           )}
         </div>
       </section>
+      </Lesson3SequentialStage>
 
       {/* Full-Game Device Preview */}
       {fullRunOpen && (

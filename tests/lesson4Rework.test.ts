@@ -26,6 +26,11 @@ import {
 } from '../src/data/lesson4Config.ts';
 import { MISSION_03_V3, MISSION_04_V3 } from '../src/data/missionsV3.ts';
 import {
+  MUSIC_DIRECTOR_TARGET_OPTIONS,
+  MUSIC_MOOD_OPTIONS,
+  buildDirectorMusicPrompts,
+} from '../src/utils/soundPromptBuilder.ts';
+import {
   LESSON4_LEVEL3_BONUS_REWARD,
   LESSON4_MAX_COINS,
   LESSON4_REWARD,
@@ -175,6 +180,9 @@ test('Scenario 1 (9-step order & regular student): sound, optional boss, graybox
     level2Test: updateLevelTestRecord(prev.level2Test, 'exited'),
   }));
   assert.equal(isLevelMarkedPassed(getLesson4State(proj).level2Test), true);
+  // Explicit end-to-end confirmation is required before advancing from Step 5
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, false);
+  proj = withLesson4State(proj, { fullGamePlayableConfirmed: true });
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, true);
 
   // Step 5 (poster): requires uploaded poster
@@ -500,7 +508,11 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
   assert.ok(stageSrc.includes('fillStageBox'));
   assert.ok(stageSrc.includes('object-contain'));
   assert.ok(stageSrc.includes('ambient-stage-backdrop'));
-  assert.ok(stageSrc.includes('w-[92%]'));
+  // No duplicated masked side-copy of background image behind the 16:9 canvas
+  assert.equal(stageSrc.includes('w-[92%]'), false);
+  assert.equal(stageSrc.includes('h-[92%]'), false);
+  assert.ok(frameSrc.includes('touchEnabled && isPlayingMode'));
+  assert.ok(frameSrc.includes('device-playtest-task-panel'));
 
   setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
   const restoreDoc = installCanvasDocStub();
@@ -516,8 +528,9 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     assert.ok(htmlRes.html.includes('id="touchBar"'));
     assert.ok(htmlRes.html.includes('object-fit: contain'));
     assert.ok(htmlRes.html.includes('calc((100dvh - 46px) * 16 / 9)'));
-    assert.ok(htmlRes.html.includes('id="ambientBg"'));
-    assert.ok(htmlRes.html.includes('is-wider-than-16-9'));
+    assert.ok(htmlRes.html.includes('touch-controls-disabled'));
+    assert.equal(htmlRes.html.includes('width: 92vw;'), false);
+    assert.equal(htmlRes.html.includes('height: 92dvh;'), false);
   } finally {
     restoreDoc();
     setMemoryStoreForTests(null);
@@ -528,14 +541,15 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
   let proj = createNewProject('Милана', 'Петрова');
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, gStep).canAdvance, true);
 
-  // Display config defaults & normalization clamping
+  // Display config defaults & normalization clamping (small 1-5% margins, unified cover-bleed + cover-fill default)
   assert.deepEqual(getRunnerDisplayConfig(proj), {
     backgroundFit: 'cover-bleed',
-    startScreenFit: 'ambient-fill',
+    startScreenFit: 'cover-fill',
     edgeMarginPct: 2,
     touchMoveSide: 'left',
     touchButtonScale: 'normal',
     touchButtonOpacity: 'medium',
+    touchControlsEnabled: true,
   });
   proj.runnerGame.display = {
     backgroundFit: 'soft-margin',
@@ -544,15 +558,17 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     touchMoveSide: 'right',
     touchButtonScale: 'large',
     touchButtonOpacity: 'solid',
+    touchControlsEnabled: false,
   };
   const normalized = normalizeLoadedProject(proj);
   assert.deepEqual(getRunnerDisplayConfig(normalized), {
     backgroundFit: 'soft-margin',
     startScreenFit: 'cover-fill',
-    edgeMarginPct: 8,
+    edgeMarginPct: 5,
     touchMoveSide: 'right',
     touchButtonScale: 'large',
     touchButtonOpacity: 'solid',
+    touchControlsEnabled: false,
   });
 
   // Engine supports prototypeMode and runtime setPrototypeMode toggle
@@ -587,10 +603,11 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
   const stageSrc = readFile('src/components/game-builder/PlayPreviewStage.tsx');
   assert.equal(stageSrc.includes('blur-[2.5px]'), false);
 
-  // DevicePlaytestFrame uses ResizeObserver inscribed frame box & prototype toggle & button customization
+  // DevicePlaytestFrame uses ResizeObserver Figma-style fixed scaled device dimensions & prototype toggle & button customization
   const frameSrc = readFile('src/components/game-builder/DevicePlaytestFrame.tsx');
   assert.ok(frameSrc.includes('ResizeObserver'));
   assert.ok(frameSrc.includes('mockupFrameStyle'));
+  assert.ok(frameSrc.includes('transform: `scale(${figmaScale})`'));
   assert.ok(frameSrc.includes('mockup-prototype-toggle'));
   assert.ok(frameSrc.includes('mockup-toggle-stubs-btn'));
   assert.ok(frameSrc.includes('mockup-toggle-design-btn'));
@@ -598,17 +615,19 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
   assert.ok(frameSrc.includes('touchButtonOpacity'));
   assert.ok(frameSrc.includes('onChangeTouchMoveSide'));
 
-  // Playtest step contains crisp live mini-previews, device checkmarks & touch button settings
+  // Playtest step contains unified 2-mode background control, crisp live mini-previews, device checkmarks & touch button settings
   const playtestSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
   assert.ok(playtestSrc.includes('lesson4-adaptation-task'));
   assert.ok(playtestSrc.includes('Lesson4AdaptationPreviewGrid'));
   assert.ok(playtestSrc.includes('TouchButtonsLivePreview'));
   assert.ok(playtestSrc.includes('lesson4-touch-settings-panel'));
   assert.ok(playtestSrc.includes('lesson4-adapt-touch-right'));
+  assert.ok(playtestSrc.includes('lesson4-adapt-bg-cover'));
   assert.ok(playtestSrc.includes('lesson4-adapt-bg-margin'));
-  assert.ok(playtestSrc.includes('Протестировать на компьютере'));
-  assert.ok(playtestSrc.includes('Протестировать на телефоне'));
-  assert.ok(playtestSrc.includes('Протестировать на планшете'));
+  assert.ok(playtestSrc.includes('lesson4-adapt-margin-slider'));
+  assert.ok(playtestSrc.includes('Проверить на весь экран'));
+  assert.ok(playtestSrc.includes('Телефон'));
+  assert.ok(playtestSrc.includes('Планшет'));
   assert.equal(/[0-9]+\s*(–|-)?\s*[0-9]*\s*мин/.test(playtestSrc), false);
 
   const previewGridSrc = readFile('src/components/mission-runner/steps/Lesson4AdaptationPreviewGrid.tsx');
@@ -616,6 +635,7 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
   assert.ok(previewGridSrc.includes("id: 'desktop'"));
   assert.ok(previewGridSrc.includes("id: 'phone'"));
   assert.ok(previewGridSrc.includes("id: 'tablet'"));
+  assert.ok(previewGridSrc.includes('resolveButtonMetrics'));
   assert.ok(previewGridSrc.includes('touch-buttons-live-preview-overlay'));
   assert.equal(previewGridSrc.includes('blur('), false);
   assert.equal(previewGridSrc.includes('blur-['), false);
@@ -640,7 +660,7 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     assert.ok(htmlRes.html.includes('touch-move-right'));
     assert.ok(htmlRes.html.includes('touch-scale-large'));
     assert.ok(htmlRes.html.includes('touch-opacity-solid'));
-    assert.ok(htmlRes.html.includes('left: 4vw;'));
+    assert.ok(htmlRes.html.includes('calc(100vw - 8vw)'));
     assert.ok(htmlRes.html.includes('DISPLAY_CFG'));
     assert.equal(htmlRes.html.includes('filter: blur(2.5px)'), false);
   } finally {
@@ -648,3 +668,152 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     setMemoryStoreForTests(null);
   }
 });
+
+test('Scenario 9 (Lesson 4 Simplified Music Director: 2 distinct context-aware prompts, slot reuse/delete & compatibility)', () => {
+  assert.equal(MUSIC_DIRECTOR_TARGET_OPTIONS.length, 3);
+  assert.ok(MUSIC_MOOD_OPTIONS.length >= 8);
+
+  const sampleCtx = {
+    primaryMood: 'adventure',
+    description: 'лёгкий звон колокольчиков и свежий ветер',
+    gameTitle: 'Прыжок в облака',
+    worldName: 'Остров облаков',
+    genre: 'Приключенческий платформер',
+    visualStyle: 'Яркий мультфильм',
+    storyTitle: 'Тайны неба',
+    storyText: 'За горизонтом раскинулся мир «Остров облаков». Наш герой спешит открыть его секреты!',
+    goal: 'Собрать все небесные кристаллы',
+    themeId: 'clouds',
+  };
+
+  for (const mood of MUSIC_MOOD_OPTIONS) {
+    const res = buildDirectorMusicPrompts({ ...sampleCtx, primaryMood: mood.id });
+    assert.notEqual(res.menuPrompt, res.gameplayPrompt);
+    assert.ok(res.menuPrompt.includes('ГЛАВНОГО МЕНЮ'));
+    assert.ok(res.gameplayPrompt.includes('ИГРОВОГО ПРОЦЕССА'));
+    assert.ok(res.menuPrompt.includes('Прыжок в облака'));
+    assert.ok(res.gameplayPrompt.includes('Прыжок в облака'));
+    assert.ok(res.menuPrompt.includes('Остров облаков'));
+    assert.ok(res.gameplayPrompt.includes('Остров облаков'));
+    assert.ok(res.menuPrompt.includes('Приключенческий платформер'));
+    assert.ok(res.gameplayPrompt.includes('Собрать все небесные кристаллы'.toLowerCase()));
+    assert.ok(res.menuPrompt.includes('лёгкий звон колокольчиков'));
+    assert.ok(res.gameplayPrompt.includes('лёгкий звон колокольчиков'));
+    assert.ok(res.menuPrompt.toLowerCase().includes('зацикл'));
+    assert.ok(res.gameplayPrompt.toLowerCase().includes('цикл') || res.gameplayPrompt.toLowerCase().includes('loop'));
+    assert.ok(res.menuPrompt.toLowerCase().includes('без вокала'));
+    assert.ok(res.gameplayPrompt.toLowerCase().includes('без вокала'));
+    assert.equal(/undefined|null|\{|\}|\[|\]/.test(res.menuPrompt + res.gameplayPrompt), false);
+    assert.ok(res.usedContextLabels.length >= 4);
+  }
+
+  const customRes = buildDirectorMusicPrompts({
+    ...sampleCtx,
+    primaryMood: 'custom',
+    customMood: 'уютный зимний вечер с чудесами',
+  });
+  assert.notEqual(customRes.menuPrompt, customRes.gameplayPrompt);
+  assert.ok(customRes.menuPrompt.includes('уютный зимний вечер с чудесами'));
+  assert.ok(customRes.gameplayPrompt.includes('уютный зимний вечер с чудесами'));
+
+  // UI audit: technical constructor removed, dual prompts + slot sharing/removal + Vids/SFX preserved
+  const l4SoundSrc = readFile('src/components/mission-runner/steps/Lesson4SoundStep.tsx');
+  assert.equal(l4SoundSrc.includes('MUSIC_INSTRUMENT_OPTIONS'), false);
+  assert.equal(l4SoundSrc.includes('MUSIC_TEMPO_OPTIONS'), false);
+  assert.equal(l4SoundSrc.includes('MUSIC_STYLE_OPTIONS'), false);
+  assert.equal(l4SoundSrc.includes('MUSIC_NUANCE_OPTIONS'), false);
+  assert.equal(l4SoundSrc.includes('Шаг 5. Выбери инструменты'), false);
+  assert.ok(l4SoundSrc.includes('buildDirectorMusicPrompts'));
+  assert.ok(l4SoundSrc.includes('lesson4-music-prompt-card-${card.kind}'));
+  assert.ok(l4SoundSrc.includes("kind: 'menu' as const"));
+  assert.ok(l4SoundSrc.includes("kind: 'gameplay' as const"));
+  assert.ok(l4SoundSrc.includes('lesson4-music-prompt-${card.kind}-text'));
+  assert.ok(l4SoundSrc.includes('lesson4-copy-${card.kind}-prompt-btn'));
+  assert.ok(l4SoundSrc.includes('lesson4-reset-${card.kind}-prompt-btn'));
+  assert.ok(l4SoundSrc.includes('lesson4-music-share-${slot}-btn'));
+  assert.ok(l4SoundSrc.includes('lesson4-music-remove-${slot}-btn'));
+  assert.ok(l4SoundSrc.includes('data-testid="lesson4-skip-voice-btn"'));
+  assert.ok(l4SoundSrc.includes('<GoogleVidsVoiceSection'));
+  assert.ok(l4SoundSrc.includes('MUSIC_PRESETS'));
+  assert.ok(l4SoundSrc.includes('SFX_ALTERNATIVES'));
+
+  // Persistence compatibility for legacy and new soundMusicIdea
+  const legacyProj = createNewProject('Егор', 'Морозов');
+  legacyProj.missions['mission-04'] = {
+    missionId: 'mission-04',
+    status: 'in_progress',
+    steps: {},
+    lesson4: {
+      soundMusicMode: 'dual',
+      soundMusicIdea: {
+        primaryMood: 'magic',
+        style: 'fantasy',
+        instruments: ['piano'],
+        tempo: 'medium',
+        target: 'both',
+        description: 'волшебный звон',
+        generatedPrompt: 'старый промпт',
+      },
+    },
+  };
+  const loadedLegacy = normalizeLoadedProject(legacyProj);
+  assert.equal(getLesson4State(loadedLegacy).soundMusicMode, 'dual');
+  assert.equal(getLesson4State(loadedLegacy).soundMusicIdea?.primaryMood, 'magic');
+  assert.equal(getLesson4State(loadedLegacy).soundMusicIdea?.generatedPrompt, 'старый промпт');
+
+  const editedProj = withLesson4State(loadedLegacy, {
+    soundMusicIdea: {
+      ...getLesson4State(loadedLegacy).soundMusicIdea!,
+      menuPrompt: 'мой текст для меню',
+      menuPromptEdited: true,
+      gameplayPrompt: 'мой текст для игры',
+      gameplayPromptEdited: true,
+    },
+  });
+  const loadedEdited = normalizeLoadedProject(editedProj);
+  assert.equal(getLesson4State(loadedEdited).soundMusicIdea?.menuPrompt, 'мой текст для меню');
+  assert.equal(getLesson4State(loadedEdited).soundMusicIdea?.menuPromptEdited, true);
+  assert.equal(getLesson4State(loadedEdited).soundMusicIdea?.gameplayPrompt, 'мой текст для игры');
+  assert.equal(getLesson4State(loadedEdited).soundMusicIdea?.gameplayPromptEdited, true);
+});
+
+test('Scenario 10 (Lesson 4 optional Level 3, Step 5 adaptation + touch quiz + fullscreen task panel + completable gate)', () => {
+  const advSrc = readFile('src/components/mission-runner/steps/Lesson4AdventureStep.tsx');
+  assert.ok(advSrc.includes('Основная игра — это 2 уровня'));
+
+  const bossSrc = readFile('src/components/mission-runner/steps/Lesson4BossLevelStep.tsx');
+  assert.ok(bossSrc.includes("onGoToStepId('m4-s3b-graybox')"));
+  assert.ok(bossSrc.includes('Продолжить без Уровня 3'));
+  assert.ok(bossSrc.includes('Включить Уровень 3'));
+
+  const ptSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
+  assert.ok(ptSrc.includes('lesson4-adaptation-task'));
+  assert.ok(ptSrc.includes('lesson4-toggle-touch-controls-btn'));
+  assert.ok(ptSrc.includes('lesson4-touch-position-quiz'));
+  assert.ok(ptSrc.includes('lesson4-fullscreen-task-panel'));
+  assert.ok(ptSrc.includes('lesson4-fullscreen-next-step6-btn'));
+  assert.ok(ptSrc.includes("onGoToStepId?.('m4-s5-poster')"));
+  assert.ok(ptSrc.includes('lesson4-confirm-game-completable'));
+  assert.ok(ptSrc.includes('Сейчас проходить уровни до конца не обязательно'));
+
+  // Step 5 gating: manual checks require explicit fullGamePlayableConfirmed
+  const s4 = getM4Step('m4-s4-playtest');
+  let p = createNewProject('Артём', 'Волков');
+  p = withLesson4State(p, (prev) => ({
+    level1Test: setLevelManualPassed(prev.level1Test, true),
+    level2Test: setLevelManualPassed(prev.level2Test, true),
+  }));
+  assert.equal(evaluateStepRequirements(p, MISSION_04_V3, s4).canAdvance, false);
+  p = withLesson4State(p, { fullGamePlayableConfirmed: true });
+  assert.equal(evaluateStepRequirements(p, MISSION_04_V3, s4).canAdvance, true);
+
+  // Legacy engine-passed saves remain unlocked
+  let legacy = createNewProject('Ольга', 'Смирнова');
+  legacy = withLesson4State(legacy, {
+    level1Test: { passed: true, attempts: 1, failedAttempts: 0, lastOutcome: 'passed' },
+    level2Test: { passed: true, attempts: 1, failedAttempts: 0, lastOutcome: 'passed' },
+  });
+  assert.equal(evaluateStepRequirements(legacy, MISSION_04_V3, s4).canAdvance, true);
+});
+
+

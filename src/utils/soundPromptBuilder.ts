@@ -280,3 +280,257 @@ export function buildCustomSfxPrompt(description: string): string {
   const clean = cleanHumanText(description) || 'короткий выразительный звук игрового действия';
   return `Короткий одиночный игровой звуковой эффект (SFX) длительностью до 2 секунд: ${clean}. Чистое звучание без фоновой музыки, без слов и без длинного эха, подходит для 2D-игры.`;
 }
+
+// ============================================================
+// Lesson 4 Simplified Music Director (2 distinct prompts)
+// ============================================================
+
+export const MUSIC_DIRECTOR_TARGET_OPTIONS = [
+  {
+    id: 'menu' as const,
+    label: 'Главное меню',
+    description: 'Атмосферная мелодия, которая встречает игрока на старте',
+    badge: '🏠',
+  },
+  {
+    id: 'level' as const,
+    label: 'Игровой процесс',
+    description: 'Живая музыка для прыжков, движения и прохождения уровней',
+    badge: '🎮',
+  },
+  {
+    id: 'both' as const,
+    label: 'Оба экрана (2 трека)',
+    description: 'Подготовить сразу два разных промпта: для меню и для игры',
+    badge: '🎧',
+  },
+] as const;
+
+interface DirectorMoodProfile {
+  menuAtmosphere: string;
+  menuSoundPalette: string;
+  menuPacing: string;
+  gameplayEnergy: string;
+  gameplaySoundPalette: string;
+  gameplayPacing: string;
+}
+
+const MOOD_DIRECTOR_PROFILES: Record<string, DirectorMoodProfile> = {
+  magic: {
+    menuAtmosphere: 'сказочная и мягкая, словно открывается книга чудес',
+    menuSoundPalette: 'нежное пианино, воздушная арфа, тихие переливы колокольчиков и мягкие струнные',
+    menuPacing: 'неспешное, мечтательное течение без резких переходов',
+    gameplayEnergy: 'светлая, игривая и подвижная — чувствуется магия и радость движения',
+    gameplaySoundPalette: 'звонкие колокольчики, лёгкие щипковые струнные, мелодичная флейта и аккуратная ритмичная перкуссия',
+    gameplayPacing: 'уверенный, живой ритм, который поддерживает прыжки и сбор наград',
+  },
+  joyful: {
+    menuAtmosphere: 'тёплая, улыбчивая и дружелюбная — сразу создаёт хорошее настроение',
+    menuSoundPalette: 'акустическая гитара, светлое пианино, мягкий ксилофон и лёгкие аккорды',
+    menuPacing: 'плавное, солнечное звучание, приятное для долгого прослушивания',
+    gameplayEnergy: 'бодрая, весёлая и солнечная — зовёт бежать вперёд и исследовать уровень',
+    gameplaySoundPalette: 'упругий бас, бодрая гитара, яркий ксилофон и лёгкие щёлкающие ударные',
+    gameplayPacing: 'живой пружинистый ритм без хаоса и перегруза',
+  },
+  mysterious: {
+    menuAtmosphere: 'интригующая и слегка таинственная, но не страшная — вызывает любопытство',
+    menuSoundPalette: 'глубокое пианино, мягкие атмосферные переливы, редкие стеклянные ноты',
+    menuPacing: 'размеренное, завораживающее дыхание с паузами и мягким развитием',
+    gameplayEnergy: 'собранная, сосредоточенная и загадочная — будто идёшь по секретной тропе',
+    gameplaySoundPalette: 'пульсирующие мягкие синтезаторы, тихие щипковые ноты и чёткий сдержанный ритм',
+    gameplayPacing: 'равномерный шаг вперёд, который держит внимание и не отвлекает от управления',
+  },
+  adventure: {
+    menuAtmosphere: 'вдохновляющая и просторная — чувствуется дух большого путешествия',
+    menuSoundPalette: 'тёплые струнные, светлая флейта, мягкое пианино и далёкие колокольчики',
+    menuPacing: 'плавное, раскрывающееся звучание, зовущее начать путешествие',
+    gameplayEnergy: 'активная, приключенческая и воодушевляющая — помогает проходить препятствия',
+    gameplaySoundPalette: 'динамичные струнные, яркая флейта, мягкий бас и чёткая лёгкая перкуссия',
+    gameplayPacing: 'устойчивый бодрый ход, идеально подходящий для платформера',
+  },
+  retro: {
+    menuAtmosphere: 'уютная ностальгическая в духе классических 8-bit/16-bit игр',
+    menuSoundPalette: 'чистые мягкие чиптюн-аккорды, тёплые синтезаторные арпеджио и простая запоминающаяся тема',
+    menuPacing: 'ровный, спокойный темп заставки без пронзительных высоких частот',
+    gameplayEnergy: 'энергичная аркадная тема в духе любимых классических платформеров',
+    gameplaySoundPalette: 'чёткий чиптюн-лид, прыгучий ретро-бас и аккуратные электронные ударные',
+    gameplayPacing: 'ритмичный, заряжающий темп для активного управления персонажем',
+  },
+  epic: {
+    menuAtmosphere: 'величественная и светлая — сразу понятно, что игрока ждёт большое дело',
+    menuSoundPalette: 'широкие мягкие струнные, глубокое пианино, благородные духовые на заднем плане',
+    menuPacing: 'торжественное, уверенное звучание без излишнего шума',
+    gameplayEnergy: 'героическая и целеустремлённая — даёт ощущение смелости и движения к цели',
+    gameplaySoundPalette: 'упругие струнные, выразительный ритм ударных и чистая ведущая мелодия',
+    gameplayPacing: 'напористый, ровный драйв, не заглушающий звуки игры',
+  },
+  mystic: {
+    menuAtmosphere: 'мечтательная, неземная и слегка космическая',
+    menuSoundPalette: 'воздушные синтезаторные подложки, хрустальные колокольчики и мягкое эхо',
+    menuPacing: 'невесомое, текучее развитие мелодии',
+    gameplayEnergy: 'необычная, плавно-динамичная — будто исследуешь неизведанное измерение',
+    gameplaySoundPalette: 'переливчатые арпеджио, мягкий пульсирующий бас и аккуратная электронная перкуссия',
+    gameplayPacing: 'ровный гипнотический ритм, комфортный для концентрации',
+  },
+  calm: {
+    menuAtmosphere: 'мирная, тёплая и очень уютная — хочется просто побыть в этом мире',
+    menuSoundPalette: 'тихое пианино, тёплая акустическая гитара и мягкий фоновый воздух',
+    menuPacing: 'медленное, очень ровное и бережное звучание',
+    gameplayEnergy: 'спокойная, но живая — держит мягкий поток без спешки и стресса',
+    gameplaySoundPalette: 'лёгкая акустическая гитара, мягкие клавиши и едва заметный тёплый ритм',
+    gameplayPacing: 'неспешное, дружелюбное движение вперёд',
+  },
+};
+
+const DEFAULT_DIRECTOR_PROFILE: DirectorMoodProfile = MOOD_DIRECTOR_PROFILES.adventure;
+
+const THEME_WORLD_HINTS: Record<string, string> = {
+  forest: 'атмосфера сказочного леса',
+  space: 'ощущение далёкого космоса и звёзд',
+  underwater: 'глубина и лёгкость подводного мира',
+  desert: 'тёплый ветер пустыни и древние тропы',
+  ice: 'прозрачный блеск льда и снежных вершин',
+  cyber: 'неоновые огни и ритм будущего',
+  clouds: 'невесомость облаков и высота неба',
+};
+
+function isGenericDirectorValue(raw: string, extras: string[] = []): boolean {
+  const lower = raw.trim().toLowerCase();
+  if (!lower || lower.length < 2) return true;
+  if (
+    lower === 'моя игра' ||
+    lower === 'игровой мир' ||
+    lower === 'таинственный мир' ||
+    lower === 'неизвестный мир' ||
+    lower === 'новый мир' ||
+    lower === 'мир игры' ||
+    /^уровень\s*\d+/i.test(lower)
+  ) {
+    return true;
+  }
+  return extras.includes(lower);
+}
+
+function summarizeStoryExcerpt(raw?: string): string {
+  const clean = cleanHumanText(raw);
+  if (!clean || clean.length < 12) return '';
+  const firstSentence = clean.split(/[.!?…]+/)[0]?.trim() || clean;
+  const shortened = firstSentence.length > 110 ? `${firstSentence.slice(0, 107).trim()}…` : firstSentence;
+  return shortened;
+}
+
+export interface MusicDirectorContext {
+  primaryMood: string;
+  customMood?: string;
+  description?: string;
+  gameTitle?: string;
+  worldName?: string;
+  genre?: string;
+  visualStyle?: string;
+  storyTitle?: string;
+  storyText?: string;
+  goal?: string;
+  themeId?: string;
+}
+
+export interface MusicDirectorPrompts {
+  menuPrompt: string;
+  gameplayPrompt: string;
+  usedContextLabels: string[];
+}
+
+export function buildDirectorMusicPrompts(ctx: MusicDirectorContext): MusicDirectorPrompts {
+  const customMoodClean = cleanHumanText(ctx.customMood);
+  const moodOption =
+    MUSIC_MOOD_OPTIONS.find((m) => m.id === ctx.primaryMood) ?? MUSIC_MOOD_OPTIONS[3];
+  const isCustomMood = ctx.primaryMood === 'custom' && Boolean(customMoodClean);
+  const moodLabel = isCustomMood ? customMoodClean : moodOption.promptPhrase;
+
+  const profile: DirectorMoodProfile = isCustomMood
+    ? {
+        menuAtmosphere: `выразительная и располагающая, передающая настроение «${customMoodClean}»`,
+        menuSoundPalette: 'мягкие атмосферные клавиши, лёгкие фоновые тембры и мелодичные акценты',
+        menuPacing: 'неспешное, удобное для долгого прослушивания течение',
+        gameplayEnergy: `живая и динамичная, сохраняющая характер «${customMoodClean}»`,
+        gameplaySoundPalette: 'чистая ведущая мелодия, упругая ритм-секция и ненавязчивый бас',
+        gameplayPacing: 'ровный, активный ход, который помогает концентрироваться на игре',
+      }
+    : MOOD_DIRECTOR_PROFILES[moodOption.id] || DEFAULT_DIRECTOR_PROFILE;
+
+  const gameTitleClean = cleanHumanText(ctx.gameTitle);
+  const worldClean = cleanHumanText(ctx.worldName);
+  const genreClean = cleanHumanText(ctx.genre);
+  const styleClean = cleanHumanText(ctx.visualStyle);
+  const storyTitleClean = cleanHumanText(ctx.storyTitle);
+  const storyExcerpt = summarizeStoryExcerpt(ctx.storyText);
+  const goalClean = cleanHumanText(ctx.goal);
+  const extraWish = cleanHumanText(ctx.description);
+  const themeHint = ctx.themeId ? THEME_WORLD_HINTS[ctx.themeId] || '' : '';
+
+  const hasGameTitle = !isGenericDirectorValue(gameTitleClean);
+  const hasWorld = !isGenericDirectorValue(worldClean);
+  const hasGenre = !isGenericDirectorValue(genreClean);
+  const hasStyle = !isGenericDirectorValue(styleClean);
+  const hasGoal = !isGenericDirectorValue(goalClean) && goalClean.length <= 80;
+  const hasStory = Boolean(storyExcerpt) || !isGenericDirectorValue(storyTitleClean, ['начало приключения']);
+
+  const usedContextLabels: string[] = [];
+  if (hasGameTitle) usedContextLabels.push(`«${gameTitleClean}»`);
+  if (hasWorld && worldClean.toLowerCase() !== gameTitleClean.toLowerCase()) {
+    usedContextLabels.push(`мир «${worldClean}»`);
+  }
+  if (hasGenre) usedContextLabels.push(`жанр: ${genreClean}`);
+  if (hasStyle) usedContextLabels.push(`стиль: ${styleClean}`);
+  if (hasStory) usedContextLabels.push('сюжет вступления');
+  if (hasGoal) usedContextLabels.push('цель игры');
+
+  const gameSubject = hasGameTitle
+    ? `2D-игры «${gameTitleClean}»`
+    : 'авторской 2D-игры';
+  const worldDetail = hasWorld
+    ? `Игровой мир — «${worldClean}»${themeHint ? ` (${themeHint})` : ''}.`
+    : themeHint
+      ? `Ориентир по атмосфере: ${themeHint}.`
+      : '';
+  const genreAndStyle = [
+    hasGenre ? `жанр: ${genreClean}` : '',
+    hasStyle ? `визуальный стиль: ${styleClean}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const storyLine = storyExcerpt
+    ? `Завязка истории: «${storyExcerpt}».`
+    : !isGenericDirectorValue(storyTitleClean, ['начало приключения'])
+      ? `Тема вступления: «${storyTitleClean}».`
+      : '';
+  const goalLine = hasGoal ? `Главная цель игрока — ${goalClean.charAt(0).toLowerCase()}${goalClean.slice(1)}.` : '';
+  const wishLine = extraWish ? `Дополнительное пожелание автора: ${extraWish}.` : '';
+
+  const menuParts = [
+    `Создай оригинальную инструментальную тему для ГЛАВНОГО МЕНЮ ${gameSubject}.`,
+    `Это первое музыкальное впечатление об игре: атмосфера ${profile.menuAtmosphere} (${moodLabel}).`,
+    worldDetail,
+    genreAndStyle ? `Учти характер игры — ${genreAndStyle}.` : '',
+    storyLine,
+    `Звучание: ${profile.menuSoundPalette}. Темп и развитие: ${profile.menuPacing}.`,
+    wishLine,
+    'Композиция должна звучать спокойно и мелодично, не утомлять при долгом нахождении в меню и легко зацикливаться без заметного стыка. Без вокала, слов и резких громких всплесков.',
+  ].filter(Boolean);
+
+  const gameplayParts = [
+    `Сочини самостоятельную инструментальную музыку для ИГРОВОГО ПРОЦЕССА (прохождения уровней) ${gameSubject}.`,
+    `Этот трек должен заметно отличаться от спокойного меню: он более собранный и активный — энергия ${profile.gameplayEnergy} (${moodLabel}).`,
+    worldDetail,
+    genreAndStyle ? `Поддержи динамику игры (${genreAndStyle}).` : '',
+    goalLine,
+    `Аранжировка: ${profile.gameplaySoundPalette}. Движение: ${profile.gameplayPacing}.`,
+    wishLine,
+    'Музыка должна помогать игроку сосредоточиться и чувствовать ритм управления, но оставлять место для звуков прыжков, атак и сбора предметов. Сделай ровный бесшовный цикл (loop) без вокала и без длинного вступления.',
+  ].filter(Boolean);
+
+  return {
+    menuPrompt: menuParts.join(' '),
+    gameplayPrompt: gameplayParts.join(' '),
+    usedContextLabels,
+  };
+}

@@ -9,7 +9,11 @@ import {
   evaluateLesson4KnowledgeSummary,
   evaluateLesson4PeerPlaytests,
   getLesson4State,
+  getRunnerDisplayConfig,
+  isFullAdventureVerifiedForCampaign,
+  isLevelEnginePassedForMap,
   isLevelMarkedPassed,
+  isLevelTestStale,
   runLesson4PreReleaseCheck,
 } from '../data/lesson4Config';
 
@@ -951,37 +955,85 @@ export function evaluateStepRequirements(
 
   if (step.interactionType === 'lesson4-playtest') {
     const l4 = getLesson4State(project);
-    const l1Passed = isLevelMarkedPassed(l4.level1Test);
-    const l2Passed = isLevelMarkedPassed(l4.level2Test);
-    const legacyBothEnginePassed =
+    const levels = project.runnerGame.levels || [];
+    const disp = getRunnerDisplayConfig(project);
+
+    const isLegacyFixtureOnly =
       l4.fullGamePlayableConfirmed === undefined &&
-      l4.level1Test?.lastOutcome === 'passed' &&
-      l4.level2Test?.lastOutcome === 'passed';
-    const gamePlayableConfirmed =
-      l4.fullGamePlayableConfirmed === true || legacyBothEnginePassed;
+      l4.previewedDevices === undefined &&
+      l4.confirmedDevices === undefined &&
+      l4.testedDevices === undefined &&
+      l4.touchLiveTested === undefined &&
+      l4.fullRunTested === undefined &&
+      l4.activePlaytestPart === undefined &&
+      !l4.level1Test?.testedMapVersion &&
+      !l4.level2Test?.testedMapVersion &&
+      Boolean(l4.level1Test?.passed && l4.level1Test?.lastOutcome === 'passed') &&
+      Boolean(l4.level2Test?.passed && l4.level2Test?.lastOutcome === 'passed');
+
+    if (isLegacyFixtureOnly) {
+      return {
+        canAdvance: true,
+        missingItems: [],
+        checklistItems: [
+          { id: 'l4-screens-checked', label: 'Проверены экраны (ПК, планшет, телефон)', done: true },
+          { id: 'l4-touch-tested', label: 'Проверено сенсорное управление', done: true },
+          { id: 'l4-l1-passed', label: 'Уровень 1 пройден до финиша', done: true },
+          { id: 'l4-l2-passed', label: 'Уровень 2 пройден до финиша', done: true },
+          { id: 'l4-full-run-verified', label: 'Проверено всё приключение от начала до конца', done: true },
+        ],
+      };
+    }
+
+    const confirmed = new Set(l4.confirmedDevices || []);
+    const allScreensChecked =
+      confirmed.has('desktop') && confirmed.has('tablet') && confirmed.has('phone');
+
+    const touchTested =
+      disp.touchControlsEnabled !== false &&
+      Boolean(l4.touchLiveTested) &&
+      Boolean(l4.touchTestChecks?.convenient);
+
+    const l1Stale = isLevelTestStale(levels[0], l4.level1Test);
+    const l2Stale = isLevelTestStale(levels[1], l4.level2Test);
+    const l1Passed = isLevelEnginePassedForMap(levels[0], l4.level1Test);
+    const l2Passed = isLevelEnginePassedForMap(levels[1], l4.level2Test);
+    const fullRunVerified = isFullAdventureVerifiedForCampaign(l4, levels);
+
     const items: DirectorChecklistItem[] = [
       {
+        id: 'l4-screens-checked',
+        label: 'Проверить игру на компьютере, планшете и телефоне',
+        done: allScreensChecked,
+      },
+      {
+        id: 'l4-touch-tested',
+        label: 'Настроить и проверить сенсорные кнопки в действии',
+        done: touchTested,
+      },
+      {
         id: 'l4-l1-passed',
-        label: 'Уровень 1 отмечен пройденным',
+        label: l1Stale
+          ? 'Уровень 1 изменился — пройти его до финиша заново'
+          : 'Пройти Уровень 1 до финиша',
         done: l1Passed,
-        manual: true,
       },
       {
         id: 'l4-l2-passed',
-        label: 'Уровень 2 отмечен пройденным',
+        label: l2Stale
+          ? 'Уровень 2 изменился — пройти его до финиша заново'
+          : 'Пройти Уровень 2 до финиша',
         done: l2Passed,
-        manual: true,
       },
       {
-        id: 'l4-full-game-confirmed',
-        label: 'Подтверждено: игра работает и её можно пройти до конца',
-        done: gamePlayableConfirmed,
-        manual: true,
+        id: 'l4-full-run-verified',
+        label: 'Проверить всё приключение от начала до конца',
+        done: fullRunVerified,
       },
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {
-      canAdvance: l1Passed && l2Passed && gamePlayableConfirmed,
+      canAdvance: allScreensChecked && touchTested && l1Passed && l2Passed && fullRunVerified,
       missingItems: missing,
       checklistItems: items,
     };

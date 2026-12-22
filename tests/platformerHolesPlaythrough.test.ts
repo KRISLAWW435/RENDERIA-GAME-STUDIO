@@ -106,7 +106,9 @@ function createPlaythroughHarness() {
       listeners[type] = listeners[type] || [];
       listeners[type].push(cb);
     },
-    removeEventListener() {},
+    removeEventListener(type: string, cb: (e: unknown) => void) {
+      if (listeners[type]) listeners[type] = listeners[type].filter((fn) => fn !== cb);
+    },
   };
 
   let nowMs = 0;
@@ -151,7 +153,9 @@ function createPlaythroughHarness() {
     listeners[type] = listeners[type] || [];
     listeners[type].push(cb);
   };
-  g.removeEventListener = () => {};
+  g.removeEventListener = (type: string, cb: (e: unknown) => void) => {
+    if (listeners[type]) listeners[type] = listeners[type].filter((fn) => fn !== cb);
+  };
 
   const fn = new Function(STANDALONE_RUNNER_JS);
   fn();
@@ -170,7 +174,7 @@ function createPlaythroughHarness() {
     drawnHeroRects,
     dispatchKey(type: 'keydown' | 'keyup', code: string) {
       const evt = { code, key: code, preventDefault() {}, repeat: false };
-      for (const cb of listeners[type] || []) cb(evt);
+      for (const cb of [...(listeners[type] || [])]) cb(evt);
     },
     stepFrames(count: number, dtMs = 16) {
       for (let i = 0; i < count; i++) {

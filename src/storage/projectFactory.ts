@@ -1000,6 +1000,9 @@ export function createDefaultRunnerGame(
       touchMoveSide: 'left',
       touchButtonScale: 'normal',
       touchButtonOpacity: 'medium',
+      touchControlsEnabled: true,
+      deviceBackgroundScope: 'all',
+      deviceBackgroundFits: {},
     },
   };
 }
@@ -2246,6 +2249,19 @@ export function normalizeLoadedProject(project: Project): Project {
             ? project.runnerGame.display.touchButtonOpacity
             : 'medium',
         touchControlsEnabled: project.runnerGame?.display?.touchControlsEnabled !== false,
+        deviceBackgroundScope:
+          project.runnerGame?.display?.deviceBackgroundScope === 'per-device' ? 'per-device' : 'all',
+        deviceBackgroundFits: (() => {
+          const rawFits = project.runnerGame?.display?.deviceBackgroundFits;
+          const out: Partial<Record<'desktop' | 'phone' | 'tablet', 'cover-bleed' | 'soft-margin'>> = {};
+          if (!rawFits) return out;
+          for (const k of ['desktop', 'phone', 'tablet'] as const) {
+            if (rawFits[k] === 'cover-bleed' || rawFits[k] === 'soft-margin') {
+              out[k] = rawFits[k];
+            }
+          }
+          return out;
+        })(),
       },
       ...(() => {
         const existingIntro = project.runnerGame?.introStory;

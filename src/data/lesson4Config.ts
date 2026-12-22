@@ -4,8 +4,11 @@ import type {
   Lesson4LevelTestRecord,
   Lesson4PeerEmojiRating,
   Lesson4ProgressState,
+  PlaytestDeviceMode,
   Project,
+  RunnerBackgroundFitMode,
   RunnerDisplayConfig,
+  RunnerLevelConfig,
 } from '../types/project';
 import { awardCoinsIdempotent, unlockAchievementOnce } from '../storage/projectFactory';
 import { LESSON4_LEVEL3_BONUS_REWARD, LESSON4_REWARD } from './rewardsConfig';
@@ -109,7 +112,22 @@ export const DEFAULT_RUNNER_DISPLAY_CONFIG: Required<RunnerDisplayConfig> = {
   touchButtonScale: 'normal',
   touchButtonOpacity: 'medium',
   touchControlsEnabled: true,
+  deviceBackgroundScope: 'all',
+  deviceBackgroundFits: {},
 };
+
+function normalizeDeviceBackgroundFits(
+  raw?: Partial<Record<PlaytestDeviceMode, RunnerBackgroundFitMode>>,
+): Partial<Record<PlaytestDeviceMode, RunnerBackgroundFitMode>> {
+  const out: Partial<Record<PlaytestDeviceMode, RunnerBackgroundFitMode>> = {};
+  if (!raw) return out;
+  for (const key of ['desktop', 'phone', 'tablet'] as const) {
+    if (raw[key] === 'soft-margin' || raw[key] === 'cover-bleed') {
+      out[key] = raw[key];
+    }
+  }
+  return out;
+}
 
 export function normalizeRunnerDisplayConfig(raw?: RunnerDisplayConfig): Required<RunnerDisplayConfig> {
   const marginRaw = typeof raw?.edgeMarginPct === 'number' && Number.isFinite(raw.edgeMarginPct)
@@ -133,13 +151,28 @@ export function normalizeRunnerDisplayConfig(raw?: RunnerDisplayConfig): Require
     touchButtonScale: scaleRaw === 'compact' || scaleRaw === 'large' ? scaleRaw : 'normal',
     touchButtonOpacity: opacityRaw === 'light' || opacityRaw === 'solid' ? opacityRaw : 'medium',
     touchControlsEnabled: raw?.touchControlsEnabled !== false,
+    deviceBackgroundScope: raw?.deviceBackgroundScope === 'per-device' ? 'per-device' : 'all',
+    deviceBackgroundFits: normalizeDeviceBackgroundFits(raw?.deviceBackgroundFits),
   };
 }
 
+export function resolveEffectiveBackgroundFit(
+  rawDisplay?: RunnerDisplayConfig,
+  deviceMode?: PlaytestDeviceMode,
+): RunnerBackgroundFitMode {
+  const norm = normalizeRunnerDisplayConfig(rawDisplay);
+  if (deviceMode && norm.deviceBackgroundScope === 'per-device') {
+    const override = norm.deviceBackgroundFits[deviceMode];
+    if (override === 'soft-margin' || override === 'cover-bleed') {
+      return override;
+    }
+  }
+  return norm.backgroundFit;
+}
+
 export const LESSON4_TOUCH_SCALE_OPTIONS = [
-  { id: 'compact' as const, label: 'Компактные', cssScale: 0.85, desc: 'Больше места для игры' },
-  { id: 'normal' as const, label: 'Обычные', cssScale: 1, desc: 'Золотая середина' },
-  { id: 'large' as const, label: 'Крупные', cssScale: 1.15, desc: 'Легко попадать пальцем' },
+  { id: 'normal' as const, label: 'Обычный размер', cssScale: 1, desc: 'Удобно на большинстве телефонов' },
+  { id: 'large' as const, label: 'Крупные кнопки', cssScale: 1.18, desc: 'Легче попадать большими пальцами' },
 ] as const;
 
 export const LESSON4_TOUCH_OPACITY_OPTIONS = [
@@ -263,9 +296,61 @@ export function withLesson4State(
   };
 }
 
+function fnv1aHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function computeLevelMapVersion(level?: RunnerLevelConfig): string {
+  if (!level) return 'none';
+  const sortedCells = (level.tilemap?.cells || [])
+    .map((c) => `${c.col},${c.row},${c.kind},${c.ref},${c.category}`)
+    .sort();
+  const sortedDecor = (level.tilemap?.decorCells || [])
+    .map((c) => `${c.col},${c.row},${c.ref}`)
+    .sort();
+  const payload = JSON.stringify({
+    id: level.id,
+    gameplayMode: level.gameplayMode || 'platformer',
+    cols: level.tilemap?.cols || 0,
+    rows: level.tilemap?.rows || 0,
+    spawn: level.tilemap?.spawn || null,
+    portal: level.tilemap?.portal || null,
+    moveSpeedPxSec: level.tilemap?.moveSpeedPxSec ?? null,
+    jumpVelocityPxSec: level.tilemap?.jumpVelocityPxSec ?? null,
+    difficultyPreset: level.tilemap?.difficultyPreset ?? null,
+    disableJump: level.tilemap?.disableJump ?? false,
+    primaryGoal: level.primaryGoal || null,
+    bonusGoals: level.bonusGoals || [],
+    speedPreset: level.speedPreset,
+    jumpPreset: level.jumpPreset,
+    density: level.density,
+    pattern: level.pattern,
+    durationSeconds: level.durationSeconds,
+    targetScore: level.targetScore,
+    cells: sortedCells,
+    decorCells: sortedDecor,
+    collectibleRefs: level.collectibleRefs || [],
+    obstacleRefs: level.obstacleRefs || [],
+    enemyRefs: level.enemyRefs || [],
+  });
+  return `mv-${fnv1aHash(payload)}`;
+}
+
+export function computeCampaignMapSignature(levels?: RunnerLevelConfig[]): string {
+  const list = levels || [];
+  const parts = list.slice(0, 3).map((lvl, idx) => `${idx}:${computeLevelMapVersion(lvl)}`);
+  return `cmp-${fnv1aHash(parts.join('|'))}`;
+}
+
 export function updateLevelTestRecord(
   prev: Lesson4LevelTestRecord | undefined,
   outcome: 'passed' | 'failed' | 'exited',
+  mapVersion?: string,
 ): Lesson4LevelTestRecord {
   const now = new Date().toISOString();
   const attempts = (prev?.attempts ?? 0) + 1;
@@ -278,6 +363,7 @@ export function updateLevelTestRecord(
       lastPlayedAt: now,
       lastOutcome: 'passed',
       editedSincePass: false,
+      ...(mapVersion ? { testedMapVersion: mapVersion } : {}),
     };
   }
   return {
@@ -290,6 +376,7 @@ export function updateLevelTestRecord(
     lastPlayedAt: now,
     lastOutcome: outcome,
     ...(prev?.editedSincePass ? { editedSincePass: true } : {}),
+    ...(prev?.testedMapVersion ? { testedMapVersion: prev.testedMapVersion } : {}),
   };
 }
 
@@ -309,6 +396,43 @@ export function setLevelManualPassed(
 
 export function isLevelMarkedPassed(record?: Lesson4LevelTestRecord): boolean {
   return Boolean(record?.manualPassed || record?.passed);
+}
+
+export function isLevelEnginePassedForMap(
+  level: RunnerLevelConfig | undefined,
+  record: Lesson4LevelTestRecord | undefined,
+): boolean {
+  if (!level || !record) return false;
+  if (!record.passed || record.editedSincePass) return false;
+  if (!record.testedMapVersion && record.lastOutcome !== 'passed') return false;
+  if (record.testedMapVersion) {
+    return record.testedMapVersion === computeLevelMapVersion(level);
+  }
+  return true;
+}
+
+export function isLevelTestStale(
+  level: RunnerLevelConfig | undefined,
+  record: Lesson4LevelTestRecord | undefined,
+): boolean {
+  if (!level || !record) return false;
+  if (!record.passed && record.lastOutcome !== 'passed') return false;
+  if (record.editedSincePass) return true;
+  if (record.testedMapVersion && record.testedMapVersion !== computeLevelMapVersion(level)) {
+    return true;
+  }
+  return false;
+}
+
+export function isFullAdventureVerifiedForCampaign(
+  l4: Lesson4ProgressState,
+  levels: RunnerLevelConfig[],
+): boolean {
+  if (!l4.fullRunTested || !l4.fullRunCompletedAt) return false;
+  const sig = computeCampaignMapSignature(levels);
+  if (l4.fullRunMapSignature && l4.fullRunMapSignature !== sig) return false;
+  const reached = new Set(l4.fullRunReachedPhases || []);
+  return reached.has('menu') && reached.has('level1') && reached.has('level2') && reached.has('victory');
 }
 
 export const LESSON4_POSTER_COMPOSITIONS = [
@@ -665,17 +789,19 @@ export function runLesson4PreReleaseCheck(
     fixStepId: 'm4-s4-playtest',
   });
 
-  const l1Passed = isLevelMarkedPassed(l4.level1Test);
+  const l1Passed =
+    isLevelEnginePassedForMap(lvl1, l4.level1Test) ||
+    (!l4.level1Test?.testedMapVersion && isLevelMarkedPassed(l4.level1Test));
   items.push({
     id: 'level-1-pass',
-    label: 'Уровень 1 отмечен пройденным',
+    label: 'Уровень 1 пройден до финиша',
     status: l1Passed ? 'ok' : 'error',
     required: true,
     detail: l1Passed
-      ? l4.level1Test?.manualPassed
-        ? 'Отмечено вручную учеником.'
-        : 'Подтверждено прохождение до финиша.'
-      : 'Пройди Уровень 1 и поставь галочку на шаге теста.',
+      ? 'Подтверждено реальное прохождение Уровня 1 до финиша.'
+      : isLevelTestStale(lvl1, l4.level1Test)
+        ? 'Уровень 1 изменился после проверки — пройди его снова на шаге 5.'
+        : 'Запусти и пройди Уровень 1 на шаге 5.',
     fixStepId: 'm4-s4-playtest',
   });
 
@@ -689,17 +815,19 @@ export function runLesson4PreReleaseCheck(
     fixStepId: 'm4-s4-playtest',
   });
 
-  const l2Passed = isLevelMarkedPassed(l4.level2Test);
+  const l2Passed =
+    isLevelEnginePassedForMap(lvl2, l4.level2Test) ||
+    (!l4.level2Test?.testedMapVersion && isLevelMarkedPassed(l4.level2Test));
   items.push({
     id: 'level-2-pass',
-    label: 'Уровень 2 отмечен пройденным',
+    label: 'Уровень 2 пройден до финиша',
     status: l2Passed ? 'ok' : 'error',
     required: true,
     detail: l2Passed
-      ? l4.level2Test?.manualPassed
-        ? 'Отмечено вручную учеником.'
-        : 'Подтверждено прохождение до финиша.'
-      : 'Пройди Уровень 2 и поставь галочку на шаге теста.',
+      ? 'Подтверждено реальное прохождение Уровня 2 до финиша.'
+      : isLevelTestStale(lvl2, l4.level2Test)
+        ? 'Уровень 2 изменился после проверки — пройди его снова на шаге 5.'
+        : 'Запусти и пройди Уровень 2 на шаге 5.',
     fixStepId: 'm4-s4-playtest',
   });
 
@@ -883,8 +1011,13 @@ export function awardLesson4Level3Bonus(project: Project): {
 
 export function evaluateLesson4RewardEligibility(project: Project): Lesson4RewardEligibility {
   const l4 = getLesson4State(project);
-  const level1Passed = isLevelMarkedPassed(l4.level1Test);
-  const level2Passed = isLevelMarkedPassed(l4.level2Test);
+  const levels = project.runnerGame.levels || [];
+  const level1Passed =
+    isLevelEnginePassedForMap(levels[0], l4.level1Test) ||
+    (!l4.level1Test?.testedMapVersion && isLevelMarkedPassed(l4.level1Test));
+  const level2Passed =
+    isLevelEnginePassedForMap(levels[1], l4.level2Test) ||
+    (!l4.level2Test?.testedMapVersion && isLevelMarkedPassed(l4.level2Test));
   const level3BonusEligible = isLevel3BonusEligible(project);
   const level3BonusClaimed = Boolean(
     l4.level3BonusClaimedAt ||
@@ -902,8 +1035,8 @@ export function evaluateLesson4RewardEligibility(project: Project): Lesson4Rewar
   );
 
   const missing: string[] = [];
-  if (!level1Passed) missing.push('Отметить Уровень 1 пройденным (Шаг 5)');
-  if (!level2Passed) missing.push('Отметить Уровень 2 пройденным (Шаг 5)');
+  if (!level1Passed) missing.push('Пройти Уровень 1 до финиша (Шаг 5)');
+  if (!level2Passed) missing.push('Пройти Уровень 2 до финиша (Шаг 5)');
   if (!posterDone) missing.push('Загрузить афишу игры (Шаг 6)');
   if (!designerQuestionsDone) missing.push('Заполнить ответы геймдизайнера (Шаг 7)');
   if (!exportReady) missing.push('Скачать финальную HTML-игру или пакет для галереи (Шаг 9)');
@@ -1052,10 +1185,15 @@ export function buildLesson4StudentReportText(project: Project): string {
   const fb = l4.feedback;
   const student = `${project.studentFirstName || ''} ${project.studentLastName || ''}`.trim() || 'Ученик';
   const gameTitle = getProjectDisplayTitle(project);
-  const hasL3 = (project.runnerGame.levels || []).length >= 3;
+  const levels = project.runnerGame.levels || [];
+  const hasL3 = levels.length >= 3;
   const hasPoster = Boolean(project.runnerGame.poster?.savedAssetId || l4.posterCompletedAt);
-  const l1Ok = isLevelMarkedPassed(l4.level1Test);
-  const l2Ok = isLevelMarkedPassed(l4.level2Test);
+  const l1Ok =
+    isLevelEnginePassedForMap(levels[0], l4.level1Test) ||
+    (!l4.level1Test?.testedMapVersion && isLevelMarkedPassed(l4.level1Test));
+  const l2Ok =
+    isLevelEnginePassedForMap(levels[1], l4.level2Test) ||
+    (!l4.level2Test?.testedMapVersion && isLevelMarkedPassed(l4.level2Test));
   const l3Ok = isLevelMarkedPassed(l4.level3Test);
 
   const lines: string[] = [
@@ -1075,8 +1213,8 @@ export function buildLesson4StudentReportText(project: Project): string {
     `   - Пакет для галереи школы: ${l4.galleryExportedAt ? `Экспортирован (${formatDateRu(l4.galleryExportedAt)})` : 'Ещё не экспортирован'}`,
     '',
     '2. Проверка уровней и эксперимент «без дизайна»',
-    `   - Уровень 1: ${l1Ok ? 'Пройден' : 'Не отмечен'} ${l4.level1Test?.manualPassed ? '(отметка ученика)' : ''}`,
-    `   - Уровень 2: ${l2Ok ? 'Пройден' : 'Не отмечен'} ${l4.level2Test?.manualPassed ? '(отметка ученика)' : ''}`,
+    `   - Уровень 1: ${l1Ok ? 'Пройден до финиша' : 'Не пройден'}`,
+    `   - Уровень 2: ${l2Ok ? 'Пройден до финиша' : 'Не пройден'}`,
     `   - Уровень 3 (босс, +5): ${hasL3 ? (l3Ok ? 'Создан и пройден' : 'Создан') : 'Не создавался'}`,
     `   - Эксперимент без дизайна: ${l4.grayboxTested ? 'Выполнен' : 'Не запускался'}`,
     ...(l4.grayboxMainTakeaway ? [`   - Главный вывод про дизайн: ${LESSON4_GRAYBOX_TAKEAWAYS.find((t) => t.id === l4.grayboxMainTakeaway)?.title || l4.grayboxMainTakeaway}`] : []),
@@ -1192,8 +1330,8 @@ export function buildLesson4StudentReportHtml(project: Project): string {
   <div class="card">
     <h2>1. Готовность игры</h2>
     <div class="grid">
-      <div class="stat">Уровень 1<b>${l1Ok ? 'Пройден ✓' : 'Не отмечен'}</b></div>
-      <div class="stat">Уровень 2<b>${l2Ok ? 'Пройден ✓' : 'Не отмечен'}</b></div>
+      <div class="stat">Уровень 1<b>${l1Ok ? 'Пройден ✓' : 'Не пройден'}</b></div>
+      <div class="stat">Уровень 2<b>${l2Ok ? 'Пройден ✓' : 'Не пройден'}</b></div>
       <div class="stat">Уровень 3 (босс)<b>${hasL3 ? (l3Ok ? 'Создан и пройден' : 'Создан') : 'Пропущен'}</b></div>
       <div class="stat">Афиша игры<b>${hasPoster ? 'Загружена ✓' : 'Нет'}</b></div>
       <div class="stat">Ответы геймдизайнера<b>${designerSummary.writtenCompleted} / ${designerSummary.writtenTotal}</b></div>

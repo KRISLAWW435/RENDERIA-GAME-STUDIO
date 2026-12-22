@@ -91,10 +91,12 @@ interface DevicePlaytestFrameProps {
   previewTarget?: 'menu' | 'level';
   autoStartLevel?: boolean;
   initialDevice?: PlaytestDeviceMode;
+  initialOrientation?: PhoneOrientationMode;
   prototypeMode?: boolean;
   onTogglePrototypeMode?: (next: boolean) => void;
   onChangeTouchMoveSide?: (side: 'left' | 'right') => void;
   onDeviceChange?: (device: PlaytestDeviceMode) => void;
+  onTouchInteractionTested?: (action: 'move' | 'jump' | 'attack') => void;
   taskPanel?:
     | React.ReactNode
     | ((ctx: { device: PlaytestDeviceMode; close: () => void }) => React.ReactNode);
@@ -125,10 +127,12 @@ export function DevicePlaytestFrame({
   previewTarget = 'menu',
   autoStartLevel = false,
   initialDevice = 'desktop',
+  initialOrientation = 'landscape',
   prototypeMode = false,
   onTogglePrototypeMode,
   onChangeTouchMoveSide,
   onDeviceChange,
+  onTouchInteractionTested,
   taskPanel,
   onClose,
   onEngineSnapshot,
@@ -139,7 +143,7 @@ export function DevicePlaytestFrame({
   const [device, setDevice] = useState<PlaytestDeviceMode>(initialDevice);
   const [phonePresetId, setPhonePresetId] = useState<string>('iphone15');
   const [tabletPresetId, setTabletPresetId] = useState<string>('ipad');
-  const [orientation, setOrientation] = useState<PhoneOrientationMode>('landscape');
+  const [orientation, setOrientation] = useState<PhoneOrientationMode>(initialOrientation);
   const [controlLayout, setControlLayout] = useState<TouchControlLayout>(
     project.runnerGame?.display?.touchMoveSide === 'right'
       ? 'mirrored-left-attack'
@@ -157,6 +161,9 @@ export function DevicePlaytestFrame({
   const controlsApiRef = useRef<PlayPreviewControlsApi | null>(null);
   const dpadZoneRef = useRef<HTMLDivElement>(null);
   const mockupContainerRef = useRef<HTMLDivElement>(null);
+  const dpadPointerIdRef = useRef<number | null>(null);
+  const jumpPointerIdRef = useRef<number | null>(null);
+  const attackPointerIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     const saved = project.runnerGame?.display?.touchMoveSide === 'right'
@@ -230,6 +237,9 @@ export function DevicePlaytestFrame({
   }, []);
 
   const releaseAllControls = useCallback(() => {
+    dpadPointerIdRef.current = null;
+    jumpPointerIdRef.current = null;
+    attackPointerIdRef.current = null;
     setMoveDirection(null);
     setJumpPressed(false);
     setAttackPressed(false);
@@ -251,40 +261,74 @@ export function DevicePlaytestFrame({
 
   const handleDpadPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
+    dpadPointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Ignore synthetic events
     }
     setMoveDirection(resolveDpadDirFromClientX(e.clientX));
+    onTouchInteractionTested?.('move');
   };
 
   const handleDpadPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dpadPointerIdRef.current !== null && e.pointerId !== dpadPointerIdRef.current) return;
     if (e.buttons === 0 && e.pointerType === 'mouse') return;
     if (activeDir === null) return;
     setMoveDirection(resolveDpadDirFromClientX(e.clientX));
   };
 
-  const handleJumpDown = (e: React.PointerEvent) => {
+  const handleDpadPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dpadPointerIdRef.current !== null && e.pointerId !== dpadPointerIdRef.current) return;
+    dpadPointerIdRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+    setMoveDirection(null);
+  };
+
+  const handleJumpDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
+    jumpPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
     setJumpPressed(true);
     if (controlsApiRef.current) controlsApiRef.current.jump();
     else dispatchGameKey('Space', ' ', 'keydown');
+    onTouchInteractionTested?.('jump');
   };
 
-  const handleJumpUp = () => {
+  const handleJumpUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (jumpPointerIdRef.current !== null && e.pointerId !== jumpPointerIdRef.current) return;
+    jumpPointerIdRef.current = null;
     setJumpPressed(false);
     if (!controlsApiRef.current) dispatchGameKey('Space', ' ', 'keyup');
   };
 
-  const handleAttackDown = (e: React.PointerEvent) => {
+  const handleAttackDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
+    attackPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
     setAttackPressed(true);
     if (controlsApiRef.current) controlsApiRef.current.attack();
     else dispatchGameKey('KeyJ', 'j', 'keydown');
+    onTouchInteractionTested?.('attack');
   };
 
-  const handleAttackUp = () => {
+  const handleAttackUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (attackPointerIdRef.current !== null && e.pointerId !== attackPointerIdRef.current) return;
+    attackPointerIdRef.current = null;
     setAttackPressed(false);
     if (!controlsApiRef.current) dispatchGameKey('KeyJ', 'j', 'keyup');
   };
@@ -346,9 +390,8 @@ export function DevicePlaytestFrame({
       data-testid="mockup-touch-dpad"
       onPointerDown={handleDpadPointerDown}
       onPointerMove={handleDpadPointerMove}
-      onPointerUp={releaseAllControls}
-      onPointerCancel={releaseAllControls}
-      onPointerLeave={releaseAllControls}
+      onPointerUp={handleDpadPointerUp}
+      onPointerCancel={handleDpadPointerUp}
       className="pointer-events-auto flex items-center gap-1 p-1.5 rounded-full bg-slate-950/35 backdrop-blur-md border border-white/35 shadow-[0_6px_24px_rgba(0,0,0,0.35)] touch-none select-none cursor-pointer"
       aria-label="Джойстик движения влево и вправо"
     >
@@ -381,7 +424,6 @@ export function DevicePlaytestFrame({
       aria-label="Прыжок"
       onPointerDown={handleJumpDown}
       onPointerUp={handleJumpUp}
-      onPointerLeave={handleJumpUp}
       onPointerCancel={handleJumpUp}
       className={`pointer-events-auto w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-full backdrop-blur-md border-2 flex flex-col items-center justify-center text-white touch-none select-none cursor-pointer shadow-[0_6px_24px_rgba(0,0,0,0.4)] transition-all ${
         jumpPressed
@@ -405,7 +447,6 @@ export function DevicePlaytestFrame({
         aria-label="Атака"
         onPointerDown={handleAttackDown}
         onPointerUp={handleAttackUp}
-        onPointerLeave={handleAttackUp}
         onPointerCancel={handleAttackUp}
         className={`pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full backdrop-blur-md border-2 flex flex-col items-center justify-center text-white touch-none select-none cursor-pointer shadow-[0_6px_24px_rgba(0,0,0,0.4)] transition-all ${
           attackPressed
@@ -489,24 +530,30 @@ export function DevicePlaytestFrame({
           {/* Popular Screen Format Presets */}
           {(device === 'phone' || device === 'tablet') && (
             <div className="flex items-center gap-1 rounded-xl bg-white/8 p-0.5 border border-white/10">
-              {presetsForDevice.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => {
-                    if (device === 'tablet') setTabletPresetId(preset.id);
-                    else setPhonePresetId(preset.id);
-                  }}
-                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                    activePresetId === preset.id
-                      ? 'bg-white text-[#112026]'
-                      : 'text-white/75 hover:bg-white/10'
-                  }`}
-                >
-                  {preset.label}{' '}
-                  <span className="opacity-65 hidden md:inline">{preset.ratioLabel}</span>
-                </button>
-              ))}
+              {presetsForDevice.map((preset) => {
+                const displayRatio =
+                  orientation === 'portrait'
+                    ? preset.ratioLabel.split(':').reverse().join(':')
+                    : preset.ratioLabel;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      if (device === 'tablet') setTabletPresetId(preset.id);
+                      else setPhonePresetId(preset.id);
+                    }}
+                    className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                      activePresetId === preset.id
+                        ? 'bg-white text-[#112026]'
+                        : 'text-white/75 hover:bg-white/10'
+                    }`}
+                  >
+                    {preset.label}{' '}
+                    <span className="opacity-65 hidden md:inline">{displayRatio}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -668,6 +715,7 @@ export function DevicePlaytestFrame({
                 defaultShowSafeZones={false}
                 prototypeMode={prototypeMode}
                 fillContainer={true}
+                deviceMode="desktop"
                 hideToolbarControls={true}
                 hideBottomControls={true}
                 suppressPortraitOverlay={true}
@@ -833,6 +881,7 @@ export function DevicePlaytestFrame({
                       defaultShowSafeZones={false}
                       prototypeMode={prototypeMode}
                       fillContainer={true}
+                      deviceMode={device}
                       hideToolbarControls={true}
                       hideBottomControls={true}
                       suppressPortraitOverlay={true}
@@ -855,7 +904,7 @@ export function DevicePlaytestFrame({
                     disp?.touchButtonScale === 'compact'
                       ? 0.85
                       : disp?.touchButtonScale === 'large'
-                        ? 1.15
+                        ? 1.18
                         : 1;
                   const baseOpacity =
                     disp?.touchButtonOpacity === 'light'
@@ -883,7 +932,7 @@ export function DevicePlaytestFrame({
                           >
                             {renderSlidingDpad()}
                           </div>
-                          {/* Right Thumb: Curved Arcade Cluster (Attack up-left, Jump lower-right) */}
+                          {/* Right Thumb: Curved Arcade Cluster (Attack up-left if hero has attack, Jump lower-right) */}
                           <div
                             className="flex items-end gap-2.5 sm:gap-3 origin-bottom-right transition-transform duration-150"
                             style={{ transform: `scale(${btnScale})` }}
@@ -894,19 +943,19 @@ export function DevicePlaytestFrame({
                         </>
                       ) : (
                         <>
-                          {/* Mirrored Layout: Left Attack / Right D-pad + Jump */}
+                          {/* Mirrored Layout: Actions Left (Jump + Attack if hero has attack), D-pad Right */}
                           <div
-                            className="flex items-end origin-bottom-left transition-transform duration-150"
+                            className="flex items-end gap-2.5 sm:gap-3 origin-bottom-left transition-transform duration-150"
                             style={{ transform: `scale(${btnScale})` }}
                           >
-                            {renderAttackButton()}
+                            {renderJumpButton()}
+                            {hasAttack && <div className="mb-4 sm:mb-5">{renderAttackButton()}</div>}
                           </div>
                           <div
-                            className="flex items-end gap-2.5 sm:gap-3 origin-bottom-right transition-transform duration-150"
+                            className="flex items-end origin-bottom-right transition-transform duration-150"
                             style={{ transform: `scale(${btnScale})` }}
                           >
-                            <div className="mb-1">{renderSlidingDpad()}</div>
-                            {renderJumpButton()}
+                            {renderSlidingDpad()}
                           </div>
                         </>
                       )}

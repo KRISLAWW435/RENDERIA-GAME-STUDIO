@@ -98,7 +98,9 @@ function createPhysicsHarness() {
       listeners[type] = listeners[type] || [];
       listeners[type].push(cb);
     },
-    removeEventListener() {},
+    removeEventListener(type: string, cb: (e: unknown) => void) {
+      if (listeners[type]) listeners[type] = listeners[type].filter((fn) => fn !== cb);
+    },
   };
 
   let nowMs = 0;
@@ -111,6 +113,8 @@ function createPhysicsHarness() {
     requestAnimationFrame: g.requestAnimationFrame,
     cancelAnimationFrame: g.cancelAnimationFrame,
     Image: g.Image,
+    addEventListener: g.addEventListener,
+    removeEventListener: g.removeEventListener,
     RenderiaRunnerEngine: g.RenderiaRunnerEngine,
   };
 
@@ -141,7 +145,9 @@ function createPhysicsHarness() {
     listeners[type] = listeners[type] || [];
     listeners[type].push(cb);
   };
-  g.removeEventListener = () => {};
+  g.removeEventListener = (type: string, cb: (e: unknown) => void) => {
+    if (listeners[type]) listeners[type] = listeners[type].filter((fn) => fn !== cb);
+  };
 
   const fn = new Function(STANDALONE_RUNNER_JS);
   fn();
@@ -166,7 +172,7 @@ function createPhysicsHarness() {
       }
     },
     dispatchKey(type: 'keydown' | 'keyup', code: string) {
-      for (const cb of listeners[type] || []) {
+      for (const cb of [...(listeners[type] || [])]) {
         cb({ code, preventDefault() {} });
       }
     },
@@ -177,6 +183,8 @@ function createPhysicsHarness() {
       g.requestAnimationFrame = prev.requestAnimationFrame;
       g.cancelAnimationFrame = prev.cancelAnimationFrame;
       g.Image = prev.Image;
+      g.addEventListener = prev.addEventListener;
+      g.removeEventListener = prev.removeEventListener;
       g.RenderiaRunnerEngine = prev.RenderiaRunnerEngine;
     },
   };
@@ -1341,6 +1349,8 @@ test('Asymmetric tail sprite centers feet inside invisible box on 1x1 wooden bri
     requestAnimationFrame: g.requestAnimationFrame,
     cancelAnimationFrame: g.cancelAnimationFrame,
     Image: g.Image,
+    addEventListener: g.addEventListener,
+    removeEventListener: g.removeEventListener,
     RenderiaRunnerEngine: g.RenderiaRunnerEngine,
   };
 
@@ -1435,6 +1445,8 @@ test('Asymmetric tail sprite centers feet inside invisible box on 1x1 wooden bri
       naturalHeight = 96;
       src = '';
     };
+    g.addEventListener = () => {};
+    g.removeEventListener = () => {};
 
     const runnerFn = new Function('window', `${STANDALONE_RUNNER_JS}; return window.RenderiaRunnerEngine;`);
     const engineNs = runnerFn(g) as {
@@ -1482,6 +1494,8 @@ test('Asymmetric tail sprite centers feet inside invisible box on 1x1 wooden bri
     g.requestAnimationFrame = prev.requestAnimationFrame;
     g.cancelAnimationFrame = prev.cancelAnimationFrame;
     g.Image = prev.Image;
+    g.addEventListener = prev.addEventListener;
+    g.removeEventListener = prev.removeEventListener;
     g.RenderiaRunnerEngine = prev.RenderiaRunnerEngine;
   }
 });

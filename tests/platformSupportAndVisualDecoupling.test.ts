@@ -155,7 +155,9 @@ function createDecoupledPhysicsHarness(spriteSpecs: Record<string, MockSpriteSpe
       listeners[type] = listeners[type] || [];
       listeners[type].push(cb);
     },
-    removeEventListener() {},
+    removeEventListener(type: string, cb: (e: unknown) => void) {
+      if (listeners[type]) listeners[type] = listeners[type].filter((fn) => fn !== cb);
+    },
   };
   mockCanvas.getContext = () => create2dContext();
 
@@ -170,6 +172,8 @@ function createDecoupledPhysicsHarness(spriteSpecs: Record<string, MockSpriteSpe
     requestAnimationFrame: g.requestAnimationFrame,
     cancelAnimationFrame: g.cancelAnimationFrame,
     Image: g.Image,
+    addEventListener: g.addEventListener,
+    removeEventListener: g.removeEventListener,
     RenderiaRunnerEngine: g.RenderiaRunnerEngine,
   };
 
@@ -199,7 +203,9 @@ function createDecoupledPhysicsHarness(spriteSpecs: Record<string, MockSpriteSpe
     listeners[type] = listeners[type] || [];
     listeners[type].push(cb);
   };
-  g.removeEventListener = () => {};
+  g.removeEventListener = (type: string, cb: (e: unknown) => void) => {
+    if (listeners[type]) listeners[type] = listeners[type].filter((fn) => fn !== cb);
+  };
 
   const fn = new Function(STANDALONE_RUNNER_JS);
   fn();
@@ -225,7 +231,7 @@ function createDecoupledPhysicsHarness(spriteSpecs: Record<string, MockSpriteSpe
       }
     },
     dispatchKey(type: 'keydown' | 'keyup', code: string) {
-      for (const cb of listeners[type] || []) {
+      for (const cb of [...(listeners[type] || [])]) {
         cb({ code, preventDefault() {} });
       }
     },
@@ -236,6 +242,8 @@ function createDecoupledPhysicsHarness(spriteSpecs: Record<string, MockSpriteSpe
       g.requestAnimationFrame = prev.requestAnimationFrame;
       g.cancelAnimationFrame = prev.cancelAnimationFrame;
       g.Image = prev.Image;
+      g.addEventListener = prev.addEventListener;
+      g.removeEventListener = prev.removeEventListener;
       g.RenderiaRunnerEngine = prev.RenderiaRunnerEngine;
     },
   };

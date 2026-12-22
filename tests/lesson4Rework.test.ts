@@ -8,17 +8,24 @@ import {
   LESSON4_DESIGNER_WRITTEN_FIELDS,
   LESSON4_INTRO_TEXT,
   LESSON4_TITLE,
+  LESSON4_TOUCH_SCALE_OPTIONS,
   awardLesson4CompletionReward,
   awardLesson4Level3Bonus,
   buildLesson4StudentReportHtml,
   buildLesson4StudentReportText,
   buildPosterPrompt,
+  computeCampaignMapSignature,
+  computeLevelMapVersion,
   evaluateLesson4DesignerAnswers,
   evaluateLesson4PeerPlaytests,
   evaluateLesson4RewardEligibility,
   getLesson4State,
   getRunnerDisplayConfig,
+  isFullAdventureVerifiedForCampaign,
+  isLevelEnginePassedForMap,
   isLevelMarkedPassed,
+  isLevelTestStale,
+  resolveEffectiveBackgroundFit,
   runLesson4PreReleaseCheck,
   setLevelManualPassed,
   updateLevelTestRecord,
@@ -168,21 +175,41 @@ test('Scenario 1 (9-step order & regular student): sound, optional boss, graybox
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s3).canAdvance, true);
   proj = withLesson4State(proj, { level3Skipped: true });
 
-  // Step 4 (playtest): manual checkbox unlocks step cleanly without engine auto-trigger
+  // Step 5 (playtest): requires 3 confirmed devices + touch live test + engine L1/L2 + full adventure run
   const s4 = getM4Step('m4-s4-playtest');
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, false);
+  // Manual checkbox helper alone must NOT unlock reworked Step 5 when new fields are used
   proj = withLesson4State(proj, (prev) => ({
-    level1Test: setLevelManualPassed(prev.level1Test, true),
-    level2Test: setLevelManualPassed(prev.level2Test, true),
+    activePlaytestPart: 3,
+    confirmedDevices: ['desktop', 'tablet', 'phone'],
+    previewedDevices: ['desktop', 'tablet', 'phone'],
+    touchLiveTested: true,
+    touchTestChecks: { moved: true, jumped: true, convenient: true },
+    level1Test: updateLevelTestRecord(
+      prev.level1Test,
+      'passed',
+      computeLevelMapVersion(proj.runnerGame.levels[0]),
+    ),
+    level2Test: updateLevelTestRecord(
+      prev.level2Test,
+      'passed',
+      computeLevelMapVersion(proj.runnerGame.levels[1]),
+    ),
   }));
-  // Later failed/exited attempt MUST NOT clear manual check!
+  // Missing full adventure run keeps Step 5 locked
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, false);
+  // Later failed/exited attempt MUST NOT clear already passed map version
   proj = withLesson4State(proj, (prev) => ({
     level2Test: updateLevelTestRecord(prev.level2Test, 'exited'),
   }));
-  assert.equal(isLevelMarkedPassed(getLesson4State(proj).level2Test), true);
-  // Explicit end-to-end confirmation is required before advancing from Step 5
-  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, false);
-  proj = withLesson4State(proj, { fullGamePlayableConfirmed: true });
+  assert.equal(isLevelEnginePassedForMap(proj.runnerGame.levels[1], getLesson4State(proj).level2Test), true);
+  // Full adventure run completion unlocks Step 5
+  proj = withLesson4State(proj, {
+    fullRunTested: true,
+    fullRunCompletedAt: new Date().toISOString(),
+    fullRunReachedPhases: ['menu', 'level1', 'level2', 'victory'],
+    fullRunMapSignature: computeCampaignMapSignature(proj.runnerGame.levels),
+  });
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, true);
 
   // Step 5 (poster): requires uploaded poster
@@ -541,7 +568,7 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
   let proj = createNewProject('Милана', 'Петрова');
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, gStep).canAdvance, true);
 
-  // Display config defaults & normalization clamping (small 1-5% margins, unified cover-bleed + cover-fill default)
+  // Display config defaults & normalization clamping (global or per-device background fit)
   assert.deepEqual(getRunnerDisplayConfig(proj), {
     backgroundFit: 'cover-bleed',
     startScreenFit: 'cover-fill',
@@ -550,6 +577,8 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     touchButtonScale: 'normal',
     touchButtonOpacity: 'medium',
     touchControlsEnabled: true,
+    deviceBackgroundScope: 'all',
+    deviceBackgroundFits: {},
   });
   proj.runnerGame.display = {
     backgroundFit: 'soft-margin',
@@ -559,6 +588,8 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     touchButtonScale: 'large',
     touchButtonOpacity: 'solid',
     touchControlsEnabled: false,
+    deviceBackgroundScope: 'per-device',
+    deviceBackgroundFits: { phone: 'cover-bleed', tablet: 'soft-margin' },
   };
   const normalized = normalizeLoadedProject(proj);
   assert.deepEqual(getRunnerDisplayConfig(normalized), {
@@ -569,6 +600,8 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     touchButtonScale: 'large',
     touchButtonOpacity: 'solid',
     touchControlsEnabled: false,
+    deviceBackgroundScope: 'per-device',
+    deviceBackgroundFits: { phone: 'cover-bleed', tablet: 'soft-margin' },
   });
 
   // Engine supports prototypeMode and runtime setPrototypeMode toggle
@@ -599,11 +632,14 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
   assert.ok(overlaySrc.includes('neutralPrototypeMode'));
   assert.ok(overlaySrc.includes('prototype-neutral-overlay'));
 
-  // PlayPreviewStage removes blurred duplicate backdrop
+  // PlayPreviewStage uses smooth ambient matching backdrop without raw 2.5px duplicate crop
   const stageSrc = readFile('src/components/game-builder/PlayPreviewStage.tsx');
   assert.equal(stageSrc.includes('blur-[2.5px]'), false);
+  assert.ok(stageSrc.includes('resolveEffectiveBackgroundFit'));
+  assert.ok(stageSrc.includes('ambient-stage-backdrop'));
+  assert.ok(stageSrc.includes('blur-3xl'));
 
-  // DevicePlaytestFrame uses ResizeObserver Figma-style fixed scaled device dimensions & prototype toggle & button customization
+  // DevicePlaytestFrame uses ResizeObserver Figma-style fixed scaled device dimensions & multi-touch pointer isolation
   const frameSrc = readFile('src/components/game-builder/DevicePlaytestFrame.tsx');
   assert.ok(frameSrc.includes('ResizeObserver'));
   assert.ok(frameSrc.includes('mockupFrameStyle'));
@@ -611,36 +647,34 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
   assert.ok(frameSrc.includes('mockup-prototype-toggle'));
   assert.ok(frameSrc.includes('mockup-toggle-stubs-btn'));
   assert.ok(frameSrc.includes('mockup-toggle-design-btn'));
-  assert.ok(frameSrc.includes('touchButtonScale'));
-  assert.ok(frameSrc.includes('touchButtonOpacity'));
+  assert.ok(frameSrc.includes('dpadPointerIdRef'));
+  assert.ok(frameSrc.includes('jumpPointerIdRef'));
+  assert.ok(frameSrc.includes('attackPointerIdRef'));
   assert.ok(frameSrc.includes('onChangeTouchMoveSide'));
 
-  // Playtest step contains unified 2-mode background control, crisp live mini-previews, device checkmarks & touch button settings
+  // Reworked Step 5 workspace has 3 focused parts, Option A / Option B visuals, live touch test & engine progression
   const playtestSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
-  assert.ok(playtestSrc.includes('lesson4-adaptation-task'));
-  assert.ok(playtestSrc.includes('Lesson4AdaptationPreviewGrid'));
-  assert.ok(playtestSrc.includes('TouchButtonsLivePreview'));
-  assert.ok(playtestSrc.includes('lesson4-touch-settings-panel'));
-  assert.ok(playtestSrc.includes('lesson4-adapt-touch-right'));
-  assert.ok(playtestSrc.includes('lesson4-adapt-bg-cover'));
-  assert.ok(playtestSrc.includes('lesson4-adapt-bg-margin'));
-  assert.ok(playtestSrc.includes('lesson4-adapt-margin-slider'));
-  assert.ok(playtestSrc.includes('Проверить на весь экран'));
-  assert.ok(playtestSrc.includes('Телефон'));
-  assert.ok(playtestSrc.includes('Планшет'));
+  assert.ok(playtestSrc.includes('lesson4-playtest-part-tabs'));
+  assert.ok(playtestSrc.includes('lesson4-part-tab-${tab.id}'));
+  assert.ok(playtestSrc.includes('lesson4-level-card-'));
+  assert.ok(playtestSrc.includes('lesson4-full-run-card'));
+  assert.ok(playtestSrc.includes('lesson4-launch-full-game-btn'));
+  assert.equal(playtestSrc.includes('lesson4-adapt-margin-slider'), false);
+  assert.equal(playtestSrc.includes('Методология'), false);
+  assert.equal(playtestSrc.includes('Сейчас проходить уровни до конца не обязательно'), false);
   assert.equal(/[0-9]+\s*(–|-)?\s*[0-9]*\s*мин/.test(playtestSrc), false);
 
   const previewGridSrc = readFile('src/components/mission-runner/steps/Lesson4AdaptationPreviewGrid.tsx');
-  assert.ok(previewGridSrc.includes('adaptation-mini-preview-${device}'));
-  assert.ok(previewGridSrc.includes("id: 'desktop'"));
-  assert.ok(previewGridSrc.includes("id: 'phone'"));
-  assert.ok(previewGridSrc.includes("id: 'tablet'"));
-  assert.ok(previewGridSrc.includes('resolveButtonMetrics'));
-  assert.ok(previewGridSrc.includes('touch-buttons-live-preview-overlay'));
-  assert.equal(previewGridSrc.includes('blur('), false);
-  assert.equal(previewGridSrc.includes('blur-['), false);
+  assert.ok(previewGridSrc.includes('lesson4-part1-screens'));
+  assert.ok(previewGridSrc.includes('lesson4-part2-controls'));
+  assert.ok(previewGridSrc.includes('lesson4-device-card-'));
+  assert.ok(previewGridSrc.includes('lesson4-bgfit-cover'));
+  assert.ok(previewGridSrc.includes('lesson4-bgfit-soft'));
+  assert.ok(previewGridSrc.includes('lesson4-startscreen-card'));
+  assert.ok(previewGridSrc.includes('inline-touch-pad-test'));
+  assert.equal(previewGridSrc.includes('blur-[2.5px]'), false);
 
-  // HTML export embeds chosen adaptation & touch side/scale/opacity settings without blur
+  // HTML export embeds chosen adaptation & touch side/scale/opacity + multi-touch pointer IDs without black bars
   setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
   const restoreDoc = installCanvasDocStub();
   try {
@@ -660,7 +694,7 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     assert.ok(htmlRes.html.includes('touch-move-right'));
     assert.ok(htmlRes.html.includes('touch-scale-large'));
     assert.ok(htmlRes.html.includes('touch-opacity-solid'));
-    assert.ok(htmlRes.html.includes('calc(100vw - 8vw)'));
+    assert.ok(htmlRes.html.includes('activeDpadPointerId'));
     assert.ok(htmlRes.html.includes('DISPLAY_CFG'));
     assert.equal(htmlRes.html.includes('filter: blur(2.5px)'), false);
   } finally {
@@ -777,7 +811,7 @@ test('Scenario 9 (Lesson 4 Simplified Music Director: 2 distinct context-aware p
   assert.equal(getLesson4State(loadedEdited).soundMusicIdea?.gameplayPromptEdited, true);
 });
 
-test('Scenario 10 (Lesson 4 optional Level 3, Step 5 adaptation + touch quiz + fullscreen task panel + completable gate)', () => {
+test('Scenario 10 (Lesson 4 optional Level 3, reworked Step 5 copy cleanup, 3-part UI & bottom status banner)', () => {
   const advSrc = readFile('src/components/mission-runner/steps/Lesson4AdventureStep.tsx');
   assert.ok(advSrc.includes('Основная игра — это 2 уровня'));
 
@@ -786,28 +820,20 @@ test('Scenario 10 (Lesson 4 optional Level 3, Step 5 adaptation + touch quiz + f
   assert.ok(bossSrc.includes('Продолжить без Уровня 3'));
   assert.ok(bossSrc.includes('Включить Уровень 3'));
 
-  const ptSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
-  assert.ok(ptSrc.includes('lesson4-adaptation-task'));
-  assert.ok(ptSrc.includes('lesson4-toggle-touch-controls-btn'));
-  assert.ok(ptSrc.includes('lesson4-touch-position-quiz'));
-  assert.ok(ptSrc.includes('lesson4-fullscreen-task-panel'));
-  assert.ok(ptSrc.includes('lesson4-fullscreen-next-step6-btn'));
-  assert.ok(ptSrc.includes("onGoToStepId?.('m4-s5-poster')"));
-  assert.ok(ptSrc.includes('lesson4-confirm-game-completable'));
-  assert.ok(ptSrc.includes('Сейчас проходить уровни до конца не обязательно'));
-
-  // Step 5 gating: manual checks require explicit fullGamePlayableConfirmed
+  // Step 5 exact title, subtitle, Mark speech, and removal of noisy copy
   const s4 = getM4Step('m4-s4-playtest');
-  let p = createNewProject('Артём', 'Волков');
-  p = withLesson4State(p, (prev) => ({
-    level1Test: setLevelManualPassed(prev.level1Test, true),
-    level2Test: setLevelManualPassed(prev.level2Test, true),
-  }));
-  assert.equal(evaluateStepRequirements(p, MISSION_04_V3, s4).canAdvance, false);
-  p = withLesson4State(p, { fullGamePlayableConfirmed: true });
-  assert.equal(evaluateStepRequirements(p, MISSION_04_V3, s4).canAdvance, true);
+  assert.equal(s4.title, 'Проверь свою игру перед выпуском!');
+  assert.ok(s4.goalSummary.includes('Посмотри, как твоя игра выглядит на компьютере, телефоне и планшете.'));
+  assert.ok(s4.mentorText.includes('Ты уже создал свою игру. Теперь попробуй взглянуть на неё глазами игрока!'));
+  assert.equal(s4.whyNeeded, '');
 
-  // Legacy engine-passed saves remain unlocked
+  const runnerSrc = readFile('src/components/mission-runner/MissionRunner.tsx');
+  assert.ok(runnerSrc.includes('lesson4-playtest-ready-banner'));
+  assert.ok(runnerSrc.includes('lesson4-playtest-pending-banner'));
+  assert.ok(runnerSrc.includes('Твоя игра почти готова!'));
+  assert.ok(runnerSrc.includes('Отличная работа!'));
+
+  // Legacy engine-passed saves (without new Step 5 fields) remain compatible
   let legacy = createNewProject('Ольга', 'Смирнова');
   legacy = withLesson4State(legacy, {
     level1Test: { passed: true, attempts: 1, failedAttempts: 0, lastOutcome: 'passed' },
@@ -1006,6 +1032,117 @@ test('Scenario 11 (Menu & screensaver music plays everywhere outside levels, gam
     else g.RenderiaRunnerEngine = prevEngine;
   }
 });
+
+test('Scenario 12 (ТЗ §12 complete verification: per-device fit, attack visibility, level locking, map staleness invalidation & full adventure run)', () => {
+  const s4 = getM4Step('m4-s4-playtest');
+  let proj = createNewProject('Елизавета', 'Краснова');
+  proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
+
+  // 1. Fresh Step 5 project starts locked; device confirmation buttons require previewedDevices in UI
+  const ptSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
+  const gridSrc = readFile('src/components/mission-runner/steps/Lesson4AdaptationPreviewGrid.tsx');
+  assert.ok(gridSrc.includes('Не проверено'));
+  assert.ok(gridSrc.includes('Просматривается'));
+  assert.ok(gridSrc.includes('Проверено ✓'));
+  assert.ok(gridSrc.includes('disabled={!isPreviewed && !isConfirmed}'));
+  assert.ok(gridSrc.includes('lesson4-portrait-rotate-guard'));
+  assert.ok(gridSrc.includes('Изменить стартовую заставку'));
+
+  // 2. Per-device background fit overrides resolve cleanly without mutating other devices
+  const perDeviceDisplay = {
+    backgroundFit: 'cover-bleed' as const,
+    deviceBackgroundScope: 'per-device' as const,
+    deviceBackgroundFits: { phone: 'soft-margin' as const },
+  };
+  assert.equal(resolveEffectiveBackgroundFit(perDeviceDisplay, 'desktop'), 'cover-bleed');
+  assert.equal(resolveEffectiveBackgroundFit(perDeviceDisplay, 'tablet'), 'cover-bleed');
+  assert.equal(resolveEffectiveBackgroundFit(perDeviceDisplay, 'phone'), 'soft-margin');
+
+  // 3. Part 2 UI: 2 clear side variants, 2 size variants, conditional Attack button when hasAttack === false
+  assert.ok(gridSrc.includes('Вариант А — управление слева, действия справа (рекомендуется)'));
+  assert.ok(gridSrc.includes('Вариант Б — управление справа, действия слева'));
+  assert.ok(gridSrc.includes('hasAttack'));
+  assert.ok(gridSrc.includes('lesson4-no-attack-note'));
+  assert.ok(gridSrc.includes('LESSON4_TOUCH_SCALE_OPTIONS'));
+  assert.ok(LESSON4_TOUCH_SCALE_OPTIONS.some((o) => o.label === 'Обычный размер'));
+  assert.ok(LESSON4_TOUCH_SCALE_OPTIONS.some((o) => o.label === 'Крупные кнопки'));
+
+  // 4. Level 2 is strictly locked in UI until Level 1 current map passes
+  assert.ok(ptSrc.includes('Сначала проверь Уровень 1'));
+  assert.ok(ptSrc.includes('unlocked: l1Passed'));
+
+  // 5. Failed or exited Level 1 outcome does NOT mark Level 1 passed
+  proj = withLesson4State(proj, (prev) => ({
+    activePlaytestPart: 1,
+    confirmedDevices: ['desktop', 'tablet', 'phone'],
+    previewedDevices: ['desktop', 'tablet', 'phone'],
+    touchLiveTested: true,
+    touchTestChecks: { moved: true, jumped: true, convenient: true },
+    level1Test: updateLevelTestRecord(prev.level1Test, 'failed'),
+  }));
+  assert.equal(isLevelEnginePassedForMap(proj.runnerGame.levels[0], getLesson4State(proj).level1Test), false);
+  proj = withLesson4State(proj, (prev) => ({
+    level1Test: updateLevelTestRecord(prev.level1Test, 'exited'),
+  }));
+  assert.equal(isLevelEnginePassedForMap(proj.runnerGame.levels[0], getLesson4State(proj).level1Test), false);
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, false);
+
+  // 6. Real engine win records testedMapVersion and unlocks Level 1
+  const v1 = computeLevelMapVersion(proj.runnerGame.levels[0]);
+  const v2 = computeLevelMapVersion(proj.runnerGame.levels[1]);
+  proj = withLesson4State(proj, (prev) => ({
+    level1Test: updateLevelTestRecord(prev.level1Test, 'passed', v1),
+    level2Test: updateLevelTestRecord(prev.level2Test, 'passed', v2),
+    fullRunTested: true,
+    fullRunCompletedAt: new Date().toISOString(),
+    fullRunReachedPhases: ['menu', 'level1', 'level2', 'victory'],
+    fullRunMapSignature: computeCampaignMapSignature(proj.runnerGame.levels),
+  }));
+  assert.equal(isLevelEnginePassedForMap(proj.runnerGame.levels[0], getLesson4State(proj).level1Test), true);
+  assert.equal(isLevelEnginePassedForMap(proj.runnerGame.levels[1], getLesson4State(proj).level2Test), true);
+  assert.equal(isFullAdventureVerifiedForCampaign(getLesson4State(proj), proj.runnerGame.levels), true);
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, true);
+
+  // 7. Editing Level 2 map invalidates Level 2 passed state + full adventure run + advances gate back to locked!
+  const editedLevels = [...proj.runnerGame.levels];
+  editedLevels[1] = {
+    ...editedLevels[1],
+    tilemap: {
+      cols: 32,
+      rows: 10,
+      tileSize: 48,
+      spawn: { col: 1, row: 7 },
+      portal: { col: 29, row: 7 },
+      cells: [{ col: 3, row: 7, kind: 'solid', category: 'platform', ref: 'preset:tile:grass' }],
+    },
+  };
+  proj = {
+    ...proj,
+    runnerGame: {
+      ...proj.runnerGame,
+      levels: editedLevels,
+    },
+  };
+  assert.equal(isLevelTestStale(proj.runnerGame.levels[1], getLesson4State(proj).level2Test), true);
+  assert.equal(isLevelEnginePassedForMap(proj.runnerGame.levels[1], getLesson4State(proj).level2Test), false);
+  assert.equal(isFullAdventureVerifiedForCampaign(getLesson4State(proj), proj.runnerGame.levels), false);
+  const afterEditGate = evaluateStepRequirements(proj, MISSION_04_V3, s4);
+  assert.equal(afterEditGate.canAdvance, false);
+  assert.ok(afterEditGate.missingItems.some((m) => m.includes('Уровень 2 изменился')));
+
+  // 8. Re-passing edited Level 2 + re-verifying full adventure restores advancement cleanly
+  const newV2 = computeLevelMapVersion(proj.runnerGame.levels[1]);
+  proj = withLesson4State(proj, (prev) => ({
+    level2Test: updateLevelTestRecord(prev.level2Test, 'passed', newV2),
+    fullRunMapSignature: computeCampaignMapSignature(proj.runnerGame.levels),
+  }));
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, true);
+
+  // 9. setLevelManualPassed import remains valid for optional Level 3 bonus workflow
+  const l3Only = setLevelManualPassed(undefined, true);
+  assert.equal(isLevelMarkedPassed(l3Only), true);
+});
+
 
 
 

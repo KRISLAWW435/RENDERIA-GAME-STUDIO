@@ -621,8 +621,16 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       z-index: 0;
     }
     .shell.is-touch-device.is-fullscreen.bg-fit-cover-bleed:not(.is-menu-mode) .ambient-bg,
-    .shell.is-touch-device:fullscreen.bg-fit-cover-bleed:not(.is-menu-mode) .ambient-bg {
+    .shell.is-touch-device:fullscreen.bg-fit-cover-bleed:not(.is-menu-mode) .ambient-bg,
+    .shell.is-touch-device.is-fullscreen.bg-fit-soft-margin .ambient-bg,
+    .shell.is-touch-device:fullscreen.bg-fit-soft-margin .ambient-bg {
       display: block;
+    }
+    .shell.is-touch-device.is-fullscreen.bg-fit-soft-margin .ambient-bg,
+    .shell.is-touch-device:fullscreen.bg-fit-soft-margin .ambient-bg {
+      transform: scale(1.42);
+      filter: blur(42px);
+      opacity: 0.85;
     }
     .shell.is-touch-device.is-fullscreen .topbar,
     .shell.is-touch-device:fullscreen .topbar,
@@ -678,7 +686,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       transform-origin: bottom center;
     }
     .shell.is-touch-device.touch-scale-large .touch-bar {
-      transform: scale(1.15);
+      transform: scale(1.18);
       transform-origin: bottom center;
     }
     .shell.is-touch-device.touch-opacity-light .touch-bar {
@@ -1786,6 +1794,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
 
       var dpadWrap = document.getElementById('dpadWrap');
       var activeSlideDir = null;
+      var activeDpadPointerId = null;
       function setSlideDir(nextDir) {
         if (activeSlideDir === nextDir) return;
         if (activeSlideDir && engine.setControl) engine.setControl(activeSlideDir, false);
@@ -1802,27 +1811,36 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       if (dpadWrap) {
         dpadWrap.addEventListener('pointerdown', function(e) {
           e.preventDefault();
+          activeDpadPointerId = e.pointerId;
           try { dpadWrap.setPointerCapture(e.pointerId); } catch (err) {}
           setSlideDir(resolveDpadDir(e.clientX));
         });
         dpadWrap.addEventListener('pointermove', function(e) {
           if (!activeSlideDir) return;
+          if (activeDpadPointerId !== null && e.pointerId !== activeDpadPointerId) return;
           setSlideDir(resolveDpadDir(e.clientX));
         });
-        ['pointerup', 'pointercancel', 'pointerleave'].forEach(function(evt) {
-          dpadWrap.addEventListener(evt, function() {
+        ['pointerup', 'pointercancel'].forEach(function(evt) {
+          dpadWrap.addEventListener(evt, function(e) {
+            if (activeDpadPointerId !== null && e.pointerId !== activeDpadPointerId) return;
+            activeDpadPointerId = null;
             setSlideDir(null);
           });
         });
       }
       function bindHoldBtn(el, dir) {
         if (!el) return;
+        var btnPointerId = null;
         el.addEventListener('pointerdown', function(e) {
           e.preventDefault();
+          btnPointerId = e.pointerId;
+          try { el.setPointerCapture(e.pointerId); } catch (err) {}
           setSlideDir(dir);
         });
-        ['pointerup', 'pointerleave', 'pointercancel'].forEach(function(evt) {
-          el.addEventListener(evt, function() {
+        ['pointerup', 'pointercancel'].forEach(function(evt) {
+          el.addEventListener(evt, function(e) {
+            if (btnPointerId !== null && e.pointerId !== btnPointerId) return;
+            btnPointerId = null;
             setSlideDir(null);
           });
         });

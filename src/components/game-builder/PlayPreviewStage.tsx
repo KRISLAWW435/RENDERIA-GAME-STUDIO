@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  THEME_PACKS,
   resolvePresetAssetDataUrl,
   resolvePresetAssetDataUrlAsync,
 } from '../../assets/starterLibrary';
@@ -30,7 +31,8 @@ import {
   resolveButtonMetrics,
 } from '../../engine/startScreenLayout';
 import { getAllProjectBlobs } from '../../storage/indexeddb';
-import type { Project } from '../../types/project';
+import { resolveEffectiveBackgroundFit } from '../../data/lesson4Config';
+import type { PlaytestDeviceMode, Project } from '../../types/project';
 import { introVoice } from '../../audio/introVoiceEngine';
 import { getBuiltinMeleeAudioMap, getBuiltinShootAudioMap } from '../../audio/audioEngine';
 import { normalizeGameUiConfig, resolveGameUiTokens } from '../../utils/gameUiThemes';
@@ -59,6 +61,7 @@ interface PlayPreviewStageProps {
   editorPlaytestMinimal?: boolean;
   standaloneFullscreen?: boolean;
   fillContainer?: boolean;
+  deviceMode?: PlaytestDeviceMode;
   hideToolbarControls?: boolean;
   hideBottomControls?: boolean;
   suppressPortraitOverlay?: boolean;
@@ -110,6 +113,7 @@ export function PlayPreviewStage({
   editorPlaytestMinimal = false,
   standaloneFullscreen = false,
   fillContainer = false,
+  deviceMode,
   hideToolbarControls = false,
   hideBottomControls = false,
   suppressPortraitOverlay = false,
@@ -154,7 +158,9 @@ export function PlayPreviewStage({
 
   const [stageScale, setStageScale] = useState(1);
   const [fillStageBox, setFillStageBox] = useState<{ width: number; height: number } | null>(null);
+  const [containerBounds, setContainerBounds] = useState<{ width: number; height: number } | null>(null);
   const [containerAspect, setContainerAspect] = useState<'wider' | 'taller' | 'exact'>('exact');
+  const effectiveBgFit = resolveEffectiveBackgroundFit(project.runnerGame?.display, deviceMode);
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(fullscreenOnly);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
@@ -204,6 +210,9 @@ export function PlayPreviewStage({
       const targetRatio = LOGICAL_STAGE_WIDTH / LOGICAL_STAGE_HEIGHT;
       if (fillContainer || standaloneFullscreen) {
         if (cw > 0 && ch > 0) {
+          setContainerBounds((prev) =>
+            prev && prev.width === cw && prev.height === ch ? prev : { width: cw, height: ch },
+          );
           const ratio = cw / ch;
           setContainerAspect(
             ratio > targetRatio + 0.02
@@ -217,7 +226,7 @@ export function PlayPreviewStage({
       if (fillContainer) {
         if (cw > 0 && ch > 0) {
           const disp = project.runnerGame?.display;
-          const isSoftMargin = disp?.backgroundFit === 'soft-margin';
+          const isSoftMargin = effectiveBgFit === 'soft-margin';
           const useMenuCover = snap.mode === 'menu' && !prototypeMode && !isSoftMargin;
           const bgMargin = isSoftMargin
             ? Math.max(1, Math.min(5, typeof disp?.edgeMarginPct === 'number' ? disp.edgeMarginPct : 2))
@@ -266,7 +275,7 @@ export function PlayPreviewStage({
     isFullscreenPlay,
     snap.mode,
     prototypeMode,
-    project.runnerGame?.display?.backgroundFit,
+    effectiveBgFit,
     project.runnerGame?.display?.startScreenFit,
     project.runnerGame?.display?.edgeMarginPct,
   ]);
@@ -879,29 +888,42 @@ export function PlayPreviewStage({
                 : 'space-y-3'
       }
     >
-      {/* Adaptive backdrop: soft ambient color continuation ONLY for outer side/top bars in full-bleed gameplay mode, solid dark frame for small-margin mode */}
+      {/* Adaptive backdrop: soft ambient color continuation so neither cover-bleed nor soft-margin shows harsh black bars */}
       {(() => {
         if (prototypeMode || !(fillContainer || standaloneFullscreen) || containerAspect === 'exact') {
           return null;
         }
-        const disp = project.runnerGame?.display;
-        const isSmallMargin = disp?.backgroundFit === 'soft-margin';
-        const showSoftAmbientExtension =
-          !isSmallMargin && snap.mode !== 'menu' && Boolean(ambientBgUrl);
+        const isSmallMargin = effectiveBgFit === 'soft-margin';
+        const themePack = THEME_PACKS.find((t) => t.id === project.runnerGame.themeId) || THEME_PACKS[0];
+        const showMatchingBackdrop = Boolean(ambientBgUrl) && (isSmallMargin || snap.mode !== 'menu');
         return (
           <div
             aria-hidden="true"
             data-testid="ambient-stage-backdrop"
-            className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0B161C]"
+            style={{
+              background: isSmallMargin
+                ? `radial-gradient(circle at 50% 45%, ${themePack.accentHex} 0%, ${themePack.groundColor} 58%, ${uiTokens.panelBg} 100%)`
+                : '#0B161C',
+            }}
+            className="pointer-events-none absolute inset-0 overflow-hidden"
           >
-            {showSoftAmbientExtension && (
+            {showMatchingBackdrop && (
               <>
                 <img
                   src={ambientBgUrl}
                   alt=""
-                  className="w-full h-full object-cover object-center scale-125 blur-2xl opacity-85"
+                  className={
+                    isSmallMargin
+                      ? 'w-full h-full object-cover object-center scale-150 blur-3xl opacity-75 saturate-110'
+                      : 'w-full h-full object-cover object-center scale-125 blur-2xl opacity-85'
+                  }
                 />
-                <div className="absolute inset-0 bg-[#091318]/22" />
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background: isSmallMargin ? 'rgba(20, 42, 52, 0.22)' : 'rgba(9, 19, 24, 0.22)',
+                  }}
+                />
               </>
             )}
           </div>
@@ -1118,8 +1140,8 @@ export function PlayPreviewStage({
         className={
           fillContainer
             ? `relative z-10 shrink-0 overflow-hidden bg-[#091318] select-none ${
-                project.runnerGame?.display?.backgroundFit === 'soft-margin'
-                  ? 'rounded-[10px] border border-white/15 shadow-lg'
+                effectiveBgFit === 'soft-margin'
+                  ? 'rounded-[10px] border border-white/25 shadow-[0_10px_30px_rgba(0,0,0,0.32)]'
                   : ambientBgUrl && containerAspect !== 'exact'
                     ? 'shadow-[0_0_24px_rgba(0,0,0,0.35)]'
                     : ''
@@ -1240,8 +1262,17 @@ export function PlayPreviewStage({
           </div>
         )}
 
-        {/* Start Screen HTML Button inside 960x540 Scaled Layer (1:1 parity with editor & htmlExport.ts) */}
-        {snap.mode === 'menu' && (
+        {/* Start Screen HTML Button inside 960x540 Scaled Layer (clamped safely inside cropped cover viewport if needed) */}
+        {snap.mode === 'menu' && (() => {
+          const cropXLogical =
+            fillContainer && fillStageBox && containerBounds && fillStageBox.width > containerBounds.width && stageScale > 0
+              ? ((fillStageBox.width - containerBounds.width) / 2) / stageScale
+              : 0;
+          const cropYLogical =
+            fillContainer && fillStageBox && containerBounds && fillStageBox.height > containerBounds.height && stageScale > 0
+              ? ((fillStageBox.height - containerBounds.height) / 2) / stageScale
+              : 0;
+          return (
           <div
             className="pointer-events-none absolute top-0 left-0 z-10"
             style={{
@@ -1251,6 +1282,17 @@ export function PlayPreviewStage({
               transformOrigin: 'top left',
             }}
           >
+            <div
+              className="pointer-events-auto"
+              style={{
+                position: 'absolute',
+                left: `${cropXLogical}px`,
+                top: `${cropYLogical}px`,
+                width: `${LOGICAL_STAGE_WIDTH - cropXLogical * 2}px`,
+                height: `${LOGICAL_STAGE_HEIGHT - cropYLogical * 2}px`,
+                pointerEvents: 'none',
+              }}
+            >
             <div
               className="pointer-events-auto"
               style={{
@@ -1347,8 +1389,10 @@ export function PlayPreviewStage({
                 </button>
               </div>
             )}
+            </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Portrait Mobile Landscape Recommendation Overlay */}
         {isPortraitMobile && !portraitDismissed && !suppressPortraitOverlay && (

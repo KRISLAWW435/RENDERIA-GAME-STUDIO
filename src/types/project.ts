@@ -911,6 +911,8 @@ export type RunnerStartScreenFitMode = 'ambient-fill' | 'cover-fill';
 export type RunnerTouchMoveSide = 'left' | 'right';
 export type RunnerTouchButtonScale = 'compact' | 'normal' | 'large';
 export type RunnerTouchButtonOpacity = 'light' | 'medium' | 'solid';
+export type PlaytestDeviceMode = 'desktop' | 'phone' | 'tablet';
+export type RunnerDeviceBackgroundScope = 'all' | 'per-device';
 
 export interface RunnerDisplayConfig {
   backgroundFit?: RunnerBackgroundFitMode;
@@ -920,6 +922,8 @@ export interface RunnerDisplayConfig {
   touchButtonScale?: RunnerTouchButtonScale;
   touchButtonOpacity?: RunnerTouchButtonOpacity;
   touchControlsEnabled?: boolean;
+  deviceBackgroundScope?: RunnerDeviceBackgroundScope;
+  deviceBackgroundFits?: Partial<Record<PlaytestDeviceMode, RunnerBackgroundFitMode>>;
 }
 
 export interface RunnerGameConfig {
@@ -1283,6 +1287,7 @@ export interface Lesson4LevelTestRecord {
   lastPlayedAt?: string;
   lastOutcome?: 'passed' | 'failed' | 'exited';
   editedSincePass?: boolean;
+  testedMapVersion?: string;
 }
 
 export interface Lesson4ChallengeResult {
@@ -1346,6 +1351,16 @@ export interface Lesson4ProgressState {
   adaptationTaskChecked?: string[];
   touchPlacementAnswer?: string;
   testedDevices?: Array<'desktop' | 'phone' | 'tablet'>;
+  previewedDevices?: Array<'desktop' | 'phone' | 'tablet'>;
+  confirmedDevices?: Array<'desktop' | 'phone' | 'tablet'>;
+  touchLiveTested?: boolean;
+  touchTestChecks?: {
+    moved?: boolean;
+    jumped?: boolean;
+    attacked?: boolean;
+    convenient?: boolean;
+  };
+  activePlaytestPart?: 1 | 2 | 3;
   fullGamePlayableConfirmed?: boolean;
   level1Test?: Lesson4LevelTestRecord;
   level2Test?: Lesson4LevelTestRecord;
@@ -1363,6 +1378,8 @@ export interface Lesson4ProgressState {
   fullRunTested?: boolean;
   fullRunReachedPhases?: string[];
   fullRunCompletedAt?: string;
+  fullRunStartedAt?: string;
+  fullRunMapSignature?: string;
   releaseCheckedAt?: string;
   htmlPreviewChecked?: boolean;
   galleryFirstName?: string;

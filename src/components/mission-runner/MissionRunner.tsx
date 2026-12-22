@@ -2678,8 +2678,46 @@ export function MissionRunner({
             />
           )}
 
-        {/* Strict Step Gating Feedback (GameBriefBuilder, Lesson 2 linear workshop, Step 6 setup, Step 8 finish, and Lesson 3 intro/complete own their feedback) */}
-        {!isCurrentMissionCompleted &&
+        {/* Strict Step Gating Feedback (Custom Step 5 status card + generic gating feedback for other steps) */}
+        {currentStep.interactionType === 'lesson4-playtest' ? (
+          gating.canAdvance ? (
+            <div
+              data-testid="lesson4-playtest-ready-banner"
+              className="rounded-2xl bg-[#EAF8F6] border border-[#20B5A7] p-4 space-y-1"
+            >
+              <div className="flex items-center gap-2 text-sm font-display font-extrabold text-[#116E67]">
+                <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />
+                <span>Отличная работа!</span>
+              </div>
+              <p className="text-xs sm:text-sm text-[#263D45] leading-relaxed">
+                Ты проверил свою игру как настоящий тестировщик. Теперь можно переходить к финальной подготовке и выпуску проекта!
+              </p>
+            </div>
+          ) : (
+            <div
+              data-testid="lesson4-playtest-pending-banner"
+              className="rounded-2xl bg-[#FFF9E8] border border-[#F3C54A]/70 p-4 space-y-2"
+            >
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 text-sm font-display font-extrabold text-[#6E5109]">
+                  <AlertCircle className="w-4 h-4 text-[#D99B16] shrink-0" />
+                  <span>Твоя игра почти готова!</span>
+                </div>
+                <p className="text-xs text-[#4C3A0D]">
+                  Осталось проверить, что приключение работает на разных экранах и оба уровня можно пройти до конца
+                </p>
+              </div>
+              {gating.missingItems.length > 0 && (
+                <ul className="space-y-1 text-xs text-[#4C3A0D] pl-5 list-disc">
+                  {gating.missingItems.map((m) => (
+                    <li key={m}>{m}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )
+        ) : (
+          !isCurrentMissionCompleted &&
           !gating.canAdvance &&
           gating.missingItems.length > 0 &&
           currentStep.interactionType !== 'intro' &&
@@ -2700,7 +2738,8 @@ export function MissionRunner({
                 ))}
               </ul>
             </div>
-          )}
+          )
+        )}
 
         {isLesson3 &&
           !isCurrentMissionCompleted &&

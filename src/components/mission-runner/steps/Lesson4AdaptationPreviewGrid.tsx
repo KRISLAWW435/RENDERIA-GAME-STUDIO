@@ -1,666 +1,161 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   CheckCircle2,
-  CheckSquare,
-  Layers,
+  Eye,
+  Hand,
+  Maximize2,
   Monitor,
+  Palette,
   Play,
+  RotateCw,
   Smartphone,
-  Square,
+  Sparkles,
   Swords,
   Tablet,
 } from 'lucide-react';
 import {
-  resolvePresetAssetDataUrl,
-  resolvePresetAssetDataUrlAsync,
-} from '../../../assets/starterLibrary';
-import {
-  LOGICAL_STAGE_HEIGHT,
-  LOGICAL_STAGE_WIDTH,
-  computeStartScreenZones,
-  getStartScreenFontFamily,
-  getStartScreenFontWeight,
-  resolveButtonMetrics,
-} from '../../../engine/startScreenLayout';
-import { getAllProjectBlobs } from '../../../storage/indexeddb';
+  LESSON4_TOUCH_SCALE_OPTIONS,
+  getRunnerDisplayConfig,
+  resolveEffectiveBackgroundFit,
+} from '../../../data/lesson4Config';
+import { THEME_PACKS } from '../../../assets/starterLibrary';
 import type {
+  Lesson4ProgressState,
+  PlaytestDeviceMode,
   Project,
+  RunnerBackgroundFitMode,
   RunnerDisplayConfig,
-  RunnerStartScreenConfig,
 } from '../../../types/project';
-import { normalizeGameUiConfig, resolveGameUiTokens } from '../../../utils/gameUiThemes';
-import type { PlaytestDeviceMode } from '../../game-builder/DevicePlaytestFrame';
-
-export type AdaptationPreviewScene = 'level' | 'menu';
-
-export const DEVICE_CHECK_IDS: Record<PlaytestDeviceMode, string> = {
-  desktop: 'device-ok-desktop',
-  phone: 'device-ok-phone',
-  tablet: 'device-ok-tablet',
-};
-
-function useProjectPreviewAssets(project: Project) {
-  const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
-  const [presetUrls, setPresetUrls] = useState<Record<string, string>>({});
-  const cacheRef = useRef<{ projectId: string; map: Record<string, string> }>({
-    projectId: '',
-    map: {},
-  });
-
-  const assetSig = project.assets.map((a) => a.assetId).join('|');
-
-  useEffect(() => {
-    let active = true;
-    if (cacheRef.current.projectId !== project.projectId) {
-      Object.values(cacheRef.current.map).forEach((u) => URL.revokeObjectURL(u));
-      cacheRef.current = { projectId: project.projectId, map: {} };
-    }
-    getAllProjectBlobs(project.projectId)
-      .then((records) => {
-        if (!active) return;
-        const prevMap = cacheRef.current.map;
-        const nextMap: Record<string, string> = {};
-        const keep = new Set<string>();
-        for (const r of records) {
-          const k = `blob:${r.assetId}`;
-          keep.add(k);
-          nextMap[k] = prevMap[k] || URL.createObjectURL(r.blob);
-        }
-        for (const [oldK, oldU] of Object.entries(prevMap)) {
-          if (!keep.has(oldK)) URL.revokeObjectURL(oldU);
-        }
-        cacheRef.current = { projectId: project.projectId, map: nextMap };
-        setBlobUrls(nextMap);
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
-  }, [project.projectId, assetSig]);
-
-  useEffect(() => {
-    return () => {
-      Object.values(cacheRef.current.map).forEach((u) => URL.revokeObjectURL(u));
-      cacheRef.current = { projectId: '', map: {} };
-    };
-  }, []);
-
-  const cfg = project.runnerGame;
-  const candidateRefs = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          [
-            cfg.levels[0]?.backgroundRef,
-            cfg.startScreen.startScreenArtworkRef,
-            cfg.startScreen.backgroundRef,
-            cfg.character.poses?.idle,
-            cfg.character.poses?.runA,
-            ...(cfg.character.idleFrames || []).slice(0, 1),
-          ].filter((r): r is string => Boolean(r)),
-        ),
-      ),
-    [
-      cfg.levels,
-      cfg.startScreen.startScreenArtworkRef,
-      cfg.startScreen.backgroundRef,
-      cfg.character.poses,
-      cfg.character.idleFrames,
-    ],
-  );
-
-  useEffect(() => {
-    let active = true;
-    const presetRefs = candidateRefs.filter((r) => r.startsWith('preset:'));
-    if (presetRefs.length === 0) return;
-    Promise.all(
-      presetRefs.map(async (ref) => [ref, await resolvePresetAssetDataUrlAsync(ref)] as const),
-    )
-      .then((pairs) => {
-        if (!active) return;
-        setPresetUrls((prev) => {
-          const next = { ...prev };
-          for (const [k, v] of pairs) {
-            if (v) next[k] = v;
-          }
-          return next;
-        });
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [candidateRefs]);
-
-  const resolveUrl = (ref?: string | null): string => {
-    if (!ref) return '';
-    if (ref.startsWith('blob:')) return blobUrls[ref] || '';
-    if (ref.startsWith('preset:')) return presetUrls[ref] || resolvePresetAssetDataUrl(ref) || '';
-    if (ref.startsWith('data:') || ref.startsWith('http://') || ref.startsWith('https://')) {
-      return ref;
-    }
-    return '';
-  };
-
-  const levelBgUrl =
-    resolveUrl(cfg.levels[0]?.backgroundRef) ||
-    resolveUrl(cfg.startScreen.backgroundRef) ||
-    resolveUrl(cfg.startScreen.startScreenArtworkRef);
-
-  const startBgUrl =
-    resolveUrl(cfg.startScreen.startScreenArtworkRef) ||
-    resolveUrl(cfg.startScreen.backgroundRef) ||
-    resolveUrl(cfg.levels[0]?.backgroundRef);
-
-  const heroUrl =
-    resolveUrl(cfg.character.poses?.idle) ||
-    resolveUrl(cfg.character.poses?.runA) ||
-    resolveUrl(cfg.character.idleFrames?.[0]);
-
-  return { levelBgUrl, startBgUrl, heroUrl };
-}
-
-function getButtonVisuals(displayCfg: Required<RunnerDisplayConfig>) {
-  const scale =
-    displayCfg.touchButtonScale === 'compact'
-      ? 0.85
-      : displayCfg.touchButtonScale === 'large'
-        ? 1.15
-        : 1;
-  const opacity =
-    displayCfg.touchButtonOpacity === 'light'
-      ? 0.62
-      : displayCfg.touchButtonOpacity === 'solid'
-        ? 1
-        : 0.85;
-  return { scale, opacity };
-}
-
-function MiniTouchOverlay({
-  displayCfg,
-  hasAttack,
-  size = 'mini',
-}: {
-  displayCfg: Required<RunnerDisplayConfig>;
-  hasAttack: boolean;
-  size?: 'mini' | 'large';
-}) {
-  const { scale, opacity } = getButtonVisuals(displayCfg);
-  const isRight = displayCfg.touchMoveSide === 'right';
-  const isLarge = size === 'large';
-
-  const dpad = (
-    <div
-      className={`flex items-center gap-0.5 rounded-full bg-slate-950/45 border border-white/45 shadow ${
-        isLarge ? 'p-1.5 gap-1' : 'p-0.5'
-      }`}
-    >
-      <span
-        className={`rounded-full bg-white/22 border border-white/35 text-white flex items-center justify-center ${
-          isLarge ? 'w-10 h-10 sm:w-11 sm:h-11' : 'w-4 h-4'
-        }`}
-      >
-        <ArrowLeft className={isLarge ? 'w-5 h-5 stroke-[2.5]' : 'w-2.5 h-2.5 stroke-[2.8]'} />
-      </span>
-      <span
-        className={`rounded-full bg-white/22 border border-white/35 text-white flex items-center justify-center ${
-          isLarge ? 'w-10 h-10 sm:w-11 sm:h-11' : 'w-4 h-4'
-        }`}
-      >
-        <ArrowRight className={isLarge ? 'w-5 h-5 stroke-[2.5]' : 'w-2.5 h-2.5 stroke-[2.8]'} />
-      </span>
-    </div>
-  );
-
-  const jumpBtn = (
-    <div
-      className={`rounded-full bg-[#20B5A7]/80 border border-white/70 text-white flex flex-col items-center justify-center shadow ${
-        isLarge ? 'w-14 h-14 sm:w-[62px] sm:h-[62px]' : 'w-6 h-6'
-      }`}
-    >
-      <ArrowUp className={isLarge ? 'w-5 h-5 stroke-[2.6]' : 'w-3 h-3 stroke-[3]'} />
-      {isLarge && <span className="text-[8px] font-extrabold uppercase leading-none">Прыжок</span>}
-    </div>
-  );
-
-  const atkBtn = hasAttack ? (
-    <div
-      className={`rounded-full bg-[#F28C69]/85 border border-white/65 text-white flex flex-col items-center justify-center shadow ${
-        isLarge ? 'w-12 h-12 sm:w-13 sm:h-13 mb-3' : 'w-5 h-5 mb-1.5'
-      }`}
-    >
-      <Swords className={isLarge ? 'w-4 h-4 stroke-[2.4]' : 'w-2.5 h-2.5 stroke-[2.5]'} />
-      {isLarge && <span className="text-[7px] font-extrabold uppercase leading-none">Атака</span>}
-    </div>
-  ) : null;
-
-  return (
-    <div
-      data-testid={isLarge ? 'touch-buttons-live-preview-overlay' : undefined}
-      style={{ opacity }}
-      className={`pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between transition-opacity duration-200 ${
-        isLarge ? 'px-5 pb-4' : 'px-2 pb-1.5'
-      }`}
-    >
-      {!isRight ? (
-        <>
-          <div
-            className="origin-bottom-left transition-transform duration-150"
-            style={{ transform: `scale(${scale})` }}
-          >
-            {dpad}
-          </div>
-          <div
-            className="flex items-end gap-1.5 origin-bottom-right transition-transform duration-150"
-            style={{ transform: `scale(${scale})` }}
-          >
-            {atkBtn}
-            {jumpBtn}
-          </div>
-        </>
-      ) : (
-        <>
-          <div
-            className="origin-bottom-left transition-transform duration-150"
-            style={{ transform: `scale(${scale})` }}
-          >
-            {atkBtn || <div />}
-          </div>
-          <div
-            className="flex items-end gap-1.5 origin-bottom-right transition-transform duration-150"
-            style={{ transform: `scale(${scale})` }}
-          >
-            {dpad}
-            {jumpBtn}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-interface StartScreenMiniLayerProps {
-  startScreen: RunnerStartScreenConfig;
-  uiTokens: ReturnType<typeof resolveGameUiTokens>;
-  levelCount: number;
-  bgUrl: string;
-  isCoverMode: boolean;
-}
-
-function StartScreenMiniLayer({
-  startScreen,
-  uiTokens,
-  levelCount,
-  bgUrl,
-  isCoverMode,
-}: StartScreenMiniLayerProps) {
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
-
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const measure = () => {
-      const cw = el.clientWidth;
-      const ch = el.clientHeight;
-      if (cw > 0 && ch > 0) {
-        setBox((prev) => (prev.w === cw && prev.h === ch ? prev : { w: cw, h: ch }));
-      }
-    };
-    measure();
-    if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(measure);
-      ro.observe(el);
-      return () => ro.disconnect();
-    }
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, []);
-
-  const zones = useMemo(() => computeStartScreenZones(startScreen), [startScreen]);
-  const btnMetrics = useMemo(() => resolveButtonMetrics(startScreen), [startScreen]);
-
-  const scaleX = box.w > 0 ? box.w / LOGICAL_STAGE_WIDTH : 0.22;
-  const scaleY = box.h > 0 ? box.h / LOGICAL_STAGE_HEIGHT : 0.22;
-  const stageScale = isCoverMode ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY);
-
-  const fontFamily = getStartScreenFontFamily(startScreen.titleFont, startScreen.titleStyle);
-  const fontWeight = getStartScreenFontWeight(startScreen.titleFont, startScreen.titleStyle);
-  const tEffect =
-    startScreen.titleEffect || (startScreen.titleStyle === 'bold' ? 'outline' : 'shadow-3d');
-  const hasBacking = tEffect === 'pill-backing' || Boolean(startScreen.titleBacking);
-  const titleColor = startScreen.titleColor || '#FFFFFF';
-  const titleAlignTranslate =
-    zones.titleAlign === 'center'
-      ? '-50%'
-      : zones.titleAlign === 'right'
-        ? '-100%'
-        : '0%';
-  const rawSubtitle = startScreen.subtitle?.trim() || '';
-  const subFontFamily = getStartScreenFontFamily(startScreen.subtitleFont || 'onest', 'clean');
-  const subSize = Math.max(12, Math.min(34, startScreen.subtitleFontSize ?? 18));
-  const subX = startScreen.subtitlePos
-    ? startScreen.subtitlePos.x * LOGICAL_STAGE_WIDTH
-    : zones.subtitleDefaultCenterX;
-  const subY = startScreen.subtitlePos
-    ? startScreen.subtitlePos.y * LOGICAL_STAGE_HEIGHT
-    : zones.subtitleDefaultTopY;
-
-  return (
-    <div ref={wrapRef} className="relative w-full h-full overflow-hidden bg-[#0B161C]">
-      {/* Exact 960x540 scaled start screen stage matching PlayPreviewStage.tsx 1:1 */}
-      <div
-        className="pointer-events-none absolute left-1/2 top-1/2"
-        style={{
-          width: `${LOGICAL_STAGE_WIDTH}px`,
-          height: `${LOGICAL_STAGE_HEIGHT}px`,
-          transform: `translate(-50%, -50%) scale(${stageScale})`,
-          transformOrigin: 'center center',
-        }}
-      >
-        {bgUrl ? (
-          <img
-            src={bgUrl}
-            alt=""
-            className="w-full h-full object-cover object-center"
-          />
-        ) : (
-          <div className="w-full h-full bg-gradient-to-b from-[#2B7C85] to-[#1A4D53]" />
-        )}
-
-        {/* Real Title at its exact zone coordinate & style (no fake dark pill unless pill-backing is on) */}
-        <div
-          style={{
-            position: 'absolute',
-            left: `${zones.titleX}px`,
-            top: `${zones.titleY}px`,
-            width: 'max-content',
-            maxWidth: `${zones.maxTextWidth}px`,
-            transform: `translate(${titleAlignTranslate}, -78%)`,
-            textAlign: zones.titleAlign,
-            fontFamily,
-            fontWeight,
-            fontSize: `${zones.baseFontSize}px`,
-            lineHeight: 1.08,
-            color: titleColor,
-            WebkitTextStroke: tEffect === 'outline' ? '6px rgba(20, 36, 44, 0.9)' : undefined,
-            paintOrder: tEffect === 'outline' ? 'stroke fill' : undefined,
-            textShadow:
-              tEffect === 'shadow-3d'
-                ? '0 4px 0 rgba(20, 36, 44, 0.72), 0 0 12px rgba(15, 28, 34, 0.74)'
-                : tEffect === 'outline'
-                  ? 'none'
-                  : '0 2px 12px rgba(15, 28, 34, 0.74)',
-            backgroundColor: hasBacking ? 'rgba(20, 34, 40, 0.58)' : undefined,
-            border: hasBacking ? '1.5px solid rgba(255, 255, 255, 0.24)' : undefined,
-            borderRadius: hasBacking ? '16px' : undefined,
-            padding: hasBacking ? '10px 22px' : undefined,
-            display: 'inline-block',
-          }}
-        >
-          {startScreen.title || 'Название игры'}
-        </div>
-
-        {/* Real Subtitle if present */}
-        {rawSubtitle && (
-          <div
-            style={{
-              position: 'absolute',
-              left: `${subX}px`,
-              top: `${subY}px`,
-              maxWidth: `${zones.maxTextWidth}px`,
-              transform: 'translateX(-50%)',
-              textAlign: 'center',
-              fontFamily: subFontFamily,
-              fontWeight: startScreen.subtitleWeight || '600',
-              fontStyle: startScreen.subtitleItalic ? 'italic' : 'normal',
-              fontSize: `${subSize}px`,
-              lineHeight: 1.25,
-              color: startScreen.subtitleColor || '#FFFFFF',
-              textShadow: '0 2px 8px rgba(15, 28, 34, 0.78)',
-            }}
-          >
-            {rawSubtitle}
-          </div>
-        )}
-
-        {/* Real CTA Button at exact zones.buttonSlotStyle */}
-        <div
-          style={{
-            position: 'absolute',
-            ...zones.buttonSlotStyle,
-          }}
-        >
-          <div
-            style={{
-              transform: `scale(${btnMetrics.scale})`,
-              transformOrigin: zones.buttonSlotStyle.transformOrigin,
-            }}
-          >
-            <div
-              style={{
-                backgroundColor: btnMetrics.bg,
-                color: btnMetrics.fg,
-                fontSize: `${btnMetrics.fontSizePx}px`,
-                lineHeight: '1.2',
-                padding: btnMetrics.paddingCss,
-                maxWidth: `${btnMetrics.maxWidthPx}px`,
-                borderRadius: `${btnMetrics.radiusPx}px`,
-                border: btnMetrics.borderCss,
-                boxShadow: btnMetrics.boxShadowCss,
-                fontFamily: 'Rubik, Onest, sans-serif',
-                fontWeight: 800,
-                whiteSpace: 'normal',
-                textAlign: 'center',
-                overflowWrap: 'anywhere',
-              }}
-            >
-              {startScreen.buttonText || 'Начать игру'}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Real pinned top-right "Выбор уровня (N)" badge matching PlayPreviewStage.tsx */}
-      {levelCount > 1 && (
-        <div
-          style={{
-            background: uiTokens.panelBg,
-            color: uiTokens.panelText,
-            border: `1px solid ${uiTokens.accentColor}`,
-            fontFamily: 'Rubik, Onest, sans-serif',
-          }}
-          className="pointer-events-none absolute top-1.5 right-2 z-20 px-1.5 py-0.5 rounded-full text-[6.5px] font-extrabold inline-flex items-center gap-0.5 shadow-sm"
-        >
-          <Layers className="w-2 h-2" style={{ color: uiTokens.accentColor }} />
-          <span>Выбор уровня ({levelCount})</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface SingleScreenPreviewProps {
-  device: PlaytestDeviceMode;
-  scene: AdaptationPreviewScene;
-  displayCfg: Required<RunnerDisplayConfig>;
-  startScreen: RunnerStartScreenConfig;
-  uiTokens: ReturnType<typeof resolveGameUiTokens>;
-  levelCount: number;
-  levelBgUrl: string;
-  startBgUrl: string;
-  heroUrl: string;
-  hasAttack: boolean;
-}
-
-function SingleDeviceViewport({
-  device,
-  scene,
-  displayCfg,
-  startScreen,
-  uiTokens,
-  levelCount,
-  levelBgUrl,
-  startBgUrl,
-  heroUrl,
-  hasAttack,
-}: SingleScreenPreviewProps) {
-  const isMenu = scene === 'menu';
-  const bgUrl = isMenu ? startBgUrl : levelBgUrl;
-  const isSoftMargin = displayCfg.backgroundFit === 'soft-margin';
-  const marginPct = isSoftMargin
-    ? Math.max(1, Math.min(5, displayCfg.edgeMarginPct || 2))
-    : 0;
-  const isExact16by9 = device === 'desktop';
-
-  const aspectClass =
-    device === 'desktop'
-      ? 'aspect-[16/9]'
-      : device === 'phone'
-        ? 'aspect-[19.5/9]'
-        : 'aspect-[4/3]';
-
-  const frameClass =
-    device === 'desktop'
-      ? 'rounded-lg border-[3px] border-[#334155] bg-[#0B161C]'
-      : device === 'phone'
-        ? 'rounded-[18px] border-[4px] border-[#334155] bg-[#0B161C]'
-        : 'rounded-[14px] border-[5px] border-[#334155] bg-[#0B161C]';
-
-  return (
-    <div
-      data-testid={`adaptation-mini-preview-${device}`}
-      className={`relative w-full ${aspectClass} ${frameClass} overflow-hidden shadow-sm`}
-    >
-      {/* Unified 2-mode background surface matching fullscreen preview (zero sharp duplicates) */}
-      {isSoftMargin ? (
-        <div
-          className="w-full h-full flex items-center justify-center bg-[#0B161C] transition-[padding] duration-150"
-          style={{ padding: `${marginPct}%` }}
-        >
-          <div className="relative aspect-[16/9] max-w-full max-h-full w-full overflow-hidden rounded-[4px] border border-white/15 bg-[#122026]">
-            {isMenu ? (
-              <StartScreenMiniLayer
-                startScreen={startScreen}
-                uiTokens={uiTokens}
-                levelCount={levelCount}
-                bgUrl={bgUrl}
-                isCoverMode={false}
-              />
-            ) : bgUrl ? (
-              <img
-                src={bgUrl}
-                alt=""
-                className="w-full h-full object-cover object-center"
-              />
-            ) : (
-              <div className="w-full h-full bg-gradient-to-b from-[#2A727A] to-[#17464D]" />
-            )}
-          </div>
-        </div>
-      ) : isMenu ? (
-        <StartScreenMiniLayer
-          startScreen={startScreen}
-          uiTokens={uiTokens}
-          levelCount={levelCount}
-          bgUrl={bgUrl}
-          isCoverMode={true}
-        />
-      ) : (
-        <div className="w-full h-full bg-[#0B161C]">
-          {bgUrl ? (
-            <img
-              src={bgUrl}
-              alt=""
-              className="w-full h-full object-cover object-center"
-            />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-b from-[#2B7C85] to-[#1A4D53]" />
-          )}
-        </div>
-      )}
-
-      {/* Subtle 16:9 safe playfield frame guide on Phone/Tablet in level view */}
-      {!isMenu && !isExact16by9 && !isSoftMargin && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div
-            className={`${
-              device === 'phone' ? 'h-full aspect-[16/9]' : 'w-full aspect-[16/9]'
-            } border border-dashed border-white/55`}
-          />
-        </div>
-      )}
-
-      {/* Level View Hero standing proportionally */}
-      {!isMenu && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[14%] flex flex-col items-center">
-          {heroUrl ? (
-            <img
-              src={heroUrl}
-              alt=""
-              className={`${
-                device === 'phone' ? 'h-8' : device === 'tablet' ? 'h-12' : 'h-10'
-              } w-auto object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]`}
-            />
-          ) : (
-            <div
-              className={`${
-                device === 'phone' ? 'w-5 h-6' : 'w-6 h-8'
-              } rounded-md bg-[#14B8A6] border border-white/80 shadow`}
-            />
-          )}
-          <div className="w-[78%] h-1.5 rounded-full bg-slate-950/45 border border-white/25 mt-0.5" />
-        </div>
-      )}
-
-      {/* Subtle phone island notch for realism */}
-      {device === 'phone' && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 w-[5px] h-6 rounded-full bg-black/90"
-        />
-      )}
-
-      {/* Miniature touch controls on Phone / Tablet during level view */}
-      {!isMenu &&
-        displayCfg.touchControlsEnabled !== false &&
-        (device === 'phone' || device === 'tablet') && (
-          <MiniTouchOverlay displayCfg={displayCfg} hasAttack={hasAttack} size="mini" />
-        )}
-    </div>
-  );
-}
+import { getProjectDisplayTitle } from '../../../utils/projectStatus';
+import { soundFx } from '../../../utils/soundFx';
+import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
+import { PlayPreviewStage, type PlayPreviewControlsApi } from '../../game-builder/PlayPreviewStage';
 
 interface Lesson4AdaptationPreviewGridProps {
   project: Project;
-  displayCfg: Required<RunnerDisplayConfig>;
-  scene: AdaptationPreviewScene;
-  onChangeScene: (next: AdaptationPreviewScene) => void;
-  checkedIds: string[];
-  onToggleCheck: (id: string) => void;
-  onLaunchDevice: (device: PlaytestDeviceMode) => void;
+  part: 1 | 2;
+  previewedDevices: PlaytestDeviceMode[];
+  confirmedDevices: PlaytestDeviceMode[];
+  touchLiveTested?: boolean;
+  touchTestChecks?: Lesson4ProgressState['touchTestChecks'];
+  onUpdateDisplay: (patch: Partial<RunnerDisplayConfig>) => void;
+  onPreviewDevice: (device: PlaytestDeviceMode) => void;
+  onConfirmDevice: (device: PlaytestDeviceMode) => void;
+  onLaunchDeviceModal?: (device: PlaytestDeviceMode, orientation?: 'landscape' | 'portrait') => void;
+  onTouchTestAction?: (action: 'move' | 'jump' | 'attack') => void;
+  onConfirmTouchConvenient?: () => void;
+  onOpenStartScreenEditor?: () => void;
+}
+
+const DEVICE_CARDS: Array<{
+  id: PlaytestDeviceMode;
+  label: string;
+  ratioLabel: string;
+  portraitRatioLabel?: string;
+  hint: string;
+  icon: typeof Monitor;
+}> = [
+  {
+    id: 'desktop',
+    label: 'Компьютер',
+    ratioLabel: '16:9',
+    hint: 'Широкий экран для игры с клавиатуры',
+    icon: Monitor,
+  },
+  {
+    id: 'tablet',
+    label: 'Планшет',
+    ratioLabel: '4:3',
+    portraitRatioLabel: '3:4',
+    hint: 'Проверь горизонтальный (4:3) и вертикальный (3:4) виды',
+    icon: Tablet,
+  },
+  {
+    id: 'phone',
+    label: 'Телефон',
+    ratioLabel: '19.5:9',
+    portraitRatioLabel: '9:19.5',
+    hint: 'Широкий экран смартфона + сенсорные кнопки',
+    icon: Smartphone,
+  },
+];
+
+function ArtworkThumb({
+  projectId,
+  assetRef,
+  alt,
+  className,
+}: {
+  projectId: string;
+  assetRef: string;
+  alt: string;
+  className: string;
+}) {
+  if (assetRef.startsWith('blob:')) {
+    return (
+      <AssetBlobImage
+        projectId={projectId}
+        assetId={assetRef}
+        alt={alt}
+        className={className}
+      />
+    );
+  }
+  return (
+    <SpriteImage
+      spriteKey={assetRef.replace(/^preset:/, '')}
+      alt={alt}
+      className={className}
+    />
+  );
 }
 
 export function Lesson4AdaptationPreviewGrid({
   project,
-  displayCfg,
-  scene,
-  onChangeScene,
-  checkedIds,
-  onToggleCheck,
-  onLaunchDevice,
+  part,
+  previewedDevices,
+  confirmedDevices,
+  touchLiveTested = false,
+  touchTestChecks,
+  onUpdateDisplay,
+  onPreviewDevice,
+  onConfirmDevice,
+  onLaunchDeviceModal,
+  onTouchTestAction,
+  onConfirmTouchConvenient,
+  onOpenStartScreenEditor,
 }: Lesson4AdaptationPreviewGridProps) {
-  const { levelBgUrl, startBgUrl, heroUrl } = useProjectPreviewAssets(project);
-  const startScreen = project.runnerGame.startScreen;
-  const uiTokens = useMemo(
-    () => resolveGameUiTokens(normalizeGameUiConfig(project.runnerGame.uiConfig)),
-    [project.runnerGame.uiConfig],
-  );
-  const levelCount = (project.runnerGame.levels || []).length;
+  const disp = getRunnerDisplayConfig(project);
+  const [activeDevice, setActiveDevice] = useState<PlaytestDeviceMode>('desktop');
+  const [sceneMode, setSceneMode] = useState<'menu' | 'level'>('menu');
+  const [deviceOrientations, setDeviceOrientations] = useState<
+    Record<'tablet' | 'phone', 'landscape' | 'portrait'>
+  >({
+    tablet: 'landscape',
+    phone: 'landscape',
+  });
+  const [portraitInlineDismissed, setPortraitInlineDismissed] = useState(false);
+
+  // Part 2 inline multi-touch testing refs & state
+  const inlineControlsApiRef = useRef<PlayPreviewControlsApi | null>(null);
+  const inlineDpadRef = useRef<HTMLDivElement>(null);
+  const inlineDpadPtrRef = useRef<number | null>(null);
+  const inlineJumpPtrRef = useRef<number | null>(null);
+  const inlineAttackPtrRef = useRef<number | null>(null);
+  const [inlineDir, setInlineDir] = useState<'left' | 'right' | null>(null);
+  const [inlineJumpPressed, setInlineJumpPressed] = useState(false);
+  const [inlineAttackPressed, setInlineAttackPressed] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      inlineControlsApiRef.current?.setControl('left', false);
+      inlineControlsApiRef.current?.setControl('right', false);
+    };
+  }, []);
+
   const hasAttack = Boolean(
     project.runnerGame.character.poses?.attack ||
       project.runnerGame.character.gameplay?.attacks?.some(
@@ -668,271 +163,1114 @@ export function Lesson4AdaptationPreviewGrid({
       ),
   );
 
-  const devices: Array<{
-    id: PlaytestDeviceMode;
-    title: string;
-    ratio: string;
-    note: string;
-    testBtnLabel: string;
-    checkLabel: string;
-    icon: typeof Monitor;
-  }> = [
-    {
-      id: 'desktop',
-      title: 'Компьютер',
-      ratio: '16:9',
-      note: 'Родной размер игры',
-      testBtnLabel: 'Протестировать на ПК',
-      checkLabel: 'На компьютере всё хорошо',
-      icon: Monitor,
-    },
-    {
-      id: 'phone',
-      title: 'Телефон',
-      ratio: '19.5:9',
-      note: 'Широкий экран + пальцы',
-      testBtnLabel: 'Протестировать на телефоне',
-      checkLabel: 'На телефоне всё хорошо',
-      icon: Smartphone,
-    },
-    {
-      id: 'tablet',
-      title: 'Планшет',
-      ratio: '4:3',
-      note: 'Высокий экран + пальцы',
-      testBtnLabel: 'Протестировать на планшете',
-      checkLabel: 'На планшете всё хорошо',
-      icon: Tablet,
-    },
-  ];
+  const themePack =
+    THEME_PACKS.find((t) => t.id === project.runnerGame.themeId) || THEME_PACKS[0];
+  const heroSpriteRef =
+    project.runnerGame.character.poses?.idle ||
+    project.runnerGame.character.lesson1HeroRef ||
+    'preset:char:explorer:idle';
+  const menuBgRef =
+    project.runnerGame.startScreen.startScreenArtworkRef ||
+    project.runnerGame.startScreen.backgroundRef ||
+    `preset:bg:${themePack.id}`;
+  const levelBgRef =
+    project.runnerGame.levels?.[0]?.backgroundRef ||
+    project.runnerGame.startScreen.backgroundRef ||
+    `preset:bg:${themePack.id}`;
+  const comparisonBgRef = sceneMode === 'menu' ? menuBgRef : levelBgRef;
+  const gameTitle = getProjectDisplayTitle(project);
 
-  const isBgCover = displayCfg.backgroundFit === 'cover-bleed';
-  const safeMarginPct = Math.max(1, Math.min(5, displayCfg.edgeMarginPct || 2));
+  const activeOrientation =
+    activeDevice === 'desktop' ? 'landscape' : deviceOrientations[activeDevice];
+  const effectiveActiveFit = resolveEffectiveBackgroundFit(disp, activeDevice);
+  const perDeviceMode = disp.deviceBackgroundScope === 'per-device';
 
-  return (
-    <div
-      data-testid="lesson4-adaptation-mini-previews"
-      className="rounded-2xl bg-[#F4F8F7] border border-[#CFE2DF] p-3.5 sm:p-4 space-y-3"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
-            Мини-превью: как игра адаптируется прямо сейчас
+  const handleSelectDevice = (deviceId: PlaytestDeviceMode) => {
+    soundFx.playClick();
+    setActiveDevice(deviceId);
+    setPortraitInlineDismissed(false);
+    onPreviewDevice(deviceId);
+  };
+
+  const handleSelectBackgroundFit = (mode: RunnerBackgroundFitMode) => {
+    soundFx.playClick();
+    const startFit = mode === 'soft-margin' ? 'ambient-fill' : 'cover-fill';
+    if (perDeviceMode) {
+      onUpdateDisplay({
+        deviceBackgroundFits: {
+          ...disp.deviceBackgroundFits,
+          [activeDevice]: mode,
+        },
+        ...(activeDevice === 'desktop' ? { backgroundFit: mode, startScreenFit: startFit } : {}),
+      });
+    } else {
+      onUpdateDisplay({
+        backgroundFit: mode,
+        startScreenFit: startFit,
+      });
+    }
+  };
+
+  const toggleOrientation = (target: 'tablet' | 'phone') => {
+    soundFx.playClick();
+    setPortraitInlineDismissed(false);
+    setDeviceOrientations((prev) => ({
+      ...prev,
+      [target]: prev[target] === 'landscape' ? 'portrait' : 'landscape',
+    }));
+  };
+
+  // Proportional preview container class for Part 1 live game stage
+  const previewFrameContainerStyle: React.CSSProperties =
+    activeDevice === 'desktop'
+      ? { width: '100%', maxWidth: '680px', aspectRatio: '16 / 9' }
+      : activeDevice === 'tablet'
+        ? activeOrientation === 'landscape'
+          ? { width: '100%', maxWidth: '520px', aspectRatio: '4 / 3' }
+          : { width: '100%', maxWidth: '330px', aspectRatio: '3 / 4' }
+        : activeOrientation === 'landscape'
+          ? { width: '100%', maxWidth: '660px', aspectRatio: '19.5 / 9' }
+          : { width: '100%', maxWidth: '250px', aspectRatio: '9 / 19.5' };
+
+  const showPhonePortraitGuard =
+    activeDevice === 'phone' && activeOrientation === 'portrait' && !portraitInlineDismissed;
+
+  // Inline multi-touch handlers for Part 2
+  const setInlineMove = (next: 'left' | 'right' | null) => {
+    setInlineDir((prev) => {
+      if (prev === next) return prev;
+      if (prev) inlineControlsApiRef.current?.setControl(prev, false);
+      if (next) inlineControlsApiRef.current?.setControl(next, true);
+      return next;
+    });
+  };
+
+  const resolveInlineDir = (clientX: number): 'left' | 'right' => {
+    const el = inlineDpadRef.current;
+    if (!el) return 'left';
+    const rect = el.getBoundingClientRect();
+    return clientX < rect.left + rect.width / 2 ? 'left' : 'right';
+  };
+
+  if (part === 1) {
+    const all3Confirmed =
+      confirmedDevices.includes('desktop') &&
+      confirmedDevices.includes('tablet') &&
+      confirmedDevices.includes('phone');
+
+    return (
+      <div className="space-y-5" data-testid="lesson4-part1-screens">
+        {/* Heading + Subtitle */}
+        <div className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-4">
+          <div className="space-y-1.5">
+            <h2 className="font-display font-extrabold text-xl text-[#263D45]">
+              1. Как твоя игра выглядит на разных экранах?
+            </h2>
+            <p className="text-sm text-[#4C656C] leading-relaxed">
+              Открой свою игру на разных экранах. Проверь, хорошо ли виден герой, не обрезалось ли название и не исчезли ли важные части игрового мира.
+            </p>
+            <p className="text-xs text-[#667D82]">
+              Внизу работает симуляция экранов в браузере, чтобы ты заранее увидел границы. На настоящем телефоне дополнительно включаются реальные сенсорные кнопки.
+            </p>
           </div>
-          <div className="text-[11px] text-[#5B737B]">
-            {isBgCover
-              ? 'Фон на весь экран — без чёрных полос и дублей, а герой и предметы внутри остаются ровными.'
-              : `Маленькие отступы ${safeMarginPct}% по краям — весь кадр 16:9 виден целиком.`}
-          </div>
-        </div>
 
-        <div className="inline-flex items-center gap-1 rounded-xl bg-white p-1 border border-[#D4E2DF]">
-          <button
-            type="button"
-            data-testid="adaptation-preview-scene-level"
-            onClick={() => onChangeScene('level')}
-            className={`min-h-[32px] px-3 rounded-lg text-xs font-extrabold cursor-pointer transition-colors ${
-              scene === 'level'
-                ? 'bg-[#20B5A7] text-white'
-                : 'text-[#4C656C] hover:bg-[#F4F8F7]'
-            }`}
-          >
-            Уровень (в игре)
-          </button>
-          <button
-            type="button"
-            data-testid="adaptation-preview-scene-menu"
-            onClick={() => onChangeScene('menu')}
-            className={`min-h-[32px] px-3 rounded-lg text-xs font-extrabold cursor-pointer transition-colors ${
-              scene === 'menu'
-                ? 'bg-[#20B5A7] text-white'
-                : 'text-[#4C656C] hover:bg-[#F4F8F7]'
-            }`}
-          >
-            Стартовая заставка
-          </button>
-        </div>
-      </div>
+          {/* 3 Proportional Device Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {DEVICE_CARDS.map((card) => {
+              const Icon = card.icon;
+              const isSelected = activeDevice === card.id;
+              const isPreviewed = previewedDevices.includes(card.id);
+              const isConfirmed = confirmedDevices.includes(card.id);
+              const statusLabel = isConfirmed
+                ? 'Проверено ✓'
+                : isSelected
+                  ? 'Просматривается'
+                  : isPreviewed
+                    ? 'Просмотрено'
+                    : 'Не проверено';
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-        {devices.map((dev) => {
-          const Icon = dev.icon;
-          const checkId = DEVICE_CHECK_IDS[dev.id];
-          const checked = checkedIds.includes(checkId);
-          return (
-            <div
-              key={dev.id}
-              data-testid={`lesson4-device-card-${dev.id}`}
-              className={`rounded-2xl bg-white border p-3 flex flex-col justify-between gap-2.5 h-full transition-colors ${
-                checked ? 'border-[#20B5A7]' : 'border-[#DFE9E7]'
-              }`}
-            >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#263D45]">
-                    <Icon className="w-4 h-4 text-[#168E86]" />
-                    <span>{dev.title}</span>
-                    <span className="text-[10px] font-bold text-[#667D82]">({dev.ratio})</span>
-                  </div>
-                  {checked && <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />}
-                </div>
+              const cardFit = resolveEffectiveBackgroundFit(disp, card.id);
+              const orientForCard =
+                card.id === 'desktop' ? 'landscape' : deviceOrientations[card.id];
+              const cardRatioText =
+                orientForCard === 'portrait' && card.portraitRatioLabel
+                  ? card.portraitRatioLabel
+                  : card.ratioLabel;
 
-                {/* Consistent fixed-height preview box so desktop (16:9), phone (19.5:9) and tablet (4:3) all fit completely inside */}
-                <div className="h-[156px] sm:h-[164px] flex items-center justify-center rounded-xl bg-[#EEF3F2] p-2.5 overflow-hidden">
-                  <div
-                    className={
-                      dev.id === 'desktop'
-                        ? 'w-full max-w-[224px]'
-                        : dev.id === 'tablet'
-                          ? 'w-full max-w-[168px]'
-                          : 'w-full max-w-[252px]'
-                    }
-                  >
-                    <SingleDeviceViewport
-                      device={dev.id}
-                      scene={scene}
-                      displayCfg={displayCfg}
-                      startScreen={startScreen}
-                      uiTokens={uiTokens}
-                      levelCount={levelCount}
-                      levelBgUrl={levelBgUrl}
-                      startBgUrl={startBgUrl}
-                      heroUrl={heroUrl}
-                      hasAttack={hasAttack}
-                    />
-                  </div>
-                </div>
-
-                <div className="text-[10px] text-[#667D82] text-center">{dev.note}</div>
-              </div>
-
-              <div className="space-y-1.5">
-                <button
-                  type="button"
-                  data-testid={`lesson4-mini-launch-${dev.id}`}
-                  onClick={() => onLaunchDevice(dev.id)}
-                  className="w-full min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[#263D45] hover:bg-[#192A30] text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <Play className="w-3 h-3 fill-current text-[#4EE1D2]" />
-                  <span>{dev.testBtnLabel}</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid={`lesson4-device-check-${dev.id}`}
-                  onClick={() => onToggleCheck(checkId)}
-                  className={`w-full min-h-[34px] px-2.5 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    checked
-                      ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67]'
-                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C] hover:border-[#20B5A7]/60'
+              return (
+                <div
+                  key={card.id}
+                  data-testid={`lesson4-device-card-${card.id}`}
+                  className={`rounded-2xl border-2 p-4 flex flex-col justify-between gap-3 transition-colors ${
+                    isSelected
+                      ? 'border-[#20B5A7] bg-[#F2FBF9]'
+                      : isConfirmed
+                        ? 'border-[#20B5A7]/50 bg-[#F8FBFA]'
+                        : 'border-[#DFE9E7] bg-white'
                   }`}
                 >
-                  {checked ? (
-                    <CheckSquare className="w-3.5 h-3.5 text-[#20B5A7] shrink-0" />
-                  ) : (
-                    <Square className="w-3.5 h-3.5 text-[#9AAEB2] shrink-0" />
-                  )}
-                  <span>{dev.checkLabel}</span>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-[#EAF8F6] text-[#168E86] flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-display font-extrabold text-sm text-[#263D45] truncate">
+                            {card.label}
+                          </div>
+                          <div className="text-[11px] font-bold text-[#667D82]">
+                            Экран {cardRatioText} ·{' '}
+                            {cardFit === 'soft-margin' ? 'Весь фон' : 'На весь экран'}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        data-testid={`lesson4-device-status-${card.id}`}
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold shrink-0 ${
+                          isConfirmed
+                            ? 'bg-[#EAF8F6] text-[#116E67] border border-[#20B5A7]/45'
+                            : isSelected || isPreviewed
+                              ? 'bg-[#FFF9E8] text-[#8B5E00] border border-[#F3C54A]/65'
+                              : 'bg-[#F4F8F7] text-[#667D82] border border-[#DFE9E7]'
+                        }`}
+                      >
+                        {statusLabel}
+                      </span>
+                    </div>
+
+                    {/* Proportional Visual Silhouette */}
+                    <div className="h-20 rounded-xl bg-[#102027] flex items-center justify-center p-2.5 overflow-hidden">
+                      <div
+                        className={`relative rounded-lg border border-white/25 overflow-hidden flex items-center justify-center bg-[#182E38] ${
+                          card.id === 'desktop'
+                            ? 'w-[106px] h-[60px]'
+                            : card.id === 'tablet'
+                              ? orientForCard === 'landscape'
+                                ? 'w-[80px] h-[60px]'
+                                : 'w-[45px] h-[60px]'
+                              : orientForCard === 'landscape'
+                                ? 'w-[126px] h-[58px]'
+                                : 'w-[30px] h-[64px]'
+                        }`}
+                      >
+                        <ArtworkThumb
+                          projectId={project.projectId}
+                          assetRef={menuBgRef}
+                          alt={card.label}
+                          className={`w-full h-full ${
+                            cardFit === 'soft-margin' ? 'object-contain' : 'object-cover'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-[#4C656C] leading-snug">{card.hint}</p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      data-testid={`lesson4-preview-${card.id}-btn`}
+                      onClick={() => handleSelectDevice(card.id)}
+                      className={`w-full min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-[#263D45] text-white'
+                          : 'bg-[#20B5A7] hover:bg-[#19998D] text-white'
+                      }`}
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Открыть предпросмотр</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid={`lesson4-confirm-${card.id}-btn`}
+                      disabled={!isPreviewed && !isConfirmed}
+                      onClick={() => {
+                        soundFx.playSuccess();
+                        onConfirmDevice(card.id);
+                      }}
+                      className={`w-full min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        isConfirmed
+                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] cursor-default'
+                          : isPreviewed
+                            ? 'bg-white hover:bg-[#EAF8F6] border-[#20B5A7]/60 text-[#116E67] cursor-pointer'
+                            : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#9EB2B6] cursor-not-allowed'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {isConfirmed
+                          ? 'Экран проверен ✓'
+                          : isPreviewed
+                            ? 'Подтвердить: всё видно хорошо'
+                            : 'Сначала открой предпросмотр'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {all3Confirmed && (
+            <div className="rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 px-4 py-2.5 flex items-center gap-2 text-xs font-extrabold text-[#116E67]">
+              <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />
+              <span>Все три экрана проверены — переходи ко второй части или проверь настройки фона ниже.</span>
+            </div>
+          )}
+        </div>
+
+        {/* Live Real-Game Adaptive Preview Frame */}
+        <div
+          data-testid="lesson4-live-device-stage"
+          className="rounded-3xl bg-[#0E1C22] border border-[#253C46] p-4 sm:p-5 space-y-3 text-white"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold text-[#7AE4D9] uppercase tracking-wider">
+                Живой предпросмотр ·{' '}
+                {DEVICE_CARDS.find((d) => d.id === activeDevice)?.label}
+              </span>
+              {activeDevice !== 'desktop' && (
+                <button
+                  type="button"
+                  data-testid="lesson4-toggle-orientation-btn"
+                  onClick={() => toggleOrientation(activeDevice)}
+                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>
+                    {activeDevice === 'tablet'
+                      ? activeOrientation === 'landscape'
+                        ? '4:3 (горизонтально)'
+                        : '3:4 (вертикально)'
+                      : activeOrientation === 'landscape'
+                        ? '19.5:9 (горизонтально)'
+                        : '9:19.5 (вертикально)'}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl bg-white/10 p-0.5 border border-white/15">
+                <button
+                  type="button"
+                  data-testid="lesson4-scene-menu-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setSceneMode('menu');
+                  }}
+                  className={`min-h-[30px] px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer ${
+                    sceneMode === 'menu' ? 'bg-[#20B5A7] text-white' : 'text-white/75 hover:text-white'
+                  }`}
+                >
+                  Стартовая заставка
+                </button>
+                <button
+                  type="button"
+                  data-testid="lesson4-scene-level-btn"
+                  onClick={() => {
+                    soundFx.playClick();
+                    setSceneMode('level');
+                  }}
+                  className={`min-h-[30px] px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer ${
+                    sceneMode === 'level' ? 'bg-[#20B5A7] text-white' : 'text-white/75 hover:text-white'
+                  }`}
+                >
+                  Уровень
                 </button>
               </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
-export function TouchButtonsLivePreview({
-  project,
-  displayCfg,
-}: {
-  project: Project;
-  displayCfg: Required<RunnerDisplayConfig>;
-}) {
-  const { levelBgUrl, heroUrl } = useProjectPreviewAssets(project);
-  const hasAttack = Boolean(
-    project.runnerGame.character.poses?.attack ||
-      project.runnerGame.character.gameplay?.attacks?.some(
-        (a) => a === 'melee' || a === 'ranged',
-      ),
-  );
-  const marginPct =
-    displayCfg.backgroundFit === 'soft-margin'
-      ? Math.max(1, Math.min(5, displayCfg.edgeMarginPct || 2))
-      : 0;
+              {onLaunchDeviceModal && (
+                <button
+                  type="button"
+                  data-testid="lesson4-open-device-fullscreen-btn"
+                  onClick={() => onLaunchDeviceModal(activeDevice, activeOrientation)}
+                  className="min-h-[32px] px-3 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Открыть крупно</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-center items-center py-2">
+            <div
+              data-testid={`lesson4-preview-frame-${activeDevice}`}
+              style={previewFrameContainerStyle}
+              className="relative rounded-2xl overflow-hidden border-[3px] border-[#425863] bg-[#091318] shadow-2xl transition-all duration-200"
+            >
+              {showPhonePortraitGuard ? (
+                <div
+                  data-testid="lesson4-portrait-rotate-guard"
+                  className="absolute inset-0 z-20 bg-[#102028] flex flex-col items-center justify-center p-5 text-center gap-3"
+                >
+                  <RotateCw className="w-8 h-8 text-[#4EE1D2]" />
+                  <div className="font-display font-extrabold text-sm leading-snug">
+                    Поверни телефон горизонтально, чтобы играть
+                  </div>
+                  <p className="text-[11px] text-white/75 leading-relaxed">
+                    В вертикальном положении широкий уровень 16:9 не растягивается, а ждёт горизонтального поворота.
+                  </p>
+                  <div className="flex flex-col gap-1.5 w-full">
+                    <button
+                      type="button"
+                      onClick={() => toggleOrientation('phone')}
+                      className="min-h-[36px] px-3 rounded-xl bg-[#20B5A7] text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      Повернуть 19.5:9
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPortraitInlineDismissed(true)}
+                      className="min-h-[32px] px-3 rounded-xl bg-white/10 text-white/85 text-[11px] font-bold cursor-pointer"
+                    >
+                      Посмотреть вертикально
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <PlayPreviewStage
+                  key={`${activeDevice}-${sceneMode}-${activeOrientation}`}
+                  project={project}
+                  activeLevelIndex={0}
+                  previewTarget={sceneMode}
+                  autoStartLevel={sceneMode === 'level'}
+                  allowDebugToggles={false}
+                  defaultShowSafeZones={false}
+                  fillContainer={true}
+                  deviceMode={activeDevice}
+                  hideToolbarControls={true}
+                  hideBottomControls={true}
+                  suppressPortraitOverlay={true}
+                  standaloneFullscreen={false}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Side-by-Side Visual Comparison: Option A vs Option B using Student's REAL Artwork */}
+        <div className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                Как показывать фон, если экран другой формы?
+              </h3>
+              <p className="text-xs text-[#4C656C] mt-0.5">
+                Эта настройка меняет только фон по краям — размер героя, платформы и физика остаются одинаковыми.
+              </p>
+            </div>
+            <div className="inline-flex rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] p-0.5">
+              <button
+                type="button"
+                data-testid="lesson4-bg-scope-all"
+                onClick={() => {
+                  soundFx.playClick();
+                  onUpdateDisplay({ deviceBackgroundScope: 'all' });
+                }}
+                className={`min-h-[32px] px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  !perDeviceMode ? 'bg-[#20B5A7] text-white' : 'text-[#4C656C] hover:text-[#263D45]'
+                }`}
+              >
+                Для всех экранов
+              </button>
+              <button
+                type="button"
+                data-testid="lesson4-bg-scope-per-device"
+                onClick={() => {
+                  soundFx.playClick();
+                  onUpdateDisplay({ deviceBackgroundScope: 'per-device' });
+                }}
+                className={`min-h-[32px] px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  perDeviceMode ? 'bg-[#20B5A7] text-white' : 'text-[#4C656C] hover:text-[#263D45]'
+                }`}
+              >
+                Отдельно для {DEVICE_CARDS.find((d) => d.id === activeDevice)?.label}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Вариант А — Заполнить экран */}
+            <button
+              type="button"
+              data-testid="lesson4-bgfit-cover"
+              onClick={() => handleSelectBackgroundFit('cover-bleed')}
+              className={`rounded-2xl border-2 p-4 text-left space-y-3 cursor-pointer transition-all ${
+                effectiveActiveFit === 'cover-bleed'
+                  ? 'border-[#20B5A7] bg-[#EAF8F6] shadow-sm'
+                  : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]/55'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display font-extrabold text-sm text-[#263D45]">
+                  Вариант А. Заполнить экран
+                </span>
+                {effectiveActiveFit === 'cover-bleed' && (
+                  <span className="px-2 py-0.5 rounded-lg bg-[#20B5A7] text-white text-[11px] font-extrabold">
+                    Выбрано
+                  </span>
+                )}
+              </div>
+
+              <div className="aspect-[19.5/9] w-full rounded-xl overflow-hidden border border-[#253C46]/25 bg-[#102028] relative">
+                <ArtworkThumb
+                  projectId={project.projectId}
+                  assetRef={comparisonBgRef}
+                  alt="Вариант А — заполнить экран"
+                  className="w-full h-full object-cover object-center"
+                />
+              </div>
+
+              <p className="text-xs text-[#3D555C] leading-relaxed">
+                Фон занимает всю площадь экрана. Если пропорции не совпадают, часть фоновой картинки может скрыться по краям.
+              </p>
+            </button>
+
+            {/* Вариант Б — Показать весь фон */}
+            <button
+              type="button"
+              data-testid="lesson4-bgfit-soft"
+              onClick={() => handleSelectBackgroundFit('soft-margin')}
+              className={`rounded-2xl border-2 p-4 text-left space-y-3 cursor-pointer transition-all ${
+                effectiveActiveFit === 'soft-margin'
+                  ? 'border-[#20B5A7] bg-[#EAF8F6] shadow-sm'
+                  : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]/55'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display font-extrabold text-sm text-[#263D45]">
+                  Вариант Б. Показать весь фон
+                </span>
+                {effectiveActiveFit === 'soft-margin' && (
+                  <span className="px-2 py-0.5 rounded-lg bg-[#20B5A7] text-white text-[11px] font-extrabold">
+                    Выбрано
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="aspect-[19.5/9] w-full rounded-xl overflow-hidden border border-[#253C46]/25 relative flex items-center justify-center p-1.5"
+                style={{
+                  background: `radial-gradient(circle at 50% 45%, ${themePack.accentHex} 0%, ${themePack.groundColor} 65%, #16303A 100%)`,
+                }}
+              >
+                <ArtworkThumb
+                  projectId={project.projectId}
+                  assetRef={comparisonBgRef}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-cover scale-150 blur-xl opacity-75 pointer-events-none"
+                />
+                <div className="relative z-10 h-full aspect-video rounded-md overflow-hidden border border-white/30 shadow-md">
+                  <ArtworkThumb
+                    projectId={project.projectId}
+                    assetRef={comparisonBgRef}
+                    alt="Вариант Б — показать весь фон"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              </div>
+
+              <p className="text-xs text-[#3D555C] leading-relaxed">
+                Вся картинка остаётся видимой. Если экран шире или выше изображения, свободное пространство заполняется подходящим фоном без чёрных полос.
+              </p>
+            </button>
+          </div>
+        </div>
+
+        {/* Start Screen Card */}
+        <div
+          data-testid="lesson4-startscreen-card"
+          className="rounded-3xl bg-[#F8FBFA] border border-[#DFE9E7] p-5 flex flex-wrap items-center justify-between gap-4"
+        >
+          <div className="flex items-center gap-4 min-w-[240px] flex-1">
+            <div className="w-28 aspect-video rounded-xl overflow-hidden border border-[#DFE9E7] bg-[#14252C] relative shrink-0 flex items-center justify-center">
+              <ArtworkThumb
+                projectId={project.projectId}
+                assetRef={menuBgRef}
+                alt={gameTitle}
+                className="w-full h-full object-cover"
+              />
+              <ArtworkThumb
+                projectId={project.projectId}
+                assetRef={heroSpriteRef}
+                alt="Герой"
+                className="absolute bottom-1 w-8 h-8 object-contain drop-shadow"
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#168E86]">
+                <Palette className="w-3.5 h-3.5" />
+                <span>Стартовый экран · {gameTitle}</span>
+              </div>
+              <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
+                Проверь главное меню
+              </h3>
+              <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
+                Посмотри, хорошо ли расположены название игры, герой и кнопка PLAY
+              </p>
+            </div>
+          </div>
+
+          {onOpenStartScreenEditor && (
+            <button
+              type="button"
+              data-testid="lesson4-edit-start-screen-btn"
+              onClick={() => {
+                soundFx.playClick();
+                onOpenStartScreenEditor();
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-[#EAF8F6] border border-[#20B5A7]/50 text-[#116E67] text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-[#20B5A7]" />
+              <span>Изменить стартовую заставку</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // PART 2: Touch Controls Configuration & Live Test
+  const movedDone = Boolean(touchTestChecks?.moved);
+  const jumpedDone = Boolean(touchTestChecks?.jumped);
+  const attackedDone = Boolean(touchTestChecks?.attacked);
+  const convenientDone = Boolean(touchLiveTested && touchTestChecks?.convenient);
+  const touchButtonsTestedEnough = movedDone && jumpedDone && (!hasAttack || attackedDone);
+  const touchScaleVal = disp.touchButtonScale === 'large' ? 1.18 : 1;
 
   return (
-    <div
-      data-testid="lesson4-touch-buttons-preview"
-      className="rounded-2xl bg-[#EEF3F2] border border-[#CFE2DF] p-3.5 space-y-2"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-extrabold text-[#263D45]">
-        <span>Живое превью кнопок на телефоне (19.5:9)</span>
-        <span className="text-[#168E86]">
-          {displayCfg.touchMoveSide === 'right' ? '← → справа' : '← → слева'} ·{' '}
-          {displayCfg.touchButtonScale === 'compact'
-            ? 'компактные'
-            : displayCfg.touchButtonScale === 'large'
-              ? 'крупные'
-              : 'обычные'}{' '}
-          ·{' '}
-          {displayCfg.touchButtonOpacity === 'light'
-            ? 'лёгкие'
-            : displayCfg.touchButtonOpacity === 'solid'
-              ? 'чёткие'
-              : 'средние'}
-        </span>
-      </div>
-
-      <div className="relative aspect-[19.5/9] w-full rounded-[22px] border-[5px] border-[#334155] bg-[#0F1B20] overflow-hidden shadow-md">
-        <div
-          className="w-full h-full flex items-center justify-center transition-[padding] duration-150"
-          style={marginPct > 0 ? { padding: `${marginPct}%` } : undefined}
-        >
-          {levelBgUrl ? (
-            <img
-              src={levelBgUrl}
-              alt=""
-              className="w-full h-full object-cover object-center"
-            />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-b from-[#2B7C85] to-[#1A4D53]" />
-          )}
+    <div className="space-y-5" data-testid="lesson4-part2-controls">
+      <div className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-5">
+        <div className="space-y-1.5">
+          <h2 className="font-display font-extrabold text-xl text-[#263D45]">
+            2. Проверь управление на телефоне и планшете
+          </h2>
+          <p className="text-sm text-[#4C656C] leading-relaxed">
+            На компьютере герой управляется клавиатурой, а на телефоне или планшете — касанием экрана. Проверь, удобно ли нажимать кнопки и не закрывают ли они игровую сцену.
+          </p>
         </div>
 
-        {/* Hero positioned calmly in the middle so kids see whether buttons overlap the character */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-[18%] flex flex-col items-center">
-          {heroUrl ? (
-            <img
-              src={heroUrl}
-              alt=""
-              className="h-14 sm:h-16 w-auto object-contain drop-shadow-[0_3px_6px_rgba(0,0,0,0.45)]"
-            />
-          ) : (
-            <div className="w-9 h-11 rounded-lg bg-[#14B8A6] border-2 border-white/80 shadow" />
-          )}
-        </div>
-
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 w-[7px] h-10 rounded-full bg-black/90"
-        />
-
-        {displayCfg.touchControlsEnabled !== false ? (
-          <MiniTouchOverlay displayCfg={displayCfg} hasAttack={hasAttack} size="large" />
-        ) : (
-          <div className="absolute inset-0 flex items-end justify-center pb-3 pointer-events-none">
-            <span className="px-3 py-1 rounded-full bg-slate-950/75 text-white text-[11px] font-bold">
-              Сенсорные кнопки сейчас выключены — включи их слева
-            </span>
+        {/* 2 Visual Diagram Cards for Button Side */}
+        <div className="space-y-2.5">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
+            Выбери расположение кнопок
           </div>
-        )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Option A: Left movement, Right actions */}
+            <button
+              type="button"
+              data-testid="lesson4-touch-side-left"
+              onClick={() => {
+                soundFx.playClick();
+                onUpdateDisplay({ touchMoveSide: 'left', touchControlsEnabled: true });
+              }}
+              className={`rounded-2xl border-2 p-4 text-left space-y-3 cursor-pointer transition-all ${
+                disp.touchMoveSide === 'left'
+                  ? 'border-[#20B5A7] bg-[#EAF8F6] shadow-sm'
+                  : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]/50'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-display font-extrabold text-sm text-[#263D45] leading-snug">
+                  Вариант А — управление слева, действия справа (рекомендуется)
+                </span>
+                {disp.touchMoveSide === 'left' && (
+                  <span className="px-2 py-0.5 rounded-lg bg-[#20B5A7] text-white text-[11px] font-extrabold shrink-0">
+                    Выбрано
+                  </span>
+                )}
+              </div>
+
+              <div className="relative aspect-[19.5/9] rounded-xl overflow-hidden bg-[#12242C] border border-white/20">
+                <ArtworkThumb
+                  projectId={project.projectId}
+                  assetRef={levelBgRef}
+                  alt=""
+                  className="w-full h-full object-cover opacity-85"
+                />
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <ArtworkThumb
+                    projectId={project.projectId}
+                    assetRef={heroSpriteRef}
+                    alt="Герой"
+                    className="w-12 h-12 object-contain drop-shadow-md"
+                  />
+                </div>
+                <div className="absolute inset-x-2.5 bottom-2 flex items-end justify-between">
+                  <div className="px-2 py-1 rounded-full bg-slate-950/65 border border-white/40 text-white text-[11px] font-extrabold">
+                    ← →
+                  </div>
+                  <div className="flex items-end gap-1.5">
+                    {hasAttack && (
+                      <div className="w-8 h-8 rounded-full bg-[#F28C69]/90 border border-white/60 text-white text-[9px] font-extrabold flex items-center justify-center mb-1.5">
+                        Удар
+                      </div>
+                    )}
+                    <div className="w-10 h-10 rounded-full bg-[#20B5A7]/90 border border-white/70 text-white text-[9px] font-extrabold flex items-center justify-center">
+                      Прыг
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            {/* Option B: Right movement, Left actions */}
+            <button
+              type="button"
+              data-testid="lesson4-touch-side-right"
+              onClick={() => {
+                soundFx.playClick();
+                onUpdateDisplay({ touchMoveSide: 'right', touchControlsEnabled: true });
+              }}
+              className={`rounded-2xl border-2 p-4 text-left space-y-3 cursor-pointer transition-all ${
+                disp.touchMoveSide === 'right'
+                  ? 'border-[#20B5A7] bg-[#EAF8F6] shadow-sm'
+                  : 'border-[#DFE9E7] bg-[#F8FBFA] hover:border-[#20B5A7]/50'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-display font-extrabold text-sm text-[#263D45] leading-snug">
+                  Вариант Б — управление справа, действия слева
+                </span>
+                {disp.touchMoveSide === 'right' && (
+                  <span className="px-2 py-0.5 rounded-lg bg-[#20B5A7] text-white text-[11px] font-extrabold shrink-0">
+                    Выбрано
+                  </span>
+                )}
+              </div>
+
+              <div className="relative aspect-[19.5/9] rounded-xl overflow-hidden bg-[#12242C] border border-white/20">
+                <ArtworkThumb
+                  projectId={project.projectId}
+                  assetRef={levelBgRef}
+                  alt=""
+                  className="w-full h-full object-cover opacity-85"
+                />
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <ArtworkThumb
+                    projectId={project.projectId}
+                    assetRef={heroSpriteRef}
+                    alt="Герой"
+                    className="w-12 h-12 object-contain drop-shadow-md"
+                  />
+                </div>
+                <div className="absolute inset-x-2.5 bottom-2 flex items-end justify-between">
+                  <div className="flex items-end gap-1.5">
+                    <div className="w-10 h-10 rounded-full bg-[#20B5A7]/90 border border-white/70 text-white text-[9px] font-extrabold flex items-center justify-center">
+                      Прыг
+                    </div>
+                    {hasAttack && (
+                      <div className="w-8 h-8 rounded-full bg-[#F28C69]/90 border border-white/60 text-white text-[9px] font-extrabold flex items-center justify-center mb-1.5">
+                        Удар
+                      </div>
+                    )}
+                  </div>
+                  <div className="px-2 py-1 rounded-full bg-slate-950/65 border border-white/40 text-white text-[11px] font-extrabold">
+                    ← →
+                  </div>
+                </div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        {/* 2 Clean Size Options */}
+        <div className="space-y-2">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
+            Выбери размер кнопок
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {LESSON4_TOUCH_SCALE_OPTIONS.map((opt) => {
+              const selected =
+                opt.id === 'normal'
+                  ? disp.touchButtonScale !== 'large'
+                  : disp.touchButtonScale === 'large';
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`lesson4-touch-scale-${opt.id}`}
+                  onClick={() => {
+                    soundFx.playClick();
+                    onUpdateDisplay({ touchButtonScale: opt.id });
+                  }}
+                  className={`rounded-2xl border-2 px-4 py-3 text-left flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                    selected
+                      ? 'border-[#20B5A7] bg-[#EAF8F6] text-[#116E67]'
+                      : 'border-[#DFE9E7] bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7]/50'
+                  }`}
+                >
+                  <div>
+                    <div className="font-display font-extrabold text-sm">{opt.label}</div>
+                    <div className="text-xs opacity-80">{opt.desc}</div>
+                  </div>
+                  {selected && <CheckCircle2 className="w-5 h-5 text-[#20B5A7] shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+          {!hasAttack && (
+            <p className="text-xs text-[#667D82]" data-testid="lesson4-no-attack-note">
+              У твоего героя сейчас нет атаки — кнопка удара скрыта, чтобы не занимать экран.
+            </p>
+          )}
+        </div>
       </div>
 
-      <p className="text-[11px] text-[#5B737B] leading-snug">
-        Проверь, чтобы кнопки лежали в нижних углах, не закрывали героя и чтобы до них было удобно дотягиваться большими пальцами!
-      </p>
+      {/* Interactive Live Multi-Touch Sandbox on Real Game */}
+      <div
+        data-testid="lesson4-touch-live-stage"
+        className="rounded-3xl bg-[#0E1C22] border border-[#253C46] p-4 sm:p-5 space-y-4 text-white"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#4EE1D2] uppercase tracking-wider">
+              <Hand className="w-3.5 h-3.5" />
+              <span>Живой тест сенсорных кнопок</span>
+            </div>
+            <p className="text-xs text-white/80 mt-0.5">
+              Нажимай кнопки прямо на экране ниже — можно удерживать движение и одновременно прыгать!
+            </p>
+          </div>
+          {onLaunchDeviceModal && (
+            <button
+              type="button"
+              data-testid="lesson4-open-touch-test-btn"
+              onClick={() => onLaunchDeviceModal('phone', 'landscape')}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-[#4EE1D2]" />
+              <span>Открыть на макете телефона</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex justify-center">
+          <div className="relative w-full max-w-[660px] aspect-[19.5/9] rounded-2xl overflow-hidden border-[3px] border-[#425863] bg-[#091318] shadow-2xl">
+            <PlayPreviewStage
+              project={project}
+              activeLevelIndex={0}
+              previewTarget="level"
+              autoStartLevel={true}
+              allowDebugToggles={false}
+              defaultShowSafeZones={false}
+              fillContainer={true}
+              deviceMode="phone"
+              hideToolbarControls={true}
+              hideBottomControls={true}
+              suppressPortraitOverlay={true}
+              onControlsApiReady={(api) => {
+                inlineControlsApiRef.current = api;
+              }}
+            />
+
+            {/* Live Overlaid Multi-Touch Controls matching chosen layout & scale */}
+            <div
+              data-testid="inline-touch-pad-test"
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-5 pb-4 flex items-end justify-between"
+            >
+              {disp.touchMoveSide === 'right' ? (
+                <>
+                  <div
+                    className="flex items-end gap-2.5 origin-bottom-left"
+                    style={{ transform: `scale(${touchScaleVal})` }}
+                  >
+                    <button
+                      type="button"
+                      data-testid="inline-touch-jump-btn"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        inlineJumpPtrRef.current = e.pointerId;
+                        e.currentTarget.setPointerCapture?.(e.pointerId);
+                        setInlineJumpPressed(true);
+                        inlineControlsApiRef.current?.jump();
+                        onTouchTestAction?.('jump');
+                      }}
+                      onPointerUp={(e) => {
+                        if (inlineJumpPtrRef.current !== null && e.pointerId !== inlineJumpPtrRef.current) return;
+                        inlineJumpPtrRef.current = null;
+                        setInlineJumpPressed(false);
+                      }}
+                      onPointerCancel={() => {
+                        inlineJumpPtrRef.current = null;
+                        setInlineJumpPressed(false);
+                      }}
+                      className={`pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 flex flex-col items-center justify-center text-white touch-none select-none cursor-pointer ${
+                        inlineJumpPressed
+                          ? 'bg-[#20B5A7] border-white scale-90'
+                          : 'bg-[#20B5A7]/65 border-white/65'
+                      }`}
+                    >
+                      <ArrowUp className="w-5 h-5" />
+                      <span className="text-[9px] font-extrabold">ПРЫЖОК</span>
+                    </button>
+                    {hasAttack && (
+                      <button
+                        type="button"
+                        data-testid="inline-touch-attack-btn"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          inlineAttackPtrRef.current = e.pointerId;
+                          e.currentTarget.setPointerCapture?.(e.pointerId);
+                          setInlineAttackPressed(true);
+                          inlineControlsApiRef.current?.attack();
+                          onTouchTestAction?.('attack');
+                        }}
+                        onPointerUp={(e) => {
+                          if (inlineAttackPtrRef.current !== null && e.pointerId !== inlineAttackPtrRef.current) return;
+                          inlineAttackPtrRef.current = null;
+                          setInlineAttackPressed(false);
+                        }}
+                        onPointerCancel={() => {
+                          inlineAttackPtrRef.current = null;
+                          setInlineAttackPressed(false);
+                        }}
+                        className={`pointer-events-auto mb-3 w-12 h-12 rounded-full border-2 flex flex-col items-center justify-center text-white touch-none select-none cursor-pointer ${
+                          inlineAttackPressed
+                            ? 'bg-[#F28C69] border-white scale-90'
+                            : 'bg-[#F28C69]/70 border-white/60'
+                        }`}
+                      >
+                        <Swords className="w-4 h-4" />
+                        <span className="text-[8px] font-extrabold">АТАКА</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div
+                    ref={inlineDpadRef}
+                    data-testid="inline-touch-dpad"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      inlineDpadPtrRef.current = e.pointerId;
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      setInlineMove(resolveInlineDir(e.clientX));
+                      onTouchTestAction?.('move');
+                    }}
+                    onPointerMove={(e) => {
+                      if (inlineDpadPtrRef.current !== null && e.pointerId !== inlineDpadPtrRef.current) return;
+                      if (inlineDir === null) return;
+                      setInlineMove(resolveInlineDir(e.clientX));
+                    }}
+                    onPointerUp={(e) => {
+                      if (inlineDpadPtrRef.current !== null && e.pointerId !== inlineDpadPtrRef.current) return;
+                      inlineDpadPtrRef.current = null;
+                      setInlineMove(null);
+                    }}
+                    onPointerCancel={() => {
+                      inlineDpadPtrRef.current = null;
+                      setInlineMove(null);
+                    }}
+                    className="pointer-events-auto flex items-center gap-1 p-1.5 rounded-full bg-slate-950/45 border border-white/40 origin-bottom-right touch-none select-none cursor-pointer"
+                    style={{ transform: `scale(${touchScaleVal})` }}
+                  >
+                    <div
+                      className={`w-11 h-11 rounded-full flex items-center justify-center border ${
+                        inlineDir === 'left'
+                          ? 'bg-[#20B5A7] border-white text-white'
+                          : 'bg-white/20 border-white/30 text-white'
+                      }`}
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                    </div>
+                    <div
+                      className={`w-11 h-11 rounded-full flex items-center justify-center border ${
+                        inlineDir === 'right'
+                          ? 'bg-[#20B5A7] border-white text-white'
+                          : 'bg-white/20 border-white/30 text-white'
+                      }`}
+                    >
+                      <ArrowRight className="w-5 h-5" />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div
+                    ref={inlineDpadRef}
+                    data-testid="inline-touch-dpad"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      inlineDpadPtrRef.current = e.pointerId;
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      setInlineMove(resolveInlineDir(e.clientX));
+                      onTouchTestAction?.('move');
+                    }}
+                    onPointerMove={(e) => {
+                      if (inlineDpadPtrRef.current !== null && e.pointerId !== inlineDpadPtrRef.current) return;
+                      if (inlineDir === null) return;
+                      setInlineMove(resolveInlineDir(e.clientX));
+                    }}
+                    onPointerUp={(e) => {
+                      if (inlineDpadPtrRef.current !== null && e.pointerId !== inlineDpadPtrRef.current) return;
+                      inlineDpadPtrRef.current = null;
+                      setInlineMove(null);
+                    }}
+                    onPointerCancel={() => {
+                      inlineDpadPtrRef.current = null;
+                      setInlineMove(null);
+                    }}
+                    className="pointer-events-auto flex items-center gap-1 p-1.5 rounded-full bg-slate-950/45 border border-white/40 origin-bottom-left touch-none select-none cursor-pointer"
+                    style={{ transform: `scale(${touchScaleVal})` }}
+                  >
+                    <div
+                      className={`w-11 h-11 rounded-full flex items-center justify-center border ${
+                        inlineDir === 'left'
+                          ? 'bg-[#20B5A7] border-white text-white'
+                          : 'bg-white/20 border-white/30 text-white'
+                      }`}
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                    </div>
+                    <div
+                      className={`w-11 h-11 rounded-full flex items-center justify-center border ${
+                        inlineDir === 'right'
+                          ? 'bg-[#20B5A7] border-white text-white'
+                          : 'bg-white/20 border-white/30 text-white'
+                      }`}
+                    >
+                      <ArrowRight className="w-5 h-5" />
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex items-end gap-2.5 origin-bottom-right"
+                    style={{ transform: `scale(${touchScaleVal})` }}
+                  >
+                    {hasAttack && (
+                      <button
+                        type="button"
+                        data-testid="inline-touch-attack-btn"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          inlineAttackPtrRef.current = e.pointerId;
+                          e.currentTarget.setPointerCapture?.(e.pointerId);
+                          setInlineAttackPressed(true);
+                          inlineControlsApiRef.current?.attack();
+                          onTouchTestAction?.('attack');
+                        }}
+                        onPointerUp={(e) => {
+                          if (inlineAttackPtrRef.current !== null && e.pointerId !== inlineAttackPtrRef.current) return;
+                          inlineAttackPtrRef.current = null;
+                          setInlineAttackPressed(false);
+                        }}
+                        onPointerCancel={() => {
+                          inlineAttackPtrRef.current = null;
+                          setInlineAttackPressed(false);
+                        }}
+                        className={`pointer-events-auto mb-3 w-12 h-12 rounded-full border-2 flex flex-col items-center justify-center text-white touch-none select-none cursor-pointer ${
+                          inlineAttackPressed
+                            ? 'bg-[#F28C69] border-white scale-90'
+                            : 'bg-[#F28C69]/70 border-white/60'
+                        }`}
+                      >
+                        <Swords className="w-4 h-4" />
+                        <span className="text-[8px] font-extrabold">АТАКА</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="inline-touch-jump-btn"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        inlineJumpPtrRef.current = e.pointerId;
+                        e.currentTarget.setPointerCapture?.(e.pointerId);
+                        setInlineJumpPressed(true);
+                        inlineControlsApiRef.current?.jump();
+                        onTouchTestAction?.('jump');
+                      }}
+                      onPointerUp={(e) => {
+                        if (inlineJumpPtrRef.current !== null && e.pointerId !== inlineJumpPtrRef.current) return;
+                        inlineJumpPtrRef.current = null;
+                        setInlineJumpPressed(false);
+                      }}
+                      onPointerCancel={() => {
+                        inlineJumpPtrRef.current = null;
+                        setInlineJumpPressed(false);
+                      }}
+                      className={`pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 flex flex-col items-center justify-center text-white touch-none select-none cursor-pointer ${
+                        inlineJumpPressed
+                          ? 'bg-[#20B5A7] border-white scale-90'
+                          : 'bg-[#20B5A7]/65 border-white/65'
+                      }`}
+                    >
+                      <ArrowUp className="w-5 h-5" />
+                      <span className="text-[9px] font-extrabold">ПРЫЖОК</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Live Action Status + Confirm Convenient */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className={`px-2.5 py-1 rounded-lg border font-bold ${
+                movedDone
+                  ? 'bg-[#20B5A7]/25 border-[#4EE1D2]/60 text-[#B8F5ED]'
+                  : 'bg-white/5 border-white/15 text-white/65'
+              }`}
+            >
+              Движение ← → {movedDone ? '✓' : ''}
+            </span>
+            <span
+              className={`px-2.5 py-1 rounded-lg border font-bold ${
+                jumpedDone
+                  ? 'bg-[#20B5A7]/25 border-[#4EE1D2]/60 text-[#B8F5ED]'
+                  : 'bg-white/5 border-white/15 text-white/65'
+              }`}
+            >
+              Прыжок {jumpedDone ? '✓' : ''}
+            </span>
+            {hasAttack && (
+              <span
+                className={`px-2.5 py-1 rounded-lg border font-bold ${
+                  attackedDone
+                    ? 'bg-[#20B5A7]/25 border-[#4EE1D2]/60 text-[#B8F5ED]'
+                    : 'bg-white/5 border-white/15 text-white/65'
+                }`}
+              >
+                Атака {attackedDone ? '✓' : ''}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="lesson4-confirm-touch-btn"
+            disabled={!touchButtonsTestedEnough && !convenientDone}
+            onClick={() => {
+              soundFx.playSuccess();
+              onConfirmTouchConvenient?.();
+            }}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition-colors ${
+              convenientDone
+                ? 'bg-[#20B5A7] text-white cursor-default'
+                : touchButtonsTestedEnough
+                  ? 'bg-[#F3C54A] hover:bg-[#F7D166] text-[#263D45] cursor-pointer'
+                  : 'bg-white/10 text-white/45 cursor-not-allowed'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>
+              {convenientDone
+                ? 'Управление удобно и проверено ✓'
+                : touchButtonsTestedEnough
+                  ? 'Подтвердить: кнопки удобны и не закрывают сцену'
+                  : 'Сначала нажми движение и прыжок на сцене'}
+            </span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

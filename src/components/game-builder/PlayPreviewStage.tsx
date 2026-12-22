@@ -973,7 +973,13 @@ export function PlayPreviewStage({
         }
         const isSmallMargin = effectiveBgFit === 'soft-margin';
         const themePack = THEME_PACKS.find((t) => t.id === project.runnerGame.themeId) || THEME_PACKS[0];
-        const showMatchingBackdrop = Boolean(ambientBgUrl) && (isSmallMargin || effectiveBgScale < 1 || snap.mode !== 'menu');
+        const activeBgScale =
+          introScreenOpen && snap.mode === 'menu'
+            ? introBgScale
+            : snap.mode === 'menu'
+              ? menuBgScale
+              : levelBgScale;
+        const showMatchingBackdrop = Boolean(ambientBgUrl) && (isSmallMargin || activeBgScale < 1 || snap.mode !== 'menu');
         return (
           <div
             aria-hidden="true"

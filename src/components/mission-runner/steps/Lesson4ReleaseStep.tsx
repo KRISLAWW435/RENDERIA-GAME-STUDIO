@@ -85,7 +85,7 @@ export function Lesson4ReleaseStep({
   const [galleryFirstName, setGalleryFirstName] = useState(defaultFirstName);
   const [galleryAge, setGalleryAge] = useState(l4.galleryAge || '');
   const [galleryTagline, setGalleryTagline] = useState(
-    l4.galleryTagline || project.runnerGame.poster?.slogan || '',
+    l4.galleryTagline || '',
   );
   const [exportingGallery, setExportingGallery] = useState(false);
   const [galleryNotice, setGalleryNotice] = useState<string | null>(null);
@@ -390,10 +390,10 @@ export function Lesson4ReleaseStep({
               <span>Безопасный пакет для отдельного сайта галереи школы</span>
             </div>
             <h3 className="font-display font-extrabold text-lg text-[#263D45]">
-              3. Пакет для галереи школы (ZIP)
+              3. Архив для цифровой галереи сайта (ZIP)
             </h3>
             <p className="text-xs text-[#4C656C] max-w-2xl">
-              В архив попадут <strong>game.html</strong>, афиша, <strong>card.json</strong> и инструкция <strong>README.txt</strong> для учителя. Без фамилии, почты, личных ответов и имён тестировщиков!
+              В один архив соберутся все готовые материалы для публикации на сайте цифровой галереи: <strong>game.html</strong> (игра целиком со всеми уровнями, героем, звуком и настройками экранов), загруженная <strong>афиша 4:3</strong>, <strong>card.json</strong> и <strong>README.txt</strong> для учителя. Без фамилии, почты, личных ответов и имён тестировщиков!
             </p>
           </div>
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-[#DFE9E7] text-[11px] font-bold text-[#5B737B]">

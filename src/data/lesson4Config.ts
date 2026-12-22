@@ -468,6 +468,123 @@ export function resolveEffectiveTouchLayoutForDevice(
   };
 }
 
+export interface Lesson4AdaptationQuizOption {
+  id: string;
+  label: string;
+  correct: boolean;
+}
+
+export interface Lesson4AdaptationQuizQuestion {
+  id: string;
+  question: string;
+  helperText: string;
+  hint: string;
+  options: Lesson4AdaptationQuizOption[];
+}
+
+export const LESSON4_ADAPTATION_QUIZ_QUESTIONS: Lesson4AdaptationQuizQuestion[] = [
+  {
+    id: 'why-check-screens',
+    question: 'Зачем мы проверяли игру на компьютере, планшете и телефоне?',
+    helperText: 'Отметь все верные ответы (их 2).',
+    hint: 'Подумай, что важно игроку на экране любой формы: видеть героя, платформы, заголовок и кнопки целиком.',
+    options: [
+      {
+        id: 'no-cut',
+        label: 'Чтобы заголовок, текст и кнопки не обрезались и не наезжали друг на друга',
+        correct: true,
+      },
+      {
+        id: 'clear-hero',
+        label: 'Чтобы героя и платформы было хорошо видно на любом экране',
+        correct: true,
+      },
+      {
+        id: 'make-harder',
+        label: 'Чтобы специально запутать игрока и спрятать кнопки',
+        correct: false,
+      },
+    ],
+  },
+  {
+    id: 'why-min-44px',
+    question: 'Почему сенсорные кнопки на телефоне и планшете нельзя делать меньше 44px?',
+    helperText: 'Отметь 1 верный ответ.',
+    hint: 'Вспомни подсказку в редакторе: на телефоне игрок нажимает большими пальцами.',
+    options: [
+      {
+        id: 'thumb-hit',
+        label: 'Чтобы палец точно попадал по кнопке и не промахивался',
+        correct: true,
+      },
+      {
+        id: 'faster-load',
+        label: 'Чтобы картинка фона быстрее загружалась',
+        correct: false,
+      },
+      {
+        id: 'more-coins',
+        label: 'Чтобы на уровне появлялось больше монет',
+        correct: false,
+      },
+    ],
+  },
+  {
+    id: 'what-stays-same',
+    question: 'Что должно оставаться одного размера, когда ты меняешь масштаб фона?',
+    helperText: 'Отметь все верные ответы (их 2).',
+    hint: 'Менять можно только фон. Герой, платформы и кнопки должны оставаться удобными и предсказуемыми!',
+    options: [
+      {
+        id: 'hero-platforms',
+        label: 'Герой и платформы — чтобы было видно, куда прыгать',
+        correct: true,
+      },
+      {
+        id: 'ui-buttons',
+        label: 'Кнопки, заголовок и надписи интерфейса',
+        correct: true,
+      },
+      {
+        id: 'stretch-all',
+        label: 'Всё должно растягиваться и увеличиваться вместе с фоном',
+        correct: false,
+      },
+    ],
+  },
+];
+
+export function evaluateLesson4AdaptationQuiz(
+  answers?: Record<string, string[]>,
+): {
+  allPassed: boolean;
+  passedCount: number;
+  totalCount: number;
+  byQuestion: Record<string, { passed: boolean; hasSelection: boolean }>;
+} {
+  const safeAnswers = answers || {};
+  const byQuestion: Record<string, { passed: boolean; hasSelection: boolean }> = {};
+  let passedCount = 0;
+
+  for (const q of LESSON4_ADAPTATION_QUIZ_QUESTIONS) {
+    const selected = new Set(safeAnswers[q.id] || []);
+    const requiredIds = q.options.filter((o) => o.correct).map((o) => o.id);
+    const wrongIds = q.options.filter((o) => !o.correct).map((o) => o.id);
+    const allRequiredChecked = requiredIds.every((id) => selected.has(id));
+    const noWrongChecked = wrongIds.every((id) => !selected.has(id));
+    const passed = allRequiredChecked && noWrongChecked;
+    byQuestion[q.id] = { passed, hasSelection: selected.size > 0 };
+    if (passed) passedCount += 1;
+  }
+
+  return {
+    allPassed: passedCount === LESSON4_ADAPTATION_QUIZ_QUESTIONS.length,
+    passedCount,
+    totalCount: LESSON4_ADAPTATION_QUIZ_QUESTIONS.length,
+    byQuestion,
+  };
+}
+
 export const LESSON4_ADAPTATION_BG_REASONS = [
   {
     id: 'cover-centered',
@@ -763,42 +880,276 @@ export function isFullAdventureVerifiedForCampaign(
   return reached.has('menu') && reached.has('level1') && reached.has('level2') && reached.has('victory');
 }
 
+export const GOOGLE_FLOW_PROMPT_BAR_SCREENSHOT =
+  'assets/aistudio/________-20261222-150211_582787ea.jpg';
+export const GOOGLE_FLOW_FORMAT_SCREENSHOT =
+  'assets/aistudio/________-20261222-150223_2f75b7fb.jpg';
+export const GOOGLE_FLOW_REF_IMAGE_SCREENSHOT =
+  'assets/aistudio/________-20261222-151915_7bad63b0.jpg';
+export const GOOGLE_FLOW_DOWNLOAD_POSTER_SCREENSHOT =
+  'assets/aistudio/________-20261222-151800_0abee266.jpg';
+
 export const LESSON4_POSTER_COMPOSITIONS = [
-  { id: 'hero-center', label: 'Герой в центре на фоне мира', prompt: 'hero positioned boldly in the center foreground with the expansive game world behind' },
-  { id: 'action-jump', label: 'Динамичный прыжок вперёд', prompt: 'dynamic diagonal action composition with the hero leaping across platforms toward the viewer' },
-  { id: 'boss-vs', label: 'Герой против босса / врага', prompt: 'dramatic split composition showing the hero facing a looming boss silhouette across the arena' },
-  { id: 'panorama-horizon', label: 'Широкий мир и далёкий портал', prompt: 'epic wide cinematic composition with the hero looking toward a glowing finish portal on the horizon' },
+  {
+    id: 'hero-center',
+    label: 'Герой в центре на фоне мира',
+    imagePath: 'assets/poster-options/comp-hero-center.jpg',
+    prompt: 'hero positioned boldly in the center foreground with the expansive game world behind',
+  },
+  {
+    id: 'action-jump',
+    label: 'Динамичный прыжок вперёд',
+    imagePath: 'assets/poster-options/comp-action-jump.jpg',
+    prompt: 'dynamic diagonal action composition with the hero leaping across platforms toward the viewer',
+  },
+  {
+    id: 'boss-vs',
+    label: 'Герой против босса / врага',
+    imagePath: 'assets/poster-options/comp-boss-vs.jpg',
+    prompt: 'dramatic split composition showing the hero facing a looming boss silhouette across the arena',
+  },
+  {
+    id: 'panorama-horizon',
+    label: 'Широкий мир и далёкий портал',
+    imagePath: 'assets/poster-options/comp-panorama-horizon.jpg',
+    prompt: 'epic wide cinematic composition with the hero looking toward a glowing finish portal on the horizon',
+  },
 ] as const;
 
 export const LESSON4_POSTER_POSES = [
-  { id: 'confident-smile', label: 'Уверенная улыбка', prompt: 'confident heroic stance, bright friendly smile, ready for adventure' },
-  { id: 'mid-jump', label: 'Прыжок в воздухе', prompt: 'energetic mid-air jump pose with scarf or cape flowing in the wind' },
-  { id: 'magic-attack', label: 'Атака / вспышка силы', prompt: 'dynamic attack pose releasing a glowing energy spark' },
-  { id: 'victory-wave', label: 'Радостная победа', prompt: 'joyful victory pose raising one hand high with sparkling stars around' },
+  {
+    id: 'confident-smile',
+    label: 'Уверенная улыбка',
+    imagePath: 'assets/poster-options/pose-confident-smile.jpg',
+    prompt: 'confident heroic stance, bright friendly smile, ready for adventure',
+  },
+  {
+    id: 'mid-jump',
+    label: 'Прыжок в воздухе',
+    imagePath: 'assets/poster-options/pose-mid-jump.jpg',
+    prompt: 'energetic mid-air jump pose with scarf or cape flowing in the wind',
+  },
+  {
+    id: 'magic-attack',
+    label: 'Атака / вспышка силы',
+    imagePath: 'assets/poster-options/pose-magic-attack.jpg',
+    prompt: 'dynamic attack pose releasing a glowing energy spark',
+  },
+  {
+    id: 'victory-wave',
+    label: 'Радостная победа',
+    imagePath: 'assets/poster-options/pose-victory-wave.jpg',
+    prompt: 'joyful victory pose raising one hand high with sparkling stars around',
+  },
 ] as const;
 
 export const LESSON4_POSTER_STYLES = [
-  { id: 'cartoon-3d', label: 'Яркий 3D-мультфильм', prompt: 'vibrant stylized 3D animated movie poster art, soft rim lighting, rich textures' },
-  { id: 'hand-drawn-2d', label: 'Красивая 2D-иллюстрация', prompt: 'hand-drawn colorful 2D adventure game key art, crisp clean linework, warm gradients' },
-  { id: 'pixel-art', label: 'Сочный пиксель-арт', prompt: 'high-craft detailed retro pixel-art poster, glowing highlights, crisp pixel shading' },
-  { id: 'storybook-magic', label: 'Сказочная книга', prompt: 'whimsical storybook gouache illustration, magical glowing atmosphere, layered depth' },
+  {
+    id: 'cartoon-3d',
+    label: 'Яркий 3D-мультфильм',
+    imagePath: 'assets/poster-options/style-cartoon-3d.jpg',
+    prompt: 'vibrant stylized 3D animated movie poster art, soft rim lighting, rich textures',
+  },
+  {
+    id: 'hand-drawn-2d',
+    label: 'Красивая 2D-иллюстрация',
+    imagePath: 'assets/poster-options/style-hand-drawn-2d.jpg',
+    prompt: 'hand-drawn colorful 2D adventure game key art, crisp clean linework, warm gradients',
+  },
+  {
+    id: 'pixel-art',
+    label: 'Сочный пиксель-арт',
+    imagePath: 'assets/poster-options/style-pixel-art.jpg',
+    prompt: 'high-craft detailed retro pixel-art poster, glowing highlights, crisp pixel shading',
+  },
+  {
+    id: 'storybook-magic',
+    label: 'Сказочная книга',
+    imagePath: 'assets/poster-options/style-storybook-magic.jpg',
+    prompt: 'whimsical storybook gouache illustration, magical glowing atmosphere, layered depth',
+  },
 ] as const;
 
-export const LESSON4_POSTER_TITLE_STYLES = [
-  { id: '3d-gold', label: 'Объёмный 3D золотой', prompt: 'bold chunky 3D extruded golden game logo lettering with subtle sparkle and dark outline' },
-  { id: 'neon-arcade', label: 'Яркий аркадный', prompt: 'playful glowing cyan-and-coral arcade game title lettering with crisp shadow' },
-  { id: 'hand-crafted', label: 'Сказочный резной', prompt: 'ornate whimsical carved adventure game logo lettering integrated cleanly at the top' },
-  { id: 'minimal-clean', label: 'Чистый современный', prompt: 'clean high-contrast modern rounded game title typography placed in clear sky space' },
-] as const;
+export interface PosterTitleStyleOption {
+  id: string;
+  label: string;
+  imagePath: string;
+  prompt: string;
+  themeId?: 'forest' | 'space' | 'desert' | 'underwater' | 'cyber' | 'ice' | 'clouds';
+}
+
+export const LESSON4_POSTER_TITLE_STYLES: PosterTitleStyleOption[] = [
+  {
+    id: 'world-forest',
+    label: 'Лесной с мхом и светлячками',
+    imagePath: 'assets/poster-options/title-world-forest.jpg',
+    themeId: 'forest',
+    prompt: 'chunky carved wood game title lettering covered with fresh emerald moss, tiny green leaves, and warm firefly glow with dark outline',
+  },
+  {
+    id: 'world-space',
+    label: 'Космический звёздный',
+    imagePath: 'assets/poster-options/title-world-space.jpg',
+    themeId: 'space',
+    prompt: 'sleek glowing metallic silver-and-cyan sci-fi game title lettering with orbiting stars and crisp dark outline',
+  },
+  {
+    id: 'world-desert',
+    label: 'Песчаный с древним золотом',
+    imagePath: 'assets/poster-options/title-world-desert.jpg',
+    themeId: 'desert',
+    prompt: 'sunlit golden sandstone carved adventure lettering with warm amber gems and strong dark outline',
+  },
+  {
+    id: 'world-underwater',
+    label: 'Подводный коралловый',
+    imagePath: 'assets/poster-options/title-world-underwater.jpg',
+    themeId: 'underwater',
+    prompt: 'glossy bright turquoise bubble-glass lettering accented with tiny corals, seashells, pearls, and deep blue outline',
+  },
+  {
+    id: 'world-cyber',
+    label: 'Кибер-неоновый',
+    imagePath: 'assets/poster-options/title-world-cyber.jpg',
+    themeId: 'cyber',
+    prompt: 'futuristic electric cyan and magenta hologram game title lettering with crisp high-contrast dark outline',
+  },
+  {
+    id: 'world-ice',
+    label: 'Ледяной с сиянием',
+    imagePath: 'assets/poster-options/title-world-ice.jpg',
+    themeId: 'ice',
+    prompt: 'sparkling crystal ice lettering dusted with snow highlights, soft aurora glow, and crisp dark backing shadow',
+  },
+  {
+    id: 'world-clouds',
+    label: 'Воздушный облачный',
+    imagePath: 'assets/poster-options/title-world-clouds.jpg',
+    themeId: 'clouds',
+    prompt: 'cheerful sky-white and golden sunlit lettering accented with fluffy mini clouds, subtle rainbow sparkle, and bold outline',
+  },
+  {
+    id: 'world-comic',
+    label: 'Комиксный супергеройский',
+    imagePath: 'assets/poster-options/title-world-comic.jpg',
+    prompt: 'bold punchy yellow-and-coral 3D comic book lettering with thick black ink outline, halftone dots, and dynamic shine',
+  },
+  {
+    id: '3d-gold',
+    label: 'Объёмный 3D золотой',
+    imagePath: 'assets/poster-options/title-3d-gold.jpg',
+    prompt: 'bold chunky 3D extruded golden game logo lettering with subtle sparkle and dark outline',
+  },
+  {
+    id: 'neon-arcade',
+    label: 'Яркий аркадный',
+    imagePath: 'assets/poster-options/title-neon-arcade.jpg',
+    prompt: 'playful glowing cyan-and-coral arcade game title lettering with crisp shadow',
+  },
+  {
+    id: 'hand-crafted',
+    label: 'Сказочный резной',
+    imagePath: 'assets/poster-options/title-hand-crafted.jpg',
+    prompt: 'ornate whimsical carved adventure game logo lettering integrated cleanly at the top with strong outline',
+  },
+  {
+    id: 'minimal-clean',
+    label: 'Чистый современный',
+    imagePath: 'assets/poster-options/title-minimal-clean.jpg',
+    prompt: 'clean high-contrast modern rounded game title typography placed in clear sky space',
+  },
+];
+
+export interface ResolvedLockedPosterStyle {
+  id: string;
+  label: string;
+  prompt: string;
+  imagePath?: string;
+}
+
+/**
+ * Resolves the immutable graphic style that the child chose in Lesson 1 (`gameBrief.visualStyle`).
+ */
+export function resolveLesson1PosterStyle(rawVisualStyle?: string): ResolvedLockedPosterStyle {
+  const clean = (rawVisualStyle || '').trim();
+  const lower = clean.toLowerCase();
+
+  if (!clean) {
+    return { ...LESSON4_POSTER_STYLES[0] };
+  }
+  if (lower.includes('3d') || lower.includes('3д') || lower.includes('мультфильм')) {
+    return {
+      id: 'cartoon-3d',
+      label: clean,
+      imagePath: LESSON4_POSTER_STYLES[0].imagePath,
+      prompt: `${clean} — ${LESSON4_POSTER_STYLES[0].prompt}`,
+    };
+  }
+  if (lower.includes('пиксел') || lower.includes('pixel')) {
+    return {
+      id: 'pixel-art',
+      label: clean,
+      imagePath: LESSON4_POSTER_STYLES[2].imagePath,
+      prompt: `${clean} — ${LESSON4_POSTER_STYLES[2].prompt}`,
+    };
+  }
+  if (lower.includes('сказк') || lower.includes('акварел') || lower.includes('gouache')) {
+    return {
+      id: 'storybook-magic',
+      label: clean,
+      imagePath: LESSON4_POSTER_STYLES[3].imagePath,
+      prompt: `${clean} — ${LESSON4_POSTER_STYLES[3].prompt}`,
+    };
+  }
+  if (lower.includes('комикс') || lower.includes('comic')) {
+    return {
+      id: 'comic',
+      label: clean,
+      imagePath: 'assets/poster-options/title-world-comic.jpg',
+      prompt: `${clean} — bold colorful comic-book action illustration, crisp dark ink outlines, halftone texture, vibrant energy`,
+    };
+  }
+  if (lower.includes('2d') || lower.includes('2д') || lower.includes('иллюстрац')) {
+    return {
+      id: 'hand-drawn-2d',
+      label: clean,
+      imagePath: LESSON4_POSTER_STYLES[1].imagePath,
+      prompt: `${clean} — ${LESSON4_POSTER_STYLES[1].prompt}`,
+    };
+  }
+  // Custom student style from Lesson 1 — preserve verbatim!
+  return {
+    id: 'custom-lesson1',
+    label: clean,
+    prompt: `${clean} — keep the exact same artistic style as the original game and attached hero image`,
+  };
+}
+
+export function resolveRecommendedTitleStyleId(
+  themeId?: string,
+  visualStyle?: string,
+): string {
+  const lowerStyle = (visualStyle || '').toLowerCase();
+  if (themeId) {
+    const match = LESSON4_POSTER_TITLE_STYLES.find((t) => t.themeId === themeId);
+    if (match) return match.id;
+  }
+  if (lowerStyle.includes('комикс') || lowerStyle.includes('comic')) {
+    return 'world-comic';
+  }
+  return '3d-gold';
+}
 
 export interface BuildPosterPromptInput {
   gameTitle: string;
-  slogan: string;
+  slogan?: string;
   heroName: string;
   worldName: string;
   compositionId: string;
   poseId: string;
   styleId: string;
+  lockedVisualStyleLabel?: string;
+  lockedVisualStylePrompt?: string;
   titleStyleId: string;
   worldDetails?: string;
   customPromptNote?: string;
@@ -807,26 +1158,25 @@ export interface BuildPosterPromptInput {
 export function buildPosterPrompt(input: BuildPosterPromptInput): string {
   const comp = LESSON4_POSTER_COMPOSITIONS.find((c) => c.id === input.compositionId) ?? LESSON4_POSTER_COMPOSITIONS[0];
   const pose = LESSON4_POSTER_POSES.find((p) => p.id === input.poseId) ?? LESSON4_POSTER_POSES[0];
-  const style = LESSON4_POSTER_STYLES.find((s) => s.id === input.styleId) ?? LESSON4_POSTER_STYLES[0];
+  const fallbackStyle = LESSON4_POSTER_STYLES.find((s) => s.id === input.styleId) ?? LESSON4_POSTER_STYLES[0];
+  const styleLabel = input.lockedVisualStyleLabel?.trim() || fallbackStyle.label;
+  const stylePrompt = input.lockedVisualStylePrompt?.trim() || fallbackStyle.prompt;
   const tStyle = LESSON4_POSTER_TITLE_STYLES.find((t) => t.id === input.titleStyleId) ?? LESSON4_POSTER_TITLE_STYLES[0];
   const title = input.gameTitle.trim() || 'Моя игра';
   const hero = input.heroName.trim() || 'главный герой';
   const world = input.worldName.trim() || 'красочный игровой мир';
   const details = input.worldDetails?.trim();
   const custom = input.customPromptNote?.trim();
-  const slogan = input.slogan.trim();
 
   const lines = [
-    `Создай яркую вертикально-универсальную или квадратную афишу (постер 4:3) для детской видеоигры «${title}».`,
-    `Стиль: ${style.label} (${style.prompt}).`,
+    `Создай яркую афишу (постер 4:3) для детской видеоигры «${title}».`,
+    `Стиль графики (строго сохрани как в игре из Урока 1, не меняй стиль!): ${styleLabel} (${stylePrompt}).`,
     `Композиция: ${comp.label} (${comp.prompt}).`,
-    `Главный герой: ${hero} — поза и эмоция: ${pose.label} (${pose.prompt}).`,
+    `Главный герой: ${hero} — поза и эмоция: ${pose.label} (${pose.prompt}). Сохрани внешность, цвета, одежду и пропорции героя точно как на прикреплённом референсном изображении.`,
     `Мир и фон: ${world}${details ? `, детали: ${details}` : ''}.`,
     `Заголовок игры на постере: «${title}» — оформление: ${tStyle.label} (${tStyle.prompt}).`,
+    'ВАЖНО про заголовок: название игры должно быть идеально читаемым, крупным, чётким и контрастным на картинке! Выдели буквы аккуратной тёмной обводкой, мягкой тенью или свечением и размести их на спокойной верхней части фона, чтобы заголовок хорошо читался в одном стиле с самой игрой и её миром.',
   ];
-  if (slogan) {
-    lines.push(`Короткий слоган внизу: «${slogan}» (мелким чистым шрифтом).`);
-  }
   if (custom) {
     lines.push(`Моя особая идея: ${custom}.`);
   }
@@ -836,6 +1186,7 @@ export function buildPosterPrompt(input: BuildPosterPromptInput): string {
 
 export const LESSON4_DESIGNER_MINI_Q1 = {
   question: 'Кто в команде придумывает правила игры, цели, уровни и проверяет, чтобы играть было весело?',
+  imagePath: 'assets/designer-questions/dq-role.jpg',
   options: [
     { id: 'designer', label: 'Геймдизайнер', correct: true, hint: 'Точно! Именно геймдизайнер соединяет идею, правила, уровни и впечатления игрока.' },
     { id: 'printer', label: 'Только принтер для бумаги', correct: false, hint: 'Принтер печатает картинки, а правила и уровни придумывает геймдизайнер.' },
@@ -845,6 +1196,7 @@ export const LESSON4_DESIGNER_MINI_Q1 = {
 
 export const LESSON4_DESIGNER_MINI_Q2 = {
   question: 'Что важнее всего сделать после того, как ты собрал уровни и добавил звук?',
+  imagePath: 'assets/designer-questions/dq-playtest.jpg',
   options: [
     { id: 'playtest', label: 'Проверить игру самому и дать сыграть другу', correct: true, hint: 'Отлично! Тестирование помогает найти ошибки и сделать игру удобной для игроков.' },
     { id: 'hide', label: 'Никому не показывать и не запускать', correct: false, hint: 'Без теста можно пропустить сложный прыжок или ошибку!' },
@@ -852,16 +1204,22 @@ export const LESSON4_DESIGNER_MINI_Q2 = {
   ],
 } as const;
 
+export type Lesson4DesignerFieldKey = keyof Pick<
+  Lesson4DesignerAnswers,
+  | 'designerRoleAnswer'
+  | 'whyGoalsAnswer'
+  | 'whySoundAnswer'
+  | 'bestMomentAnswer'
+  | 'bugFixedAnswer'
+  | 'skillsDevelopedAnswer'
+  | 'futureImproveAnswer'
+>;
+
 export interface Lesson4DesignerWrittenFieldDef {
-  key: keyof Pick<
-    Lesson4DesignerAnswers,
-    | 'designerRoleAnswer'
-    | 'skillsDevelopedAnswer'
-    | 'bestMomentAnswer'
-    | 'bugFixedAnswer'
-    | 'futureImproveAnswer'
-  >;
+  key: Lesson4DesignerFieldKey;
   title: string;
+  imagePath: string;
+  quickOptions: readonly string[];
   placeholder: string;
   hint: string;
   minChars: number;
@@ -870,38 +1228,111 @@ export interface Lesson4DesignerWrittenFieldDef {
 export const LESSON4_DESIGNER_WRITTEN_FIELDS: Lesson4DesignerWrittenFieldDef[] = [
   {
     key: 'designerRoleAnswer',
-    title: '1. Кто такой геймдизайнер и за что ты отвечал(а) в своей игре?',
-    placeholder: 'Например: Геймдизайнер придумывает мир и правила. Я сам(а) придумал(а) героя, цели и уровни...',
-    hint: 'Расскажи своими словами о своей роли создателя.',
-    minChars: 12,
+    title: '1. Что ты успел(а) создать за все 4 урока?',
+    imagePath: 'assets/designer-questions/dq-built-all.jpg',
+    quickOptions: [
+      'Героя и игровой мир',
+      'Анимации героя',
+      'Уровни и платформы',
+      'Заставку и кнопки',
+      'Звуки и музыку',
+      'Афишу игры',
+    ],
+    placeholder: 'Хочешь добавить что-то ещё? Напиши пару слов...',
+    hint: 'Отметь всё, что сделал(а), или допиши своё.',
+    minChars: 3,
   },
   {
-    key: 'skillsDevelopedAnswer',
-    title: '2. Какие навыки ты прокачал(а) за эти 4 урока?',
-    placeholder: 'Например: Научился(лась) делать анимации, строить уровни, настраивать звук и проверять игру...',
-    hint: 'Вспомни хотя бы 2 вещи, которые теперь умеешь.',
-    minChars: 10,
+    key: 'whyGoalsAnswer',
+    title: '2. Зачем ты добавлял(а) цели на уровни (монеты, врагов, финиш)?',
+    imagePath: 'assets/designer-questions/dq-level-goals.jpg',
+    quickOptions: [
+      'Чтобы игрок знал, куда бежать',
+      'Чтобы было интересно побеждать',
+      'Чтобы уровни не были скучными',
+      'Чтобы игрок собирал награды',
+    ],
+    placeholder: 'Или напиши свою мысль...',
+    hint: 'Подумай: что делает уровень настоящим приключением?',
+    minChars: 3,
+  },
+  {
+    key: 'whySoundAnswer',
+    title: '3. Зачем твоей игре нужны музыка, голос и звуки ударов?',
+    imagePath: 'assets/designer-questions/dq-sound-magic.jpg',
+    quickOptions: [
+      'Создают настроение мира',
+      'Помогают почувствовать удар и прыжок',
+      'Голос оживляет историю',
+      'С ними игра как настоящая',
+    ],
+    placeholder: 'Или напиши свою мысль...',
+    hint: 'Вспомни, какой скучной была игра без звука в эксперименте!',
+    minChars: 3,
   },
   {
     key: 'bestMomentAnswer',
-    title: '3. Какой момент в твоей игре получился самым классным и почему?',
-    placeholder: 'Например: Прыжки по облакам и бой с боссом, потому что там крутая музыка и надо думать...',
-    hint: 'Чем ты больше всего гордишься?',
-    minChars: 10,
+    title: '4. Что тебе понравилось больше всего в твоей игре?',
+    imagePath: 'assets/designer-questions/dq-liked-most.jpg',
+    quickOptions: [
+      'Мой герой и его движения',
+      'Мир и красивый фон',
+      'Прыжки и уровни',
+      'Бой и способности',
+      'Музыка и озвучка',
+      'Афиша и выпуск игры',
+    ],
+    placeholder: 'Можно дописать любимый момент...',
+    hint: 'Чем ты гордишься больше всего?',
+    minChars: 3,
   },
   {
     key: 'bugFixedAnswer',
-    title: '4. Какую ошибку или сложность ты заметил(а) и как её исправил(а)?',
-    placeholder: 'Например: На Уровне 2 герой не долетал до платформы — я сдвинул её ближе...',
-    hint: 'Если ошибок не было, напиши, какое место ты сделал(а) удобнее.',
-    minChars: 10,
+    title: '5. Что было сложным или не очень понравилось?',
+    imagePath: 'assets/designer-questions/dq-challenges.jpg',
+    quickOptions: [
+      'Убирать фон у картинок',
+      'Делать анимацию героя',
+      'Настраивать прыжки и уровни',
+      'Добавлять звуки и музыку',
+      'Кнопки на телефоне',
+      'Ничего — всё было классно!',
+    ],
+    placeholder: 'Если хочешь, расскажи, как справился(лась)...',
+    hint: 'Ошибки и трудности — часть работы настоящего разработчика!',
+    minChars: 3,
+  },
+  {
+    key: 'skillsDevelopedAnswer',
+    title: '6. Какие навыки ты прокачал(а) за эти занятия?',
+    imagePath: 'assets/designer-questions/dq-skills.jpg',
+    quickOptions: [
+      'Придумывать идеи и миры',
+      'Создавать графику с ИИ',
+      'Собирать уровни',
+      'Проверять и чинить ошибки',
+      'Подбирать музыку и звуки',
+      'Не сдаваться, когда сложно',
+    ],
+    placeholder: 'Можно дописать свой навык...',
+    hint: 'Выбери всё, чему научился(лась)!',
+    minChars: 3,
   },
   {
     key: 'futureImproveAnswer',
-    title: '5. Что бы ты добавил(а) или улучшил(а), если бы делал(а) вторую часть?',
-    placeholder: 'Например: Новый ледяной уровень, двойной прыжок и секретную комнату...',
-    hint: 'Помечтай о развитии своей игры!',
-    minChars: 8,
+    title: '7. Если будешь делать вторую часть — что добавишь?',
+    imagePath: 'assets/designer-questions/dq-sequel.jpg',
+    quickOptions: [
+      'Нового героя или костюм',
+      'Ещё один секретный мир',
+      'Супер-босса',
+      'Двойной прыжок или магию',
+      'Больше ловушек и бонусов',
+      'Игру для двоих',
+    ],
+    placeholder: 'Или запиши свою супер-идею...',
+    hint: 'Помечтай о следующей версии своей игры!',
+    minChars: 3,
   },
 ];
 
@@ -914,12 +1345,34 @@ export interface Lesson4DesignerSummary {
   allComplete: boolean;
 }
 
+export function isDesignerFieldAnswered(
+  ans: Lesson4DesignerAnswers | undefined,
+  field: Lesson4DesignerWrittenFieldDef,
+): boolean {
+  const quickCount = ans?.quickChoices?.[field.key]?.length ?? 0;
+  const textLen = (ans?.[field.key] || '').trim().length;
+  return quickCount > 0 || textLen >= field.minChars;
+}
+
+export function formatDesignerFieldAnswer(
+  ans: Lesson4DesignerAnswers | undefined,
+  field: Lesson4DesignerWrittenFieldDef,
+): string {
+  const picks = ans?.quickChoices?.[field.key] ?? [];
+  const note = (ans?.[field.key] || '').trim();
+  if (picks.length > 0 && note) {
+    return `${picks.join(', ')}. Своё слово: ${note}`;
+  }
+  if (picks.length > 0) return picks.join(', ');
+  return note || '—';
+}
+
 export function evaluateLesson4DesignerAnswers(l4: Lesson4ProgressState): Lesson4DesignerSummary {
   const ans = l4.designerAnswers;
   const miniQ1Correct = ans?.miniQ1Choice === 'designer';
   const miniQ2Correct = ans?.miniQ2Choice === 'playtest';
-  const writtenCompleted = LESSON4_DESIGNER_WRITTEN_FIELDS.filter(
-    (f) => ((ans?.[f.key] || '').trim().length >= f.minChars),
+  const writtenCompleted = LESSON4_DESIGNER_WRITTEN_FIELDS.filter((f) =>
+    isDesignerFieldAnswered(ans, f),
   ).length;
   const writtenTotal = LESSON4_DESIGNER_WRITTEN_FIELDS.length;
   const difficultyRated = Boolean(ans?.selfDifficultyRating && ans.selfDifficultyRating >= 1);
@@ -1565,7 +2018,7 @@ export function buildLesson4StudentReportText(project: Project): string {
   } else {
     for (const f of LESSON4_DESIGNER_WRITTEN_FIELDS) {
       lines.push(`   - ${f.title}`);
-      lines.push(`     ${(designer[f.key] || '—').trim()}`);
+      lines.push(`     ${formatDesignerFieldAnswer(designer, f)}`);
     }
     lines.push(`   - Самооценка сложности создания: ${designer.selfDifficultyRating ? `${designer.selfDifficultyRating} / 5` : '—'}`);
   }
@@ -1612,7 +2065,7 @@ export function buildLesson4StudentReportHtml(project: Project): string {
 
   const designerHtml = LESSON4_DESIGNER_WRITTEN_FIELDS.map(
     (f) =>
-      `<p><b>${escapeHtml(f.title)}</b><br/>${escapeHtml((designer?.[f.key] || '—').trim())}</p>`,
+      `<p><b>${escapeHtml(f.title)}</b><br/>${escapeHtml(formatDesignerFieldAnswer(designer, f))}</p>`,
   ).join('');
 
   const peerHtml = peers.length

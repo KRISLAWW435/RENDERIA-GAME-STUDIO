@@ -1368,10 +1368,13 @@ export interface Lesson4DesignerAnswers {
   miniQ1Choice?: string;
   miniQ2Choice?: string;
   designerRoleAnswer?: string;
+  whyGoalsAnswer?: string;
+  whySoundAnswer?: string;
   skillsDevelopedAnswer?: string;
   bestMomentAnswer?: string;
   bugFixedAnswer?: string;
   futureImproveAnswer?: string;
+  quickChoices?: Record<string, string[]>;
   selfDifficultyRating?: number;
   savedAt?: string;
 }
@@ -1422,6 +1425,14 @@ export interface Lesson4ProgressState {
   testedDevices?: Array<'desktop' | 'phone' | 'tablet'>;
   previewedDevices?: Array<'desktop' | 'phone' | 'tablet'>;
   confirmedDevices?: Array<'desktop' | 'phone' | 'tablet'>;
+  deviceScreenChecks?: Partial<
+    Record<
+      'desktop' | 'phone' | 'tablet',
+      Partial<Record<'menu' | 'intro' | 'level' | 'pause', Record<string, boolean>>>
+    >
+  >;
+  adaptationQuizAnswers?: Record<string, string[]>;
+  adaptationQuizPassed?: boolean;
   touchLiveTested?: boolean;
   touchTestChecks?: {
     moved?: boolean;

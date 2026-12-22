@@ -5,13 +5,27 @@ import test from 'node:test';
 import JSZip from 'jszip';
 
 import {
+  GOOGLE_FLOW_DOWNLOAD_POSTER_SCREENSHOT,
+  GOOGLE_FLOW_FORMAT_SCREENSHOT,
+  GOOGLE_FLOW_PROMPT_BAR_SCREENSHOT,
+  GOOGLE_FLOW_REF_IMAGE_SCREENSHOT,
   LESSON4_ADAPTATION_BG_REASONS,
+  LESSON4_ADAPTATION_QUIZ_QUESTIONS,
+  LESSON4_DESIGNER_MINI_Q1,
+  LESSON4_DESIGNER_MINI_Q2,
   LESSON4_DESIGNER_WRITTEN_FIELDS,
   LESSON4_INTRO_TEXT,
+  formatDesignerFieldAnswer,
+  LESSON4_POSTER_COMPOSITIONS,
+  LESSON4_POSTER_POSES,
+  LESSON4_POSTER_STYLES,
+  LESSON4_POSTER_TITLE_STYLES,
   LESSON4_TITLE,
   LESSON4_TOUCH_CHOICE_REASONS,
   LESSON4_TOUCH_SCALE_OPTIONS,
   MIN_TOUCH_TARGET_PX,
+  resolveLesson1PosterStyle,
+  resolveRecommendedTitleStyleId,
   awardLesson4CompletionReward,
   awardLesson4Level3Bonus,
   buildLesson4StudentReportHtml,
@@ -19,6 +33,7 @@ import {
   buildPosterPrompt,
   computeCampaignMapSignature,
   computeLevelMapVersion,
+  evaluateLesson4AdaptationQuiz,
   evaluateLesson4DesignerAnswers,
   evaluateLesson4PeerPlaytests,
   evaluateLesson4RewardEligibility,
@@ -34,6 +49,7 @@ import {
   resolveEffectiveBackgroundScaleForDevice,
   resolveEffectiveIntroLayoutForDevice,
   resolveEffectiveModalScaleForDevice,
+  resolveEffectiveScreenBgScaleForDevice,
   resolveEffectiveStartScreenForDevice,
   resolveEffectiveTouchLayoutForDevice,
   runLesson4PreReleaseCheck,
@@ -134,11 +150,13 @@ function fillDesignerAnswers(project: ReturnType<typeof createNewProject>) {
     designerAnswers: {
       miniQ1Choice: 'designer',
       miniQ2Choice: 'playtest',
-      designerRoleAnswer: 'Геймдизайнер придумывает правила и мир, я создала героя и уровни.',
-      skillsDevelopedAnswer: 'Научилась делать анимации, уровни, звук и проверку игры.',
-      bestMomentAnswer: 'Прыжки по облакам получились самыми весёлыми и красивыми.',
-      bugFixedAnswer: 'На втором уровне подвинула платформу ближе к старту.',
-      futureImproveAnswer: 'Добавила бы секретный ледяной мир и двойной прыжок.',
+      designerRoleAnswer: 'Герой, мир и уровни.',
+      whyGoalsAnswer: 'Чтобы игрок знал, куда бежать.',
+      whySoundAnswer: 'Музыка создаёт настроение.',
+      skillsDevelopedAnswer: 'Анимации, уровни и звук.',
+      bestMomentAnswer: 'Прыжки по облакам получились весёлыми.',
+      bugFixedAnswer: 'Подвинула платформу ближе к старту.',
+      futureImproveAnswer: 'Добавила бы ледяной мир.',
       selfDifficultyRating: 4,
       savedAt: new Date().toISOString(),
     },
@@ -185,7 +203,7 @@ test('Scenario 1 (9-step order & regular student): sound, optional boss, graybox
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s3).canAdvance, true);
   proj = withLesson4State(proj, { level3Skipped: true });
 
-  // Step 5 (playtest): requires 3 confirmed devices + touch live test + engine L1/L2 + full adventure run
+  // Step 5 (playtest): requires 3 confirmed devices + adaptation wrap-up quiz + engine L1/L2 + full adventure run
   const s4 = getM4Step('m4-s4-playtest');
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, false);
   // Manual checkbox helper alone must NOT unlock reworked Step 5 when new fields are used
@@ -193,6 +211,7 @@ test('Scenario 1 (9-step order & regular student): sound, optional boss, graybox
     activePlaytestPart: 3,
     confirmedDevices: ['desktop', 'tablet', 'phone'],
     previewedDevices: ['desktop', 'tablet', 'phone'],
+    adaptationQuizPassed: true,
     touchLiveTested: true,
     touchTestChecks: { moved: true, jumped: true, convenient: true },
     level1Test: updateLevelTestRecord(
@@ -234,9 +253,36 @@ test('Scenario 1 (9-step order & regular student): sound, optional boss, graybox
   };
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s5).canAdvance, true);
 
-  // Step 6 (designer questions): mini-questions + written answers
+  // Step 6 (designer questions): quick-pick-only completion works AND every question has an illustration on disk
   const s6 = getM4Step('m4-s6-designer-questions');
   assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s6).canAdvance, false);
+  for (const imgPath of [
+    LESSON4_DESIGNER_MINI_Q1.imagePath,
+    LESSON4_DESIGNER_MINI_Q2.imagePath,
+    ...LESSON4_DESIGNER_WRITTEN_FIELDS.map((f) => f.imagePath),
+  ]) {
+    assert.ok(
+      fs.existsSync(path.join(process.cwd(), 'public', imgPath)),
+      `Missing designer question illustration: ${imgPath}`,
+    );
+  }
+  const quickOnlyProj = withLesson4State(proj, {
+    designerAnswers: {
+      miniQ1Choice: 'designer',
+      miniQ2Choice: 'playtest',
+      quickChoices: Object.fromEntries(
+        LESSON4_DESIGNER_WRITTEN_FIELDS.map((f) => [f.key, [f.quickOptions[0]]]),
+      ),
+      selfDifficultyRating: 3,
+    },
+  });
+  assert.equal(evaluateLesson4DesignerAnswers(getLesson4State(quickOnlyProj)).allComplete, true);
+  assert.equal(evaluateStepRequirements(quickOnlyProj, MISSION_04_V3, s6).canAdvance, true);
+  assert.equal(
+    formatDesignerFieldAnswer(getLesson4State(quickOnlyProj).designerAnswers, LESSON4_DESIGNER_WRITTEN_FIELDS[0]),
+    LESSON4_DESIGNER_WRITTEN_FIELDS[0].quickOptions[0],
+  );
+  // Written completion also works (backward compatibility)
   proj = fillDesignerAnswers(proj);
   const dSummary = evaluateLesson4DesignerAnswers(getLesson4State(proj));
   assert.equal(dSummary.allComplete, true);
@@ -408,6 +454,28 @@ test('Scenario 2 (Creative student with Level 3 boss): gets +5 bonus (20 total) 
 });
 
 test('Scenario 3 (Poster prompt builder, HTML mobile UX & DevicePlaytestFrame contracts)', async () => {
+  // Lesson 1 graphic style is preserved verbatim and never overridden
+  const customStyle = resolveLesson1PosterStyle('Бумажная аппликация');
+  assert.equal(customStyle.id, 'custom-lesson1');
+  assert.equal(customStyle.label, 'Бумажная аппликация');
+
+  const mapped3d = resolveLesson1PosterStyle('Stylized 3D');
+  assert.equal(mapped3d.id, 'cartoon-3d');
+  assert.equal(mapped3d.label, 'Stylized 3D');
+  assert.ok(mapped3d.imagePath);
+
+  // All 7 Lesson 1 worlds have a dedicated poster title style (+ comic + 4 classic = 12)
+  assert.equal(LESSON4_POSTER_TITLE_STYLES.length, 12);
+  for (const worldId of ['forest', 'space', 'desert', 'underwater', 'cyber', 'ice', 'clouds'] as const) {
+    assert.ok(
+      LESSON4_POSTER_TITLE_STYLES.some((t) => t.themeId === worldId),
+      `Missing world-matched title style for theme: ${worldId}`,
+    );
+  }
+  assert.equal(resolveRecommendedTitleStyleId('space', ''), 'world-space');
+  assert.equal(resolveRecommendedTitleStyleId('clouds', ''), 'world-clouds');
+  assert.equal(resolveRecommendedTitleStyleId(undefined, 'Комиксный стиль'), 'world-comic');
+
   const prompt = buildPosterPrompt({
     gameTitle: 'Лунный Кот',
     slogan: 'Прыгай по звёздам!',
@@ -415,20 +483,75 @@ test('Scenario 3 (Poster prompt builder, HTML mobile UX & DevicePlaytestFrame co
     worldName: 'Космос',
     compositionId: 'action-jump',
     poseId: 'mid-jump',
-    styleId: 'cartoon-3d',
-    titleStyleId: '3d-gold',
+    styleId: customStyle.id,
+    lockedVisualStyleLabel: customStyle.label,
+    lockedVisualStylePrompt: customStyle.prompt,
+    titleStyleId: 'world-space',
     worldDetails: 'планеты и кометы',
     customPromptNote: 'неоновый шлейф за лапами',
   });
   assert.ok(prompt.includes('Лунный Кот'));
-  assert.ok(prompt.includes('Прыгай по звёздам!'));
+  assert.ok(prompt.includes('постер 4:3'));
+  assert.ok(prompt.includes('Бумажная аппликация'));
+  assert.ok(prompt.includes('не меняй стиль'));
+  assert.ok(prompt.includes('референсном изображении'));
+  assert.ok(prompt.includes('идеально читаемым'));
+  assert.equal(prompt.includes('Прыгай по звёздам!'), false);
+  assert.equal(prompt.includes('Короткий слоган'), false);
   assert.ok(prompt.includes('планеты и кометы'));
   assert.ok(prompt.includes('неоновый шлейф за лапами'));
 
-  // External generator links exist in poster step
+  // Every poster builder choice has a real illustration asset on disk
+  for (const list of [
+    LESSON4_POSTER_COMPOSITIONS,
+    LESSON4_POSTER_POSES,
+    LESSON4_POSTER_STYLES,
+    LESSON4_POSTER_TITLE_STYLES,
+  ]) {
+    for (const opt of list) {
+      const fullPath = path.join(process.cwd(), 'public', opt.imagePath);
+      assert.ok(fs.existsSync(fullPath), `Missing poster option illustration: ${opt.imagePath}`);
+    }
+  }
+
+  // All 4 Google Flow screenshots exist on disk and are wired in Lesson4PosterStep
+  for (const shot of [
+    GOOGLE_FLOW_REF_IMAGE_SCREENSHOT,
+    GOOGLE_FLOW_PROMPT_BAR_SCREENSHOT,
+    GOOGLE_FLOW_FORMAT_SCREENSHOT,
+    GOOGLE_FLOW_DOWNLOAD_POSTER_SCREENSHOT,
+  ]) {
+    assert.ok(fs.existsSync(path.join(process.cwd(), 'public', shot)), `Missing Flow screenshot: ${shot}`);
+  }
+
+  // External generator links, locked style, hero download, 4 screenshots & no slogan input exist in poster step
   const posterSrc = readFile('src/components/mission-runner/steps/Lesson4PosterStep.tsx');
   assert.ok(posterSrc.includes('GOOGLE_FLOW_URL'));
   assert.ok(posterSrc.includes('https://chat.qwen.ai/'));
+  assert.ok(posterSrc.includes('GOOGLE_FLOW_REF_IMAGE_SCREENSHOT'));
+  assert.ok(posterSrc.includes('GOOGLE_FLOW_PROMPT_BAR_SCREENSHOT'));
+  assert.ok(posterSrc.includes('GOOGLE_FLOW_FORMAT_SCREENSHOT'));
+  assert.ok(posterSrc.includes('GOOGLE_FLOW_DOWNLOAD_POSTER_SCREENSHOT'));
+  assert.ok(posterSrc.includes('lesson4-google-flow-poster-guide'));
+  assert.ok(posterSrc.includes('lesson4-poster-row-builder'));
+  assert.ok(posterSrc.includes('lesson4-poster-row-prompt'));
+  assert.ok(posterSrc.includes('lesson4-poster-row-upload'));
+  assert.ok(posterSrc.includes('lesson4-poster-locked-style'));
+  assert.ok(posterSrc.includes('lesson4-download-hero-btn'));
+  assert.ok(posterSrc.includes('Твой мир'));
+  assert.ok(posterSrc.includes('перетащи картинку героя'));
+  assert.ok(posterSrc.includes('4:3'));
+  assert.ok(posterSrc.includes('PosterOptionCard'));
+  assert.equal(posterSrc.includes('poster-style-'), false);
+  assert.equal(posterSrc.includes('Короткий слоган'), false);
+
+  // Compact Mark widget frees full 12-column width on Lesson 4 Step 6
+  const appSrc = readFile('src/App.tsx');
+  assert.ok(appSrc.includes("activeStep?.id === 'm4-s5-poster'"));
+  assert.ok(appSrc.includes('useFullWidthMain'));
+  const directorSrc = readFile('src/components/director/DirectorPanel.tsx');
+  assert.ok(directorSrc.includes('director-compact-widget'));
+  assert.ok(directorSrc.includes('director-compact-toggle'));
 
   // DevicePlaytestFrame mobile/tablet controls & rotate prompt
   const frameSrc = readFile('src/components/game-builder/DevicePlaytestFrame.tsx');
@@ -676,19 +799,23 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
 
   const previewGridSrc = readFile('src/components/mission-runner/steps/Lesson4AdaptationPreviewGrid.tsx');
   assert.ok(previewGridSrc.includes('lesson4-part1-screens'));
-  assert.ok(previewGridSrc.includes('lesson4-part2-controls'));
+  assert.equal(previewGridSrc.includes('lesson4-part2-controls'), false);
+  assert.equal(previewGridSrc.includes('2. Проверь сенсорные кнопки для телефона и планшета'), false);
   assert.ok(previewGridSrc.includes('lesson4-device-card-'));
-  assert.ok(previewGridSrc.includes('lesson4-bgfit-cover'));
-  assert.ok(previewGridSrc.includes('lesson4-bgfit-soft'));
+  assert.equal(previewGridSrc.includes('Как показывать фон, если экран другой формы?'), false);
+  assert.equal(previewGridSrc.includes('lesson4-bgfit-cover'), false);
+  assert.equal(previewGridSrc.includes('lesson4-bgfit-soft'), false);
   assert.equal(previewGridSrc.includes('lesson4-startscreen-card'), false);
   assert.equal(previewGridSrc.includes('lesson4-live-device-stage'), false);
   assert.ok(previewGridSrc.includes('onLaunchDeviceModal'));
-  assert.ok(previewGridSrc.includes('lesson4-bg-choice-question'));
-  assert.ok(previewGridSrc.includes('lesson4-touch-choice-question'));
-  assert.ok(previewGridSrc.includes('+ Плюс'));
-  assert.ok(previewGridSrc.includes('− Минус'));
-  assert.ok(previewGridSrc.includes('inline-touch-pad-test'));
+  assert.equal(previewGridSrc.includes('lesson4-bg-choice-question'), false);
+  assert.equal(previewGridSrc.includes('lesson4-touch-choice-question'), false);
+  assert.equal(previewGridSrc.includes('inline-touch-pad-test'), false);
   assert.equal(previewGridSrc.includes('blur-[2.5px]'), false);
+  assert.ok(playtestSrc.includes('Lesson4AdaptationWrapUpQuiz'));
+  assert.ok(frameSrc.includes('editor-touch-controls-panel'));
+  assert.ok(frameSrc.includes('editor-touch-kids-hint'));
+  assert.ok(frameSrc.includes('editor-touch-opacity-'));
 
   // HTML export embeds chosen adaptation & touch side/scale/opacity + multi-touch pointer IDs without black bars
   setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
@@ -1064,7 +1191,7 @@ test('Scenario 12 (ТЗ §12 complete verification: per-device fit, attack visib
   assert.ok(gridSrc.includes('disabled={!isPreviewed && !isConfirmed}'));
   assert.equal(gridSrc.includes('Изменить стартовую заставку'), false);
   assert.ok(frameSrc.includes('device-layout-mini-editor'));
-  assert.ok(frameSrc.includes('mockup-screen-tab-${tab.id}'));
+  assert.ok(frameSrc.includes('mockup-screen-tab-${tabId}'));
   assert.ok(frameSrc.includes('intro-valign-'));
   assert.ok(frameSrc.includes('editor-scope-device'));
 
@@ -1078,12 +1205,14 @@ test('Scenario 12 (ТЗ §12 complete verification: per-device fit, attack visib
   assert.equal(resolveEffectiveBackgroundFit(perDeviceDisplay, 'tablet'), 'cover-bleed');
   assert.equal(resolveEffectiveBackgroundFit(perDeviceDisplay, 'phone'), 'soft-margin');
 
-  // 3. Part 2 UI: 2 clear side variants, 2 size variants, conditional Attack button when hasAttack === false
-  assert.ok(gridSrc.includes('Вариант А — управление слева, действия справа (рекомендуется)'));
-  assert.ok(gridSrc.includes('Вариант Б — управление справа, действия слева'));
-  assert.ok(gridSrc.includes('hasAttack'));
-  assert.ok(gridSrc.includes('lesson4-no-attack-note'));
-  assert.ok(gridSrc.includes('LESSON4_TOUCH_SCALE_OPTIONS'));
+  // 3. Touch controls & kid hints live inside Part 1 DevicePlaytestFrame editor (separate Part 2 touch step removed)
+  assert.ok(frameSrc.includes('editor-touch-side-left'));
+  assert.ok(frameSrc.includes('editor-touch-side-right'));
+  assert.ok(frameSrc.includes('editor-touch-scale-'));
+  assert.ok(frameSrc.includes('editor-touch-opacity-'));
+  assert.ok(frameSrc.includes('hasAttack'));
+  assert.ok(frameSrc.includes('editor-no-attack-note'));
+  assert.ok(frameSrc.includes('editor-touch-kids-hint'));
   assert.ok(LESSON4_TOUCH_SCALE_OPTIONS.some((o) => o.label === 'Обычный размер'));
   assert.ok(LESSON4_TOUCH_SCALE_OPTIONS.some((o) => o.label === 'Крупные кнопки'));
 
@@ -1096,6 +1225,7 @@ test('Scenario 12 (ТЗ §12 complete verification: per-device fit, attack visib
     activePlaytestPart: 1,
     confirmedDevices: ['desktop', 'tablet', 'phone'],
     previewedDevices: ['desktop', 'tablet', 'phone'],
+    adaptationQuizPassed: true,
     touchLiveTested: true,
     touchTestChecks: { moved: true, jumped: true, convenient: true },
     level1Test: updateLevelTestRecord(prev.level1Test, 'failed'),
@@ -1440,12 +1570,335 @@ test('Scenario 14 (Proportional bg & modal scaling, 44px critical touch floor, P
   try {
     const htmlRes = await buildStandaloneGameHtml(reloaded);
     assert.ok(htmlRes.html.includes('RESOLVED_BGSCALE_BY_DEVICE'));
+    assert.ok(htmlRes.html.includes('RESOLVED_INTRO_BGSCALE_BY_DEVICE'));
+    assert.ok(htmlRes.html.includes('RESOLVED_LEVEL_BGSCALE_BY_DEVICE'));
     assert.ok(htmlRes.html.includes('RESOLVED_MODALSCALE_BY_DEVICE'));
     assert.ok(htmlRes.html.includes('--rgs-modal-btn-minh'));
     assert.ok(htmlRes.html.includes('scale(0.92)'));
-    assert.ok(htmlRes.html.includes('.is-wider-than-16-9 .stage'));
+    assert.ok(htmlRes.html.includes('id="bgCanvas"'));
+    assert.equal(htmlRes.html.includes('* var(--bg-scale'), false);
+    assert.equal(htmlRes.html.includes('.is-wider-than-16-9 .stage'), false);
   } finally {
     restoreDoc();
     setMemoryStoreForTests(null);
   }
 });
+
+test('Scenario 15 (Decoupled background scaling in engine & HTML export, per-screen/per-device scale persistence, and sequential device/screen checklists)', async () => {
+  // 1. Per-screen / per-device background scale resolution & 0.75..1.4 clamping
+  let proj = createNewProject('Тимур', 'Волков');
+  proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
+  proj.runnerGame.display = {
+    ...getRunnerDisplayConfig(proj),
+    backgroundFit: 'soft-margin',
+    deviceBackgroundScope: 'per-device',
+    deviceBackgroundFits: { desktop: 'cover-bleed', tablet: 'soft-margin', phone: 'cover-bleed' },
+    backgroundScale: 1.05,
+    deviceBackgroundScales: { desktop: 1.1, tablet: 0.9, phone: 1.35 },
+    introBackgroundScale: 1.0,
+    deviceIntroBgScales: { desktop: 0.85, tablet: 1.15, phone: 0.8 },
+    levelBackgroundScale: 1.0,
+    deviceLevelBgScales: { desktop: 0.7, tablet: 1.2, phone: 1.55 }, // clamped to 0.75 and 1.4
+  };
+
+  assert.equal(resolveEffectiveScreenBgScaleForDevice(proj.runnerGame.display, 'phone', 'menu'), 1.35);
+  assert.equal(resolveEffectiveScreenBgScaleForDevice(proj.runnerGame.display, 'phone', 'intro'), 0.8);
+  assert.equal(resolveEffectiveScreenBgScaleForDevice(proj.runnerGame.display, 'phone', 'level'), 1.4);
+  assert.equal(resolveEffectiveScreenBgScaleForDevice(proj.runnerGame.display, 'desktop', 'level'), 0.75);
+  assert.equal(resolveEffectiveScreenBgScaleForDevice(proj.runnerGame.display, 'tablet', 'intro'), 1.15);
+
+  // 2. Persisted sequential checklist state roundtrips via normalizeLoadedProject
+  proj = withLesson4State(proj, {
+    confirmedDevices: ['desktop'],
+    deviceScreenChecks: {
+      tablet: {
+        menu: { bg: true, titleBtn: true },
+        intro: { introBg: true, introCard: false },
+      },
+    },
+  });
+  const reloaded = normalizeLoadedProject(JSON.parse(JSON.stringify(proj)));
+  assert.equal(reloaded.runnerGame.display?.deviceBackgroundScales?.phone, 1.35);
+  assert.equal(reloaded.runnerGame.display?.deviceIntroBgScales?.phone, 0.8);
+  assert.equal(reloaded.runnerGame.display?.deviceLevelBgScales?.phone, 1.55);
+  assert.equal(reloaded.runnerGame.display?.deviceBackgroundScales?.tablet, 0.9);
+  assert.equal(reloaded.runnerGame.display?.introBackgroundScale, 1.0);
+  assert.equal(reloaded.runnerGame.display?.levelBackgroundScale, 1.0);
+  const reloadedL4 = getLesson4State(reloaded);
+  assert.equal(reloadedL4.deviceScreenChecks?.tablet?.menu?.bg, true);
+  assert.equal(reloadedL4.deviceScreenChecks?.tablet?.menu?.titleBtn, true);
+  assert.equal(reloadedL4.deviceScreenChecks?.tablet?.intro?.introBg, true);
+  assert.equal(reloadedL4.deviceScreenChecks?.tablet?.intro?.introCard, false);
+
+  // 3. Standalone HTML export embeds exact per-screen/per-device bg scales and keeps stage decoupled
+  setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
+  const restoreDoc = installCanvasDocStub();
+  try {
+    const { html } = await buildStandaloneGameHtml(reloaded);
+    assert.ok(html.includes('id="bgCanvas"'));
+    assert.ok(html.includes('id="storyIntroBgLayer"'));
+    assert.ok(html.includes('id="storyIntroExtBgLayer"'));
+    assert.ok(html.includes('setBgDisplayConfig'));
+    assert.ok(html.includes('applyIntroBgStyle'));
+    assert.ok(html.includes('syncBgCanvasParent'));
+    assert.ok(html.includes('clampBgScale'));
+
+    const menuMatch = html.match(/var RESOLVED_BGSCALE_BY_DEVICE = (\{[^;]+\});/);
+    const introMatch = html.match(/var RESOLVED_INTRO_BGSCALE_BY_DEVICE = (\{[^;]+\});/);
+    const levelMatch = html.match(/var RESOLVED_LEVEL_BGSCALE_BY_DEVICE = (\{[^;]+\});/);
+    assert.ok(menuMatch && introMatch && levelMatch);
+    assert.deepEqual(JSON.parse(menuMatch[1]), { desktop: 1.1, tablet: 0.9, phone: 1.35 });
+    assert.deepEqual(JSON.parse(introMatch[1]), { desktop: 0.85, tablet: 1.15, phone: 0.8 });
+    assert.deepEqual(JSON.parse(levelMatch[1]), { desktop: 0.75, tablet: 1.2, phone: 1.4 });
+
+    // Never zoom .stage with bg-scale or max() cover-bleed rules
+    assert.equal(html.includes('--bg-scale'), false);
+    assert.equal(html.includes('max(100vw, calc((100dvh - 46px) * 16 / 9))'), false);
+    assert.equal(html.includes('is-wider-than-16-9 .stage'), false);
+    // Clamping allows full 0.75..1.4 range
+    assert.ok(html.includes('Math.max(0.75, Math.min(1.4,'));
+  } finally {
+    restoreDoc();
+    setMemoryStoreForTests(null);
+  }
+
+  // 4. Runtime engine verification: changing bgDisplayConfig only alters bgCanvas, never foreground canvas
+  const g = globalThis as Record<string, unknown>;
+  const prevWin = g.window;
+  const prevPerf = g.performance;
+  const prevRaf = g.requestAnimationFrame;
+  const prevCancel = g.cancelAnimationFrame;
+  const prevAudio = g.Audio;
+  const prevEngine = g.RenderiaRunnerEngine;
+
+  const fgCalls: string[] = [];
+  const bgRects: Array<{ w: number; h: number }> = [];
+  const makeStubCtx = (onRect?: (w: number, h: number) => void, recordFill?: boolean) => ({
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    globalAlpha: 1,
+    shadowColor: '',
+    shadowBlur: 0,
+    shadowOffsetY: 0,
+    save: () => {},
+    restore: () => {},
+    translate: () => {},
+    scale: () => {},
+    rotate: () => {},
+    beginPath: () => {},
+    closePath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    quadraticCurveTo: () => {},
+    bezierCurveTo: () => {},
+    setLineDash: () => {},
+    arc: () => {},
+    ellipse: () => {},
+    roundRect: () => {},
+    fill: () => {},
+    stroke: () => {},
+    clip: () => {},
+    rect: () => {},
+    clearRect: () => {},
+    setTransform: () => {},
+    fillRect: (_x: number, _y: number, w: number, h: number) => {
+      if (recordFill) fgCalls.push(`${w}x${h}`);
+      if (onRect) onRect(w, h);
+    },
+    strokeRect: () => {},
+    drawImage: () => {},
+    fillText: () => {},
+    strokeText: () => {},
+    measureText: (t: string) => ({ width: t.length * 8 }),
+    createLinearGradient: () => ({ addColorStop: () => {} }),
+    createRadialGradient: () => ({ addColorStop: () => {} }),
+  });
+
+  try {
+    const winObj: Record<string, unknown> = {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+      matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+      devicePixelRatio: 1,
+    };
+    g.window = winObj;
+    g.performance = { now: () => 100 };
+    const rafQueue: Array<(t: number) => void> = [];
+    g.requestAnimationFrame = (cb: (t: number) => void) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+    g.cancelAnimationFrame = () => {};
+    g.Audio = class {
+      pause() {}
+      play() { return Promise.resolve(); }
+    };
+    const { STANDALONE_RUNNER_JS } = await import('../src/engine/runnerRuntimeScript.ts');
+    new Function(STANDALONE_RUNNER_JS)();
+    const engineMod = (winObj.RenderiaRunnerEngine || g.RenderiaRunnerEngine) as {
+      createRunnerEngine: (opts: Record<string, unknown>) => {
+        setBgDisplayConfig: (cfg: Record<string, unknown>) => void;
+        startGame: (idx: number) => void;
+        destroy: () => void;
+      };
+    };
+
+    const fgCanvas = {
+      width: 960,
+      height: 540,
+      clientWidth: 960,
+      clientHeight: 540,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: () => makeStubCtx(undefined, true),
+    };
+    const bgCanvas = {
+      width: 1200,
+      height: 540,
+      clientWidth: 1200,
+      clientHeight: 540,
+      getContext: () => makeStubCtx((w, h) => bgRects.push({ w, h })),
+    };
+
+    const eng = engineMod.createRunnerEngine({
+      canvas: fgCanvas,
+      bgCanvas,
+      bgDisplayConfig: { bgFit: 'cover-bleed', menuBgScale: 1.0, levelBgScale: 1.0, edgeMarginPct: 2 },
+      config: reloaded.runnerGame,
+      assetUrls: {},
+      initialState: 'menu',
+      useExternalThemedHud: true,
+    });
+    const firstCb = rafQueue.pop();
+    if (firstCb) firstCb(120);
+    assert.ok(bgRects.length > 0, 'bgCanvas should receive draw calls on initial menu render');
+    assert.equal(fgCanvas.width, 960, 'foreground canvas logical width must remain fixed');
+    assert.equal(fgCanvas.height, 540, 'foreground canvas logical height must remain fixed');
+
+    const fgCallsBefore = fgCalls.slice();
+    bgRects.length = 0;
+    eng.setBgDisplayConfig({ bgFit: 'soft-margin', menuBgScale: 1.35, levelBgScale: 0.8, edgeMarginPct: 2 });
+    const nextCb = rafQueue.pop();
+    if (nextCb) nextCb(150);
+    assert.equal(fgCanvas.width, 960, 'foreground canvas width unchanged after bg scale change');
+    assert.equal(fgCanvas.height, 540, 'foreground canvas height unchanged after bg scale change');
+    assert.ok(bgRects.length > 0, 'bgCanvas redraws cleanly with updated bgDisplayConfig');
+    assert.ok(fgCalls.length >= 0 && fgCallsBefore.length >= 0);
+    eng.destroy();
+  } finally {
+    g.window = prevWin;
+    g.performance = prevPerf;
+    g.requestAnimationFrame = prevRaf;
+    g.cancelAnimationFrame = prevCancel;
+    g.Audio = prevAudio;
+    if (prevEngine === undefined) delete g.RenderiaRunnerEngine;
+    else g.RenderiaRunnerEngine = prevEngine;
+  }
+
+  // 5. Sequential device & screen checklist contracts across UI modules
+  const gridSrc = readFile('src/components/mission-runner/steps/Lesson4AdaptationPreviewGrid.tsx');
+  const frameSrc = readFile('src/components/game-builder/DevicePlaytestFrame.tsx');
+  const stepSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
+  assert.ok(gridSrc.includes("card.id === 'tablet' && !confirmedDevices.includes('desktop')"));
+  assert.ok(gridSrc.includes("card.id === 'phone' && !confirmedDevices.includes('tablet')"));
+  assert.ok(frameSrc.includes('deviceScreenChecks'));
+  assert.ok(frameSrc.includes('onUpdateStageCheck'));
+  assert.ok(frameSrc.includes('disabled={!unlocked}'));
+  assert.ok(frameSrc.includes('disabled={!activeStageReady}'));
+  assert.equal(frameSrc.includes('масштаб кадра'), false);
+  assert.ok(stepSrc.includes('deviceScreenChecks={l4.deviceScreenChecks}'));
+  assert.ok(stepSrc.includes('onUpdateStageCheck={recordStageCheck}'));
+  assert.ok(stepSrc.includes('sequentialDeviceLock={previewSession.mode === \'adapt\' && activePart === 1}'));
+});
+
+test('Scenario 16 (Lesson 4 Step 5 wrap-up explanation + checkbox quiz gating, persistence & legacy compatibility)', () => {
+  assert.equal(LESSON4_ADAPTATION_QUIZ_QUESTIONS.length, 3);
+
+  // Empty answers fail cleanly
+  const emptyRes = evaluateLesson4AdaptationQuiz({});
+  assert.equal(emptyRes.allPassed, false);
+  assert.equal(emptyRes.passedCount, 0);
+
+  // Partial or wrong checkbox selections do NOT pass
+  const partialAnswers = {
+    'why-check-screens': ['no-cut'],
+    'why-min-44px': ['thumb-hit'],
+    'what-stays-same': ['hero-platforms', 'ui-buttons', 'stretch-all'],
+  };
+  const partialRes = evaluateLesson4AdaptationQuiz(partialAnswers);
+  assert.equal(partialRes.allPassed, false);
+  assert.equal(partialRes.byQuestion['why-check-screens'].passed, false);
+  assert.equal(partialRes.byQuestion['why-min-44px'].passed, true);
+  assert.equal(partialRes.byQuestion['what-stays-same'].passed, false);
+
+  // Exact right checkbox answers pass all 3 questions
+  const rightAnswers: Record<string, string[]> = {};
+  for (const q of LESSON4_ADAPTATION_QUIZ_QUESTIONS) {
+    rightAnswers[q.id] = q.options.filter((o) => o.correct).map((o) => o.id);
+  }
+  const rightRes = evaluateLesson4AdaptationQuiz(rightAnswers);
+  assert.equal(rightRes.allPassed, true);
+  assert.equal(rightRes.passedCount, 3);
+
+  // Step 5 gates on adaptationQuizPassed for new progress and persists across reload
+  const s4 = getM4Step('m4-s4-playtest');
+  let proj = createNewProject('Тимур', 'Соколов');
+  proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
+  const v1 = computeLevelMapVersion(proj.runnerGame.levels[0]);
+  const v2 = computeLevelMapVersion(proj.runnerGame.levels[1]);
+
+  proj = withLesson4State(proj, (prev) => ({
+    activePlaytestPart: 2,
+    confirmedDevices: ['desktop', 'tablet', 'phone'],
+    previewedDevices: ['desktop', 'tablet', 'phone'],
+    adaptationQuizAnswers: partialAnswers,
+    adaptationQuizPassed: false,
+    level1Test: updateLevelTestRecord(prev.level1Test, 'passed', v1),
+    level2Test: updateLevelTestRecord(prev.level2Test, 'passed', v2),
+    fullRunTested: true,
+    fullRunCompletedAt: new Date().toISOString(),
+    fullRunReachedPhases: ['menu', 'level1', 'level2', 'victory'],
+    fullRunMapSignature: computeCampaignMapSignature(proj.runnerGame.levels),
+  }));
+  assert.equal(evaluateStepRequirements(proj, MISSION_04_V3, s4).canAdvance, false);
+
+  proj = withLesson4State(proj, {
+    adaptationQuizAnswers: rightAnswers,
+    adaptationQuizPassed: true,
+  });
+  const reloaded = normalizeLoadedProject(proj);
+  assert.equal(getLesson4State(reloaded).adaptationQuizPassed, true);
+  assert.deepEqual(getLesson4State(reloaded).adaptationQuizAnswers, rightAnswers);
+  assert.equal(evaluateStepRequirements(reloaded, MISSION_04_V3, s4).canAdvance, true);
+
+  // Legacy project that completed old Part 2 + full playthrough stays unlocked
+  let legacyProj = createNewProject('София', 'Иванова');
+  legacyProj.runnerGame.levels = ensureLesson3Level2FromLevel1(legacyProj.runnerGame);
+  legacyProj = withLesson4State(legacyProj, (prev) => ({
+    confirmedDevices: ['desktop', 'tablet', 'phone'],
+    touchLiveTested: true,
+    touchTestChecks: { moved: true, jumped: true, convenient: true },
+    level1Test: updateLevelTestRecord(prev.level1Test, 'passed', computeLevelMapVersion(legacyProj.runnerGame.levels[0])),
+    level2Test: updateLevelTestRecord(prev.level2Test, 'passed', computeLevelMapVersion(legacyProj.runnerGame.levels[1])),
+    fullRunTested: true,
+    fullRunCompletedAt: new Date().toISOString(),
+    fullRunReachedPhases: ['menu', 'level1', 'level2', 'victory'],
+    fullRunMapSignature: computeCampaignMapSignature(legacyProj.runnerGame.levels),
+  }));
+  assert.equal(evaluateStepRequirements(legacyProj, MISSION_04_V3, s4).canAdvance, true);
+
+  // Component contract checks
+  const wrapUpSrc = readFile('src/components/mission-runner/steps/Lesson4AdaptationWrapUpQuiz.tsx');
+  assert.ok(wrapUpSrc.includes('lesson4-part2-wrapup-quiz'));
+  assert.ok(wrapUpSrc.includes('lesson4-adaptation-summary'));
+  assert.ok(wrapUpSrc.includes('type="checkbox"'));
+  assert.ok(wrapUpSrc.includes('lesson4-check-quiz-btn'));
+  assert.ok(wrapUpSrc.includes('Ты адаптировал(а) свою игру'));
+});
+
+

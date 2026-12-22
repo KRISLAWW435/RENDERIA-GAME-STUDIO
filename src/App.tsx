@@ -1140,6 +1140,8 @@ export default function App() {
   ];
 
   const isBuilder = section === 'builder';
+  const isCompactMarkStep = section === 'mission' && activeStep?.id === 'm4-s5-poster';
+  const useFullWidthMain = isBuilder || isCompactMarkStep;
   const latestRevisionFeedback =
     section === 'mission' && activeStep && activeStepState?.status === 'needs_revision'
       ? project.mentorFeedback.find(
@@ -1413,7 +1415,7 @@ export default function App() {
 
       {/* Main Studio Grid */}
       <div className="flex-1 max-w-[1440px] w-full mx-auto p-4 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <main className={isBuilder ? 'lg:col-span-12 min-w-0' : 'lg:col-span-9 min-w-0'}>
+        <main className={useFullWidthMain ? 'lg:col-span-12 min-w-0' : 'lg:col-span-9 min-w-0'}>
           {section === 'studio' && (
             <StudioDashboard
               project={project}
@@ -1492,7 +1494,7 @@ export default function App() {
           )}
         </main>
 
-        {!isBuilder && (
+        {!isBuilder && !isCompactMarkStep && (
           <div className="lg:col-span-3 lg:sticky lg:top-20">
             <DirectorPanel
               emotion={markEmotion}
@@ -1509,6 +1511,20 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {isCompactMarkStep && (
+        <DirectorPanel
+          compact
+          emotion={markEmotion}
+          message={markMessage}
+          taskTitle={markTaskTitle}
+          checklistItems={stepEval?.checklistItems ?? []}
+          onToggleChecklistItem={handleToggleMarkChecklistItem}
+          hintText={markHint}
+          fastFinisherTask={markBonus}
+          revisionFeedback={latestRevisionFeedback}
+        />
+      )}
 
       {/* Confirmation dialog when leaving an unfinished active mission step */}
       {pendingExitSection && (

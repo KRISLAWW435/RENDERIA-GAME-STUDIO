@@ -8,6 +8,7 @@ import {
   Lightbulb,
   Sparkles,
   Square,
+  X,
 } from 'lucide-react';
 import type { MarkEmotion } from '../../types/project';
 import { soundFx } from '../../utils/soundFx';
@@ -31,6 +32,7 @@ interface DirectorPanelProps {
   fastFinisherTask?: string;
   contextLabel?: string;
   revisionFeedback?: string;
+  compact?: boolean;
 }
 
 export function DirectorPanel({
@@ -43,12 +45,145 @@ export function DirectorPanel({
   fastFinisherTask,
   contextLabel = 'Директор студии',
   revisionFeedback,
+  compact = false,
 }: DirectorPanelProps) {
   const [hintOpen, setHintOpen] = useState(false);
+  const [compactOpen, setCompactOpen] = useState(false);
 
   const doneCount = checklistItems.filter((c) => c.done).length;
   const totalCount = checklistItems.length;
   const allDone = totalCount > 0 && doneCount === totalCount;
+
+  if (compact) {
+    return (
+      <div
+        data-testid="director-compact-widget"
+        className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2.5 max-w-[calc(100vw-2rem)]"
+      >
+        {compactOpen && (
+          <aside
+            aria-label="Компактная подсказка от Марка"
+            className="w-[310px] max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto bg-white rounded-3xl border-2 border-[#20B5A7]/40 shadow-[0_18px_40px_rgba(16,33,39,0.22)] p-4 flex flex-col gap-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="relative w-10 h-10 rounded-xl border border-[#DFE9E7] overflow-hidden bg-[#182B31] shrink-0">
+                  <img
+                    src={GENERATED_IMAGES.studioBackground}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover opacity-55"
+                  />
+                  <SpriteImage
+                    spriteKey={getMarkSpriteKey(emotion)}
+                    alt={`Марк — ${emotion}`}
+                    className="relative z-10 w-full h-full object-contain object-bottom"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-display font-extrabold text-sm text-[#263D45] leading-tight">
+                    Марк
+                  </div>
+                  <div className="text-[11px] font-bold text-[#168E86] truncate">
+                    {contextLabel}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Свернуть окно Марка"
+                onClick={() => {
+                  soundFx.playClick();
+                  setCompactOpen(false);
+                }}
+                className="w-8 h-8 rounded-xl bg-[#F4F8F7] hover:bg-[#EAF8F6] border border-[#DFE9E7] flex items-center justify-center text-[#263D45] cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 p-3 space-y-1.5">
+              {taskTitle && (
+                <div className="font-display font-extrabold text-xs text-[#116E67]">
+                  {taskTitle}
+                </div>
+              )}
+              <p className="text-xs text-[#263D45] leading-relaxed whitespace-pre-line">
+                {message}
+              </p>
+            </div>
+
+            {checklistItems.length > 0 && (
+              <div className="space-y-1.5">
+                {checklistItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold flex items-start gap-2 ${
+                      item.done
+                        ? 'bg-[#EAF8F6] border-[#20B5A7]/50 text-[#168E86]'
+                        : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#667D82]'
+                    }`}
+                  >
+                    <CheckCircle2
+                      className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                        item.done ? 'text-[#20B5A7]' : 'text-[#CBD5E1]'
+                      }`}
+                    />
+                    <span className="leading-snug">{item.label}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {hintText && (
+              <div className="p-2.5 rounded-xl bg-[#FFFDF5] border border-[#F3C54A]/50 text-[11px] text-[#4C3A0D] leading-relaxed">
+                <strong className="text-[#8E6507]">Подсказка: </strong>
+                {hintText}
+              </div>
+            )}
+          </aside>
+        )}
+
+        <button
+          type="button"
+          data-testid="director-compact-toggle"
+          onClick={() => {
+            soundFx.playClick();
+            setCompactOpen((v) => !v);
+          }}
+          className="flex items-center gap-2 pl-1.5 pr-3.5 py-1.5 rounded-2xl bg-white hover:bg-[#EAF8F6] border-2 border-[#20B5A7]/50 shadow-[0_8px_24px_rgba(16,33,39,0.16)] cursor-pointer transition-all"
+        >
+          <div className="relative w-9 h-9 rounded-xl border border-[#DFE9E7] overflow-hidden bg-[#182B31] shrink-0">
+            <img
+              src={GENERATED_IMAGES.studioBackground}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover opacity-55"
+            />
+            <SpriteImage
+              spriteKey={getMarkSpriteKey(emotion)}
+              alt="Марк"
+              className="relative z-10 w-full h-full object-contain object-bottom"
+            />
+          </div>
+          <div className="text-left leading-tight">
+            <div className="text-xs font-extrabold text-[#263D45]">Марк</div>
+            <div className="text-[10px] font-bold text-[#168E86]">
+              {compactOpen
+                ? 'Свернуть'
+                : totalCount > 0
+                  ? allDone
+                    ? 'Готово ✓'
+                    : `Подсказка · ${doneCount}/${totalCount}`
+                  : 'Подсказка'}
+            </div>
+          </div>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <aside

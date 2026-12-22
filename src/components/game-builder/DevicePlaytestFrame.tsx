@@ -48,6 +48,7 @@ import type {
   DeviceStartScreenOverride,
   DeviceTouchOverride,
   GameIntroVerticalAlign,
+  Lesson4ProgressState,
   Project,
   RunnerBackgroundFitMode,
 } from '../../types/project';
@@ -151,12 +152,13 @@ const STAGE_CHECKLIST_ITEMS: Record<EditorScreenPhase, Array<{ id: string; label
 
 function buildInitialStageChecks(
   preConfirmed: boolean,
+  savedChecks?: Partial<Record<EditorScreenPhase, Record<string, boolean>>>,
 ): Record<EditorScreenPhase, Record<string, boolean>> {
   return {
-    menu: { bg: preConfirmed, titleBtn: preConfirmed },
-    intro: { introBg: preConfirmed, introCard: preConfirmed },
-    level: { world: preConfirmed, controls: preConfirmed },
-    pause: { pauseRead: preConfirmed, pauseButtons: preConfirmed },
+    menu: { bg: preConfirmed || Boolean(savedChecks?.menu?.bg), titleBtn: preConfirmed || Boolean(savedChecks?.menu?.titleBtn) },
+    intro: { introBg: preConfirmed || Boolean(savedChecks?.intro?.introBg), introCard: preConfirmed || Boolean(savedChecks?.intro?.introCard) },
+    level: { world: preConfirmed || Boolean(savedChecks?.level?.world), controls: preConfirmed || Boolean(savedChecks?.level?.controls) },
+    pause: { pauseRead: preConfirmed || Boolean(savedChecks?.pause?.pauseRead), pauseButtons: preConfirmed || Boolean(savedChecks?.pause?.pauseButtons) },
   };
 }
 
@@ -171,6 +173,13 @@ interface DevicePlaytestFrameProps {
   enableLayoutEditor?: boolean;
   sequentialDeviceLock?: boolean;
   confirmedDevices?: PlaytestDeviceMode[];
+  deviceScreenChecks?: Lesson4ProgressState['deviceScreenChecks'];
+  onUpdateStageCheck?: (
+    device: PlaytestDeviceMode,
+    phase: EditorScreenPhase,
+    checkId: string,
+    checked: boolean,
+  ) => void;
   onConfirmDevice?: (device: PlaytestDeviceMode) => void;
   onUpdateProject?: (updater: (prev: Project) => Project) => void;
   prototypeMode?: boolean;
@@ -213,6 +222,8 @@ export function DevicePlaytestFrame({
   enableLayoutEditor = false,
   sequentialDeviceLock = false,
   confirmedDevices = [],
+  deviceScreenChecks,
+  onUpdateStageCheck,
   onConfirmDevice,
   onUpdateProject,
   prototypeMode = false,
@@ -269,7 +280,7 @@ export function DevicePlaytestFrame({
     () => new Set([initialPhaseVal]),
   );
   const [stageChecks, setStageChecks] = useState<Record<EditorScreenPhase, Record<string, boolean>>>(
-    () => buildInitialStageChecks(confirmedDevices.includes(initialDevice)),
+    () => buildInitialStageChecks(confirmedDevices.includes(initialDevice), deviceScreenChecks?.[initialDevice]),
   );
   const [minLimitAlertTarget, setMinLimitAlertTarget] = useState<'startBtn' | 'modal' | null>(null);
 
@@ -345,11 +356,19 @@ export function DevicePlaytestFrame({
 
   const handleStagePhaseChange = useCallback(
     (phase: 'menu' | 'intro' | 'level') => {
-      setScreenPhase((prev) => (phase === 'level' && prev === 'pause' ? 'pause' : phase));
-      setVisitedPhases((prev) => (prev.has(phase) ? prev : new Set([...prev, phase])));
+      const canAutoFollowPhase =
+        !sequentialDeviceLock ||
+        confirmedDevices.includes(device) ||
+        EDITOR_STAGE_ORDER.slice(0, EDITOR_STAGE_ORDER.indexOf(phase)).every((prevPhase) =>
+          STAGE_CHECKLIST_ITEMS[prevPhase].every((item) => Boolean(stageChecks[prevPhase]?.[item.id])),
+        );
+      if (canAutoFollowPhase) {
+        setScreenPhase((prev) => (phase === 'level' && prev === 'pause' ? 'pause' : phase));
+        setVisitedPhases((prev) => (prev.has(phase) ? prev : new Set([...prev, phase])));
+      }
       onLaunchPhaseChange?.(phase);
     },
-    [onLaunchPhaseChange],
+    [confirmedDevices, device, onLaunchPhaseChange, sequentialDeviceLock, stageChecks],
   );
 
   const switchScreenPhase = useCallback((phase: 'menu' | 'intro' | 'level' | 'pause') => {
@@ -366,7 +385,7 @@ export function DevicePlaytestFrame({
       setPortraitDismissed(false);
       setMinLimitAlertTarget(null);
       const alreadyDone = confirmedDevices.includes(nextDev);
-      setStageChecks(buildInitialStageChecks(alreadyDone));
+      setStageChecks(buildInitialStageChecks(alreadyDone, deviceScreenChecks?.[nextDev]));
       if (nextPhase) {
         setVisitedPhases(new Set([nextPhase]));
         switchScreenPhase(nextPhase);
@@ -376,7 +395,7 @@ export function DevicePlaytestFrame({
       onDeviceChange?.(nextDev);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [confirmedDevices, onDeviceChange, screenPhase, switchScreenPhase],
+    [confirmedDevices, deviceScreenChecks, onDeviceChange, screenPhase, switchScreenPhase],
   );
 
   const setMoveDirection = useCallback((next: 'left' | 'right' | null) => {
@@ -1793,7 +1812,7 @@ export function DevicePlaytestFrame({
                 ? 'Проверь окно паузы: кнопки должны быть крупными (от 44px), чтобы игрок легко попадал.'
                 : device === 'desktop'
                   ? 'Проверь уровень на широком экране — видны ли герой и счёт сверху.'
-                  : 'Настрой масштаб кадра и сенсорные кнопки так, чтобы пальцу было удобно.';
+                  : 'Настрой только фон (герой, платформы и кнопки остаются одного размера) и сенсорные кнопки так, чтобы пальцу было удобно.';
 
         return (
           <aside
@@ -2231,63 +2250,131 @@ export function DevicePlaytestFrame({
                         <p className="text-[11px] text-white/70 leading-snug">
                           Проверь, виден ли герой и счёт сверху. Для движения нажимай A / D или ← →, Пробел — прыжок.
                         </p>
+                        <p className="text-[10px] text-[#7AE4D9]/85 leading-snug">
+                          Сенсорные кнопки на компьютере скрыты автоматически — их можно будет настроить на планшете и телефоне.
+                        </p>
                       </div>
                     ) : (
-                      <div className="rounded-xl bg-white/6 border border-white/10 p-2.5 space-y-2.5">
+                      <div className="rounded-xl bg-white/6 border border-white/10 p-2.5 space-y-2.5" data-testid="editor-touch-controls-panel">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-extrabold text-white">Сенсорные кнопки</span>
                           <span className="text-[10px] font-bold text-[#7AE4D9] tabular-nums">
                             {dpadRealPx}–{jumpRealPx}px ✓
                           </span>
                         </div>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => applyControlLayout('standard-left-move')}
-                            className={`min-h-[28px] rounded-lg text-[11px] font-bold cursor-pointer ${
-                              controlLayout === 'standard-left-move'
-                                ? 'bg-[#20B5A7] text-white'
-                                : 'bg-white/10 text-white/80'
-                            }`}
-                          >
-                            ← → слева
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => applyControlLayout('mirrored-left-attack')}
-                            className={`min-h-[28px] rounded-lg text-[11px] font-bold cursor-pointer ${
-                              controlLayout === 'mirrored-left-attack'
-                                ? 'bg-[#F28C69] text-white'
-                                : 'bg-white/10 text-white/80'
-                            }`}
-                          >
-                            ← → справа
-                          </button>
+
+                        <div
+                          data-testid="editor-touch-kids-hint"
+                          className="rounded-lg bg-[#20B5A7]/12 border border-[#20B5A7]/30 px-2.5 py-2 text-[10.5px] text-[#D8F9F4] leading-snug space-y-0.5"
+                        >
+                          <div className="font-extrabold text-[#7AE4D9]">Подсказка для удобства игрока:</div>
+                          <div>• Обычно слева бегают, справа прыгают — как на джойстике.</div>
+                          <div>• Следи, чтобы кнопки не закрывали героя и платформы.</div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-1">
-                          {[
-                            { id: 'compact' as const, label: 'Компакт' },
-                            { id: 'normal' as const, label: 'Обычные' },
-                            { id: 'large' as const, label: 'Крупные' },
-                          ].map((s) => (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-bold text-white/65">С какой стороны бегать:</div>
+                          <div className="grid grid-cols-2 gap-1">
                             <button
-                              key={s.id}
                               type="button"
-                              onClick={() => updateTouchLayout({ touchButtonScale: s.id })}
-                              className={`min-h-[28px] rounded-lg text-[10px] font-extrabold cursor-pointer ${
-                                effectiveTouchLayout.touchButtonScale === s.id
+                              data-testid="editor-touch-side-left"
+                              onClick={() => applyControlLayout('standard-left-move')}
+                              className={`min-h-[28px] rounded-lg text-[11px] font-bold cursor-pointer ${
+                                controlLayout === 'standard-left-move'
                                   ? 'bg-[#20B5A7] text-white'
                                   : 'bg-white/10 text-white/80'
                               }`}
                             >
-                              {s.label}
+                              ← → слева
                             </button>
-                          ))}
+                            <button
+                              type="button"
+                              data-testid="editor-touch-side-right"
+                              onClick={() => applyControlLayout('mirrored-left-attack')}
+                              className={`min-h-[28px] rounded-lg text-[11px] font-bold cursor-pointer ${
+                                controlLayout === 'mirrored-left-attack'
+                                  ? 'bg-[#F28C69] text-white'
+                                  : 'bg-white/10 text-white/80'
+                              }`}
+                            >
+                              ← → справа
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-bold text-white/65">Размер кнопок:</div>
+                          <div className="grid grid-cols-3 gap-1">
+                            {[
+                              { id: 'compact' as const, label: 'Компакт' },
+                              { id: 'normal' as const, label: 'Обычные' },
+                              { id: 'large' as const, label: 'Крупные' },
+                            ].map((s) => (
+                              <button
+                                key={s.id}
+                                type="button"
+                                data-testid={`editor-touch-scale-${s.id}`}
+                                onClick={() => updateTouchLayout({ touchButtonScale: s.id })}
+                                className={`min-h-[28px] rounded-lg text-[10px] font-extrabold cursor-pointer ${
+                                  effectiveTouchLayout.touchButtonScale === s.id
+                                    ? 'bg-[#20B5A7] text-white'
+                                    : 'bg-white/10 text-white/80'
+                                }`}
+                              >
+                                {s.label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                         <p className="text-[10px] text-white/60 leading-snug">
                           Даже «Компакт» не опускается ниже {MIN_TOUCH_TARGET_PX}px, чтобы палец точно попадал.
                         </p>
+
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-bold text-white/65">Заметность кнопок:</div>
+                          <div className="grid grid-cols-3 gap-1">
+                            {[
+                              { id: 'light' as const, label: 'Прозрач.' },
+                              { id: 'medium' as const, label: 'Средние' },
+                              { id: 'solid' as const, label: 'Чёткие' },
+                            ].map((op) => {
+                              const currentOpacity = project.runnerGame?.display?.touchButtonOpacity || 'medium';
+                              return (
+                                <button
+                                  key={op.id}
+                                  type="button"
+                                  data-testid={`editor-touch-opacity-${op.id}`}
+                                  onClick={() => {
+                                    if (!onUpdateProject) return;
+                                    onUpdateProject((prev) => ({
+                                      ...prev,
+                                      runnerGame: {
+                                        ...prev.runnerGame,
+                                        display: {
+                                          ...(prev.runnerGame.display || {}),
+                                          touchButtonOpacity: op.id,
+                                        },
+                                      },
+                                    }));
+                                  }}
+                                  className={`min-h-[28px] rounded-lg text-[10px] font-extrabold cursor-pointer ${
+                                    currentOpacity === op.id
+                                      ? 'bg-[#20B5A7] text-white'
+                                      : 'bg-white/10 text-white/80'
+                                  }`}
+                                >
+                                  {op.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {!hasAttack && (
+                          <p className="text-[10px] text-white/60 leading-snug" data-testid="editor-no-attack-note">
+                            У героя нет атаки — кнопка удара скрыта, чтобы не занимать экран.
+                          </p>
+                        )}
 
                         <div className="space-y-1.5 pt-1 border-t border-white/10">
                           <div className="flex items-center justify-between text-[11px] text-white/80">
@@ -2493,15 +2580,17 @@ export function DevicePlaytestFrame({
                                   type="checkbox"
                                   data-testid={`stage-check-${screenPhase}-${chk.id}`}
                                   checked={checked}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const nextChecked = e.target.checked;
                                     setStageChecks((prev) => ({
                                       ...prev,
                                       [screenPhase]: {
                                         ...(prev[screenPhase] || {}),
-                                        [chk.id]: e.target.checked,
+                                        [chk.id]: nextChecked,
                                       },
-                                    }))
-                                  }
+                                    }));
+                                    onUpdateStageCheck?.(device, screenPhase, chk.id, nextChecked);
+                                  }}
                                   className="mt-0.5 accent-[#20B5A7] shrink-0"
                                 />
                                 <span>{chk.label}</span>

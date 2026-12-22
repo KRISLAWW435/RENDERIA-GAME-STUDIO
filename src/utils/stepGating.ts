@@ -964,6 +964,7 @@ export function evaluateStepRequirements(
       l4.confirmedDevices === undefined &&
       l4.testedDevices === undefined &&
       l4.touchLiveTested === undefined &&
+      l4.adaptationQuizPassed === undefined &&
       l4.fullRunTested === undefined &&
       l4.activePlaytestPart === undefined &&
       !l4.level1Test?.testedMapVersion &&
@@ -977,7 +978,7 @@ export function evaluateStepRequirements(
         missingItems: [],
         checklistItems: [
           { id: 'l4-screens-checked', label: 'Проверены экраны (ПК, планшет, телефон)', done: true },
-          { id: 'l4-touch-tested', label: 'Проверено сенсорное управление', done: true },
+          { id: 'l4-adaptation-quiz-passed', label: 'Ответить на короткие вопросы об адаптации игры', done: true },
           { id: 'l4-l1-passed', label: 'Уровень 1 пройден до финиша', done: true },
           { id: 'l4-l2-passed', label: 'Уровень 2 пройден до финиша', done: true },
           { id: 'l4-full-run-verified', label: 'Проверено всё приключение от начала до конца', done: true },
@@ -989,16 +990,22 @@ export function evaluateStepRequirements(
     const allScreensChecked =
       confirmed.has('desktop') && confirmed.has('tablet') && confirmed.has('phone');
 
-    const touchTested =
-      disp.touchControlsEnabled !== false &&
-      Boolean(l4.touchLiveTested) &&
-      Boolean(l4.touchTestChecks?.convenient);
-
     const l1Stale = isLevelTestStale(levels[0], l4.level1Test);
     const l2Stale = isLevelTestStale(levels[1], l4.level2Test);
     const l1Passed = isLevelEnginePassedForMap(levels[0], l4.level1Test);
     const l2Passed = isLevelEnginePassedForMap(levels[1], l4.level2Test);
     const fullRunVerified = isFullAdventureVerifiedForCampaign(l4, levels);
+
+    const legacyCompletedBeforeQuiz =
+      l4.adaptationQuizPassed === undefined &&
+      disp.touchControlsEnabled !== false &&
+      Boolean(l4.touchLiveTested) &&
+      Boolean(l4.touchTestChecks?.convenient) &&
+      l1Passed &&
+      l2Passed &&
+      fullRunVerified;
+
+    const quizPassed = Boolean(l4.adaptationQuizPassed) || legacyCompletedBeforeQuiz;
 
     const items: DirectorChecklistItem[] = [
       {
@@ -1007,9 +1014,9 @@ export function evaluateStepRequirements(
         done: allScreensChecked,
       },
       {
-        id: 'l4-touch-tested',
-        label: 'Настроить и проверить сенсорные кнопки в действии',
-        done: touchTested,
+        id: 'l4-adaptation-quiz-passed',
+        label: 'Ответить на короткие вопросы об адаптации игры',
+        done: quizPassed,
       },
       {
         id: 'l4-l1-passed',
@@ -1033,7 +1040,7 @@ export function evaluateStepRequirements(
     ];
     const missing = items.filter((i) => !i.done).map((i) => i.label);
     return {
-      canAdvance: allScreensChecked && touchTested && l1Passed && l2Passed && fullRunVerified,
+      canAdvance: allScreensChecked && quizPassed && l1Passed && l2Passed && fullRunVerified,
       missingItems: missing,
       checklistItems: items,
     };
@@ -1100,7 +1107,7 @@ export function evaluateStepRequirements(
       missing.push('Ответь на оба мини-вопроса разминки');
     }
     if (summary.writtenCompleted < summary.writtenTotal) {
-      missing.push(`Заполни письменные ответы (${summary.writtenCompleted} из ${summary.writtenTotal})`);
+      missing.push(`Ответь на вопросы геймдизайнера (${summary.writtenCompleted} из ${summary.writtenTotal})`);
     }
     return {
       canAdvance: summary.allComplete,
@@ -1113,7 +1120,7 @@ export function evaluateStepRequirements(
         },
         {
           id: 'l4-designer-written',
-          label: `Письменные ответы (${summary.writtenCompleted}/${summary.writtenTotal})`,
+          label: `Вопросы с картинками (${summary.writtenCompleted}/${summary.writtenTotal})`,
           done: summary.writtenCompleted === summary.writtenTotal,
         },
       ],

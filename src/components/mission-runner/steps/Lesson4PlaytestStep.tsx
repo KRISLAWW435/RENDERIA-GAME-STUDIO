@@ -6,12 +6,12 @@ import {
   CheckCircle2,
   Coins,
   Crown,
+  HelpCircle,
   Lock,
   Play,
   RotateCcw,
   Rocket,
   SlidersHorizontal,
-  Smartphone,
   Wrench,
 } from 'lucide-react';
 import {
@@ -45,6 +45,7 @@ import {
 } from '../../game-builder/DevicePlaytestFrame';
 import { TilemapEditor } from '../../game-builder/TilemapEditor';
 import { Lesson4AdaptationPreviewGrid } from './Lesson4AdaptationPreviewGrid';
+import { Lesson4AdaptationWrapUpQuiz } from './Lesson4AdaptationWrapUpQuiz';
 import { Lesson4EditorTaskOverlay } from './Lesson4EditorTaskOverlay';
 
 interface Lesson4PlaytestStepProps {
@@ -164,10 +165,7 @@ export function Lesson4PlaytestStep({
     confirmedDevices.includes('tablet') &&
     confirmedDevices.includes('phone');
 
-  const touchDone =
-    disp.touchControlsEnabled !== false &&
-    Boolean(l4.touchLiveTested) &&
-    Boolean(l4.touchTestChecks?.convenient);
+  const quizPassed = Boolean(l4.adaptationQuizPassed);
 
   const lvl1 = levels[0];
   const lvl2 = levels[1];
@@ -202,22 +200,12 @@ export function Lesson4PlaytestStep({
     [onUpdateProject],
   );
 
-  const selectBgChoiceReason = useCallback(
-    (reasonId: string) => {
+  const updateAdaptationQuiz = useCallback(
+    (nextAnswers: Record<string, string[]>, passed: boolean) => {
       onUpdateProject((prev) =>
         withLesson4State(prev, {
-          adaptationBgChoiceReason: reasonId,
-        }),
-      );
-    },
-    [onUpdateProject],
-  );
-
-  const selectTouchChoiceReason = useCallback(
-    (reasonId: string) => {
-      onUpdateProject((prev) =>
-        withLesson4State(prev, {
-          touchChoiceReason: reasonId,
+          adaptationQuizAnswers: nextAnswers,
+          adaptationQuizPassed: passed,
         }),
       );
     },
@@ -262,6 +250,31 @@ export function Lesson4PlaytestStep({
     [onUpdateProject],
   );
 
+  const recordStageCheck = useCallback(
+    (
+      device: PlaytestDeviceMode,
+      phase: 'menu' | 'intro' | 'level' | 'pause',
+      checkId: string,
+      checked: boolean,
+    ) => {
+      onUpdateProject((prev) =>
+        withLesson4State(prev, (prevL4) => ({
+          deviceScreenChecks: {
+            ...(prevL4.deviceScreenChecks || {}),
+            [device]: {
+              ...(prevL4.deviceScreenChecks?.[device] || {}),
+              [phase]: {
+                ...(prevL4.deviceScreenChecks?.[device]?.[phase] || {}),
+                [checkId]: checked,
+              },
+            },
+          },
+        })),
+      );
+    },
+    [onUpdateProject],
+  );
+
   const recordTouchAction = useCallback(
     (action: 'move' | 'jump' | 'attack') => {
       onUpdateProject((prev) =>
@@ -278,18 +291,6 @@ export function Lesson4PlaytestStep({
     },
     [onUpdateProject],
   );
-
-  const confirmTouchConvenient = useCallback(() => {
-    onUpdateProject((prev) =>
-      withLesson4State(prev, (prevL4) => ({
-        touchLiveTested: true,
-        touchTestChecks: {
-          ...(prevL4.touchTestChecks || {}),
-          convenient: true,
-        },
-      })),
-    );
-  }, [onUpdateProject]);
 
   const recordLevelOutcomeFromEngine = useCallback(
     (idx: number, outcome: 'passed' | 'failed' | 'exited') => {
@@ -339,7 +340,7 @@ export function Lesson4PlaytestStep({
       levelIdx: 0,
       device,
       orientation,
-      initialScreenPhase: activePart === 2 ? 'level' : 'menu',
+      initialScreenPhase: 'menu',
       nonce: Date.now(),
     });
   };
@@ -563,17 +564,17 @@ export function Lesson4PlaytestStep({
         {[
           {
             id: 1 as const,
-            title: 'Часть 1 · Внешний вид',
+            title: 'Часть 1 · Экраны и управление',
             sub: `${confirmedDevices.length}/3 экранов`,
             done: allScreensDone,
             icon: SlidersHorizontal,
           },
           {
             id: 2 as const,
-            title: 'Часть 2 · Управление',
-            sub: touchDone ? 'Кнопки проверены' : 'Раскладка и размер',
-            done: touchDone,
-            icon: Smartphone,
+            title: 'Часть 2 · Итоги и вопросы',
+            sub: quizPassed ? 'Вопросы пройдены ✓' : 'Короткий квиз',
+            done: quizPassed,
+            icon: HelpCircle,
           },
           {
             id: 3 as const,
@@ -587,8 +588,8 @@ export function Lesson4PlaytestStep({
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activePart === tab.id;
-          const part2Unlocked = allScreensDone || touchDone || l1Passed;
-          const part3Unlocked = (allScreensDone && touchDone) || l1Passed || fullRunVerified;
+          const part2Unlocked = allScreensDone || quizPassed || l1Passed;
+          const part3Unlocked = (allScreensDone && quizPassed) || l1Passed || fullRunVerified;
           const isLockedTab =
             (tab.id === 2 && !part2Unlocked) || (tab.id === 3 && !part3Unlocked);
           return (
@@ -601,7 +602,7 @@ export function Lesson4PlaytestStep({
                 isLockedTab
                   ? tab.id === 2
                     ? 'Сначала проверь все 3 экрана по очереди'
-                    : 'Сначала проверь экраны и сенсорные кнопки'
+                    : 'Сначала ответь на вопросы в Части 2'
                   : tab.title
               }
               onClick={() => switchPart(tab.id)}
@@ -657,27 +658,26 @@ export function Lesson4PlaytestStep({
         </div>
       )}
 
-      {/* PART 1 OR PART 2 */}
+      {/* PART 1 (Screens + Touch Controls inside preview editor) OR PART 2 (Wrap-Up + Quiz) */}
       {activePart !== 3 && (
         <div className="space-y-4">
-          <Lesson4AdaptationPreviewGrid
-            project={project}
-            part={activePart}
-            previewedDevices={previewedDevices}
-            confirmedDevices={confirmedDevices}
-            bgChoiceReason={l4.adaptationBgChoiceReason}
-            touchChoiceReason={l4.touchChoiceReason}
-            touchLiveTested={l4.touchLiveTested}
-            touchTestChecks={l4.touchTestChecks}
-            onUpdateDisplay={updateDisplayConfig}
-            onSelectBgChoiceReason={selectBgChoiceReason}
-            onSelectTouchChoiceReason={selectTouchChoiceReason}
-            onPreviewDevice={recordPreviewDevice}
-            onConfirmDevice={recordConfirmDevice}
-            onLaunchDeviceModal={launchDeviceModal}
-            onTouchTestAction={recordTouchAction}
-            onConfirmTouchConvenient={confirmTouchConvenient}
-          />
+          {activePart === 1 ? (
+            <Lesson4AdaptationPreviewGrid
+              project={project}
+              previewedDevices={previewedDevices}
+              confirmedDevices={confirmedDevices}
+              onPreviewDevice={recordPreviewDevice}
+              onConfirmDevice={recordConfirmDevice}
+              onLaunchDeviceModal={launchDeviceModal}
+            />
+          ) : (
+            <Lesson4AdaptationWrapUpQuiz
+              confirmedDevices={confirmedDevices}
+              answers={l4.adaptationQuizAnswers}
+              quizPassed={quizPassed}
+              onUpdateAnswers={updateAdaptationQuiz}
+            />
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             {activePart === 2 ? (
@@ -691,15 +691,15 @@ export function Lesson4PlaytestStep({
               </button>
             ) : (
               <span className="text-xs text-[#667D82]">
-                Шаг 1 из 3 на этой странице · дальше проверим сенсорные кнопки
+                Шаг 1 из 3 · дальше короткий итог и вопросы для проверки
               </span>
             )}
 
             {(() => {
               const nextPartReady =
                 activePart === 1
-                  ? allScreensDone || touchDone || l1Passed
-                  : (allScreensDone && touchDone) || l1Passed || fullRunVerified;
+                  ? allScreensDone || quizPassed || l1Passed
+                  : (allScreensDone && quizPassed) || l1Passed || fullRunVerified;
               return (
                 <button
                   type="button"
@@ -716,11 +716,11 @@ export function Lesson4PlaytestStep({
                   <span>
                     {activePart === 1
                       ? nextPartReady
-                        ? 'Перейти к Части 2 · Управление'
+                        ? 'Перейти к Части 2 · Итоги и вопросы'
                         : 'Сначала проверь все 3 экрана выше'
                       : nextPartReady
                         ? 'Перейти к Части 3 · Прохождение'
-                        : 'Сначала проверь сенсорные кнопки выше'}
+                        : 'Сначала ответь на все 3 вопроса выше'}
                   </span>
                   {nextPartReady && <ArrowRight className="w-4 h-4" />}
                 </button>
@@ -1066,6 +1066,8 @@ export function Lesson4PlaytestStep({
           enableLayoutEditor={previewSession.mode === 'adapt'}
           sequentialDeviceLock={previewSession.mode === 'adapt' && activePart === 1}
           confirmedDevices={confirmedDevices}
+          deviceScreenChecks={l4.deviceScreenChecks}
+          onUpdateStageCheck={recordStageCheck}
           onConfirmDevice={recordConfirmDevice}
           onUpdateProject={onUpdateProject}
           title={

@@ -988,7 +988,7 @@ export function createDefaultRunnerGame(
     poster: {
       templateId: 'arcade',
       title,
-      slogan: 'Беги, прыгай и открой все 3 уровня!',
+      slogan: '',
       accentColor: theme.accentHex,
     },
     gameRules: createDefaultGameRules(),

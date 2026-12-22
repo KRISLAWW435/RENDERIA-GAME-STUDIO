@@ -767,6 +767,7 @@ export type GameIntroStoryThemeId =
   | 'retro';
 
 export type GameIntroPanelPosition = 'center' | 'left';
+export type GameIntroVerticalAlign = 'bottom' | 'center' | 'top';
 
 export interface GameIntroStoryConfig {
   enabled: boolean;
@@ -776,6 +777,9 @@ export interface GameIntroStoryConfig {
   panelContrast?: GameIntroPanelContrast;
   storyThemeId?: GameIntroStoryThemeId;
   panelPosition?: GameIntroPanelPosition;
+  panelVerticalAlign?: GameIntroVerticalAlign;
+  panelOffsetY?: number;
+  panelScale?: number;
   storyDirection?: string;
   voiceEnabled?: boolean;
   voiceSource?: 'tts' | 'audio';
@@ -914,6 +918,57 @@ export type RunnerTouchButtonOpacity = 'light' | 'medium' | 'solid';
 export type PlaytestDeviceMode = 'desktop' | 'phone' | 'tablet';
 export type RunnerDeviceBackgroundScope = 'all' | 'per-device';
 
+export interface DeviceStartScreenOverride {
+  titleScale?: number;
+  titleAlign?: 'left' | 'center' | 'right';
+  titleOffsetX?: number;
+  titleOffsetY?: number;
+  buttonScale?: number;
+  buttonOffsetX?: number;
+  buttonOffsetY?: number;
+  heroScale?: number;
+  subtitleFontSize?: number;
+  subtitleOffsetX?: number;
+  subtitleOffsetY?: number;
+}
+
+export interface DeviceIntroOverride {
+  panelPosition?: GameIntroPanelPosition;
+  panelVerticalAlign?: GameIntroVerticalAlign;
+  panelOffsetY?: number;
+  panelScale?: number;
+}
+
+export interface DeviceTouchOverride {
+  touchMoveSide?: RunnerTouchMoveSide;
+  touchButtonScale?: RunnerTouchButtonScale;
+  touchButtonBottomPx?: number;
+  touchButtonSidePx?: number;
+}
+
+export interface NormalizedRunnerDisplayConfig {
+  backgroundFit: RunnerBackgroundFitMode;
+  startScreenFit: RunnerStartScreenFitMode;
+  edgeMarginPct: number;
+  touchMoveSide: RunnerTouchMoveSide;
+  touchButtonScale: RunnerTouchButtonScale;
+  touchButtonOpacity: RunnerTouchButtonOpacity;
+  touchControlsEnabled: boolean;
+  deviceBackgroundScope: RunnerDeviceBackgroundScope;
+  deviceBackgroundFits: Partial<Record<PlaytestDeviceMode, RunnerBackgroundFitMode>>;
+  backgroundScale?: number;
+  deviceBackgroundScales?: Partial<Record<PlaytestDeviceMode, number>>;
+  introBackgroundScale?: number;
+  deviceIntroBgScales?: Partial<Record<PlaytestDeviceMode, number>>;
+  levelBackgroundScale?: number;
+  deviceLevelBgScales?: Partial<Record<PlaytestDeviceMode, number>>;
+  modalScale?: number;
+  deviceModalScales?: Partial<Record<PlaytestDeviceMode, number>>;
+  deviceStartScreenOverrides?: Partial<Record<PlaytestDeviceMode, DeviceStartScreenOverride>>;
+  deviceIntroOverrides?: Partial<Record<PlaytestDeviceMode, DeviceIntroOverride>>;
+  deviceTouchOverrides?: Partial<Record<PlaytestDeviceMode, DeviceTouchOverride>>;
+}
+
 export interface RunnerDisplayConfig {
   backgroundFit?: RunnerBackgroundFitMode;
   startScreenFit?: RunnerStartScreenFitMode;
@@ -924,6 +979,17 @@ export interface RunnerDisplayConfig {
   touchControlsEnabled?: boolean;
   deviceBackgroundScope?: RunnerDeviceBackgroundScope;
   deviceBackgroundFits?: Partial<Record<PlaytestDeviceMode, RunnerBackgroundFitMode>>;
+  backgroundScale?: number;
+  deviceBackgroundScales?: Partial<Record<PlaytestDeviceMode, number>>;
+  introBackgroundScale?: number;
+  deviceIntroBgScales?: Partial<Record<PlaytestDeviceMode, number>>;
+  levelBackgroundScale?: number;
+  deviceLevelBgScales?: Partial<Record<PlaytestDeviceMode, number>>;
+  modalScale?: number;
+  deviceModalScales?: Partial<Record<PlaytestDeviceMode, number>>;
+  deviceStartScreenOverrides?: Partial<Record<PlaytestDeviceMode, DeviceStartScreenOverride>>;
+  deviceIntroOverrides?: Partial<Record<PlaytestDeviceMode, DeviceIntroOverride>>;
+  deviceTouchOverrides?: Partial<Record<PlaytestDeviceMode, DeviceTouchOverride>>;
 }
 
 export interface RunnerGameConfig {
@@ -1349,6 +1415,9 @@ export interface Lesson4ProgressState {
   grayboxFavoriteParts?: string[];
   grayboxReflectionText?: string;
   adaptationTaskChecked?: string[];
+  adaptationBgChoiceReason?: string;
+  adaptationLayoutNotes?: string[];
+  touchChoiceReason?: string;
   touchPlacementAnswer?: string;
   testedDevices?: Array<'desktop' | 'phone' | 'tablet'>;
   previewedDevices?: Array<'desktop' | 'phone' | 'tablet'>;

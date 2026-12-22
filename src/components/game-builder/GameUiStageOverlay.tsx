@@ -79,6 +79,9 @@ interface GameUiStageOverlayProps {
   uiConfig?: Partial<GameUiConfig> | null;
   snap: RunnerEngineSnapshot;
   stageScale: number;
+  cropXLogical?: number;
+  cropYLogical?: number;
+  overlayModalScale?: number;
   levels?: Array<{ id: string; name: string }>;
   previewAllowNextOnVictory?: boolean;
   suppressPauseOverlay?: boolean;
@@ -97,6 +100,9 @@ export function GameUiStageOverlay({
   uiConfig,
   snap,
   stageScale,
+  cropXLogical = 0,
+  cropYLogical = 0,
+  overlayModalScale = 1,
   levels,
   previewAllowNextOnVictory = false,
   suppressPauseOverlay = false,
@@ -110,6 +116,14 @@ export function GameUiStageOverlay({
   onOpenLevelSelect,
   onExitEditorPlaytest,
 }: GameUiStageOverlayProps) {
+  const safeCropX = Math.max(0, Math.min(200, Math.round(cropXLogical)));
+  const safeCropY = Math.max(0, Math.min(180, Math.round(cropYLogical)));
+  const clampedModalScale = Math.max(0.85, Math.min(1.35, overlayModalScale || 1));
+  const modalBtnMinHeightPx = Math.max(42, Math.round(44 * clampedModalScale));
+  const modalBtnFontPx = Number((13.5 * Math.min(1.24, clampedModalScale)).toFixed(1));
+  const modalBtnPadY = Math.max(8, Math.round(9 * clampedModalScale));
+  const modalBtnPadX = Math.max(14, Math.round(18 * clampedModalScale));
+  const modalCardMaxW = Math.round(490 * Math.min(1.28, clampedModalScale));
   const cfg = useMemo(() => normalizeGameUiConfig(uiConfig), [uiConfig]);
   const tokens = useMemo(() => resolveGameUiTokens(cfg), [cfg]);
   const cssText = useMemo(() => buildGameUiCss(cfg), [cfg]);
@@ -329,10 +343,30 @@ export function GameUiStageOverlay({
         transformOrigin: 'top left',
       }}
     >
-      <style>{cssText}</style>
+      <style>{`${cssText}
+.rgs-overlay-card .rgs-btn-primary,
+.rgs-overlay-card .rgs-btn-secondary {
+  min-height: ${modalBtnMinHeightPx}px;
+  padding: ${modalBtnPadY}px ${modalBtnPadX}px;
+  font-size: ${modalBtnFontPx}px;
+}
+${clampedModalScale > 1.04 ? `
+.rgs-overlay-card .rgs-overlay-title { font-size: ${Math.round(22 * Math.min(1.18, clampedModalScale))}px; }
+.rgs-overlay-card .rgs-overlay-sub { font-size: ${Number((12.5 * Math.min(1.14, clampedModalScale)).toFixed(1))}px; }
+` : ''}`}</style>
 
       {/* Active Gameplay HUD */}
-      <div className="rgs-hud-wrap" data-layout={cfg.hudLayout} data-testid="game-themed-hud">
+      <div
+        className="rgs-hud-wrap"
+        data-layout={cfg.hudLayout}
+        data-testid="game-themed-hud"
+        style={{
+          paddingTop: `${Math.round(10 + safeCropY)}px`,
+          paddingBottom: `${Math.round(6 + safeCropY)}px`,
+          paddingLeft: `${Math.round(14 + safeCropX)}px`,
+          paddingRight: `${Math.round(14 + safeCropX)}px`,
+        }}
+      >
         <div className="rgs-hud-row">
           {/* Left Cluster: Health / Lives + Goal */}
           <div className="rgs-hud-cluster rgs-hud-cluster-left">
@@ -558,7 +592,11 @@ export function GameUiStageOverlay({
 
         {/* Boss Health Bar */}
         {snap.hasBoss && (
-          <div className="rgs-panel rgs-boss-bar" data-testid="hud-boss-bar">
+          <div
+            className="rgs-panel rgs-boss-bar"
+            data-testid="hud-boss-bar"
+            style={{ bottom: `${Math.round(10 + safeCropY)}px` }}
+          >
             <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
               <span>БОСС: {snap.bossName || 'Босс'}</span>
               <span>
@@ -615,8 +653,25 @@ export function GameUiStageOverlay({
         <div
           className="rgs-overlay-backdrop pointer-events-auto"
           data-testid={`game-overlay-${snap.mode}`}
+          style={{
+            paddingTop: `${Math.round(12 + safeCropY)}px`,
+            paddingBottom: `${Math.round(12 + safeCropY)}px`,
+            paddingLeft: `${Math.round(14 + safeCropX)}px`,
+            paddingRight: `${Math.round(14 + safeCropX)}px`,
+          }}
         >
-          <div className="rgs-overlay-card">
+          <div
+            className="rgs-overlay-card"
+            data-testid="game-overlay-card"
+            style={{
+              maxWidth: `${modalCardMaxW}px`,
+              padding:
+                safeCropY > 24
+                  ? `${Math.round(12 * Math.min(1.12, clampedModalScale))}px ${Math.round(18 * Math.min(1.14, clampedModalScale))}px`
+                  : `${Math.round(16 * Math.min(1.14, clampedModalScale))}px ${Math.round(22 * Math.min(1.16, clampedModalScale))}px`,
+              gap: safeCropY > 24 ? '8px' : '10px',
+            }}
+          >
             <div
               className={`rgs-overlay-emblem ${
                 snap.mode === 'victory' || snap.mode === 'levelComplete' ? 'is-victory' : ''

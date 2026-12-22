@@ -5,10 +5,13 @@ import test from 'node:test';
 import JSZip from 'jszip';
 
 import {
+  LESSON4_ADAPTATION_BG_REASONS,
   LESSON4_DESIGNER_WRITTEN_FIELDS,
   LESSON4_INTRO_TEXT,
   LESSON4_TITLE,
+  LESSON4_TOUCH_CHOICE_REASONS,
   LESSON4_TOUCH_SCALE_OPTIONS,
+  MIN_TOUCH_TARGET_PX,
   awardLesson4CompletionReward,
   awardLesson4Level3Bonus,
   buildLesson4StudentReportHtml,
@@ -20,12 +23,19 @@ import {
   evaluateLesson4PeerPlaytests,
   evaluateLesson4RewardEligibility,
   getLesson4State,
+  getMinModalScaleForDevice,
+  getMinStartButtonScaleForDevice,
   getRunnerDisplayConfig,
   isFullAdventureVerifiedForCampaign,
   isLevelEnginePassedForMap,
   isLevelMarkedPassed,
   isLevelTestStale,
   resolveEffectiveBackgroundFit,
+  resolveEffectiveBackgroundScaleForDevice,
+  resolveEffectiveIntroLayoutForDevice,
+  resolveEffectiveModalScaleForDevice,
+  resolveEffectiveStartScreenForDevice,
+  resolveEffectiveTouchLayoutForDevice,
   runLesson4PreReleaseCheck,
   setLevelManualPassed,
   updateLevelTestRecord,
@@ -670,7 +680,13 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
   assert.ok(previewGridSrc.includes('lesson4-device-card-'));
   assert.ok(previewGridSrc.includes('lesson4-bgfit-cover'));
   assert.ok(previewGridSrc.includes('lesson4-bgfit-soft'));
-  assert.ok(previewGridSrc.includes('lesson4-startscreen-card'));
+  assert.equal(previewGridSrc.includes('lesson4-startscreen-card'), false);
+  assert.equal(previewGridSrc.includes('lesson4-live-device-stage'), false);
+  assert.ok(previewGridSrc.includes('onLaunchDeviceModal'));
+  assert.ok(previewGridSrc.includes('lesson4-bg-choice-question'));
+  assert.ok(previewGridSrc.includes('lesson4-touch-choice-question'));
+  assert.ok(previewGridSrc.includes('+ Плюс'));
+  assert.ok(previewGridSrc.includes('− Минус'));
   assert.ok(previewGridSrc.includes('inline-touch-pad-test'));
   assert.equal(previewGridSrc.includes('blur-[2.5px]'), false);
 
@@ -1041,12 +1057,16 @@ test('Scenario 12 (ТЗ §12 complete verification: per-device fit, attack visib
   // 1. Fresh Step 5 project starts locked; device confirmation buttons require previewedDevices in UI
   const ptSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
   const gridSrc = readFile('src/components/mission-runner/steps/Lesson4AdaptationPreviewGrid.tsx');
+  const frameSrc = readFile('src/components/game-builder/DevicePlaytestFrame.tsx');
   assert.ok(gridSrc.includes('Не проверено'));
   assert.ok(gridSrc.includes('Просматривается'));
   assert.ok(gridSrc.includes('Проверено ✓'));
   assert.ok(gridSrc.includes('disabled={!isPreviewed && !isConfirmed}'));
-  assert.ok(gridSrc.includes('lesson4-portrait-rotate-guard'));
-  assert.ok(gridSrc.includes('Изменить стартовую заставку'));
+  assert.equal(gridSrc.includes('Изменить стартовую заставку'), false);
+  assert.ok(frameSrc.includes('device-layout-mini-editor'));
+  assert.ok(frameSrc.includes('mockup-screen-tab-${tab.id}'));
+  assert.ok(frameSrc.includes('intro-valign-'));
+  assert.ok(frameSrc.includes('editor-scope-device'));
 
   // 2. Per-device background fit overrides resolve cleanly without mutating other devices
   const perDeviceDisplay = {
@@ -1143,6 +1163,289 @@ test('Scenario 12 (ТЗ §12 complete verification: per-device fit, attack visib
   assert.equal(isLevelMarkedPassed(l3Only), true);
 });
 
+test('Scenario 13 (Step 5 live mini layout editor, per-device Start/Intro/Touch overrides, crop safety & HTML export parity)', async () => {
+  assert.ok(LESSON4_ADAPTATION_BG_REASONS.length >= 2);
+  assert.ok(LESSON4_TOUCH_CHOICE_REASONS.length >= 2);
 
+  let proj = createNewProject('Милана', 'Орлова');
+  proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
+  proj.runnerGame.introStory = {
+    enabled: true,
+    title: 'Тайна портала',
+    text: 'Пройди все испытания и открой портал домой.',
+    panelPosition: 'center',
+    panelVerticalAlign: 'bottom',
+    panelOffsetY: 0,
+    panelScale: 1,
+  };
+  proj.runnerGame.display = {
+    backgroundFit: 'cover-bleed',
+    startScreenFit: 'cover-fill',
+    edgeMarginPct: 2,
+    touchMoveSide: 'left',
+    touchButtonScale: 'normal',
+    touchButtonOpacity: 'medium',
+    deviceStartScreenOverrides: {
+      tablet: {
+        buttonOffsetX: -36,
+        buttonOffsetY: -24,
+        buttonScale: 0.9,
+        titleScale: 0.85,
+      },
+    },
+    deviceIntroOverrides: {
+      phone: {
+        panelVerticalAlign: 'center',
+        panelOffsetY: -16,
+        panelScale: 0.92,
+      },
+    },
+    deviceTouchOverrides: {
+      phone: {
+        touchMoveSide: 'right',
+        touchButtonScale: 'large',
+        touchButtonBottomPx: 28,
+        touchButtonSidePx: 22,
+      },
+    },
+  };
+  proj = withLesson4State(proj, {
+    adaptationBgChoiceReason: 'clear-full-frame',
+    touchChoiceReason: 'thumbs-comfortable',
+  });
 
+  // Per-device resolvers merge overrides strictly for the requested device
+  const tabletStart = resolveEffectiveStartScreenForDevice(
+    proj.runnerGame.startScreen,
+    proj.runnerGame.display,
+    'tablet',
+  );
+  const desktopStart = resolveEffectiveStartScreenForDevice(
+    proj.runnerGame.startScreen,
+    proj.runnerGame.display,
+    'desktop',
+  );
+  assert.equal(tabletStart.buttonScale, 0.9);
+  assert.equal(tabletStart.titleScale, 0.85);
+  assert.notDeepEqual(tabletStart.buttonPos, desktopStart.buttonPos);
+  assert.equal(desktopStart.buttonScale, proj.runnerGame.startScreen.buttonScale);
 
+  const phoneIntro = resolveEffectiveIntroLayoutForDevice(proj, 'phone');
+  const tabletIntro = resolveEffectiveIntroLayoutForDevice(proj, 'tablet');
+  assert.equal(phoneIntro.panelVerticalAlign, 'center');
+  assert.equal(phoneIntro.panelOffsetY, -16);
+  assert.equal(phoneIntro.panelScale, 0.92);
+  assert.equal(tabletIntro.panelVerticalAlign, 'bottom');
+
+  const phoneTouch = resolveEffectiveTouchLayoutForDevice(proj.runnerGame.display, 'phone');
+  const tabletTouch = resolveEffectiveTouchLayoutForDevice(proj.runnerGame.display, 'tablet');
+  assert.equal(phoneTouch.touchMoveSide, 'right');
+  assert.equal(phoneTouch.touchButtonScale, 'large');
+  assert.equal(phoneTouch.touchButtonBottomPx, 28);
+  assert.equal(phoneTouch.touchButtonSidePx, 22);
+  assert.equal(tabletTouch.touchMoveSide, 'left');
+  assert.equal(tabletTouch.touchButtonScale, 'normal');
+
+  // Persistence survives normalizeLoadedProject roundtrip
+  const reloaded = normalizeLoadedProject(proj);
+  const reloadedDisp = getRunnerDisplayConfig(reloaded);
+  assert.equal(reloadedDisp.deviceStartScreenOverrides?.tablet?.buttonOffsetX, -36);
+  assert.equal(reloadedDisp.deviceIntroOverrides?.phone?.panelVerticalAlign, 'center');
+  assert.equal(reloadedDisp.deviceTouchOverrides?.phone?.touchButtonBottomPx, 28);
+  assert.equal(getLesson4State(reloaded).adaptationBgChoiceReason, 'clear-full-frame');
+  assert.equal(getLesson4State(reloaded).touchChoiceReason, 'thumbs-comfortable');
+
+  // UI crop safety & live mini editor wiring checks
+  const introOverlaySrc = readFile('src/components/game-builder/GameIntroOverlay.tsx');
+  const stageSrc = readFile('src/components/game-builder/PlayPreviewStage.tsx');
+  const playtestSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
+  assert.ok(introOverlaySrc.includes('cropXLogical'));
+  assert.ok(introOverlaySrc.includes('cropYLogical'));
+  assert.ok(introOverlaySrc.includes('panelVerticalAlign'));
+  assert.ok(stageSrc.includes('cropYLogical'));
+  assert.ok(stageSrc.includes('resolveEffectiveStartScreenForDevice'));
+  assert.ok(playtestSrc.includes('enableLayoutEditor={previewSession.mode === \'adapt\'}'));
+  assert.ok(playtestSrc.includes('initialScreenPhase={'));
+
+  // Exported HTML embeds device override maps + crop-safe positioning runtime helpers
+  setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
+  const restoreDoc = installCanvasDocStub();
+  try {
+    const htmlRes = await buildStandaloneGameHtml(reloaded);
+    assert.ok(htmlRes.html.includes('RESOLVED_START_BY_DEVICE'));
+    assert.ok(htmlRes.html.includes('RESOLVED_ZONES_BY_DEVICE'));
+    assert.ok(htmlRes.html.includes('RESOLVED_INTRO_BY_DEVICE'));
+    assert.ok(htmlRes.html.includes('RESOLVED_TOUCH_BY_DEVICE'));
+    assert.ok(htmlRes.html.includes('storyIntroViewport'));
+    assert.ok(htmlRes.html.includes('applyIntroPanelGeometry'));
+    assert.ok(htmlRes.html.includes('applyStartSlotGeometry'));
+  } finally {
+    restoreDoc();
+    setMemoryStoreForTests(null);
+  }
+});
+
+test('Scenario 14 (Proportional bg & modal scaling, 44px critical touch floor, Pause live editor, sequential Desktop -> Tablet -> Phone flow & HTML export sync)', async () => {
+  // 1. Scale defaults & custom device overrides + Scenario 8 clean-default roundtrip
+  assert.equal(MIN_TOUCH_TARGET_PX, 44);
+  assert.equal(resolveEffectiveBackgroundScaleForDevice({}, 'phone'), 1);
+  assert.equal(resolveEffectiveModalScaleForDevice({}, 'desktop'), 1);
+  assert.equal(resolveEffectiveModalScaleForDevice({}, 'tablet'), 1.06);
+  assert.equal(resolveEffectiveModalScaleForDevice({}, 'phone'), 1.16);
+
+  const proj = createNewProject('Тимур', 'Соколов');
+  proj.runnerGame.levels = ensureLesson3Level2FromLevel1(proj.runnerGame);
+  proj.runnerGame.display = {
+    backgroundFit: 'cover-bleed',
+    startScreenFit: 'cover-fill',
+    edgeMarginPct: 2,
+    touchMoveSide: 'left',
+    touchButtonScale: 'compact',
+    touchButtonOpacity: 'medium',
+    backgroundScale: 1.05,
+    deviceBackgroundScales: { phone: 1.18 },
+    modalScale: 1.08,
+    deviceModalScales: { phone: 1.24, tablet: 1.12 },
+  };
+  assert.equal(resolveEffectiveBackgroundScaleForDevice(proj.runnerGame.display, 'phone'), 1.18);
+  assert.equal(resolveEffectiveBackgroundScaleForDevice(proj.runnerGame.display, 'tablet'), 1.05);
+  assert.equal(resolveEffectiveModalScaleForDevice(proj.runnerGame.display, 'phone'), 1.24);
+  assert.equal(resolveEffectiveModalScaleForDevice(proj.runnerGame.display, 'tablet'), 1.12);
+  assert.equal(resolveEffectiveModalScaleForDevice(proj.runnerGame.display, 'desktop'), 1.08);
+
+  const reloaded = normalizeLoadedProject(proj);
+  const reloadedDisp = getRunnerDisplayConfig(reloaded);
+  assert.equal(reloadedDisp.backgroundScale, 1.05);
+  assert.equal(reloadedDisp.deviceBackgroundScales?.phone, 1.18);
+  assert.equal(reloadedDisp.modalScale, 1.08);
+  assert.equal(reloadedDisp.deviceModalScales?.phone, 1.24);
+
+  // 2. 44px minimum floor scales up appropriately on compact viewports (Phone/Tablet)
+  const phoneMinModal = getMinModalScaleForDevice('phone', 0.85);
+  const desktopMinModal = getMinModalScaleForDevice('desktop', 1);
+  assert.ok(phoneMinModal > desktopMinModal);
+  assert.ok(phoneMinModal >= 1.0);
+  const phoneMinStartBtn = getMinStartButtonScaleForDevice(52, 'phone', 0.8);
+  assert.ok(52 * 0.8 * phoneMinStartBtn >= MIN_TOUCH_TARGET_PX - 1);
+
+  // 3. UI & Stage source invariants (Pause editor tab, bg scale slider, 44px warning, sequential lock)
+  const stageSrc = readFile('src/components/game-builder/PlayPreviewStage.tsx');
+  const frameSrc = readFile('src/components/game-builder/DevicePlaytestFrame.tsx');
+  const gridSrc = readFile('src/components/mission-runner/steps/Lesson4AdaptationPreviewGrid.tsx');
+  const playtestSrc = readFile('src/components/mission-runner/steps/Lesson4PlaytestStep.tsx');
+  assert.ok(stageSrc.includes('engineRef.current.pauseGame()'));
+  assert.ok(frameSrc.includes('editor-controls-pause'));
+  assert.ok(frameSrc.includes('editor-bg-scale-slider'));
+  assert.ok(frameSrc.includes('mockup-verify-checklist'));
+  assert.ok(frameSrc.includes('startbtn-min-size-warning'));
+  assert.ok(frameSrc.includes('modal-min-size-warning'));
+  assert.ok(frameSrc.includes('sequentialDeviceLock'));
+  assert.ok(gridSrc.includes('lesson4-sequential-guide'));
+  assert.ok(gridSrc.includes('Сначала проверь «Компьютер»'));
+  assert.ok(gridSrc.includes('Сначала проверь «Планшет»'));
+  assert.ok(
+    playtestSrc.includes("sequentialDeviceLock={previewSession.mode === 'adapt' && activePart === 1}"),
+  );
+
+  // 4. Runtime pauseGame() starts and enters 'paused' mode directly from menu
+  const g = globalThis as Record<string, unknown>;
+  const prevWin = g.window;
+  const prevPerf = g.performance;
+  const prevRaf = g.requestAnimationFrame;
+  const prevCancel = g.cancelAnimationFrame;
+  const prevAudio = g.Audio;
+  const prevEngine = g.RenderiaRunnerEngine;
+  try {
+    const winObj: Record<string, unknown> = {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    g.window = winObj;
+    g.performance = { now: () => 0 };
+    g.requestAnimationFrame = () => 1;
+    g.cancelAnimationFrame = () => {};
+    class FakeAudioPause {
+      src = '';
+      loop = false;
+      volume = 1;
+      preload = 'auto';
+      paused = true;
+      currentTime = 0;
+      constructor(url = '') {
+        this.src = url;
+      }
+      play() {
+        this.paused = false;
+        return Promise.resolve();
+      }
+      pause() {
+        this.paused = true;
+      }
+    }
+    g.Audio = FakeAudioPause;
+    const { STANDALONE_RUNNER_JS } = await import('../src/engine/runnerRuntimeScript.ts');
+    new Function(STANDALONE_RUNNER_JS)();
+    const engineMod = (winObj.RenderiaRunnerEngine || g.RenderiaRunnerEngine) as {
+      createRunnerEngine: (opts: Record<string, unknown>) => {
+        pauseGame: () => void;
+        destroy: () => void;
+      };
+    };
+    const fakeCtx = {
+      save() {}, restore() {}, clearRect() {}, fillRect() {}, strokeRect() {},
+      beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      bezierCurveTo() {}, arc() {}, ellipse() {}, fill() {}, stroke() {},
+      fillText() {}, strokeText() {}, measureText: () => ({ width: 40 }),
+      translate() {}, rotate() {}, scale() {}, clip() {}, rect() {}, drawImage() {},
+      setLineDash() {}, createLinearGradient: () => ({ addColorStop() {} }),
+      createRadialGradient: () => ({ addColorStop() {} }),
+      globalAlpha: 1, font: '', fillStyle: '', strokeStyle: '', lineWidth: 1,
+      textAlign: 'left', textBaseline: 'top', shadowBlur: 0, shadowColor: '',
+    };
+    let latestMode = '';
+    const eng = engineMod.createRunnerEngine({
+      canvas: {
+        width: 960,
+        height: 540,
+        clientWidth: 960,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        getContext: () => fakeCtx,
+      },
+      config: reloaded.runnerGame,
+      assetUrls: {},
+      initialState: 'menu',
+      useExternalThemedHud: true,
+      onStateChange: (snap: { mode: string }) => {
+        latestMode = snap.mode;
+      },
+    });
+    assert.equal(latestMode, 'menu');
+    eng.pauseGame();
+    assert.equal(latestMode, 'paused');
+    eng.destroy();
+  } finally {
+    g.window = prevWin;
+    g.performance = prevPerf;
+    g.requestAnimationFrame = prevRaf;
+    g.cancelAnimationFrame = prevCancel;
+    g.Audio = prevAudio;
+    if (prevEngine === undefined) delete g.RenderiaRunnerEngine;
+    else g.RenderiaRunnerEngine = prevEngine;
+  }
+
+  // 5. Standalone HTML export syncs proportional bg & modal scale maps + safe 44px compact scale
+  setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
+  const restoreDoc = installCanvasDocStub();
+  try {
+    const htmlRes = await buildStandaloneGameHtml(reloaded);
+    assert.ok(htmlRes.html.includes('RESOLVED_BGSCALE_BY_DEVICE'));
+    assert.ok(htmlRes.html.includes('RESOLVED_MODALSCALE_BY_DEVICE'));
+    assert.ok(htmlRes.html.includes('--rgs-modal-btn-minh'));
+    assert.ok(htmlRes.html.includes('scale(0.92)'));
+    assert.ok(htmlRes.html.includes('.is-wider-than-16-9 .stage'));
+  } finally {
+    restoreDoc();
+    setMemoryStoreForTests(null);
+  }
+});

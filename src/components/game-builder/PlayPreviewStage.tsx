@@ -31,13 +31,21 @@ import {
   resolveButtonMetrics,
 } from '../../engine/startScreenLayout';
 import { getAllProjectBlobs } from '../../storage/indexeddb';
-import { resolveEffectiveBackgroundFit } from '../../data/lesson4Config';
+import {
+  resolveEffectiveBackgroundFit,
+  resolveEffectiveBackgroundScaleForDevice,
+  resolveEffectiveIntroLayoutForDevice,
+  resolveEffectiveModalScaleForDevice,
+  resolveEffectiveScreenBgScaleForDevice,
+  resolveEffectiveStartScreenForDevice,
+} from '../../data/lesson4Config';
 import type { PlaytestDeviceMode, Project } from '../../types/project';
 import { introVoice } from '../../audio/introVoiceEngine';
 import { getBuiltinMeleeAudioMap, getBuiltinShootAudioMap } from '../../audio/audioEngine';
+import { resolveGameIntroVisualStyle } from '../../utils/gameIntroTheme';
 import { normalizeGameUiConfig, resolveGameUiTokens } from '../../utils/gameUiThemes';
 import { describeLevelGoalForChild, resolveLevelPrimaryGoal } from '../../utils/lesson2MarkQuests';
-import { GameIntroOverlay } from './GameIntroOverlay';
+import { GameIntroOverlay, IntroBackdropLayer } from './GameIntroOverlay';
 import { GameUiStageOverlay } from './GameUiStageOverlay';
 import { MissionBriefingOverlay } from './MissionBriefingOverlay';
 
@@ -65,7 +73,7 @@ interface PlayPreviewStageProps {
   hideToolbarControls?: boolean;
   hideBottomControls?: boolean;
   suppressPortraitOverlay?: boolean;
-  previewPhaseCommand?: { phase: 'menu' | 'intro' | 'level'; nonce: number } | null;
+  previewPhaseCommand?: { phase: 'menu' | 'intro' | 'level' | 'pause'; nonce: number } | null;
   onLaunchPhaseChange?: (phase: 'menu' | 'intro' | 'level') => void;
   onControlsApiReady?: (api: PlayPreviewControlsApi | null) => void;
   onExitEditorPlaytest?: () => void;
@@ -134,6 +142,7 @@ export function PlayPreviewStage({
 }: PlayPreviewStageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<RunnerEngineInstance | null>(null);
   const onLevelCompletedRef = useRef(onLevelCompleted);
@@ -161,6 +170,27 @@ export function PlayPreviewStage({
   const [containerBounds, setContainerBounds] = useState<{ width: number; height: number } | null>(null);
   const [containerAspect, setContainerAspect] = useState<'wider' | 'taller' | 'exact'>('exact');
   const effectiveBgFit = resolveEffectiveBackgroundFit(project.runnerGame?.display, deviceMode);
+  const menuBgScale = resolveEffectiveScreenBgScaleForDevice(project.runnerGame?.display, deviceMode, 'menu');
+  const introBgScale = resolveEffectiveScreenBgScaleForDevice(project.runnerGame?.display, deviceMode, 'intro');
+  const levelBgScale = resolveEffectiveScreenBgScaleForDevice(project.runnerGame?.display, deviceMode, 'level');
+  const effectiveBgScale = resolveEffectiveBackgroundScaleForDevice(project.runnerGame?.display, deviceMode);
+  const effectiveModalScale = resolveEffectiveModalScaleForDevice(project.runnerGame?.display, deviceMode);
+  const effectiveStartScreen = useMemo(
+    () =>
+      resolveEffectiveStartScreenForDevice(
+        project.runnerGame.startScreen,
+        project.runnerGame.display,
+        deviceMode,
+      ),
+    [project.runnerGame.startScreen, project.runnerGame.display, deviceMode],
+  );
+  const effectiveRunnerConfig = useMemo(
+    () =>
+      effectiveStartScreen === project.runnerGame.startScreen
+        ? project.runnerGame
+        : { ...project.runnerGame, startScreen: effectiveStartScreen },
+    [project.runnerGame, effectiveStartScreen],
+  );
   const [isFullscreenPlay, setIsFullscreenPlay] = useState(fullscreenOnly);
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
@@ -227,22 +257,16 @@ export function PlayPreviewStage({
         if (cw > 0 && ch > 0) {
           const disp = project.runnerGame?.display;
           const isSoftMargin = effectiveBgFit === 'soft-margin';
-          const useMenuCover = snap.mode === 'menu' && !prototypeMode && !isSoftMargin;
           const bgMargin = isSoftMargin
             ? Math.max(1, Math.min(5, typeof disp?.edgeMarginPct === 'number' ? disp.edgeMarginPct : 2))
             : 0;
           const availW = Math.max(100, cw * (1 - (bgMargin * 2) / 100));
           const availH = Math.max(100, ch * (1 - (bgMargin * 2) / 100));
 
+          // Strict uncropped 16:9 contain stage: Hero, Platforms, Obstacles, UI & Title NEVER zoom or get cropped!
           let w = availW;
           let h = availW / targetRatio;
-          if (useMenuCover) {
-            // Single crisp full-bleed menu frame (zero black bars, zero duplication, zero stretched hero)
-            if (h < ch) {
-              h = ch;
-              w = ch * targetRatio;
-            }
-          } else if (h > availH) {
+          if (h > availH) {
             h = availH;
             w = availH * targetRatio;
           }
@@ -273,10 +297,7 @@ export function PlayPreviewStage({
     fillContainer,
     standaloneFullscreen,
     isFullscreenPlay,
-    snap.mode,
-    prototypeMode,
     effectiveBgFit,
-    project.runnerGame?.display?.startScreenFit,
     project.runnerGame?.display?.edgeMarginPct,
   ]);
 
@@ -618,7 +639,14 @@ export function PlayPreviewStage({
     if (!canvasRef.current) return;
     const engine = createRunnerEngineInstance({
       canvas: canvasRef.current,
-      config: project.runnerGame,
+      bgCanvas: fillContainer || standaloneFullscreen ? bgCanvasRef.current : null,
+      bgDisplayConfig: {
+        bgFit: effectiveBgFit,
+        menuBgScale,
+        levelBgScale,
+        edgeMarginPct: project.runnerGame?.display?.edgeMarginPct ?? 2,
+      },
+      config: effectiveRunnerConfig,
       assetUrls: assetUrlMap,
       customAudioData: engineAudioMap,
       initialState: autoStartLevel ? 'playing' : 'menu',
@@ -688,8 +716,8 @@ export function PlayPreviewStage({
 
   // Sync live config changes without restarting loop
   useEffect(() => {
-    engineRef.current?.updateConfig(project.runnerGame, assetUrlMap, engineAudioMap);
-  }, [project.runnerGame, assetUrlMap, engineAudioMap]);
+    engineRef.current?.updateConfig(effectiveRunnerConfig, assetUrlMap, engineAudioMap);
+  }, [effectiveRunnerConfig, assetUrlMap, engineAudioMap]);
 
   useEffect(() => {
     if (snap.mode === 'menu') {
@@ -704,6 +732,20 @@ export function PlayPreviewStage({
   useEffect(() => {
     engineRef.current?.setPrototypeMode?.(prototypeMode);
   }, [prototypeMode]);
+
+  useEffect(() => {
+    engineRef.current?.setBgDisplayConfig?.({
+      bgFit: effectiveBgFit,
+      menuBgScale,
+      levelBgScale,
+      edgeMarginPct: project.runnerGame?.display?.edgeMarginPct ?? 2,
+    });
+  }, [
+    effectiveBgFit,
+    menuBgScale,
+    levelBgScale,
+    project.runnerGame?.display?.edgeMarginPct,
+  ]);
 
   // Sync launch phase & reset rapid-click lock when mode changes
   useEffect(() => {
@@ -747,12 +789,32 @@ export function PlayPreviewStage({
       setMissionBriefingOpen(false);
       setLevelSelectOpen(false);
       launchInProgressRef.current = false;
-      engineRef.current?.startGame(0);
+      if (snap.mode === 'paused') {
+        engineRef.current?.togglePause();
+      } else {
+        engineRef.current?.startGame(0);
+      }
+      return;
+    }
+    if (previewPhaseCommand.phase === 'pause') {
+      introVoice.stop();
+      setIntroScreenOpen(false);
+      setMissionBriefingOpen(false);
+      setLevelSelectOpen(false);
+      launchInProgressRef.current = false;
+      if (engineRef.current?.pauseGame) {
+        engineRef.current.pauseGame();
+      } else {
+        if (snap.mode !== 'playing' && snap.mode !== 'paused') {
+          engineRef.current?.startGame(0);
+        }
+        engineRef.current?.togglePause();
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewPhaseCommand?.nonce]);
 
-  const cfg = project.runnerGame;
+  const cfg = effectiveRunnerConfig;
   const sc = cfg.startScreen;
   const activeLevel = cfg.levels[activeLevelIndex] || cfg.levels[0];
   const hasMultipleLevels = cfg.levels.length > 1 && !neutralTestMode;
@@ -766,6 +828,22 @@ export function PlayPreviewStage({
       : (snap.gameplayMode || activeLevel?.gameplayMode) === 'platformer';
   const zones = useMemo(() => computeStartScreenZones(sc), [sc]);
   const btnMetrics = useMemo(() => resolveButtonMetrics(sc), [sc]);
+  const cropXLogical =
+    fillContainer &&
+    fillStageBox &&
+    containerBounds &&
+    fillStageBox.width > containerBounds.width &&
+    stageScale > 0
+      ? (fillStageBox.width - containerBounds.width) / 2 / stageScale
+      : 0;
+  const cropYLogical =
+    fillContainer &&
+    fillStageBox &&
+    containerBounds &&
+    fillStageBox.height > containerBounds.height &&
+    stageScale > 0
+      ? (fillStageBox.height - containerBounds.height) / 2 / stageScale
+      : 0;
 
   const hasArtworkError =
     !neutralTestMode &&
@@ -888,14 +966,14 @@ export function PlayPreviewStage({
                 : 'space-y-3'
       }
     >
-      {/* Adaptive backdrop: soft ambient color continuation so neither cover-bleed nor soft-margin shows harsh black bars */}
+      {/* Adaptive backdrop fallback when background canvas isn't active */}
       {(() => {
         if (prototypeMode || !(fillContainer || standaloneFullscreen) || containerAspect === 'exact') {
           return null;
         }
         const isSmallMargin = effectiveBgFit === 'soft-margin';
         const themePack = THEME_PACKS.find((t) => t.id === project.runnerGame.themeId) || THEME_PACKS[0];
-        const showMatchingBackdrop = Boolean(ambientBgUrl) && (isSmallMargin || snap.mode !== 'menu');
+        const showMatchingBackdrop = Boolean(ambientBgUrl) && (isSmallMargin || effectiveBgScale < 1 || snap.mode !== 'menu');
         return (
           <div
             aria-hidden="true"
@@ -905,7 +983,7 @@ export function PlayPreviewStage({
                 ? `radial-gradient(circle at 50% 45%, ${themePack.accentHex} 0%, ${themePack.groundColor} 58%, ${uiTokens.panelBg} 100%)`
                 : '#0B161C',
             }}
-            className="pointer-events-none absolute inset-0 overflow-hidden"
+            className="pointer-events-none absolute inset-0 overflow-hidden z-0"
           >
             {showMatchingBackdrop && (
               <>
@@ -929,6 +1007,60 @@ export function PlayPreviewStage({
           </div>
         );
       })()}
+      {(fillContainer || standaloneFullscreen) && (
+        <canvas
+          ref={bgCanvasRef}
+          data-testid="stage-bg-canvas"
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 w-full h-full z-[1] ${prototypeMode ? 'hidden' : ''}`}
+        />
+      )}
+      {(fillContainer || standaloneFullscreen) &&
+        !prototypeMode &&
+        introScreenOpen &&
+        snap.mode === 'menu' &&
+        (() => {
+          const introBgRef =
+            cfg.introStory?.backgroundAssetId ||
+            activeLevel?.backgroundRef ||
+            sc.backgroundRef ||
+            'preset:bg:forest';
+          const introVisual = resolveGameIntroVisualStyle(
+            cfg.uiConfig,
+            activeLevel?.themeId || cfg.themeId || 'forest',
+            cfg.introStory?.panelContrast || 'medium',
+            cfg.introStory?.storyThemeId,
+            resolveEffectiveIntroLayoutForDevice(project, deviceMode).panelPosition,
+          );
+          return (
+            <div
+              aria-hidden="true"
+              data-testid="intro-external-backdrop"
+              className="pointer-events-none absolute inset-0 z-[5] overflow-hidden"
+            >
+              <IntroBackdropLayer
+                projectId={project.projectId}
+                bgRef={introBgRef}
+                preloadedBlobUrl={introBgRef ? assetUrlMap[introBgRef] : undefined}
+                bgScale={introBgScale}
+                bgFit={effectiveBgFit}
+                edgeMarginPct={project.runnerGame?.display?.edgeMarginPct ?? 2}
+              />
+              <div
+                className="absolute inset-0"
+                style={{ background: introVisual.scrimGradientCss }}
+              />
+              <span
+                className="absolute top-[14%] left-[14%] w-2 h-2 rounded-full animate-pulse opacity-55 blur-[0.5px]"
+                style={{ backgroundColor: introVisual.moteColor }}
+              />
+              <span
+                className="absolute top-[20%] right-[18%] w-2.5 h-2.5 rounded-full animate-pulse opacity-45 blur-[1px]"
+                style={{ backgroundColor: introVisual.moteColor, animationDelay: '650ms' }}
+              />
+            </div>
+          );
+        })()}
       {isFullscreenPlay && !editorPlaytestMinimal && !standaloneFullscreen && !fillContainer && (
         <div className="w-full max-w-[min(96vw,calc((100dvh-130px)*16/9))] flex flex-wrap items-center justify-between gap-2 text-white">
           <div className="flex items-center gap-2 min-w-0">
@@ -1139,16 +1271,12 @@ export function PlayPreviewStage({
         }
         className={
           fillContainer
-            ? `relative z-10 shrink-0 overflow-hidden bg-[#091318] select-none ${
-                effectiveBgFit === 'soft-margin'
-                  ? 'rounded-[10px] border border-white/25 shadow-[0_10px_30px_rgba(0,0,0,0.32)]'
-                  : ambientBgUrl && containerAspect !== 'exact'
-                    ? 'shadow-[0_0_24px_rgba(0,0,0,0.35)]'
-                    : ''
+            ? `relative z-10 shrink-0 overflow-hidden select-none ${
+                prototypeMode ? 'bg-[#091318]' : 'bg-transparent'
               }`
             : standaloneFullscreen
-              ? `relative z-10 aspect-video w-[min(100vw,calc(100dvh*16/9))] h-[min(100dvh,calc(100vw*9/16))] max-w-full max-h-full overflow-hidden bg-[#091318] select-none ${
-                  ambientBgUrl && containerAspect !== 'exact' ? 'shadow-[0_0_28px_rgba(0,0,0,0.45)]' : ''
+              ? `relative z-10 aspect-video w-[min(100vw,calc(100dvh*16/9))] h-[min(100dvh,calc(100vw*9/16))] max-w-full max-h-full overflow-hidden select-none ${
+                  prototypeMode ? 'bg-[#091318]' : 'bg-transparent'
                 }`
               : editorPlaytestMinimal
                 ? 'relative aspect-video w-full max-w-[min(98vw,calc((100dvh-28px)*16/9))] rounded-2xl overflow-hidden border border-white/15 bg-[#1D2D34] shadow-2xl select-none'
@@ -1205,7 +1333,26 @@ export function PlayPreviewStage({
           height={LOGICAL_STAGE_HEIGHT}
           tabIndex={0}
           onPointerDown={() => canvasRef.current?.focus({ preventScroll: true })}
-          className="w-full h-full block object-contain touch-none select-none outline-none focus-visible:ring-2 focus-visible:ring-[#20B5A7]"
+          style={
+            (fillContainer || standaloneFullscreen) &&
+            !prototypeMode &&
+            containerAspect === 'wider' &&
+            snap.mode !== 'menu' &&
+            !introScreenOpen &&
+            effectiveBgFit === 'cover-bleed'
+              ? {
+                  maskImage:
+                    'linear-gradient(to right, transparent 0px, black 18px, black calc(100% - 18px), transparent 100%)',
+                  WebkitMaskImage:
+                    'linear-gradient(to right, transparent 0px, black 18px, black calc(100% - 18px), transparent 100%)',
+                }
+              : undefined
+          }
+          className={`w-full h-full block object-contain touch-none select-none outline-none focus-visible:ring-2 focus-visible:ring-[#20B5A7] ${
+            (fillContainer || standaloneFullscreen) && !prototypeMode && introScreenOpen && snap.mode === 'menu'
+              ? 'opacity-0 pointer-events-none'
+              : ''
+          }`}
         />
 
         {/* Safe zone guidelines in menu edit mode */}
@@ -1262,16 +1409,16 @@ export function PlayPreviewStage({
           </div>
         )}
 
-        {/* Start Screen HTML Button inside 960x540 Scaled Layer (clamped safely inside cropped cover viewport if needed) */}
-        {snap.mode === 'menu' && (() => {
-          const cropXLogical =
-            fillContainer && fillStageBox && containerBounds && fillStageBox.width > containerBounds.width && stageScale > 0
-              ? ((fillStageBox.width - containerBounds.width) / 2) / stageScale
-              : 0;
-          const cropYLogical =
-            fillContainer && fillStageBox && containerBounds && fillStageBox.height > containerBounds.height && stageScale > 0
-              ? ((fillStageBox.height - containerBounds.height) / 2) / stageScale
-              : 0;
+        {/* Start Screen HTML Button inside 960x540 Scaled Layer (hidden while external intro backdrop renders) */}
+        {snap.mode === 'menu' && !((fillContainer || standaloneFullscreen) && !prototypeMode && introScreenOpen) && (() => {
+          const halfBtnW = btnMetrics.estimatedWidth / 2;
+          const halfBtnH = btnMetrics.estimatedHeight / 2;
+          const minBx = Math.min(LOGICAL_STAGE_WIDTH / 2, cropXLogical + halfBtnW + 14);
+          const maxBx = Math.max(LOGICAL_STAGE_WIDTH / 2, LOGICAL_STAGE_WIDTH - cropXLogical - halfBtnW - 14);
+          const minBy = Math.min(LOGICAL_STAGE_HEIGHT / 2, cropYLogical + halfBtnH + 12);
+          const maxBy = Math.max(LOGICAL_STAGE_HEIGHT / 2, LOGICAL_STAGE_HEIGHT - cropYLogical - halfBtnH - 12);
+          const safeBtnCx = Math.round(Math.max(minBx, Math.min(maxBx, zones.buttonCenterX)));
+          const safeBtnCy = Math.round(Math.max(minBy, Math.min(maxBy, zones.buttonCenterY)));
           return (
           <div
             className="pointer-events-none absolute top-0 left-0 z-10"
@@ -1286,18 +1433,10 @@ export function PlayPreviewStage({
               className="pointer-events-auto"
               style={{
                 position: 'absolute',
-                left: `${cropXLogical}px`,
-                top: `${cropYLogical}px`,
-                width: `${LOGICAL_STAGE_WIDTH - cropXLogical * 2}px`,
-                height: `${LOGICAL_STAGE_HEIGHT - cropYLogical * 2}px`,
-                pointerEvents: 'none',
-              }}
-            >
-            <div
-              className="pointer-events-auto"
-              style={{
-                position: 'absolute',
-                ...zones.buttonSlotStyle,
+                left: `${safeBtnCx}px`,
+                top: `${safeBtnCy}px`,
+                transform: 'translate(-50%, -50%)',
+                transformOrigin: 'center center',
               }}
             >
               <div
@@ -1389,7 +1528,6 @@ export function PlayPreviewStage({
                 </button>
               </div>
             )}
-            </div>
           </div>
           );
         })()}
@@ -1420,6 +1558,9 @@ export function PlayPreviewStage({
             uiConfig={project.runnerGame.uiConfig}
             snap={snap}
             stageScale={stageScale}
+            cropXLogical={cropXLogical}
+            cropYLogical={cropYLogical}
+            overlayModalScale={effectiveModalScale}
             levels={
               hasMultipleLevels
                 ? cfg.levels.map((lvl, idx) => ({
@@ -1479,6 +1620,13 @@ export function PlayPreviewStage({
           <GameIntroOverlay
             project={project}
             stageScale={stageScale}
+            cropXLogical={cropXLogical}
+            cropYLogical={cropYLogical}
+            deviceMode={deviceMode}
+            bgScale={introBgScale}
+            bgFit={effectiveBgFit}
+            edgeMarginPct={project.runnerGame?.display?.edgeMarginPct ?? 2}
+            hideInternalBackdrop={Boolean((fillContainer || standaloneFullscreen) && !prototypeMode)}
             audioUrlMap={blobUrls}
             voicePreviewEnabled={introVoicePreviewEnabled}
             onSkip={() => openMissionBriefingOrStart(0)}

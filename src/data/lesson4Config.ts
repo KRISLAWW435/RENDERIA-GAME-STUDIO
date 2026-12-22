@@ -1,15 +1,23 @@
 import type {
+  DeviceIntroOverride,
+  DeviceStartScreenOverride,
+  DeviceTouchOverride,
+  GameIntroPanelPosition,
+  GameIntroVerticalAlign,
   Lesson4CourseFeedback,
   Lesson4DesignerAnswers,
   Lesson4LevelTestRecord,
   Lesson4PeerEmojiRating,
   Lesson4ProgressState,
+  NormalizedRunnerDisplayConfig,
   PlaytestDeviceMode,
   Project,
   RunnerBackgroundFitMode,
   RunnerDisplayConfig,
   RunnerLevelConfig,
+  RunnerStartScreenConfig,
 } from '../types/project';
+import { computeStartScreenZones, LOGICAL_STAGE_HEIGHT, LOGICAL_STAGE_WIDTH } from '../engine/startScreenLayout';
 import { awardCoinsIdempotent, unlockAchievementOnce } from '../storage/projectFactory';
 import { LESSON4_LEVEL3_BONUS_REWARD, LESSON4_REWARD } from './rewardsConfig';
 import { getProjectDisplayTitle } from '../utils/projectStatus';
@@ -104,7 +112,7 @@ export const LESSON4_FEEDBACK_MOOD_LABELS: Record<string, string> = Object.fromE
   LESSON4_MOOD_OPTIONS.map((o) => [o.id, `${o.emoji} ${o.label}`]),
 );
 
-export const DEFAULT_RUNNER_DISPLAY_CONFIG: Required<RunnerDisplayConfig> = {
+export const DEFAULT_RUNNER_DISPLAY_CONFIG: NormalizedRunnerDisplayConfig = {
   backgroundFit: 'cover-bleed',
   startScreenFit: 'cover-fill',
   edgeMarginPct: 2,
@@ -129,13 +137,37 @@ function normalizeDeviceBackgroundFits(
   return out;
 }
 
-export function normalizeRunnerDisplayConfig(raw?: RunnerDisplayConfig): Required<RunnerDisplayConfig> {
+export const MIN_TOUCH_TARGET_PX = 44;
+
+function normalizeDeviceScaleMap(
+  raw: Partial<Record<PlaytestDeviceMode, number>> | undefined,
+  minVal: number,
+  maxVal: number,
+): Partial<Record<PlaytestDeviceMode, number>> | undefined {
+  if (!raw) return undefined;
+  const out: Partial<Record<PlaytestDeviceMode, number>> = {};
+  let hasAny = false;
+  for (const key of ['desktop', 'phone', 'tablet'] as const) {
+    const val = raw[key];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      out[key] = Number(Math.max(minVal, Math.min(maxVal, val)).toFixed(2));
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
+export function normalizeRunnerDisplayConfig(raw?: RunnerDisplayConfig): NormalizedRunnerDisplayConfig {
   const marginRaw = typeof raw?.edgeMarginPct === 'number' && Number.isFinite(raw.edgeMarginPct)
     ? raw.edgeMarginPct
     : DEFAULT_RUNNER_DISPLAY_CONFIG.edgeMarginPct;
   const scaleRaw = raw?.touchButtonScale;
   const opacityRaw = raw?.touchButtonOpacity;
   const isSoftMargin = raw?.backgroundFit === 'soft-margin';
+  const normalizedBgScales = normalizeDeviceScaleMap(raw?.deviceBackgroundScales, 0.75, 1.4);
+  const normalizedIntroBgScales = normalizeDeviceScaleMap(raw?.deviceIntroBgScales, 0.75, 1.4);
+  const normalizedLevelBgScales = normalizeDeviceScaleMap(raw?.deviceLevelBgScales, 0.75, 1.4);
+  const normalizedModalScales = normalizeDeviceScaleMap(raw?.deviceModalScales, 0.85, 1.35);
   return {
     backgroundFit: isSoftMargin ? 'soft-margin' : 'cover-bleed',
     startScreenFit:
@@ -153,6 +185,31 @@ export function normalizeRunnerDisplayConfig(raw?: RunnerDisplayConfig): Require
     touchControlsEnabled: raw?.touchControlsEnabled !== false,
     deviceBackgroundScope: raw?.deviceBackgroundScope === 'per-device' ? 'per-device' : 'all',
     deviceBackgroundFits: normalizeDeviceBackgroundFits(raw?.deviceBackgroundFits),
+    ...(typeof raw?.backgroundScale === 'number' && Number.isFinite(raw.backgroundScale)
+      ? { backgroundScale: Number(Math.max(0.75, Math.min(1.4, raw.backgroundScale)).toFixed(2)) }
+      : {}),
+    ...(normalizedBgScales ? { deviceBackgroundScales: normalizedBgScales } : {}),
+    ...(typeof raw?.introBackgroundScale === 'number' && Number.isFinite(raw.introBackgroundScale)
+      ? { introBackgroundScale: Number(Math.max(0.75, Math.min(1.4, raw.introBackgroundScale)).toFixed(2)) }
+      : {}),
+    ...(normalizedIntroBgScales ? { deviceIntroBgScales: normalizedIntroBgScales } : {}),
+    ...(typeof raw?.levelBackgroundScale === 'number' && Number.isFinite(raw.levelBackgroundScale)
+      ? { levelBackgroundScale: Number(Math.max(0.75, Math.min(1.4, raw.levelBackgroundScale)).toFixed(2)) }
+      : {}),
+    ...(normalizedLevelBgScales ? { deviceLevelBgScales: normalizedLevelBgScales } : {}),
+    ...(typeof raw?.modalScale === 'number' && Number.isFinite(raw.modalScale)
+      ? { modalScale: Number(Math.max(0.85, Math.min(1.35, raw.modalScale)).toFixed(2)) }
+      : {}),
+    ...(normalizedModalScales ? { deviceModalScales: normalizedModalScales } : {}),
+    ...(raw?.deviceStartScreenOverrides
+      ? { deviceStartScreenOverrides: raw.deviceStartScreenOverrides }
+      : {}),
+    ...(raw?.deviceIntroOverrides
+      ? { deviceIntroOverrides: raw.deviceIntroOverrides }
+      : {}),
+    ...(raw?.deviceTouchOverrides
+      ? { deviceTouchOverrides: raw.deviceTouchOverrides }
+      : {}),
   };
 }
 
@@ -170,9 +227,280 @@ export function resolveEffectiveBackgroundFit(
   return norm.backgroundFit;
 }
 
+export function resolveEffectiveBackgroundScaleForDevice(
+  rawDisplay?: RunnerDisplayConfig,
+  deviceMode?: PlaytestDeviceMode,
+): number {
+  const devScale = deviceMode ? rawDisplay?.deviceBackgroundScales?.[deviceMode] : undefined;
+  if (typeof devScale === 'number' && Number.isFinite(devScale)) {
+    return Number(clampLayoutNum(devScale, 0.75, 1.4).toFixed(2));
+  }
+  if (typeof rawDisplay?.backgroundScale === 'number' && Number.isFinite(rawDisplay.backgroundScale)) {
+    return Number(clampLayoutNum(rawDisplay.backgroundScale, 0.75, 1.4).toFixed(2));
+  }
+  return 1;
+}
+
+export function resolveEffectiveScreenBgScaleForDevice(
+  rawDisplay: RunnerDisplayConfig | undefined,
+  deviceMode: PlaytestDeviceMode | undefined,
+  screenPhase: 'menu' | 'intro' | 'level' | 'pause',
+): number {
+  if (screenPhase === 'intro') {
+    const devIntro = deviceMode ? rawDisplay?.deviceIntroBgScales?.[deviceMode] : undefined;
+    if (typeof devIntro === 'number' && Number.isFinite(devIntro)) {
+      return Number(clampLayoutNum(devIntro, 0.75, 1.4).toFixed(2));
+    }
+    if (typeof rawDisplay?.introBackgroundScale === 'number' && Number.isFinite(rawDisplay.introBackgroundScale)) {
+      return Number(clampLayoutNum(rawDisplay.introBackgroundScale, 0.75, 1.4).toFixed(2));
+    }
+  } else if (screenPhase === 'level' || screenPhase === 'pause') {
+    const devLevel = deviceMode ? rawDisplay?.deviceLevelBgScales?.[deviceMode] : undefined;
+    if (typeof devLevel === 'number' && Number.isFinite(devLevel)) {
+      return Number(clampLayoutNum(devLevel, 0.75, 1.4).toFixed(2));
+    }
+    if (typeof rawDisplay?.levelBackgroundScale === 'number' && Number.isFinite(rawDisplay.levelBackgroundScale)) {
+      return Number(clampLayoutNum(rawDisplay.levelBackgroundScale, 0.75, 1.4).toFixed(2));
+    }
+  }
+  return resolveEffectiveBackgroundScaleForDevice(rawDisplay, deviceMode);
+}
+
+export function resolveEffectiveModalScaleForDevice(
+  rawDisplay?: RunnerDisplayConfig,
+  deviceMode?: PlaytestDeviceMode,
+): number {
+  const devScale = deviceMode ? rawDisplay?.deviceModalScales?.[deviceMode] : undefined;
+  if (typeof devScale === 'number' && Number.isFinite(devScale)) {
+    return Number(clampLayoutNum(devScale, 0.85, 1.35).toFixed(2));
+  }
+  if (typeof rawDisplay?.modalScale === 'number' && Number.isFinite(rawDisplay.modalScale)) {
+    return Number(clampLayoutNum(rawDisplay.modalScale, 0.85, 1.35).toFixed(2));
+  }
+  if (deviceMode === 'phone') return 1.16;
+  if (deviceMode === 'tablet') return 1.06;
+  return 1;
+}
+
+export function getMinModalScaleForDevice(
+  deviceMode: PlaytestDeviceMode | undefined,
+  stageScaleApprox = 1,
+): number {
+  if (deviceMode === 'phone' || deviceMode === 'tablet') {
+    const effectiveScale = Math.max(0.55, stageScaleApprox);
+    const needed = MIN_TOUCH_TARGET_PX / (42 * effectiveScale);
+    return Number(clampLayoutNum(needed, 0.9, 1.25).toFixed(2));
+  }
+  return 0.85;
+}
+
+export function getMinStartButtonScaleForDevice(
+  baseHeightLogical: number,
+  deviceMode: PlaytestDeviceMode | undefined,
+  stageScaleApprox = 1,
+): number {
+  if (deviceMode === 'phone' || deviceMode === 'tablet') {
+    const effectiveScale = Math.max(0.55, stageScaleApprox);
+    const h = Math.max(36, baseHeightLogical);
+    const needed = MIN_TOUCH_TARGET_PX / (h * effectiveScale);
+    return Number(clampLayoutNum(needed, 0.78, 1.2).toFixed(2));
+  }
+  return 0.75;
+}
+
+function clampLayoutNum(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+export function resolveEffectiveStartScreenForDevice(
+  startScreen: RunnerStartScreenConfig,
+  display?: RunnerDisplayConfig,
+  deviceMode?: PlaytestDeviceMode,
+): RunnerStartScreenConfig {
+  const ov: DeviceStartScreenOverride | undefined =
+    deviceMode && display?.deviceStartScreenOverrides?.[deviceMode];
+  if (!ov) return startScreen;
+
+  const mergedBase: RunnerStartScreenConfig = {
+    ...startScreen,
+    ...(typeof ov.titleScale === 'number' && Number.isFinite(ov.titleScale)
+      ? { titleScale: clampLayoutNum(ov.titleScale, 0.65, 1.35) }
+      : {}),
+    ...(ov.titleAlign === 'left' || ov.titleAlign === 'center' || ov.titleAlign === 'right'
+      ? { titleAlign: ov.titleAlign }
+      : {}),
+    ...(typeof ov.buttonScale === 'number' && Number.isFinite(ov.buttonScale)
+      ? { buttonScale: clampLayoutNum(ov.buttonScale, 0.7, 1.4) }
+      : {}),
+    ...(typeof ov.heroScale === 'number' && Number.isFinite(ov.heroScale)
+      ? { heroScale: clampLayoutNum(ov.heroScale, 0.65, 1.4) }
+      : {}),
+    ...(typeof ov.subtitleFontSize === 'number' && Number.isFinite(ov.subtitleFontSize)
+      ? { subtitleFontSize: clampLayoutNum(ov.subtitleFontSize, 12, 34) }
+      : {}),
+  };
+
+  const zones = computeStartScreenZones(mergedBase);
+  const titleOx = typeof ov.titleOffsetX === 'number' && Number.isFinite(ov.titleOffsetX) ? ov.titleOffsetX : 0;
+  const titleOy = typeof ov.titleOffsetY === 'number' && Number.isFinite(ov.titleOffsetY) ? ov.titleOffsetY : 0;
+  const btnOx = typeof ov.buttonOffsetX === 'number' && Number.isFinite(ov.buttonOffsetX) ? ov.buttonOffsetX : 0;
+  const btnOy = typeof ov.buttonOffsetY === 'number' && Number.isFinite(ov.buttonOffsetY) ? ov.buttonOffsetY : 0;
+  const subOx = typeof ov.subtitleOffsetX === 'number' && Number.isFinite(ov.subtitleOffsetX) ? ov.subtitleOffsetX : 0;
+  const subOy = typeof ov.subtitleOffsetY === 'number' && Number.isFinite(ov.subtitleOffsetY) ? ov.subtitleOffsetY : 0;
+
+  let nextTitlePos = mergedBase.titlePos;
+  if (titleOx !== 0 || titleOy !== 0) {
+    const baseTx = mergedBase.titlePos
+      ? mergedBase.titlePos.x * LOGICAL_STAGE_WIDTH
+      : zones.titleAlign === 'left'
+        ? zones.titleX + 120
+        : zones.titleAlign === 'right'
+          ? zones.titleX - 120
+          : zones.titleX;
+    const baseTy = mergedBase.titlePos
+      ? mergedBase.titlePos.y * LOGICAL_STAGE_HEIGHT
+      : zones.titleY - zones.baseFontSize * 0.35;
+    nextTitlePos = {
+      x: Number(clampLayoutNum((baseTx + titleOx) / LOGICAL_STAGE_WIDTH, 0.08, 0.92).toFixed(4)),
+      y: Number(clampLayoutNum((baseTy + titleOy) / LOGICAL_STAGE_HEIGHT, 0.08, 0.9).toFixed(4)),
+    };
+  }
+
+  let nextBtnPos = mergedBase.buttonPos;
+  if (btnOx !== 0 || btnOy !== 0) {
+    const baseBx = mergedBase.buttonPos ? mergedBase.buttonPos.x * LOGICAL_STAGE_WIDTH : zones.buttonCenterX;
+    const baseBy = mergedBase.buttonPos ? mergedBase.buttonPos.y * LOGICAL_STAGE_HEIGHT : zones.buttonCenterY;
+    nextBtnPos = {
+      x: Number(clampLayoutNum((baseBx + btnOx) / LOGICAL_STAGE_WIDTH, 0.08, 0.92).toFixed(4)),
+      y: Number(clampLayoutNum((baseBy + btnOy) / LOGICAL_STAGE_HEIGHT, 0.1, 0.9).toFixed(4)),
+    };
+  }
+
+  let nextSubPos = mergedBase.subtitlePos;
+  if (subOx !== 0 || subOy !== 0) {
+    const baseSx = mergedBase.subtitlePos ? mergedBase.subtitlePos.x * LOGICAL_STAGE_WIDTH : zones.subtitleDefaultCenterX;
+    const baseSy = mergedBase.subtitlePos ? mergedBase.subtitlePos.y * LOGICAL_STAGE_HEIGHT : zones.subtitleDefaultTopY;
+    nextSubPos = {
+      x: Number(clampLayoutNum((baseSx + subOx) / LOGICAL_STAGE_WIDTH, 0.08, 0.92).toFixed(4)),
+      y: Number(clampLayoutNum((baseSy + subOy) / LOGICAL_STAGE_HEIGHT, 0.1, 0.92).toFixed(4)),
+    };
+  }
+
+  return {
+    ...mergedBase,
+    ...(nextTitlePos ? { titlePos: nextTitlePos } : {}),
+    ...(nextBtnPos ? { buttonPos: nextBtnPos } : {}),
+    ...(nextSubPos ? { subtitlePos: nextSubPos } : {}),
+  };
+}
+
+export interface EffectiveIntroLayout {
+  panelPosition: GameIntroPanelPosition;
+  panelVerticalAlign: GameIntroVerticalAlign;
+  panelOffsetY: number;
+  panelScale: number;
+}
+
+export function resolveEffectiveIntroLayoutForDevice(
+  project: Project,
+  deviceMode?: PlaytestDeviceMode,
+): EffectiveIntroLayout {
+  const intro = project.runnerGame?.introStory;
+  const legacyPos = project.missions?.['mission-03']?.lesson3?.storyPanelPosition;
+  const ov: DeviceIntroOverride | undefined =
+    deviceMode && project.runnerGame?.display?.deviceIntroOverrides?.[deviceMode];
+
+  const rawPos = ov?.panelPosition ?? intro?.panelPosition ?? legacyPos;
+  const rawVAlign = ov?.panelVerticalAlign ?? intro?.panelVerticalAlign;
+  const rawOffY = ov?.panelOffsetY ?? intro?.panelOffsetY ?? 0;
+  const rawScale = ov?.panelScale ?? intro?.panelScale ?? 1;
+
+  return {
+    panelPosition: rawPos === 'left' ? 'left' : 'center',
+    panelVerticalAlign:
+      rawVAlign === 'center' || rawVAlign === 'top' ? rawVAlign : 'bottom',
+    panelOffsetY:
+      typeof rawOffY === 'number' && Number.isFinite(rawOffY)
+        ? Math.round(clampLayoutNum(rawOffY, -180, 180))
+        : 0,
+    panelScale:
+      typeof rawScale === 'number' && Number.isFinite(rawScale)
+        ? Number(clampLayoutNum(rawScale, 0.78, 1.2).toFixed(2))
+        : 1,
+  };
+}
+
+export interface EffectiveTouchLayout {
+  touchMoveSide: 'left' | 'right';
+  touchButtonScale: 'compact' | 'normal' | 'large';
+  touchButtonOpacity: 'light' | 'medium' | 'solid';
+  touchControlsEnabled: boolean;
+  touchButtonBottomPx: number;
+  touchButtonSidePx: number;
+}
+
+export function resolveEffectiveTouchLayoutForDevice(
+  display?: RunnerDisplayConfig,
+  deviceMode?: PlaytestDeviceMode,
+): EffectiveTouchLayout {
+  const base = normalizeRunnerDisplayConfig(display);
+  const ov: DeviceTouchOverride | undefined =
+    deviceMode && display?.deviceTouchOverrides?.[deviceMode];
+
+  const rawScale = ov?.touchButtonScale ?? base.touchButtonScale;
+  const rawBottom = ov?.touchButtonBottomPx ?? 20;
+  const rawSide = ov?.touchButtonSidePx ?? 24;
+
+  return {
+    touchMoveSide: (ov?.touchMoveSide ?? base.touchMoveSide) === 'right' ? 'right' : 'left',
+    touchButtonScale:
+      rawScale === 'compact' || rawScale === 'large' ? rawScale : 'normal',
+    touchButtonOpacity: base.touchButtonOpacity,
+    touchControlsEnabled: base.touchControlsEnabled,
+    touchButtonBottomPx:
+      typeof rawBottom === 'number' && Number.isFinite(rawBottom)
+        ? Math.round(clampLayoutNum(rawBottom, 8, 96))
+        : 20,
+    touchButtonSidePx:
+      typeof rawSide === 'number' && Number.isFinite(rawSide)
+        ? Math.round(clampLayoutNum(rawSide, 12, 96))
+        : 24,
+  };
+}
+
+export const LESSON4_ADAPTATION_BG_REASONS = [
+  {
+    id: 'cover-centered',
+    label: 'Выбрал(а) «Заполнить экран» — погружает целиком, а заголовок, кнопку и описание я проверил(а) ближе к центру',
+  },
+  {
+    id: 'full-art',
+    label: 'Выбрал(а) «Показать весь фон» — мне важно, чтобы вся картинка по краям сохранилась на планшете и телефоне',
+  },
+  {
+    id: 'per-device',
+    label: 'Настроил(а) по-разному: для каждого экрана выбрал(а) самый аккуратный способ',
+  },
+] as const;
+
+export const LESSON4_TOUCH_CHOICE_REASONS = [
+  {
+    id: 'left-move-comfort',
+    label: 'Оставил(а) движение слева и прыжок справа — привычнее для больших пальцев',
+  },
+  {
+    id: 'right-move-comfort',
+    label: 'Перенёс(ла) движение вправо — так мне удобнее управлять героем',
+  },
+  {
+    id: 'large-adjusted',
+    label: 'Сделал(а) кнопки крупнее или подвинул(а) от края, чтобы точно попадать и не закрывать героя',
+  },
+] as const;
+
 export const LESSON4_TOUCH_SCALE_OPTIONS = [
-  { id: 'normal' as const, label: 'Обычный размер', cssScale: 1, desc: 'Удобно на большинстве телефонов' },
-  { id: 'large' as const, label: 'Крупные кнопки', cssScale: 1.18, desc: 'Легче попадать большими пальцами' },
+  { id: 'normal' as const, label: 'Обычный размер', cssScale: 1, desc: 'Удобно на большинстве телефонов, меньше закрывает сцену' },
+  { id: 'large' as const, label: 'Крупные кнопки', cssScale: 1.18, desc: 'Легче попадать пальцами, но занимают чуть больше места' },
 ] as const;
 
 export const LESSON4_TOUCH_OPACITY_OPTIONS = [
@@ -181,7 +509,7 @@ export const LESSON4_TOUCH_OPACITY_OPTIONS = [
   { id: 'solid' as const, label: 'Чёткие', cssOpacity: 1, desc: 'Максимально яркие' },
 ] as const;
 
-export function getRunnerDisplayConfig(project: Project): Required<RunnerDisplayConfig> {
+export function getRunnerDisplayConfig(project: Project): NormalizedRunnerDisplayConfig {
   return normalizeRunnerDisplayConfig(project.runnerGame?.display);
 }
 

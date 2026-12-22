@@ -2262,6 +2262,39 @@ export function normalizeLoadedProject(project: Project): Project {
           }
           return out;
         })(),
+        ...(typeof project.runnerGame?.display?.backgroundScale === 'number'
+          ? { backgroundScale: project.runnerGame.display.backgroundScale }
+          : {}),
+        ...(project.runnerGame?.display?.deviceBackgroundScales
+          ? { deviceBackgroundScales: project.runnerGame.display.deviceBackgroundScales }
+          : {}),
+        ...(typeof project.runnerGame?.display?.introBackgroundScale === 'number'
+          ? { introBackgroundScale: project.runnerGame.display.introBackgroundScale }
+          : {}),
+        ...(project.runnerGame?.display?.deviceIntroBgScales
+          ? { deviceIntroBgScales: project.runnerGame.display.deviceIntroBgScales }
+          : {}),
+        ...(typeof project.runnerGame?.display?.levelBackgroundScale === 'number'
+          ? { levelBackgroundScale: project.runnerGame.display.levelBackgroundScale }
+          : {}),
+        ...(project.runnerGame?.display?.deviceLevelBgScales
+          ? { deviceLevelBgScales: project.runnerGame.display.deviceLevelBgScales }
+          : {}),
+        ...(typeof project.runnerGame?.display?.modalScale === 'number'
+          ? { modalScale: project.runnerGame.display.modalScale }
+          : {}),
+        ...(project.runnerGame?.display?.deviceModalScales
+          ? { deviceModalScales: project.runnerGame.display.deviceModalScales }
+          : {}),
+        ...(project.runnerGame?.display?.deviceStartScreenOverrides
+          ? { deviceStartScreenOverrides: project.runnerGame.display.deviceStartScreenOverrides }
+          : {}),
+        ...(project.runnerGame?.display?.deviceIntroOverrides
+          ? { deviceIntroOverrides: project.runnerGame.display.deviceIntroOverrides }
+          : {}),
+        ...(project.runnerGame?.display?.deviceTouchOverrides
+          ? { deviceTouchOverrides: project.runnerGame.display.deviceTouchOverrides }
+          : {}),
       },
       ...(() => {
         const existingIntro = project.runnerGame?.introStory;
@@ -2291,6 +2324,15 @@ export function normalizeLoadedProject(project: Project): Project {
               : legacyL3?.storyPanelPosition
                 ? { panelPosition: legacyL3.storyPanelPosition }
                 : {}),
+            ...(existingIntro.panelVerticalAlign
+              ? { panelVerticalAlign: existingIntro.panelVerticalAlign }
+              : {}),
+            ...(typeof existingIntro.panelOffsetY === 'number' && Number.isFinite(existingIntro.panelOffsetY)
+              ? { panelOffsetY: existingIntro.panelOffsetY }
+              : {}),
+            ...(typeof existingIntro.panelScale === 'number' && Number.isFinite(existingIntro.panelScale)
+              ? { panelScale: existingIntro.panelScale }
+              : {}),
             ...(existingIntro.storyDirection
               ? { storyDirection: existingIntro.storyDirection }
               : {}),

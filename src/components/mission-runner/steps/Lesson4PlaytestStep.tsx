@@ -70,6 +70,14 @@ type PreviewSessionState =
       device: PlaytestDeviceMode;
       orientation?: PhoneOrientationMode;
       nonce: number;
+    }
+  | {
+      mode: 'adapt';
+      levelIdx: 0;
+      device: PlaytestDeviceMode;
+      orientation?: PhoneOrientationMode;
+      initialScreenPhase: 'menu' | 'intro' | 'level' | 'pause';
+      nonce: number;
     };
 
 function getTestKey(idx: number): 'level1Test' | 'level2Test' | 'level3Test' {
@@ -111,7 +119,6 @@ export function Lesson4PlaytestStep({
   saveStatus = 'saved',
   onSaveProjectNow,
   onUpdateProject,
-  onOpenStartScreenEditor,
 }: Lesson4PlaytestStepProps) {
   const l4 = getLesson4State(project);
   const disp = getRunnerDisplayConfig(project);
@@ -185,11 +192,34 @@ export function Lesson4PlaytestStep({
         runnerGame: {
           ...prev.runnerGame,
           display: {
+            ...(prev.runnerGame.display || {}),
             ...getRunnerDisplayConfig(prev),
             ...patch,
           },
         },
       }));
+    },
+    [onUpdateProject],
+  );
+
+  const selectBgChoiceReason = useCallback(
+    (reasonId: string) => {
+      onUpdateProject((prev) =>
+        withLesson4State(prev, {
+          adaptationBgChoiceReason: reasonId,
+        }),
+      );
+    },
+    [onUpdateProject],
+  );
+
+  const selectTouchChoiceReason = useCallback(
+    (reasonId: string) => {
+      onUpdateProject((prev) =>
+        withLesson4State(prev, {
+          touchChoiceReason: reasonId,
+        }),
+      );
     },
     [onUpdateProject],
   );
@@ -305,10 +335,11 @@ export function Lesson4PlaytestStep({
     sessionWinRecordedRef.current = false;
     sessionFailRecordedRef.current = false;
     setPreviewSession({
-      mode: activePart === 2 ? 'level' : 'full',
+      mode: 'adapt',
       levelIdx: 0,
       device,
       orientation,
+      initialScreenPhase: activePart === 2 ? 'level' : 'menu',
       nonce: Date.now(),
     });
   };
@@ -348,7 +379,7 @@ export function Lesson4PlaytestStep({
 
   const handleEngineSnapshot = useCallback(
     (snap: RunnerEngineSnapshot) => {
-      if (!previewSession) return;
+      if (!previewSession || previewSession.mode === 'adapt') return;
 
       if (previewSession.mode === 'level') {
         const idx = previewSession.levelIdx;
@@ -556,40 +587,64 @@ export function Lesson4PlaytestStep({
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activePart === tab.id;
+          const part2Unlocked = allScreensDone || touchDone || l1Passed;
+          const part3Unlocked = (allScreensDone && touchDone) || l1Passed || fullRunVerified;
+          const isLockedTab =
+            (tab.id === 2 && !part2Unlocked) || (tab.id === 3 && !part3Unlocked);
           return (
             <button
               key={tab.id}
               type="button"
               data-testid={`lesson4-part-tab-${tab.id}`}
+              disabled={isLockedTab}
+              title={
+                isLockedTab
+                  ? tab.id === 2
+                    ? 'Сначала проверь все 3 экрана по очереди'
+                    : 'Сначала проверь экраны и сенсорные кнопки'
+                  : tab.title
+              }
               onClick={() => switchPart(tab.id)}
-              className={`rounded-2xl border-2 px-4 py-3 text-left flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
-                isActive
-                  ? 'border-[#20B5A7] bg-[#EAF8F6] text-[#116E67]'
-                  : tab.done
-                    ? 'border-[#20B5A7]/40 bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7]'
-                    : 'border-[#DFE9E7] bg-white text-[#4C656C] hover:border-[#20B5A7]/60'
+              className={`rounded-2xl border-2 px-4 py-3 text-left flex items-center justify-between gap-2.5 transition-colors ${
+                isLockedTab
+                  ? 'border-[#CFD8D6] bg-[#EAEFEF] text-[#7D9297] opacity-65 cursor-not-allowed'
+                  : isActive
+                    ? 'border-[#20B5A7] bg-[#EAF8F6] text-[#116E67] cursor-pointer'
+                    : tab.done
+                      ? 'border-[#20B5A7]/40 bg-[#F8FBFA] text-[#263D45] hover:border-[#20B5A7] cursor-pointer'
+                      : 'border-[#DFE9E7] bg-white text-[#4C656C] hover:border-[#20B5A7]/60 cursor-pointer'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <div
                   className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                    isActive
-                      ? 'bg-[#20B5A7] text-white'
-                      : tab.done
-                        ? 'bg-[#EAF8F6] text-[#168E86]'
-                        : 'bg-[#F4F8F7] text-[#667D82]'
+                    isLockedTab
+                      ? 'bg-[#DDE5E4] text-[#6B7E83]'
+                      : isActive
+                        ? 'bg-[#20B5A7] text-white'
+                        : tab.done
+                          ? 'bg-[#EAF8F6] text-[#168E86]'
+                          : 'bg-[#F4F8F7] text-[#667D82]'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  {isLockedTab ? <Lock className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
                 </div>
                 <div className="min-w-0">
                   <div className="font-display font-extrabold text-xs sm:text-sm truncate">
                     {tab.title}
                   </div>
-                  <div className="text-[11px] font-semibold opacity-80 truncate">{tab.sub}</div>
+                  <div className="text-[11px] font-semibold opacity-80 truncate">
+                    {isLockedTab
+                      ? tab.id === 2
+                        ? 'Откроется после Части 1'
+                        : 'Откроется после Части 2'
+                      : tab.sub}
+                  </div>
                 </div>
               </div>
-              {tab.done && <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />}
+              {tab.done && !isLockedTab && (
+                <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />
+              )}
             </button>
           );
         })}
@@ -610,15 +665,18 @@ export function Lesson4PlaytestStep({
             part={activePart}
             previewedDevices={previewedDevices}
             confirmedDevices={confirmedDevices}
+            bgChoiceReason={l4.adaptationBgChoiceReason}
+            touchChoiceReason={l4.touchChoiceReason}
             touchLiveTested={l4.touchLiveTested}
             touchTestChecks={l4.touchTestChecks}
             onUpdateDisplay={updateDisplayConfig}
+            onSelectBgChoiceReason={selectBgChoiceReason}
+            onSelectTouchChoiceReason={selectTouchChoiceReason}
             onPreviewDevice={recordPreviewDevice}
             onConfirmDevice={recordConfirmDevice}
             onLaunchDeviceModal={launchDeviceModal}
             onTouchTestAction={recordTouchAction}
             onConfirmTouchConvenient={confirmTouchConvenient}
-            onOpenStartScreenEditor={onOpenStartScreenEditor}
           />
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -637,19 +695,37 @@ export function Lesson4PlaytestStep({
               </span>
             )}
 
-            <button
-              type="button"
-              data-testid={`lesson4-goto-part-${activePart + 1}-btn`}
-              onClick={() => switchPart(activePart === 1 ? 2 : 3)}
-              className="btn-game btn-game-primary min-h-[44px] px-5 py-2 text-xs sm:text-sm inline-flex items-center gap-2"
-            >
-              <span>
-                {activePart === 1
-                  ? 'Перейти к Части 2 · Управление'
-                  : 'Перейти к Части 3 · Прохождение'}
-              </span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            {(() => {
+              const nextPartReady =
+                activePart === 1
+                  ? allScreensDone || touchDone || l1Passed
+                  : (allScreensDone && touchDone) || l1Passed || fullRunVerified;
+              return (
+                <button
+                  type="button"
+                  data-testid={`lesson4-goto-part-${activePart + 1}-btn`}
+                  disabled={!nextPartReady}
+                  onClick={() => switchPart(activePart === 1 ? 2 : 3)}
+                  className={`min-h-[44px] px-5 py-2 rounded-2xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition-colors ${
+                    nextPartReady
+                      ? 'btn-game btn-game-primary cursor-pointer'
+                      : 'bg-[#E2E9E8] text-[#7D9297] border border-[#CFD8D6] cursor-not-allowed'
+                  }`}
+                >
+                  {!nextPartReady && <Lock className="w-4 h-4 shrink-0" />}
+                  <span>
+                    {activePart === 1
+                      ? nextPartReady
+                        ? 'Перейти к Части 2 · Управление'
+                        : 'Сначала проверь все 3 экрана выше'
+                      : nextPartReady
+                        ? 'Перейти к Части 3 · Прохождение'
+                        : 'Сначала проверь сенсорные кнопки выше'}
+                  </span>
+                  {nextPartReady && <ArrowRight className="w-4 h-4" />}
+                </button>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -969,14 +1045,35 @@ export function Lesson4PlaytestStep({
           key={`${previewSession.mode}-${previewSession.levelIdx}-${previewSession.nonce}`}
           project={project}
           activeLevelIndex={previewSession.levelIdx}
-          previewTarget={previewSession.mode === 'full' ? 'menu' : 'level'}
-          autoStartLevel={previewSession.mode === 'level'}
+          previewTarget={
+            previewSession.mode === 'full'
+              ? 'menu'
+              : previewSession.mode === 'adapt' && previewSession.initialScreenPhase === 'level'
+                ? 'level'
+                : previewSession.mode === 'adapt'
+                  ? 'menu'
+                  : 'level'
+          }
+          autoStartLevel={
+            previewSession.mode === 'level' ||
+            (previewSession.mode === 'adapt' && previewSession.initialScreenPhase === 'level')
+          }
           initialDevice={previewSession.device}
           initialOrientation={previewSession.orientation}
+          initialScreenPhase={
+            previewSession.mode === 'adapt' ? previewSession.initialScreenPhase : undefined
+          }
+          enableLayoutEditor={previewSession.mode === 'adapt'}
+          sequentialDeviceLock={previewSession.mode === 'adapt' && activePart === 1}
+          confirmedDevices={confirmedDevices}
+          onConfirmDevice={recordConfirmDevice}
+          onUpdateProject={onUpdateProject}
           title={
             previewSession.mode === 'full'
               ? `Полный тест: ${project.runnerGame.startScreen.title || 'Моя игра'}`
-              : `Проверка: Уровень ${previewSession.levelIdx + 1}`
+              : previewSession.mode === 'adapt'
+                ? `Предпросмотр и макет: ${project.runnerGame.startScreen.title || 'Моя игра'}`
+                : `Проверка: Уровень ${previewSession.levelIdx + 1}`
           }
           onClose={handleClosePreviewModal}
           onEngineSnapshot={handleEngineSnapshot}

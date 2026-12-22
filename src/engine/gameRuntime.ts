@@ -143,6 +143,14 @@ export interface PhysicsDiagnosticsSnapshot {
   }>;
 }
 
+export interface RunnerBgDisplayConfig {
+  bgFit: 'cover-bleed' | 'soft-margin';
+  menuBgScale: number;
+  levelBgScale: number;
+  edgeMarginPct?: number;
+  activeScreenPhase?: 'menu' | 'intro' | 'level' | 'pause';
+}
+
 export interface RunnerEngineInstance {
   startGame: (fromLevelIdx?: number) => void;
   restartCurrentLevel?: () => void;
@@ -153,10 +161,12 @@ export interface RunnerEngineInstance {
   setControl?: (dir: 'left' | 'right', active: boolean) => void;
   respawnAtCheckpoint?: () => void;
   togglePause: () => void;
+  pauseGame?: () => void;
   unlockAudio?: () => void;
   setMusicDucked?: (ducked: boolean) => void;
   setShowHitboxes: (val: boolean) => void;
   setPrototypeMode?: (val: boolean) => void;
+  setBgDisplayConfig?: (nextBgCfg: RunnerBgDisplayConfig) => void;
   getPhysicsDiagnostics?: () => PhysicsDiagnosticsSnapshot;
   updateConfig: (
     nextCfg: RunnerGameConfig,
@@ -184,6 +194,8 @@ function ensureRuntimeLoaded() {
 
 export function createRunnerEngineInstance(options: {
   canvas: HTMLCanvasElement;
+  bgCanvas?: HTMLCanvasElement | null;
+  bgDisplayConfig?: RunnerBgDisplayConfig;
   config: RunnerGameConfig;
   assetUrls: Record<string, string>;
   customAudioData: Record<string, string>;

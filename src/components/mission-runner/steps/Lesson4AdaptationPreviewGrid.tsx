@@ -6,22 +6,26 @@ import {
   CheckCircle2,
   Eye,
   Hand,
-  Maximize2,
+  Lock,
   Monitor,
-  Palette,
-  Play,
-  RotateCw,
+  SlidersHorizontal,
   Smartphone,
-  Sparkles,
   Swords,
   Tablet,
 } from 'lucide-react';
 import {
+  LESSON4_ADAPTATION_BG_REASONS,
+  LESSON4_TOUCH_CHOICE_REASONS,
   LESSON4_TOUCH_SCALE_OPTIONS,
   getRunnerDisplayConfig,
   resolveEffectiveBackgroundFit,
+  resolveEffectiveTouchLayoutForDevice,
 } from '../../../data/lesson4Config';
-import { THEME_PACKS } from '../../../assets/starterLibrary';
+import {
+  THEME_PACKS,
+  resolvePresetAssetDataUrl,
+  resolvePresetAssetDataUrlAsync,
+} from '../../../assets/starterLibrary';
 import type {
   Lesson4ProgressState,
   PlaytestDeviceMode,
@@ -29,9 +33,8 @@ import type {
   RunnerBackgroundFitMode,
   RunnerDisplayConfig,
 } from '../../../types/project';
-import { getProjectDisplayTitle } from '../../../utils/projectStatus';
 import { soundFx } from '../../../utils/soundFx';
-import { AssetBlobImage, SpriteImage } from '../../common/SpriteImage';
+import { AssetBlobImage } from '../../common/SpriteImage';
 import { PlayPreviewStage, type PlayPreviewControlsApi } from '../../game-builder/PlayPreviewStage';
 
 interface Lesson4AdaptationPreviewGridProps {
@@ -39,15 +42,18 @@ interface Lesson4AdaptationPreviewGridProps {
   part: 1 | 2;
   previewedDevices: PlaytestDeviceMode[];
   confirmedDevices: PlaytestDeviceMode[];
+  bgChoiceReason?: string;
+  touchChoiceReason?: string;
   touchLiveTested?: boolean;
   touchTestChecks?: Lesson4ProgressState['touchTestChecks'];
   onUpdateDisplay: (patch: Partial<RunnerDisplayConfig>) => void;
+  onSelectBgChoiceReason?: (reasonId: string) => void;
+  onSelectTouchChoiceReason?: (reasonId: string) => void;
   onPreviewDevice: (device: PlaytestDeviceMode) => void;
   onConfirmDevice: (device: PlaytestDeviceMode) => void;
   onLaunchDeviceModal?: (device: PlaytestDeviceMode, orientation?: 'landscape' | 'portrait') => void;
   onTouchTestAction?: (action: 'move' | 'jump' | 'attack') => void;
   onConfirmTouchConvenient?: () => void;
-  onOpenStartScreenEditor?: () => void;
 }
 
 const DEVICE_CARDS: Array<{
@@ -56,6 +62,7 @@ const DEVICE_CARDS: Array<{
   ratioLabel: string;
   portraitRatioLabel?: string;
   hint: string;
+  checkGoal: string;
   icon: typeof Monitor;
 }> = [
   {
@@ -63,6 +70,7 @@ const DEVICE_CARDS: Array<{
     label: 'Компьютер',
     ratioLabel: '16:9',
     hint: 'Широкий экран для игры с клавиатуры',
+    checkGoal: 'Проверь стартовый экран, описание и уровень на широком экране.',
     icon: Monitor,
   },
   {
@@ -70,7 +78,8 @@ const DEVICE_CARDS: Array<{
     label: 'Планшет',
     ratioLabel: '4:3',
     portraitRatioLabel: '3:4',
-    hint: 'Проверь горизонтальный (4:3) и вертикальный (3:4) виды',
+    hint: 'Экран 4:3 и 3:4 — края по бокам становятся ближе',
+    checkGoal: 'Убедись, что кнопка старта и заголовок не съехали вбок.',
     icon: Tablet,
   },
   {
@@ -78,7 +87,8 @@ const DEVICE_CARDS: Array<{
     label: 'Телефон',
     ratioLabel: '19.5:9',
     portraitRatioLabel: '9:19.5',
-    hint: 'Широкий экран смартфона + сенсорные кнопки',
+    hint: 'Вытянутый экран + сенсорные кнопки',
+    checkGoal: 'Проверь, не упало ли описание вниз и не мешают ли кнопки герою.',
     icon: Smartphone,
   },
 ];
@@ -94,20 +104,43 @@ function ArtworkThumb({
   alt: string;
   className: string;
 }) {
-  if (assetRef.startsWith('blob:')) {
+  const [presetUrl, setPresetUrl] = useState<string>(() =>
+    assetRef.startsWith('preset:') ? resolvePresetAssetDataUrl(assetRef) : assetRef,
+  );
+
+  useEffect(() => {
+    if (!assetRef.startsWith('preset:')) {
+      setPresetUrl(assetRef);
+      return;
+    }
+    let active = true;
+    setPresetUrl(resolvePresetAssetDataUrl(assetRef));
+    resolvePresetAssetDataUrlAsync(assetRef)
+      .then((url) => {
+        if (active && url) setPresetUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [assetRef]);
+
+  if (assetRef.startsWith('blob:') && !assetRef.startsWith('blob:http')) {
     return (
       <AssetBlobImage
         projectId={projectId}
-        assetId={assetRef}
+        assetId={assetRef.slice(5)}
         alt={alt}
         className={className}
       />
     );
   }
+
   return (
-    <SpriteImage
-      spriteKey={assetRef.replace(/^preset:/, '')}
+    <img
+      src={presetUrl || assetRef}
       alt={alt}
+      referrerPolicy="no-referrer"
       className={className}
     />
   );
@@ -118,26 +151,22 @@ export function Lesson4AdaptationPreviewGrid({
   part,
   previewedDevices,
   confirmedDevices,
+  bgChoiceReason = '',
+  touchChoiceReason = '',
   touchLiveTested = false,
   touchTestChecks,
   onUpdateDisplay,
+  onSelectBgChoiceReason,
+  onSelectTouchChoiceReason,
   onPreviewDevice,
   onConfirmDevice,
   onLaunchDeviceModal,
   onTouchTestAction,
   onConfirmTouchConvenient,
-  onOpenStartScreenEditor,
 }: Lesson4AdaptationPreviewGridProps) {
   const disp = getRunnerDisplayConfig(project);
   const [activeDevice, setActiveDevice] = useState<PlaytestDeviceMode>('desktop');
-  const [sceneMode, setSceneMode] = useState<'menu' | 'level'>('menu');
-  const [deviceOrientations, setDeviceOrientations] = useState<
-    Record<'tablet' | 'phone', 'landscape' | 'portrait'>
-  >({
-    tablet: 'landscape',
-    phone: 'landscape',
-  });
-  const [portraitInlineDismissed, setPortraitInlineDismissed] = useState(false);
+  const [bgCompareDevice, setBgCompareDevice] = useState<PlaytestDeviceMode>('phone');
 
   // Part 2 inline multi-touch testing refs & state
   const inlineControlsApiRef = useRef<PlayPreviewControlsApi | null>(null);
@@ -177,19 +206,16 @@ export function Lesson4AdaptationPreviewGrid({
     project.runnerGame.levels?.[0]?.backgroundRef ||
     project.runnerGame.startScreen.backgroundRef ||
     `preset:bg:${themePack.id}`;
-  const comparisonBgRef = sceneMode === 'menu' ? menuBgRef : levelBgRef;
-  const gameTitle = getProjectDisplayTitle(project);
 
-  const activeOrientation =
-    activeDevice === 'desktop' ? 'landscape' : deviceOrientations[activeDevice];
-  const effectiveActiveFit = resolveEffectiveBackgroundFit(disp, activeDevice);
+  const effectiveBgTarget = disp.deviceBackgroundScope === 'per-device' ? bgCompareDevice : activeDevice;
+  const effectiveActiveFit = resolveEffectiveBackgroundFit(disp, effectiveBgTarget);
   const perDeviceMode = disp.deviceBackgroundScope === 'per-device';
 
-  const handleSelectDevice = (deviceId: PlaytestDeviceMode) => {
+  const handleOpenDevicePreview = (deviceId: PlaytestDeviceMode) => {
     soundFx.playClick();
     setActiveDevice(deviceId);
-    setPortraitInlineDismissed(false);
     onPreviewDevice(deviceId);
+    onLaunchDeviceModal?.(deviceId, 'landscape');
   };
 
   const handleSelectBackgroundFit = (mode: RunnerBackgroundFitMode) => {
@@ -199,9 +225,11 @@ export function Lesson4AdaptationPreviewGrid({
       onUpdateDisplay({
         deviceBackgroundFits: {
           ...disp.deviceBackgroundFits,
-          [activeDevice]: mode,
+          [bgCompareDevice]: mode,
         },
-        ...(activeDevice === 'desktop' ? { backgroundFit: mode, startScreenFit: startFit } : {}),
+        ...(bgCompareDevice === 'desktop'
+          ? { backgroundFit: mode, startScreenFit: startFit }
+          : {}),
       });
     } else {
       onUpdateDisplay({
@@ -211,31 +239,6 @@ export function Lesson4AdaptationPreviewGrid({
     }
   };
 
-  const toggleOrientation = (target: 'tablet' | 'phone') => {
-    soundFx.playClick();
-    setPortraitInlineDismissed(false);
-    setDeviceOrientations((prev) => ({
-      ...prev,
-      [target]: prev[target] === 'landscape' ? 'portrait' : 'landscape',
-    }));
-  };
-
-  // Proportional preview container class for Part 1 live game stage
-  const previewFrameContainerStyle: React.CSSProperties =
-    activeDevice === 'desktop'
-      ? { width: '100%', maxWidth: '680px', aspectRatio: '16 / 9' }
-      : activeDevice === 'tablet'
-        ? activeOrientation === 'landscape'
-          ? { width: '100%', maxWidth: '520px', aspectRatio: '4 / 3' }
-          : { width: '100%', maxWidth: '330px', aspectRatio: '3 / 4' }
-        : activeOrientation === 'landscape'
-          ? { width: '100%', maxWidth: '660px', aspectRatio: '19.5 / 9' }
-          : { width: '100%', maxWidth: '250px', aspectRatio: '9 / 19.5' };
-
-  const showPhonePortraitGuard =
-    activeDevice === 'phone' && activeOrientation === 'portrait' && !portraitInlineDismissed;
-
-  // Inline multi-touch handlers for Part 2
   const setInlineMove = (next: 'left' | 'right' | null) => {
     setInlineDir((prev) => {
       if (prev === next) return prev;
@@ -257,70 +260,134 @@ export function Lesson4AdaptationPreviewGrid({
       confirmedDevices.includes('desktop') &&
       confirmedDevices.includes('tablet') &&
       confirmedDevices.includes('phone');
+    const nextSequentialDevice: PlaytestDeviceMode | null = !confirmedDevices.includes('desktop')
+      ? 'desktop'
+      : !confirmedDevices.includes('tablet')
+        ? 'tablet'
+        : !confirmedDevices.includes('phone')
+          ? 'phone'
+          : null;
+    const nextSequentialTitle =
+      nextSequentialDevice === 'desktop'
+        ? 'Шаг 1 из 3: нажми «Открыть предпросмотр» на карточке «Компьютер»'
+        : nextSequentialDevice === 'tablet'
+          ? 'Шаг 2 из 3: теперь открой и проверь «Планшет»'
+          : nextSequentialDevice === 'phone'
+            ? 'Шаг 3 из 3: проверь «Телефон», фон и окно «Пауза»'
+            : 'Все 3 экрана проверены по порядку ✓';
 
     return (
       <div className="space-y-5" data-testid="lesson4-part1-screens">
-        {/* Heading + Subtitle */}
+        {/* Heading + Sequential Task Banner */}
         <div className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-4">
           <div className="space-y-1.5">
             <h2 className="font-display font-extrabold text-xl text-[#263D45]">
-              1. Как твоя игра выглядит на разных экранах?
+              1. Проверь игру по очереди на трёх экранах
             </h2>
             <p className="text-sm text-[#4C656C] leading-relaxed">
-              Открой свою игру на разных экранах. Проверь, хорошо ли виден герой, не обрезалось ли название и не исчезли ли важные части игрового мира.
-            </p>
-            <p className="text-xs text-[#667D82]">
-              Внизу работает симуляция экранов в браузере, чтобы ты заранее увидел границы. На настоящем телефоне дополнительно включаются реальные сенсорные кнопки.
+              Сейчас проходить игру до конца не нужно — твоя задача проверить, <strong>как всё выглядит и удобно ли нажимать кнопки</strong>. Иди строго по шагам: <strong>Компьютер → Планшет → Телефон</strong>. В каждом предпросмотре просмотри 4 экрана: <strong>Старт</strong>, <strong>Описание</strong>, <strong>Уровень</strong> и <strong>Паузу</strong>.
             </p>
           </div>
 
-          {/* 3 Proportional Device Cards */}
+          <div
+            data-testid="lesson4-sequential-guide"
+            className={`rounded-2xl border px-4 py-3 text-xs space-y-2 ${
+              all3Confirmed
+                ? 'bg-[#EAF8F6] border-[#20B5A7]/45 text-[#116E67]'
+                : 'bg-[#F4FBF9] border-[#20B5A7]/35 text-[#263D45]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-extrabold text-[#116E67]">
+                Что делать сейчас: {nextSequentialTitle}
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] font-extrabold">
+                {DEVICE_CARDS.map((stepCard, sIdx) => {
+                  const done = confirmedDevices.includes(stepCard.id);
+                  const current = nextSequentialDevice === stepCard.id;
+                  return (
+                    <span
+                      key={stepCard.id}
+                      className={`px-2 py-0.5 rounded-lg border ${
+                        done
+                          ? 'bg-[#20B5A7] border-[#20B5A7] text-white'
+                          : current
+                            ? 'bg-white border-[#20B5A7] text-[#116E67]'
+                            : 'bg-white/70 border-[#DFE9E7] text-[#80959A]'
+                      }`}
+                    >
+                      {sIdx + 1}. {stepCard.label} {done ? '✓' : ''}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+            <ul className="space-y-0.5 text-[#3D555C] leading-relaxed">
+              <li>• На <strong>Планшете 4:3</strong> и <strong>Телефоне 19.5:9</strong> проверь, не обрезался ли заголовок и помещается ли описание без сползания вниз.</li>
+              <li>• На вкладке <strong>«Старт»</strong> и <strong>«Уровень»</strong> при необходимости увеличь или уменьши фон и открой вкладку <strong>«Пауза»</strong>, чтобы кнопки были не меньше 44px и по ним легко было попасть пальцем.</li>
+              <li>• Подтверди чекбоксы в боковой панели предпросмотра — откроется следующий экран по очереди.</li>
+            </ul>
+          </div>
+
+          {/* 3 Proportional Device Cards — strict sequence Desktop -> Tablet -> Phone */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {DEVICE_CARDS.map((card) => {
+            {DEVICE_CARDS.map((card, cardIdx) => {
               const Icon = card.icon;
               const isSelected = activeDevice === card.id;
               const isPreviewed = previewedDevices.includes(card.id);
               const isConfirmed = confirmedDevices.includes(card.id);
+              const isLockedByOrder =
+                (card.id === 'tablet' && !confirmedDevices.includes('desktop')) ||
+                (card.id === 'phone' && !confirmedDevices.includes('tablet'));
+              const isCurrentStep = nextSequentialDevice === card.id;
               const statusLabel = isConfirmed
                 ? 'Проверено ✓'
-                : isSelected
-                  ? 'Просматривается'
-                  : isPreviewed
-                    ? 'Просмотрено'
-                    : 'Не проверено';
+                : isLockedByOrder
+                  ? `Закрыто · Шаг ${cardIdx + 1}`
+                  : isSelected
+                    ? 'Просматривается'
+                    : isPreviewed
+                      ? 'Просмотрено'
+                      : 'Не проверено';
 
               const cardFit = resolveEffectiveBackgroundFit(disp, card.id);
-              const orientForCard =
-                card.id === 'desktop' ? 'landscape' : deviceOrientations[card.id];
-              const cardRatioText =
-                orientForCard === 'portrait' && card.portraitRatioLabel
-                  ? card.portraitRatioLabel
-                  : card.ratioLabel;
 
               return (
                 <div
                   key={card.id}
                   data-testid={`lesson4-device-card-${card.id}`}
                   className={`rounded-2xl border-2 p-4 flex flex-col justify-between gap-3 transition-colors ${
-                    isSelected
-                      ? 'border-[#20B5A7] bg-[#F2FBF9]'
-                      : isConfirmed
-                        ? 'border-[#20B5A7]/50 bg-[#F8FBFA]'
-                        : 'border-[#DFE9E7] bg-white'
+                    isLockedByOrder
+                      ? 'border-[#CFD8D6] bg-[#EAEFEF] opacity-60 grayscale-[55%]'
+                      : isCurrentStep
+                        ? 'border-[#20B5A7] bg-[#F2FBF9] shadow-[0_6px_20px_rgba(32,181,167,0.14)]'
+                        : isConfirmed
+                          ? 'border-[#20B5A7]/50 bg-[#F8FBFA]'
+                          : 'border-[#DFE9E7] bg-white'
                   }`}
                 >
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-8 h-8 rounded-xl bg-[#EAF8F6] text-[#168E86] flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
+                        <div
+                          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                            isLockedByOrder
+                              ? 'bg-[#DDE5E4] text-[#7D9297]'
+                              : 'bg-[#EAF8F6] text-[#168E86]'
+                          }`}
+                        >
+                          {isLockedByOrder ? (
+                            <Lock className="w-4 h-4 text-[#6B7E83]" />
+                          ) : (
+                            <Icon className="w-4 h-4" />
+                          )}
                         </div>
                         <div className="min-w-0">
                           <div className="font-display font-extrabold text-sm text-[#263D45] truncate">
-                            {card.label}
+                            {cardIdx + 1}. {card.label}
                           </div>
                           <div className="text-[11px] font-bold text-[#667D82]">
-                            Экран {cardRatioText} ·{' '}
+                            Экран {card.ratioLabel} ·{' '}
                             {cardFit === 'soft-margin' ? 'Весь фон' : 'На весь экран'}
                           </div>
                         </div>
@@ -330,9 +397,11 @@ export function Lesson4AdaptationPreviewGrid({
                         className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold shrink-0 ${
                           isConfirmed
                             ? 'bg-[#EAF8F6] text-[#116E67] border border-[#20B5A7]/45'
-                            : isSelected || isPreviewed
-                              ? 'bg-[#FFF9E8] text-[#8B5E00] border border-[#F3C54A]/65'
-                              : 'bg-[#F4F8F7] text-[#667D82] border border-[#DFE9E7]'
+                            : isLockedByOrder
+                              ? 'bg-[#DDE5E4] text-[#6B7E83] border border-[#C6D1CF]'
+                              : isCurrentStep || isSelected || isPreviewed
+                                ? 'bg-[#FFF9E8] text-[#8B5E00] border border-[#F3C54A]/65'
+                                : 'bg-[#F4F8F7] text-[#667D82] border border-[#DFE9E7]'
                         }`}
                       >
                         {statusLabel}
@@ -340,18 +409,18 @@ export function Lesson4AdaptationPreviewGrid({
                     </div>
 
                     {/* Proportional Visual Silhouette */}
-                    <div className="h-20 rounded-xl bg-[#102027] flex items-center justify-center p-2.5 overflow-hidden">
+                    <div
+                      className={`h-20 rounded-xl bg-[#102027] flex items-center justify-center p-2.5 overflow-hidden ${
+                        isLockedByOrder ? 'opacity-50' : ''
+                      }`}
+                    >
                       <div
                         className={`relative rounded-lg border border-white/25 overflow-hidden flex items-center justify-center bg-[#182E38] ${
                           card.id === 'desktop'
                             ? 'w-[106px] h-[60px]'
                             : card.id === 'tablet'
-                              ? orientForCard === 'landscape'
-                                ? 'w-[80px] h-[60px]'
-                                : 'w-[45px] h-[60px]'
-                              : orientForCard === 'landscape'
-                                ? 'w-[126px] h-[58px]'
-                                : 'w-[30px] h-[64px]'
+                              ? 'w-[80px] h-[60px]'
+                              : 'w-[126px] h-[58px]'
                         }`}
                       >
                         <ArtworkThumb
@@ -365,49 +434,81 @@ export function Lesson4AdaptationPreviewGrid({
                       </div>
                     </div>
 
-                    <p className="text-xs text-[#4C656C] leading-snug">{card.hint}</p>
+                    <p className="text-xs text-[#263D45] font-semibold leading-snug">
+                      {card.checkGoal}
+                    </p>
                   </div>
 
                   <div className="space-y-2">
                     <button
                       type="button"
                       data-testid={`lesson4-preview-${card.id}-btn`}
-                      onClick={() => handleSelectDevice(card.id)}
-                      className={`w-full min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-[#263D45] text-white'
-                          : 'bg-[#20B5A7] hover:bg-[#19998D] text-white'
+                      disabled={isLockedByOrder}
+                      onClick={() => handleOpenDevicePreview(card.id)}
+                      className={`w-full min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        isLockedByOrder
+                          ? 'bg-[#E7EFED] text-[#82979C] cursor-not-allowed'
+                          : isCurrentStep
+                            ? 'bg-[#20B5A7] hover:bg-[#19998D] text-white cursor-pointer shadow-sm'
+                            : isSelected
+                              ? 'bg-[#263D45] hover:bg-[#192B31] text-white cursor-pointer'
+                              : 'bg-[#20B5A7] hover:bg-[#19998D] text-white cursor-pointer'
                       }`}
                     >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Открыть предпросмотр</span>
+                      {isLockedByOrder ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>
+                            {card.id === 'tablet'
+                              ? 'Сначала проверь «Компьютер»'
+                              : 'Сначала проверь «Планшет»'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>
+                            {isCurrentStep ? 'Открыть и проверить сейчас' : 'Открыть предпросмотр'}
+                          </span>
+                        </>
+                      )}
                     </button>
 
-                    <button
-                      type="button"
-                      data-testid={`lesson4-confirm-${card.id}-btn`}
-                      disabled={!isPreviewed && !isConfirmed}
-                      onClick={() => {
-                        soundFx.playSuccess();
-                        onConfirmDevice(card.id);
-                      }}
-                      className={`w-full min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                        isConfirmed
-                          ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] cursor-default'
-                          : isPreviewed
-                            ? 'bg-white hover:bg-[#EAF8F6] border-[#20B5A7]/60 text-[#116E67] cursor-pointer'
-                            : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#9EB2B6] cursor-not-allowed'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>
-                        {isConfirmed
-                          ? 'Экран проверен ✓'
-                          : isPreviewed
-                            ? 'Подтвердить: всё видно хорошо'
-                            : 'Сначала открой предпросмотр'}
-                      </span>
-                    </button>
+                    {isLockedByOrder ? (
+                      <div
+                        data-testid={`lesson4-confirm-${card.id}-locked`}
+                        className="w-full min-h-[36px] px-3 py-1.5 rounded-xl border border-[#CFD8D6] bg-[#DDE5E4] text-[#6B7E83] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-not-allowed"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Откроется после шага {cardIdx}</span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`lesson4-confirm-${card.id}-btn`}
+                        disabled={!isPreviewed && !isConfirmed}
+                        onClick={() => {
+                          soundFx.playSuccess();
+                          onConfirmDevice(card.id);
+                        }}
+                        className={`w-full min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                          isConfirmed
+                            ? 'bg-[#EAF8F6] border-[#20B5A7] text-[#116E67] cursor-default'
+                            : isPreviewed
+                              ? 'bg-white hover:bg-[#EAF8F6] border-[#20B5A7]/60 text-[#116E67] cursor-pointer'
+                              : 'bg-[#F4F8F7] border-[#DFE9E7] text-[#9EB2B6] cursor-not-allowed'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {isConfirmed
+                            ? 'Экран проверен ✓'
+                            : isPreviewed
+                              ? 'Подтвердить: всё видно хорошо'
+                              : 'Откроется после предпросмотра'}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -417,144 +518,12 @@ export function Lesson4AdaptationPreviewGrid({
           {all3Confirmed && (
             <div className="rounded-2xl bg-[#EAF8F6] border border-[#20B5A7]/40 px-4 py-2.5 flex items-center gap-2 text-xs font-extrabold text-[#116E67]">
               <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />
-              <span>Все три экрана проверены — переходи ко второй части или проверь настройки фона ниже.</span>
+              <span>Все три экрана проверены — выбери настройку фона ниже и переходи ко второй части.</span>
             </div>
           )}
         </div>
 
-        {/* Live Real-Game Adaptive Preview Frame */}
-        <div
-          data-testid="lesson4-live-device-stage"
-          className="rounded-3xl bg-[#0E1C22] border border-[#253C46] p-4 sm:p-5 space-y-3 text-white"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-extrabold text-[#7AE4D9] uppercase tracking-wider">
-                Живой предпросмотр ·{' '}
-                {DEVICE_CARDS.find((d) => d.id === activeDevice)?.label}
-              </span>
-              {activeDevice !== 'desktop' && (
-                <button
-                  type="button"
-                  data-testid="lesson4-toggle-orientation-btn"
-                  onClick={() => toggleOrientation(activeDevice)}
-                  className="min-h-[32px] px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCw className="w-3.5 h-3.5" />
-                  <span>
-                    {activeDevice === 'tablet'
-                      ? activeOrientation === 'landscape'
-                        ? '4:3 (горизонтально)'
-                        : '3:4 (вертикально)'
-                      : activeOrientation === 'landscape'
-                        ? '19.5:9 (горизонтально)'
-                        : '9:19.5 (вертикально)'}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-xl bg-white/10 p-0.5 border border-white/15">
-                <button
-                  type="button"
-                  data-testid="lesson4-scene-menu-btn"
-                  onClick={() => {
-                    soundFx.playClick();
-                    setSceneMode('menu');
-                  }}
-                  className={`min-h-[30px] px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer ${
-                    sceneMode === 'menu' ? 'bg-[#20B5A7] text-white' : 'text-white/75 hover:text-white'
-                  }`}
-                >
-                  Стартовая заставка
-                </button>
-                <button
-                  type="button"
-                  data-testid="lesson4-scene-level-btn"
-                  onClick={() => {
-                    soundFx.playClick();
-                    setSceneMode('level');
-                  }}
-                  className={`min-h-[30px] px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer ${
-                    sceneMode === 'level' ? 'bg-[#20B5A7] text-white' : 'text-white/75 hover:text-white'
-                  }`}
-                >
-                  Уровень
-                </button>
-              </div>
-
-              {onLaunchDeviceModal && (
-                <button
-                  type="button"
-                  data-testid="lesson4-open-device-fullscreen-btn"
-                  onClick={() => onLaunchDeviceModal(activeDevice, activeOrientation)}
-                  className="min-h-[32px] px-3 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Открыть крупно</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex justify-center items-center py-2">
-            <div
-              data-testid={`lesson4-preview-frame-${activeDevice}`}
-              style={previewFrameContainerStyle}
-              className="relative rounded-2xl overflow-hidden border-[3px] border-[#425863] bg-[#091318] shadow-2xl transition-all duration-200"
-            >
-              {showPhonePortraitGuard ? (
-                <div
-                  data-testid="lesson4-portrait-rotate-guard"
-                  className="absolute inset-0 z-20 bg-[#102028] flex flex-col items-center justify-center p-5 text-center gap-3"
-                >
-                  <RotateCw className="w-8 h-8 text-[#4EE1D2]" />
-                  <div className="font-display font-extrabold text-sm leading-snug">
-                    Поверни телефон горизонтально, чтобы играть
-                  </div>
-                  <p className="text-[11px] text-white/75 leading-relaxed">
-                    В вертикальном положении широкий уровень 16:9 не растягивается, а ждёт горизонтального поворота.
-                  </p>
-                  <div className="flex flex-col gap-1.5 w-full">
-                    <button
-                      type="button"
-                      onClick={() => toggleOrientation('phone')}
-                      className="min-h-[36px] px-3 rounded-xl bg-[#20B5A7] text-white text-xs font-extrabold cursor-pointer"
-                    >
-                      Повернуть 19.5:9
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPortraitInlineDismissed(true)}
-                      className="min-h-[32px] px-3 rounded-xl bg-white/10 text-white/85 text-[11px] font-bold cursor-pointer"
-                    >
-                      Посмотреть вертикально
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <PlayPreviewStage
-                  key={`${activeDevice}-${sceneMode}-${activeOrientation}`}
-                  project={project}
-                  activeLevelIndex={0}
-                  previewTarget={sceneMode}
-                  autoStartLevel={sceneMode === 'level'}
-                  allowDebugToggles={false}
-                  defaultShowSafeZones={false}
-                  fillContainer={true}
-                  deviceMode={activeDevice}
-                  hideToolbarControls={true}
-                  hideBottomControls={true}
-                  suppressPortraitOverlay={true}
-                  standaloneFullscreen={false}
-                />
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Side-by-Side Visual Comparison: Option A vs Option B using Student's REAL Artwork */}
+        {/* Comparison: How Background Adapts (+ Pros / - Cons + Student Choice Reflection) */}
         <div className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -562,7 +531,7 @@ export function Lesson4AdaptationPreviewGrid({
                 Как показывать фон, если экран другой формы?
               </h3>
               <p className="text-xs text-[#4C656C] mt-0.5">
-                Эта настройка меняет только фон по краям — размер героя, платформы и физика остаются одинаковыми.
+                Размер героя и платформ не меняется. Поменяться могут только края картинки — сравни плюсы и минусы двух способов:
               </p>
             </div>
             <div className="inline-flex rounded-xl bg-[#F4F8F7] border border-[#DFE9E7] p-0.5">
@@ -590,13 +559,33 @@ export function Lesson4AdaptationPreviewGrid({
                   perDeviceMode ? 'bg-[#20B5A7] text-white' : 'text-[#4C656C] hover:text-[#263D45]'
                 }`}
               >
-                Отдельно для {DEVICE_CARDS.find((d) => d.id === activeDevice)?.label}
+                Отдельно по экранам
               </button>
             </div>
           </div>
 
+          {perDeviceMode && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-bold text-[#4C656C]">Настраиваю сейчас для:</span>
+              {DEVICE_CARDS.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => setBgCompareDevice(d.id)}
+                  className={`px-3 py-1 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                    bgCompareDevice === d.id
+                      ? 'bg-[#263D45] border-[#263D45] text-white'
+                      : 'bg-[#F8FBFA] border-[#DFE9E7] text-[#4C656C]'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Вариант А — Заполнить экран */}
+            {/* Option A — Fill Entire Screen */}
             <button
               type="button"
               data-testid="lesson4-bgfit-cover"
@@ -609,7 +598,7 @@ export function Lesson4AdaptationPreviewGrid({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-display font-extrabold text-sm text-[#263D45]">
-                  Вариант А. Заполнить экран
+                  Вариант А. Заполнить весь экран
                 </span>
                 {effectiveActiveFit === 'cover-bleed' && (
                   <span className="px-2 py-0.5 rounded-lg bg-[#20B5A7] text-white text-[11px] font-extrabold">
@@ -621,18 +610,23 @@ export function Lesson4AdaptationPreviewGrid({
               <div className="aspect-[19.5/9] w-full rounded-xl overflow-hidden border border-[#253C46]/25 bg-[#102028] relative">
                 <ArtworkThumb
                   projectId={project.projectId}
-                  assetRef={comparisonBgRef}
+                  assetRef={menuBgRef}
                   alt="Вариант А — заполнить экран"
                   className="w-full h-full object-cover object-center"
                 />
               </div>
 
-              <p className="text-xs text-[#3D555C] leading-relaxed">
-                Фон занимает всю площадь экрана. Если пропорции не совпадают, часть фоновой картинки может скрыться по краям.
-              </p>
+              <div className="space-y-1 text-xs leading-relaxed">
+                <p className="text-[#116E67] font-bold">
+                  + Плюс: картинка на весь экран без рамок по краям, как в настоящих мобильных играх.
+                </p>
+                <p className="text-[#9B4D2B]">
+                  − Минус: часть фона сбоку или сверху обрезается — лучше сдвинуть текст и кнопку ближе к центру.
+                </p>
+              </div>
             </button>
 
-            {/* Вариант Б — Показать весь фон */}
+            {/* Option B — Show Full Artwork */}
             <button
               type="button"
               data-testid="lesson4-bgfit-soft"
@@ -645,7 +639,7 @@ export function Lesson4AdaptationPreviewGrid({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-display font-extrabold text-sm text-[#263D45]">
-                  Вариант Б. Показать весь фон
+                  Вариант Б. Показать весь фон целиком
                 </span>
                 {effectiveActiveFit === 'soft-margin' && (
                   <span className="px-2 py-0.5 rounded-lg bg-[#20B5A7] text-white text-[11px] font-extrabold">
@@ -662,74 +656,61 @@ export function Lesson4AdaptationPreviewGrid({
               >
                 <ArtworkThumb
                   projectId={project.projectId}
-                  assetRef={comparisonBgRef}
+                  assetRef={menuBgRef}
                   alt=""
                   className="absolute inset-0 w-full h-full object-cover scale-150 blur-xl opacity-75 pointer-events-none"
                 />
                 <div className="relative z-10 h-full aspect-video rounded-md overflow-hidden border border-white/30 shadow-md">
                   <ArtworkThumb
                     projectId={project.projectId}
-                    assetRef={comparisonBgRef}
+                    assetRef={menuBgRef}
                     alt="Вариант Б — показать весь фон"
                     className="w-full h-full object-contain"
                   />
                 </div>
               </div>
 
-              <p className="text-xs text-[#3D555C] leading-relaxed">
-                Вся картинка остаётся видимой. Если экран шире или выше изображения, свободное пространство заполняется подходящим фоном без чёрных полос.
-              </p>
-            </button>
-          </div>
-        </div>
-
-        {/* Start Screen Card */}
-        <div
-          data-testid="lesson4-startscreen-card"
-          className="rounded-3xl bg-[#F8FBFA] border border-[#DFE9E7] p-5 flex flex-wrap items-center justify-between gap-4"
-        >
-          <div className="flex items-center gap-4 min-w-[240px] flex-1">
-            <div className="w-28 aspect-video rounded-xl overflow-hidden border border-[#DFE9E7] bg-[#14252C] relative shrink-0 flex items-center justify-center">
-              <ArtworkThumb
-                projectId={project.projectId}
-                assetRef={menuBgRef}
-                alt={gameTitle}
-                className="w-full h-full object-cover"
-              />
-              <ArtworkThumb
-                projectId={project.projectId}
-                assetRef={heroSpriteRef}
-                alt="Герой"
-                className="absolute bottom-1 w-8 h-8 object-contain drop-shadow"
-              />
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#168E86]">
-                <Palette className="w-3.5 h-3.5" />
-                <span>Стартовый экран · {gameTitle}</span>
+              <div className="space-y-1 text-xs leading-relaxed">
+                <p className="text-[#116E67] font-bold">
+                  + Плюс: видна абсолютно вся заставка до последних деталей, ничего не срежется.
+                </p>
+                <p className="text-[#9B4D2B]">
+                  − Минус: по бокам или сверху появляется мягкая размытая рамка вокруг сцены.
+                </p>
               </div>
-              <h3 className="font-display font-extrabold text-base sm:text-lg text-[#263D45]">
-                Проверь главное меню
-              </h3>
-              <p className="text-xs sm:text-sm text-[#4C656C] leading-relaxed">
-                Посмотри, хорошо ли расположены название игры, герой и кнопка PLAY
-              </p>
-            </div>
+            </button>
           </div>
 
-          {onOpenStartScreenEditor && (
-            <button
-              type="button"
-              data-testid="lesson4-edit-start-screen-btn"
-              onClick={() => {
-                soundFx.playClick();
-                onOpenStartScreenEditor();
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-[#EAF8F6] border border-[#20B5A7]/50 text-[#116E67] text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 text-[#20B5A7]" />
-              <span>Изменить стартовую заставку</span>
-            </button>
+          {/* Designer Choice Question */}
+          {onSelectBgChoiceReason && (
+            <div className="pt-2 border-t border-[#DFE9E7] space-y-2.5" data-testid="lesson4-bg-choice-question">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
+                Выбери, что больше подходит по твоему выбору
+              </div>
+              <div className="grid grid-cols-1 gap-2">
+                {LESSON4_ADAPTATION_BG_REASONS.map((reason) => {
+                  const chosen = bgChoiceReason === reason.id;
+                  return (
+                    <button
+                      key={reason.id}
+                      type="button"
+                      onClick={() => {
+                        soundFx.playClick();
+                        onSelectBgChoiceReason(reason.id);
+                      }}
+                      className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        chosen
+                          ? 'border-[#20B5A7] bg-[#EAF8F6] text-[#116E67]'
+                          : 'border-[#DFE9E7] bg-[#F8FBFA] text-[#3D555C] hover:border-[#20B5A7]/50'
+                      }`}
+                    >
+                      <span>{reason.label}</span>
+                      {chosen && <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -742,21 +723,41 @@ export function Lesson4AdaptationPreviewGrid({
   const attackedDone = Boolean(touchTestChecks?.attacked);
   const convenientDone = Boolean(touchLiveTested && touchTestChecks?.convenient);
   const touchButtonsTestedEnough = movedDone && jumpedDone && (!hasAttack || attackedDone);
-  const touchScaleVal = disp.touchButtonScale === 'large' ? 1.18 : 1;
+  const effectivePhoneTouch = resolveEffectiveTouchLayoutForDevice(project.runnerGame.display, 'phone');
+  const touchScaleVal =
+    effectivePhoneTouch.touchButtonScale === 'large'
+      ? 1.18
+      : effectivePhoneTouch.touchButtonScale === 'compact'
+        ? 0.92
+        : 1;
 
   return (
     <div className="space-y-5" data-testid="lesson4-part2-controls">
       <div className="rounded-3xl bg-white border border-[#DFE9E7] p-5 space-y-5">
-        <div className="space-y-1.5">
-          <h2 className="font-display font-extrabold text-xl text-[#263D45]">
-            2. Проверь управление на телефоне и планшете
-          </h2>
-          <p className="text-sm text-[#4C656C] leading-relaxed">
-            На компьютере герой управляется клавиатурой, а на телефоне или планшете — касанием экрана. Проверь, удобно ли нажимать кнопки и не закрывают ли они игровую сцену.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1.5 max-w-2xl">
+            <h2 className="font-display font-extrabold text-xl text-[#263D45]">
+              2. Проверь сенсорные кнопки для телефона и планшета
+            </h2>
+            <p className="text-sm text-[#4C656C] leading-relaxed">
+              На телефоне игрок управляет большими пальцами. Реши сам(а), с какой стороны удобнее бегать и какого размера должны быть кнопки, чтобы точно попадать и не закрывать героя.
+            </p>
+          </div>
+
+          {onLaunchDeviceModal && (
+            <button
+              type="button"
+              data-testid="lesson4-open-touch-test-btn"
+              onClick={() => onLaunchDeviceModal('phone', 'landscape')}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#263D45] hover:bg-[#192B31] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-[#7AE4D9]" />
+              <span>Крупный макет: подвинуть кнопки</span>
+            </button>
+          )}
         </div>
 
-        {/* 2 Visual Diagram Cards for Button Side */}
+        {/* 2 Visual Diagram Cards for Button Side with Pros / Cons */}
         <div className="space-y-2.5">
           <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
             Выбери расположение кнопок
@@ -818,6 +819,15 @@ export function Lesson4AdaptationPreviewGrid({
                   </div>
                 </div>
               </div>
+
+              <div className="space-y-0.5 text-xs">
+                <p className="text-[#116E67] font-bold">
+                  + Плюс: привычно как на джойстике и в большинстве мобильных игр.
+                </p>
+                <p className="text-[#667D82]">
+                  − Минус: тем, кто привык рулить правой рукой, сначала может быть непривычно.
+                </p>
+              </div>
             </button>
 
             {/* Option B: Right movement, Left actions */}
@@ -876,6 +886,15 @@ export function Lesson4AdaptationPreviewGrid({
                   </div>
                 </div>
               </div>
+
+              <div className="space-y-0.5 text-xs">
+                <p className="text-[#116E67] font-bold">
+                  + Плюс: удобно тем, кому легче рулить правой рукой и прыгать левой.
+                </p>
+                <p className="text-[#667D82]">
+                  − Минус: отличается от классического геймпада, игрокам понадобится секунда, чтобы привыкнуть.
+                </p>
+              </div>
             </button>
           </div>
         </div>
@@ -915,12 +934,47 @@ export function Lesson4AdaptationPreviewGrid({
               );
             })}
           </div>
+          <p className="text-xs text-[#667D82]">
+            Критический минимум сенсорной кнопки — 44px: меньше делать нельзя, иначе на телефоне и планшете игрок будет промахиваться пальцем.
+          </p>
           {!hasAttack && (
             <p className="text-xs text-[#667D82]" data-testid="lesson4-no-attack-note">
               У твоего героя сейчас нет атаки — кнопка удара скрыта, чтобы не занимать экран.
             </p>
           )}
         </div>
+
+        {/* Designer Choice Question */}
+        {onSelectTouchChoiceReason && (
+          <div className="pt-2 border-t border-[#DFE9E7] space-y-2.5" data-testid="lesson4-touch-choice-question">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#168E86]">
+              Выбери, что больше подходит по твоему выбору
+            </div>
+            <div className="grid grid-cols-1 gap-2">
+              {LESSON4_TOUCH_CHOICE_REASONS.map((reason) => {
+                const chosen = touchChoiceReason === reason.id;
+                return (
+                  <button
+                    key={reason.id}
+                    type="button"
+                    onClick={() => {
+                      soundFx.playClick();
+                      onSelectTouchChoiceReason(reason.id);
+                    }}
+                    className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      chosen
+                        ? 'border-[#20B5A7] bg-[#EAF8F6] text-[#116E67]'
+                        : 'border-[#DFE9E7] bg-[#F8FBFA] text-[#3D555C] hover:border-[#20B5A7]/50'
+                    }`}
+                  >
+                    <span>{reason.label}</span>
+                    {chosen && <CheckCircle2 className="w-4 h-4 text-[#20B5A7] shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Interactive Live Multi-Touch Sandbox on Real Game */}
@@ -932,23 +986,12 @@ export function Lesson4AdaptationPreviewGrid({
           <div>
             <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#4EE1D2] uppercase tracking-wider">
               <Hand className="w-3.5 h-3.5" />
-              <span>Живой тест сенсорных кнопок</span>
+              <span>Проверь кнопки в деле</span>
             </div>
             <p className="text-xs text-white/80 mt-0.5">
-              Нажимай кнопки прямо на экране ниже — можно удерживать движение и одновременно прыгать!
+              Нажми движение и прыжок прямо на экране ниже — или открой крупный макет, чтобы точно сдвинуть отступы кнопок.
             </p>
           </div>
-          {onLaunchDeviceModal && (
-            <button
-              type="button"
-              data-testid="lesson4-open-touch-test-btn"
-              onClick={() => onLaunchDeviceModal('phone', 'landscape')}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Smartphone className="w-3.5 h-3.5 text-[#4EE1D2]" />
-              <span>Открыть на макете телефона</span>
-            </button>
-          )}
         </div>
 
         <div className="flex justify-center">
@@ -970,12 +1013,17 @@ export function Lesson4AdaptationPreviewGrid({
               }}
             />
 
-            {/* Live Overlaid Multi-Touch Controls matching chosen layout & scale */}
+            {/* Live Overlaid Multi-Touch Controls matching chosen layout, scale & offsets */}
             <div
               data-testid="inline-touch-pad-test"
-              className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-5 pb-4 flex items-end justify-between"
+              style={{
+                paddingLeft: `${effectivePhoneTouch.touchButtonSidePx}px`,
+                paddingRight: `${effectivePhoneTouch.touchButtonSidePx}px`,
+                paddingBottom: `${effectivePhoneTouch.touchButtonBottomPx}px`,
+              }}
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end justify-between"
             >
-              {disp.touchMoveSide === 'right' ? (
+              {effectivePhoneTouch.touchMoveSide === 'right' ? (
                 <>
                   <div
                     className="flex items-end gap-2.5 origin-bottom-left"

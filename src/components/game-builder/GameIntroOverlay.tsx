@@ -5,8 +5,9 @@ import {
   resolvePresetAssetDataUrlAsync,
 } from '../../assets/starterLibrary';
 import { introVoice, type IntroVoicePlaybackState } from '../../audio/introVoiceEngine';
+import { resolveEffectiveIntroLayoutForDevice } from '../../data/lesson4Config';
 import { LOGICAL_STAGE_HEIGHT, LOGICAL_STAGE_WIDTH } from '../../engine/startScreenLayout';
-import type { Project } from '../../types/project';
+import type { PlaytestDeviceMode, Project, RunnerBackgroundFitMode } from '../../types/project';
 import { resolveGameIntroVisualStyle } from '../../utils/gameIntroTheme';
 import { sanitizeIntroStoryText } from '../../utils/heroPromptBuilder';
 import { AssetBlobImage, SpriteImage } from '../common/SpriteImage';
@@ -17,6 +18,13 @@ interface GameIntroOverlayProps {
   text?: string;
   backgroundRef?: string;
   stageScale?: number;
+  cropXLogical?: number;
+  cropYLogical?: number;
+  deviceMode?: PlaytestDeviceMode;
+  bgScale?: number;
+  bgFit?: RunnerBackgroundFitMode;
+  edgeMarginPct?: number;
+  hideInternalBackdrop?: boolean;
   audioUrlMap?: Record<string, string>;
   voicePreviewEnabled?: boolean;
   onStartAdventure: () => void;
@@ -24,14 +32,20 @@ interface GameIntroOverlayProps {
   testId?: string;
 }
 
-function IntroBackdropLayer({
+export function IntroBackdropLayer({
   projectId,
   bgRef,
   preloadedBlobUrl,
+  bgScale = 1,
+  bgFit = 'cover-bleed',
+  edgeMarginPct = 2,
 }: {
   projectId: string;
   bgRef: string;
   preloadedBlobUrl?: string;
+  bgScale?: number;
+  bgFit?: RunnerBackgroundFitMode;
+  edgeMarginPct?: number;
 }) {
   const [presetUrl, setPresetUrl] = useState<string>(() =>
     bgRef.startsWith('preset:') ? resolvePresetAssetDataUrl(bgRef) : '',
@@ -53,45 +67,79 @@ function IntroBackdropLayer({
     };
   }, [bgRef]);
 
-  if (preloadedBlobUrl) {
-    return (
-      <img
-        src={preloadedBlobUrl}
-        alt="Фон вступления игры"
-        referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover object-center"
-      />
-    );
-  }
+  const safeScale = Math.max(0.75, Math.min(1.4, Number(bgScale || 1)));
+  const isSoftMargin = bgFit === 'soft-margin';
+  const safeMargin = isSoftMargin ? Math.max(1, Math.min(5, edgeMarginPct)) : 0;
 
-  if (bgRef.startsWith('blob:')) {
+  const renderImgNode = (extraClass = '', isBlur = false) => {
+    if (preloadedBlobUrl) {
+      return (
+        <img
+          src={preloadedBlobUrl}
+          alt={isBlur ? '' : 'Фон вступления игры'}
+          aria-hidden={isBlur || undefined}
+          referrerPolicy="no-referrer"
+          className={`absolute inset-0 w-full h-full object-cover object-center ${extraClass}`}
+        />
+      );
+    }
+    if (bgRef.startsWith('blob:')) {
+      return (
+        <AssetBlobImage
+          projectId={projectId}
+          assetId={bgRef.slice(5)}
+          alt={isBlur ? '' : 'Фон вступления игры'}
+          className={`absolute inset-0 w-full h-full object-cover object-center ${extraClass}`}
+        />
+      );
+    }
+    if (presetUrl) {
+      return (
+        <img
+          src={presetUrl}
+          alt={isBlur ? '' : 'Фон вступления игры'}
+          aria-hidden={isBlur || undefined}
+          referrerPolicy="no-referrer"
+          className={`absolute inset-0 w-full h-full object-cover object-center ${extraClass}`}
+        />
+      );
+    }
     return (
-      <AssetBlobImage
-        projectId={projectId}
-        assetId={bgRef.slice(5)}
-        alt="Фон вступления игры"
-        className="absolute inset-0 w-full h-full object-cover object-center"
+      <SpriteImage
+        spriteKey="world-forest"
+        alt={isBlur ? '' : 'Фон вступления игры'}
+        className={`absolute inset-0 w-full h-full object-cover object-center ${extraClass}`}
       />
     );
-  }
-
-  if (presetUrl) {
-    return (
-      <img
-        src={presetUrl}
-        alt="Фон вступления игры"
-        referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover object-center"
-      />
-    );
-  }
+  };
 
   return (
-    <SpriteImage
-      spriteKey="world-forest"
-      alt="Фон вступления игры"
-      className="absolute inset-0 w-full h-full object-cover object-center"
-    />
+    <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#091318]">
+      {(isSoftMargin || safeScale < 1) && (
+        <div aria-hidden="true" className="absolute inset-0 overflow-hidden">
+          {renderImgNode('scale-125 blur-2xl opacity-65 saturate-110', true)}
+          <div className="absolute inset-0 bg-[#091318]/30" />
+        </div>
+      )}
+      <div
+        className="absolute inset-0 flex items-center justify-center overflow-hidden"
+        style={isSoftMargin ? { padding: `${safeMargin}%` } : undefined}
+      >
+        <div
+          className={
+            isSoftMargin
+              ? 'relative aspect-video max-w-full max-h-full w-full overflow-hidden rounded-[10px] border border-white/20 shadow-[0_10px_28px_rgba(0,0,0,0.35)]'
+              : 'relative w-full h-full overflow-hidden'
+          }
+          style={{
+            transform: safeScale !== 1 ? `scale(${safeScale})` : undefined,
+            transformOrigin: 'center center',
+          }}
+        >
+          {renderImgNode()}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -101,6 +149,13 @@ export function GameIntroOverlay({
   text,
   backgroundRef,
   stageScale: propStageScale,
+  cropXLogical = 0,
+  cropYLogical = 0,
+  deviceMode,
+  bgScale = 1,
+  bgFit = 'cover-bleed',
+  edgeMarginPct = 2,
+  hideInternalBackdrop = false,
   audioUrlMap,
   voicePreviewEnabled = true,
   onStartAdventure,
@@ -126,10 +181,8 @@ export function GameIntroOverlay({
   const resolvedStoryThemeId =
     intro?.storyThemeId ||
     project.missions?.['mission-03']?.lesson3?.storyThemeId;
-  const resolvedPanelPosition =
-    intro?.panelPosition ||
-    project.missions?.['mission-03']?.lesson3?.storyPanelPosition ||
-    'center';
+  const effectiveLayout = resolveEffectiveIntroLayoutForDevice(project, deviceMode);
+  const resolvedPanelPosition = effectiveLayout.panelPosition;
 
   const visual = resolveGameIntroVisualStyle(
     cfg.uiConfig,
@@ -319,8 +372,12 @@ export function GameIntroOverlay({
       ? propStageScale
       : measuredScale;
 
-  // Adaptive logical typography inside 960x540 space so stories fit cleanly with zero internal scrollbars
-  const isLeftPanel = visual.panelPosition === 'left';
+  // Adaptive logical typography inside 960x540 space clamped strictly to visible cropped viewport
+  const safeCropX = Math.max(0, Math.min(200, Math.round(cropXLogical || 0)));
+  const safeCropY = Math.max(0, Math.min(180, Math.round(cropYLogical || 0)));
+  const visibleW = LOGICAL_STAGE_WIDTH - safeCropX * 2;
+  const visibleH = LOGICAL_STAGE_HEIGHT - safeCropY * 2;
+  const isLeftPanel = effectiveLayout.panelPosition === 'left';
   const charLen = bodyText.length;
   const bodyFontSizePx = isLeftPanel
     ? charLen > 320
@@ -343,8 +400,34 @@ export function GameIntroOverlay({
     : charLen > 340
       ? 748
       : 700;
-  const panelMaxWidthPct = isLeftPanel ? '58%' : charLen > 340 ? '82%' : '74%';
+  const panelMaxWidthCss = isLeftPanel
+    ? safeCropX > 20
+      ? 'calc(100% - 44px)'
+      : '58%'
+    : safeCropX > 20
+      ? 'calc(100% - 36px)'
+      : charLen > 340
+        ? '82%'
+        : '74%';
   const panelPaddingCss = charLen > 340 ? '14px 20px' : '16px 22px';
+
+  const vAlign = effectiveLayout.panelVerticalAlign;
+  const offsetY = effectiveLayout.panelOffsetY;
+  const pScale = effectiveLayout.panelScale;
+  const vStyle: React.CSSProperties =
+    vAlign === 'top'
+      ? { top: `${Math.max(12, Math.min(visibleH - 130, 22 + offsetY))}px` }
+      : vAlign === 'center'
+        ? { top: `${Math.max(70, Math.min(visibleH - 70, Math.round(visibleH / 2) + offsetY))}px` }
+        : { bottom: `${Math.max(14, Math.min(visibleH - 140, 20 - offsetY))}px` };
+  const transformParts: string[] = [];
+  if (!isLeftPanel) transformParts.push('translateX(-50%)');
+  if (vAlign === 'center') transformParts.push('translateY(-50%)');
+  if (pScale !== 1) transformParts.push(`scale(${pScale})`);
+  const panelTransform = transformParts.length > 0 ? transformParts.join(' ') : undefined;
+  const panelOrigin = `${isLeftPanel ? 'left' : 'center'} ${
+    vAlign === 'top' ? 'top' : vAlign === 'center' ? 'center' : 'bottom'
+  }`;
 
   return (
     <div
@@ -356,32 +439,40 @@ export function GameIntroOverlay({
       className="absolute inset-0 z-35 overflow-hidden select-none"
       style={{ fontFamily: visual.fontFamilyCss }}
     >
-      {/* Full-stage World / Custom Backdrop */}
-      <IntroBackdropLayer
-        projectId={project.projectId}
-        bgRef={resolvedBgRef}
-      />
+      {!hideInternalBackdrop && (
+        <>
+          {/* Full-stage World / Custom Backdrop */}
+          <IntroBackdropLayer
+            projectId={project.projectId}
+            bgRef={resolvedBgRef}
+            preloadedBlobUrl={resolvedBgRef ? audioUrlMap?.[resolvedBgRef] : undefined}
+            bgScale={bgScale}
+            bgFit={bgFit}
+            edgeMarginPct={edgeMarginPct}
+          />
 
-      {/* World-tinted Atmospheric Scrim (keeps upper/right world vivid, darkens story zone for crisp text) */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0"
-        style={{ background: visual.scrimGradientCss }}
-      />
+          {/* World-tinted Atmospheric Scrim (keeps upper/right world vivid, darkens story zone for crisp text) */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0"
+            style={{ background: visual.scrimGradientCss }}
+          />
 
-      {/* Subtle Ambient Light Motes in Upper Sky */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <span
-          className="absolute top-[14%] left-[14%] w-2 h-2 rounded-full animate-pulse opacity-55 blur-[0.5px]"
-          style={{ backgroundColor: visual.moteColor }}
-        />
-        <span
-          className="absolute top-[20%] right-[18%] w-2.5 h-2.5 rounded-full animate-pulse opacity-45 blur-[1px]"
-          style={{ backgroundColor: visual.moteColor, animationDelay: '650ms' }}
-        />
-      </div>
+          {/* Subtle Ambient Light Motes in Upper Sky */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+            <span
+              className="absolute top-[14%] left-[14%] w-2 h-2 rounded-full animate-pulse opacity-55 blur-[0.5px]"
+              style={{ backgroundColor: visual.moteColor }}
+            />
+            <span
+              className="absolute top-[20%] right-[18%] w-2.5 h-2.5 rounded-full animate-pulse opacity-45 blur-[1px]"
+              style={{ backgroundColor: visual.moteColor, animationDelay: '650ms' }}
+            />
+          </div>
+        </>
+      )}
 
-      {/* 960x540 Scaled Logical Layer — 1:1 parity across editor preview, fullscreen, and HTML export */}
+      {/* 960x540 Scaled Logical Layer with visible-crop-safe inner viewport box */}
       <div
         className="pointer-events-none absolute top-0 left-0 z-10"
         style={{
@@ -392,16 +483,27 @@ export function GameIntroOverlay({
         }}
       >
         <div
+          className="pointer-events-none absolute"
+          style={{
+            left: `${safeCropX}px`,
+            top: `${safeCropY}px`,
+            width: `${visibleW}px`,
+            height: `${visibleH}px`,
+          }}
+        >
+        <div
           data-testid="game-intro-story-panel"
           data-story-theme={visual.storyThemeId}
-          data-panel-position={visual.panelPosition}
-          className={`pointer-events-auto absolute backdrop-blur-md text-left overflow-hidden ${
-            isLeftPanel ? '' : 'left-1/2 -translate-x-1/2'
-          }`}
+          data-panel-position={effectiveLayout.panelPosition}
+          data-panel-valign={vAlign}
+          className="pointer-events-auto absolute backdrop-blur-md text-left overflow-hidden"
           style={{
-            ...(isLeftPanel ? { left: '36px', bottom: '22px' } : { bottom: '20px' }),
+            left: isLeftPanel ? (safeCropX > 20 ? '22px' : '36px') : '50%',
+            ...vStyle,
+            transform: panelTransform,
+            transformOrigin: panelOrigin,
             width: `${panelWidthPx}px`,
-            maxWidth: panelMaxWidthPct,
+            maxWidth: panelMaxWidthCss,
             padding: visual.hasLeftSpineAccent
               ? charLen > 340
                 ? '14px 20px 14px 26px'
@@ -699,6 +801,7 @@ export function GameIntroOverlay({
               <span>Начать приключение</span>
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>

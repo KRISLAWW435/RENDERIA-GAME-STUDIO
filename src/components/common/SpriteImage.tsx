@@ -73,12 +73,22 @@ export function AssetBlobImage({
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
 
+  const normalizedAssetId = assetId.startsWith('blob:') ? assetId.slice(5) : assetId;
+
   useEffect(() => {
     let active = true;
     let createdUrl: string | null = null;
     setMissing(false);
 
-    getAssetBlob(projectId, assetId)
+    if (!normalizedAssetId) {
+      setMissing(true);
+      return;
+    }
+
+    getAssetBlob(projectId, normalizedAssetId)
+      .then((rec) =>
+        rec || (normalizedAssetId !== assetId ? getAssetBlob(projectId, assetId) : undefined),
+      )
       .then((rec) => {
         if (!active) return;
         if (!rec) {
@@ -98,7 +108,7 @@ export function AssetBlobImage({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [projectId, assetId]);
+  }, [projectId, assetId, normalizedAssetId]);
 
   if (missing || !objectUrl) {
     return (

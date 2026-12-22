@@ -520,6 +520,14 @@ export const STANDALONE_RUNNER_JS = `
   function createRunnerEngine(options) {
     var canvas = options.canvas;
     var ctx = canvas.getContext('2d');
+    var bgCanvas = options.bgCanvas || null;
+    var bgCtx = bgCanvas && typeof bgCanvas.getContext === 'function' ? bgCanvas.getContext('2d') : null;
+    var bgDisplayConfig = options.bgDisplayConfig || {
+      bgFit: 'cover-bleed',
+      menuBgScale: 1,
+      levelBgScale: 1,
+      edgeMarginPct: 2
+    };
     var projectConfig = options.config;
     var assetUrls = options.assetUrls || {};
     var onStateChange = options.onStateChange || function(){};
@@ -3083,6 +3091,18 @@ export const STANDALONE_RUNNER_JS = `
       } else if (state.mode === 'paused') {
         state.mode = 'playing';
         startGameplayMusic();
+        notifyState();
+      }
+    }
+
+    function pauseGame() {
+      if (destroyed) return;
+      if (state.mode !== 'playing' && state.mode !== 'paused') {
+        startGame(state.levelIndex || 0);
+      }
+      if (state.mode === 'playing') {
+        state.mode = 'paused';
+        startNonLevelMusic(true);
         notifyState();
       }
     }
@@ -6600,6 +6620,225 @@ export const STANDALONE_RUNNER_JS = `
       return false;
     }
 
+    function hasActiveExternalBgCanvas() {
+      return Boolean(
+        bgCanvas &&
+        bgCtx &&
+        !prototypeMode &&
+        typeof bgCanvas.clientWidth === 'number' &&
+        bgCanvas.clientWidth > 0 &&
+        typeof bgCanvas.clientHeight === 'number' &&
+        bgCanvas.clientHeight > 0
+      );
+    }
+
+    function clearExternalBgCanvas() {
+      if (!bgCanvas || !bgCtx) return;
+      if (typeof bgCtx.setTransform === 'function') {
+        bgCtx.setTransform(1, 0, 0, 1, 0, 0);
+      }
+      if (typeof bgCtx.clearRect === 'function') {
+        bgCtx.clearRect(0, 0, bgCanvas.width || 0, bgCanvas.height || 0);
+      }
+    }
+
+    function drawExternalBgCanvas(bgRef, opts) {
+      if (!bgCanvas || !bgCtx) return false;
+      var cfgOpts = opts || {};
+      var bgW = bgCanvas.clientWidth || W;
+      var bgH = bgCanvas.clientHeight || H;
+      if (bgW <= 0 || bgH <= 0) return false;
+      var dpr = typeof global.devicePixelRatio === 'number' && global.devicePixelRatio > 0
+        ? clampNum(global.devicePixelRatio, 1, 2)
+        : 1;
+      var pxW = Math.max(1, Math.round(bgW * dpr));
+      var pxH = Math.max(1, Math.round(bgH * dpr));
+      if (bgCanvas.width !== pxW) bgCanvas.width = pxW;
+      if (bgCanvas.height !== pxH) bgCanvas.height = pxH;
+      if (typeof bgCtx.setTransform === 'function') {
+        bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      bgCtx.fillStyle = '#091318';
+      bgCtx.fillRect(0, 0, bgW, bgH);
+
+      var isMenuBg = state.mode === 'menu';
+      var rawScale = isMenuBg
+        ? (bgDisplayConfig && bgDisplayConfig.menuBgScale != null ? bgDisplayConfig.menuBgScale : 1)
+        : (bgDisplayConfig && bgDisplayConfig.levelBgScale != null ? bgDisplayConfig.levelBgScale : 1);
+      var bgScale = clampNum(Number(rawScale || 1), 0.75, 1.4);
+      var bgFit = bgDisplayConfig && bgDisplayConfig.bgFit === 'soft-margin' ? 'soft-margin' : 'cover-bleed';
+
+      var baseW = bgW;
+      var baseH = bgH;
+      if (bgFit === 'soft-margin') {
+        var marginPct = clampNum(Number(bgDisplayConfig && bgDisplayConfig.edgeMarginPct != null ? bgDisplayConfig.edgeMarginPct : 2), 1, 5) / 100;
+        var availW = Math.max(100, bgW * (1 - marginPct * 2));
+        var availH = Math.max(100, bgH * (1 - marginPct * 2));
+        var targetRatio = W / H;
+        baseW = availW;
+        baseH = availW / targetRatio;
+        if (baseH > availH) {
+          baseH = availH;
+          baseW = availH * targetRatio;
+        }
+      }
+
+      var drawW = baseW * bgScale;
+      var drawH = baseH * bgScale;
+      var drawX = (bgW - drawW) / 2;
+      var drawY = (bgH - drawH) / 2;
+
+      var entry = getImgEntry(bgRef);
+      var bgImg = entry ? entry.img : null;
+      var hasLoadedImg = Boolean(bgImg && bgImg.complete && bgImg.naturalWidth > 0 && entry.status !== 'error');
+
+      if (hasLoadedImg && (bgFit === 'soft-margin' || drawX > 1 || drawY > 1)) {
+        bgCtx.save();
+        var ambCrop = computeCoverDrawRect(bgImg.naturalWidth, bgImg.naturalHeight, bgW, bgH);
+        if ('filter' in bgCtx) bgCtx.filter = 'blur(22px)';
+        bgCtx.globalAlpha = 0.55;
+        bgCtx.drawImage(bgImg, ambCrop.sx, ambCrop.sy, ambCrop.sw, ambCrop.sh, -12, -12, bgW + 24, bgH + 24);
+        if ('filter' in bgCtx) bgCtx.filter = 'none';
+        bgCtx.globalAlpha = 1;
+        bgCtx.fillStyle = 'rgba(9, 19, 24, 0.32)';
+        bgCtx.fillRect(0, 0, bgW, bgH);
+        bgCtx.restore();
+      }
+
+      bgCtx.save();
+      bgCtx.beginPath();
+      if (bgFit === 'soft-margin' && typeof bgCtx.roundRect === 'function') {
+        bgCtx.roundRect(drawX, drawY, drawW, drawH, 10);
+      } else {
+        bgCtx.rect(drawX, drawY, drawW, drawH);
+      }
+      bgCtx.clip();
+
+      if (hasLoadedImg) {
+        bgCtx.imageSmoothingEnabled = true;
+        if ('imageSmoothingQuality' in bgCtx) bgCtx.imageSmoothingQuality = 'high';
+        var imgAspect = bgImg.naturalWidth / Math.max(1, bgImg.naturalHeight);
+        var usePanoramaMode = cfgOpts.scrollMode === 'panorama' || (cfgOpts.scrollMode !== 'mirror' && imgAspect >= 2.0 && cfgOpts.mirrorScroll);
+        var contrastVeil = cfgOpts.backgroundContrast
+          ? resolveLevelContrastVeil(cfgOpts.backgroundContrast)
+          : {
+              alpha: cfgOpts.applyBrightness
+                ? resolveBrightnessAlpha(projectConfig.startScreen && projectConfig.startScreen.backgroundBrightness)
+                : 0,
+              color: ''
+            };
+        var veilAlpha = contrastVeil.alpha;
+        var veilCss = contrastVeil.color || ('rgba(255, 255, 255, ' + veilAlpha + ')');
+        var veilKey = (cfgOpts.backgroundContrast || 'b') + ':' + veilAlpha.toFixed(3);
+
+        if (usePanoramaMode) {
+          var panoDrawW = Math.max(drawW, Math.round(drawH * imgAspect));
+          var maxPanX = Math.max(0, panoDrawW - drawW);
+          var maxLevelScroll = Math.max(1, (state.levelLength || W) - W);
+          var panProg = clampNum((state.scrollX || 0) / maxLevelScroll, 0, 1);
+          var panoX = drawX - (maxPanX > 0 ? panProg * maxPanX : 0);
+          var devPanoW = Math.min(4096, Math.max(W, Math.round(panoDrawW * dpr)));
+          var devPanoH = Math.round(drawH * dpr);
+          var panoCache = getCachedBgSurface(
+            bgImg,
+            'extpano:' + devPanoW + 'x' + devPanoH + ':' + veilKey,
+            0, 0, bgImg.naturalWidth, bgImg.naturalHeight,
+            devPanoW, devPanoH, veilAlpha, veilCss
+          );
+          if (panoCache) {
+            bgCtx.drawImage(panoCache, panoX, drawY, panoDrawW, drawH);
+          } else {
+            bgCtx.drawImage(bgImg, panoX, drawY, panoDrawW, drawH);
+            if (veilAlpha > 0) {
+              bgCtx.fillStyle = veilCss;
+              bgCtx.fillRect(drawX, drawY, drawW, drawH);
+            }
+          }
+        } else if (cfgOpts.mirrorScroll) {
+          var tileW = Math.max(Math.round(drawW), Math.round(drawH * imgAspect));
+          var scaledOffset = Math.max(0, (state.bgOffset || 0) * (drawH / H));
+          var firstTileIdx = Math.floor(scaledOffset / tileW);
+          var localOx = scaledOffset - firstTileIdx * tileW;
+          var devTileW = Math.min(2560, Math.max(W, Math.round(tileW * dpr)));
+          var devTileH = Math.max(1, Math.round(drawH * dpr));
+          var tileCache = getCachedBgSurface(
+            bgImg,
+            'exttile:' + devTileW + 'x' + devTileH + ':' + veilKey,
+            0, 0, bgImg.naturalWidth, bgImg.naturalHeight,
+            devTileW, devTileH, veilAlpha, veilCss
+          );
+          var tileSrc = tileCache || bgImg;
+          for (var ti = 0; ; ti++) {
+            var tx = drawX + ti * tileW - localOx;
+            if (tx >= drawX + drawW + 2) break;
+            var tileIndex = firstTileIdx + ti;
+            if (tileIndex % 2 === 1) {
+              bgCtx.save();
+              bgCtx.translate(tx + tileW + 1, drawY);
+              bgCtx.scale(-1, 1);
+              bgCtx.drawImage(tileSrc, 0, 0, tileW + 1, drawH);
+              bgCtx.restore();
+            } else {
+              bgCtx.drawImage(tileSrc, tx, drawY, tileW + 1, drawH);
+            }
+          }
+          if (!tileCache && veilAlpha > 0) {
+            bgCtx.fillStyle = veilCss;
+            bgCtx.fillRect(drawX, drawY, drawW, drawH);
+          }
+        } else {
+          var crop = computeCoverDrawRect(bgImg.naturalWidth, bgImg.naturalHeight, drawW, drawH);
+          var devCoverW = Math.max(1, Math.round(drawW * dpr));
+          var devCoverH = Math.max(1, Math.round(drawH * dpr));
+          var coverCache = getCachedBgSurface(
+            bgImg,
+            'extcover:' + devCoverW + 'x' + devCoverH + ':' + veilKey,
+            crop.sx, crop.sy, crop.sw, crop.sh,
+            devCoverW, devCoverH, veilAlpha, veilCss
+          );
+          if (coverCache) {
+            bgCtx.drawImage(coverCache, drawX, drawY, drawW, drawH);
+          } else {
+            bgCtx.drawImage(bgImg, crop.sx, crop.sy, crop.sw, crop.sh, drawX, drawY, drawW, drawH);
+            if (veilAlpha > 0) {
+              bgCtx.fillStyle = veilCss;
+              bgCtx.fillRect(drawX, drawY, drawW, drawH);
+            }
+          }
+        }
+        bgCtx.restore();
+        if (bgFit === 'soft-margin') {
+          bgCtx.save();
+          bgCtx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+          bgCtx.lineWidth = 1;
+          if (typeof bgCtx.roundRect === 'function') {
+            bgCtx.beginPath();
+            bgCtx.roundRect(drawX, drawY, drawW, drawH, 10);
+            bgCtx.stroke();
+          } else {
+            bgCtx.strokeRect(drawX, drawY, drawW, drawH);
+          }
+          bgCtx.restore();
+        }
+        return true;
+      }
+
+      if (cfgOpts.strictArtwork) {
+        bgCtx.fillStyle = '#1B2C33';
+        bgCtx.fillRect(drawX, drawY, drawW, drawH);
+        bgCtx.restore();
+        return false;
+      }
+      var fgG = bgCtx.createLinearGradient(0, drawY, 0, drawY + drawH);
+      fgG.addColorStop(0, '#EBF5F4');
+      fgG.addColorStop(1, '#F8FBFA');
+      bgCtx.fillStyle = fgG;
+      bgCtx.fillRect(drawX, drawY, drawW, drawH);
+      bgCtx.restore();
+      return false;
+    }
+
     function wrapCanvasLines(text, maxWidth) {
       var words = String(text || '').trim().split(/\\s+/).filter(Boolean);
       if (words.length === 0) return [''];
@@ -6826,9 +7065,13 @@ export const STANDALONE_RUNNER_JS = `
     function drawStartMenu() {
       var sc = projectConfig.startScreen;
       var hasArtworkRef = Boolean(sc.startScreenArtworkRef);
-      var hasAnyScene = hasArtworkRef
-        ? drawBackground(sc.startScreenArtworkRef, { mirrorScroll: false, applyBrightness: false, strictArtwork: true })
-        : drawBackground(sc.backgroundRef || currentLevel().backgroundRef, { mirrorScroll: false, applyBrightness: true });
+      var menuBgRef = hasArtworkRef ? sc.startScreenArtworkRef : (sc.backgroundRef || currentLevel().backgroundRef);
+      var menuBgOpts = hasArtworkRef
+        ? { mirrorScroll: false, applyBrightness: false, strictArtwork: true }
+        : { mirrorScroll: false, applyBrightness: true };
+      var hasAnyScene = hasActiveExternalBgCanvas()
+        ? drawExternalBgCanvas(menuBgRef, menuBgOpts)
+        : drawBackground(menuBgRef, menuBgOpts);
 
       notifyAssetStatus();
       var zones = computeMenuZones(sc);
@@ -7018,14 +7261,20 @@ export const STANDALONE_RUNNER_JS = `
       var isNeutralTest = Boolean(isPlat && lvl.tilemap && lvl.tilemap.neutralTestMode);
       var objSettings = projectConfig.objectSettings || {};
       var vUnitScale = Math.max(20, state.tileSize || 45) / 96;
-      drawBackground(lvl.backgroundRef, {
+      var levelBgOpts = {
         mirrorScroll: true,
         scrollMode: lvl.backgroundScrollMode || 'auto',
         parallaxFactor: lvl.parallaxFactor,
         backgroundContrast: lvl.backgroundContrast || 'softer',
         applyBrightness: false,
         neutralTestMode: isNeutralTest
-      });
+      };
+      if (!isNeutralTest && hasActiveExternalBgCanvas()) {
+        drawExternalBgCanvas(lvl.backgroundRef, levelBgOpts);
+      } else {
+        if (isNeutralTest) clearExternalBgCanvas();
+        drawBackground(lvl.backgroundRef, levelBgOpts);
+      }
 
       if (isPlat) {
         // Background decor pass (strictly behind solid platforms & gameplay)
@@ -9232,6 +9481,7 @@ export const STANDALONE_RUNNER_JS = `
       setControl: setControl,
       respawnAtCheckpoint: respawnAtCheckpoint,
       togglePause: togglePause,
+      pauseGame: pauseGame,
       unlockAudio: unlockAudio,
       setMusicDucked: function(val) {
         if (audio.setMusicDucked) audio.setMusicDucked(val);
@@ -9239,12 +9489,17 @@ export const STANDALONE_RUNNER_JS = `
       setShowHitboxes: function(val) {
         showHitboxes = allowPhysicsDiagnostics ? Boolean(val) : false;
       },
+      setBgDisplayConfig: function(nextBgCfg) {
+        if (destroyed || !nextBgCfg) return;
+        bgDisplayConfig = nextBgCfg;
+      },
       setPrototypeMode: function(val) {
         if (destroyed) return;
         var next = Boolean(val);
         if (prototypeMode === next) return;
         prototypeMode = next;
         if (prototypeMode) {
+          clearExternalBgCanvas();
           state.particles = [];
           if (audio.setMuted) audio.setMuted(true);
         } else {
@@ -9388,6 +9643,7 @@ export const STANDALONE_RUNNER_JS = `
       getState: function() { return state; },
       destroy: function() {
         destroyed = true;
+        clearExternalBgCanvas();
         if (rafId !== null) {
           cancelAnimationFrame(rafId);
           rafId = null;

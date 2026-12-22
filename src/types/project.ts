@@ -1376,6 +1376,7 @@ export interface Lesson4DesignerAnswers {
   futureImproveAnswer?: string;
   quickChoices?: Record<string, string[]>;
   selfDifficultyRating?: number;
+  childEmotion?: string;
   savedAt?: string;
 }
 

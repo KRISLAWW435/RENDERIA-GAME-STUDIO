@@ -31,6 +31,8 @@ import {
   buildLesson4StudentReportHtml,
   buildLesson4StudentReportText,
   buildPosterPrompt,
+  LESSON4_DESIGNER_CHILD_EMOTIONS,
+  LESSON4_DESIGNER_DIFFICULTY_OPTIONS,
   computeCampaignMapSignature,
   computeLevelMapVersion,
   evaluateLesson4AdaptationQuiz,
@@ -687,7 +689,7 @@ test('Scenario 7 (Realistic phone/tablet mockups, overlaid translucent controls 
     assert.ok(htmlRes.html.includes('setSlideDir'));
     assert.ok(htmlRes.html.includes('id="touchBar"'));
     assert.ok(htmlRes.html.includes('object-fit: contain'));
-    assert.ok(htmlRes.html.includes('calc((100dvh - 46px) * 16 / 9)'));
+    assert.ok(htmlRes.html.includes('width: min(100vw, calc(100dvh * 16 / 9))'));
     assert.ok(htmlRes.html.includes('touch-controls-disabled'));
     assert.equal(htmlRes.html.includes('width: 92vw;'), false);
     assert.equal(htmlRes.html.includes('height: 92dvh;'), false);
@@ -1901,4 +1903,55 @@ test('Scenario 16 (Lesson 4 Step 5 wrap-up explanation + checkbox quiz gating, p
   assert.ok(wrapUpSrc.includes('Ты адаптировал(а) свою игру'));
 });
 
+test('Scenario 17 (Step 7 child emotion + clear difficulty labels & Step 9 HTML export fullscreen/welcome/orientation)', async () => {
+  // Step 7: clear labeled difficulty + child emotion picker + student report
+  let proj = fillDesignerAnswers(createNewProject('Милана', 'Орлова'));
+  proj = withLesson4State(proj, (prev) => ({
+    designerAnswers: {
+      ...(prev.designerAnswers ?? {}),
+      selfDifficultyRating: 4,
+      childEmotion: 'proud',
+    },
+  }));
+  const reloaded = normalizeLoadedProject(proj);
+  const summary = evaluateLesson4DesignerAnswers(getLesson4State(reloaded));
+  assert.equal(summary.difficultyRated, true);
+  assert.equal(summary.emotionPicked, true);
+  assert.equal(LESSON4_DESIGNER_DIFFICULTY_OPTIONS.length, 5);
+  assert.equal(LESSON4_DESIGNER_CHILD_EMOTIONS.length, 5);
 
+  const reportTxt = buildLesson4StudentReportText(reloaded);
+  assert.ok(reportTxt.includes('4 — Пришлось постараться'));
+  assert.ok(reportTxt.includes('Горжусь собой!'));
+  const reportHtml = buildLesson4StudentReportHtml(reloaded);
+  assert.ok(reportHtml.includes('4 — Пришлось постараться'));
+  assert.ok(reportHtml.includes('Горжусь собой!'));
+
+  const designerStepSrc = readFile('src/components/mission-runner/steps/Lesson4DesignerQuestionsStep.tsx');
+  assert.ok(designerStepSrc.includes('lesson4-designer-difficulty-card'));
+  assert.ok(designerStepSrc.includes('lesson4-designer-emotion-card'));
+  assert.equal(designerStepSrc.includes('это поможет сделать наши уроки ещё лучше'), false);
+
+  // Step 9 HTML export: no topbar, full-viewport modal scrim, welcome modal with Понял, tablet+phone auto-landscape fullscreen
+  setMemoryStoreForTests(createMemoryStoreSnapshotForTests());
+  const restoreDoc = installCanvasDocStub();
+  try {
+    reloaded.runnerGame.startScreen.title = 'Весёлая лиса';
+    reloaded.runnerGame.levels = ensureLesson3Level2FromLevel1(reloaded.runnerGame);
+    const { html } = await buildStandaloneGameHtml(reloaded);
+    assert.equal(html.includes('<div class="topbar">'), false, 'Bulky topbar must be removed');
+    assert.ok(html.includes('id="welcomeIntroModal"'));
+    assert.ok(html.includes('id="welcomeUnderstandBtn"'));
+    assert.ok(html.includes('Автор игры:'));
+    assert.ok(html.includes('Понял'));
+    assert.ok(html.includes('id="fullscreenModalScrim"'));
+    assert.ok(html.includes('requestFullscreenAndLandscape'));
+    assert.ok(html.includes('tryLockLandscapeOrientation'));
+    assert.ok(html.includes('id="rotateFullscreenBtn"'));
+    assert.ok(html.includes('portraitMobileOrTablet'));
+    assert.ok(html.includes('width: min(100vw, calc(100dvh * 16 / 9));'));
+  } finally {
+    restoreDoc();
+    setMemoryStoreForTests(null);
+  }
+});

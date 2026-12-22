@@ -1,5 +1,7 @@
-import { Check, CheckCircle2, MessageSquareText, Sparkles } from 'lucide-react';
+import { Check, CheckCircle2, HeartHandshake, MessageSquareText, Sparkles } from 'lucide-react';
 import {
+  LESSON4_DESIGNER_CHILD_EMOTIONS,
+  LESSON4_DESIGNER_DIFFICULTY_OPTIONS,
   LESSON4_DESIGNER_MINI_Q1,
   LESSON4_DESIGNER_MINI_Q2,
   LESSON4_DESIGNER_WRITTEN_FIELDS,
@@ -18,14 +20,6 @@ interface Lesson4DesignerQuestionsStepProps {
   project: Project;
   onUpdateProject: (updater: (prev: Project) => Project) => void;
 }
-
-const DIFFICULTY_OPTIONS = [
-  { num: 1, emoji: '😎', label: 'Совсем легко!' },
-  { num: 2, emoji: '🙂', label: 'Легко' },
-  { num: 3, emoji: '🤔', label: 'Средне' },
-  { num: 4, emoji: '😅', label: 'Было непросто' },
-  { num: 5, emoji: '🏆', label: 'Настоящее испытание!' },
-] as const;
 
 export function Lesson4DesignerQuestionsStep({
   project,
@@ -334,39 +328,98 @@ export function Lesson4DesignerQuestionsStep({
             })}
           </div>
 
-          {/* Self-rated difficulty 1-5 with friendly emojis */}
-          <div className="rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/60 p-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
-                Насколько сложно было создавать свою игру?
+          {/* Self-rated difficulty with clear words + Child mood/emotion selector */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div
+              data-testid="lesson4-designer-difficulty-card"
+              className="rounded-2xl bg-[#FFFDF4] border border-[#F3C54A]/65 p-4 space-y-3"
+            >
+              <div>
+                <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                  Каким по сложности было создание твоей игры?
+                </div>
+                <div className="text-[11px] text-[#6E5109] mt-0.5">
+                  Выбери подходящее описание — от самого лёгкого до настоящего испытания.
+                </div>
               </div>
-              <div className="text-[11px] text-[#6E5109]">
-                Нажми на оценку — это поможет сделать наши уроки ещё лучше!
+              <div className="flex flex-wrap gap-2">
+                {LESSON4_DESIGNER_DIFFICULTY_OPTIONS.map((item) => {
+                  const active = ans.selfDifficultyRating === item.num;
+                  return (
+                    <button
+                      key={item.num}
+                      type="button"
+                      data-testid={`lesson4-designer-difficulty-${item.num}`}
+                      onClick={() => {
+                        soundFx.playClick();
+                        patchAnswers({ selfDifficultyRating: item.num });
+                      }}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#F3C54A] border-[#D99B16] text-[#263D45] shadow-sm'
+                          : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#F3C54A]'
+                      }`}
+                    >
+                      <span>{item.emoji}</span>
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
+              {ans.selfDifficultyRating && (
+                <div className="rounded-xl bg-white/80 border border-[#F3C54A]/40 px-3 py-2 text-[11px] font-semibold text-[#6E5109]">
+                  {LESSON4_DESIGNER_DIFFICULTY_OPTIONS.find(
+                    (d) => d.num === ans.selfDifficultyRating,
+                  )?.note || 'Спасибо за твою оценку!'}
+                </div>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {DIFFICULTY_OPTIONS.map((item) => {
-                const active = ans.selfDifficultyRating === item.num;
-                return (
-                  <button
-                    key={item.num}
-                    type="button"
-                    title={item.label}
-                    onClick={() => {
-                      soundFx.playClick();
-                      patchAnswers({ selfDifficultyRating: item.num });
-                    }}
-                    className={`min-h-[42px] px-3 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#F3C54A] border-[#D99B16] text-[#263D45]'
-                        : 'bg-white border-[#DFE9E7] text-[#4C656C] hover:border-[#F3C54A]'
-                    }`}
-                  >
-                    <span>{item.emoji}</span>
-                    <span>{item.num}</span>
-                  </button>
-                );
-              })}
+
+            <div
+              data-testid="lesson4-designer-emotion-card"
+              className="rounded-2xl bg-[#F4FBF9] border border-[#20B5A7]/45 p-4 space-y-3"
+            >
+              <div className="flex items-start gap-2">
+                <HeartHandshake className="w-4 h-4 text-[#20B5A7] shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs sm:text-sm font-extrabold text-[#263D45]">
+                    Твоя эмоция после создания игры
+                  </div>
+                  <div className="text-[11px] text-[#4C656C] mt-0.5">
+                    Поставь себе смайлик-настроение — как ты себя чувствуешь как автор игры?
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {LESSON4_DESIGNER_CHILD_EMOTIONS.map((item) => {
+                  const active = ans.childEmotion === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`lesson4-designer-emotion-${item.id}`}
+                      onClick={() => {
+                        soundFx.playSuccess();
+                        patchAnswers({ childEmotion: item.id });
+                      }}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#20B5A7] border-[#168E86] text-white shadow-sm'
+                          : 'bg-white border-[#DFE9E7] text-[#263D45] hover:border-[#20B5A7]/60'
+                      }`}
+                    >
+                      <span>{item.emoji}</span>
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {ans.childEmotion && (
+                <div className="rounded-xl bg-white/85 border border-[#20B5A7]/30 px-3 py-2 text-[11px] font-semibold text-[#116E67]">
+                  {LESSON4_DESIGNER_CHILD_EMOTIONS.find((e) => e.id === ans.childEmotion)
+                    ?.note || 'Отличное настроение!'}
+                </div>
+              )}
             </div>
           </div>
         </section>

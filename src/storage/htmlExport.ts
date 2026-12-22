@@ -369,10 +369,10 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       overflow: hidden;
     }
     .shell {
-      width: min(98vw, 1140px);
+      width: min(98vw, 1180px);
       max-height: 100dvh;
-      display: flex; flex-direction: column; gap: 10px; padding: 10px;
-      align-items: center;
+      display: flex; flex-direction: column; gap: 8px; padding: 8px;
+      align-items: center; justify-content: center;
     }
     .shell:fullscreen,
     .shell:-webkit-full-screen,
@@ -385,84 +385,219 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       max-height: none;
       background: #0B1218;
       color: #F8FAFC;
-      padding: 10px 16px;
-      justify-content: space-between;
-    }
-    .shell:fullscreen .topbar,
-    .shell:-webkit-full-screen .topbar,
-    .shell.is-fullscreen .topbar {
-      background: #111A24;
-      border-color: #26384B;
-      color: #F8FAFC;
-    }
-    .shell:fullscreen .author,
-    .shell:-webkit-full-screen .author,
-    .shell.is-fullscreen .author {
-      color: #94A3B8;
-    }
-    .shell:fullscreen .btn-ghost,
-    .shell:-webkit-full-screen .btn-ghost,
-    .shell.is-fullscreen .btn-ghost {
-      background: #1B2836;
-      color: #F8FAFC;
-      border-color: #33485E;
+      padding: 0;
+      gap: 0;
+      justify-content: center;
+      align-items: center;
     }
     .shell:fullscreen .stage,
     .shell:-webkit-full-screen .stage,
     .shell.is-fullscreen .stage {
       position: relative;
       z-index: 2;
-      width: min(100%, calc((100dvh - 144px) * 16 / 9));
+      width: min(100vw, calc(100dvh * 16 / 9));
+      height: min(100dvh, calc(100vw * 9 / 16));
       max-width: none;
+      max-height: none;
       background: transparent;
-      border-color: #33485E;
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      overflow: visible;
+    }
+    .fs-modal-scrim {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 3;
+      background: radial-gradient(circle at 50% 35%, rgba(16, 44, 52, 0.72) 0%, rgba(10, 22, 28, 0.90) 100%);
+      backdrop-filter: blur(5px);
+      -webkit-backdrop-filter: blur(5px);
+      pointer-events: none;
+    }
+    .shell:fullscreen #missionBriefingModal,
+    .shell:-webkit-full-screen #missionBriefingModal,
+    .shell.is-fullscreen #missionBriefingModal,
+    .shell:fullscreen #levelSelectModal,
+    .shell:-webkit-full-screen #levelSelectModal,
+    .shell.is-fullscreen #levelSelectModal {
+      position: fixed !important;
+      inset: 0 !important;
+      overflow: visible !important;
+    }
+    .shell:fullscreen #missionBriefingModal .logical-layer,
+    .shell:-webkit-full-screen #missionBriefingModal .logical-layer,
+    .shell.is-fullscreen #missionBriefingModal .logical-layer,
+    .shell:fullscreen #levelSelectModal .logical-layer,
+    .shell:-webkit-full-screen #levelSelectModal .logical-layer,
+    .shell.is-fullscreen #levelSelectModal .logical-layer,
+    .shell:fullscreen #stateOverlay.rgs-overlay-backdrop,
+    .shell:-webkit-full-screen #stateOverlay.rgs-overlay-backdrop,
+    .shell.is-fullscreen #stateOverlay.rgs-overlay-backdrop {
+      background: transparent !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+    .shell:fullscreen #missionBriefingModal .logical-layer,
+    .shell:-webkit-full-screen #missionBriefingModal .logical-layer,
+    .shell.is-fullscreen #missionBriefingModal .logical-layer,
+    .shell:fullscreen #levelSelectModal .logical-layer,
+    .shell:-webkit-full-screen #levelSelectModal .logical-layer,
+    .shell.is-fullscreen #levelSelectModal .logical-layer {
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%) scale(var(--stage-scale, 1));
+      transform-origin: center center;
+    }
+    .bottom-bar {
+      width: 100%;
+      max-width: min(98vw, calc((100dvh - 70px) * 16 / 9));
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 2px 4px;
+    }
+    .utility-dock {
+      position: relative;
+      display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: auto;
+    }
+    .utility-menu-items {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    }
+    .fs-menu-toggle {
+      display: none;
+    }
+    .shell:fullscreen .bottom-bar,
+    .shell:-webkit-full-screen .bottom-bar,
+    .shell.is-fullscreen .bottom-bar {
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: max(10px, env(safe-area-inset-bottom));
+      width: auto;
+      max-width: none;
+      z-index: 44;
+      padding: 4px 6px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.54);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      opacity: 0.72;
+      transition: opacity 0.16s ease;
+    }
+    .shell:fullscreen .bottom-bar:hover,
+    .shell:-webkit-full-screen .bottom-bar:hover,
+    .shell.is-fullscreen .bottom-bar:hover,
+    .shell.is-fullscreen .bottom-bar.is-expanded {
+      opacity: 1;
+    }
+    .shell:fullscreen .bottom-bar #controlsHint,
+    .shell:-webkit-full-screen .bottom-bar #controlsHint,
+    .shell.is-fullscreen .bottom-bar #controlsHint {
+      display: none;
+    }
+    .shell:fullscreen .fs-menu-toggle,
+    .shell:-webkit-full-screen .fs-menu-toggle,
+    .shell.is-fullscreen .fs-menu-toggle {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 30px; padding: 4px 10px; font-size: 11px; border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.14); color: #F8FAFC;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .shell:fullscreen .utility-menu-items,
+    .shell:-webkit-full-screen .utility-menu-items,
+    .shell.is-fullscreen .utility-menu-items {
+      display: none;
+      position: absolute;
+      bottom: calc(100% + 8px);
+      right: 0;
+      flex-direction: column;
+      align-items: stretch;
+      min-width: 158px;
+      padding: 6px;
+      border-radius: 16px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .shell:fullscreen .bottom-bar.is-expanded .utility-menu-items,
+    .shell:-webkit-full-screen .bottom-bar.is-expanded .utility-menu-items,
+    .shell.is-fullscreen .bottom-bar.is-expanded .utility-menu-items {
+      display: flex;
+    }
+    .shell:fullscreen .bottom-bar .btn-ghost,
+    .shell:-webkit-full-screen .bottom-bar .btn-ghost,
+    .shell.is-fullscreen .bottom-bar .btn-ghost {
+      min-height: 30px; padding: 4px 10px; font-size: 11px; border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.14); color: #F8FAFC;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .shell:fullscreen .bottom-bar.is-expanded .utility-menu-items .btn-ghost,
+    .shell:-webkit-full-screen .bottom-bar.is-expanded .utility-menu-items .btn-ghost,
+    .shell.is-fullscreen .bottom-bar.is-expanded .utility-menu-items .btn-ghost {
+      border-radius: 10px;
+      text-align: left;
+      width: 100%;
     }
     .shell:fullscreen #fullscreenBtn,
     .shell:-webkit-full-screen #fullscreenBtn,
     .shell.is-fullscreen #fullscreenBtn {
-      background: #F28C69 !important;
+      background: rgba(242, 140, 105, 0.92) !important;
       color: #FFFFFF !important;
-      border-color: #F28C69 !important;
+      border-color: rgba(255, 255, 255, 0.3) !important;
     }
-    .guide-drawer {
+    .shell.is-touch-device:fullscreen .bottom-bar,
+    .shell.is-touch-device:-webkit-full-screen .bottom-bar,
+    .shell.is-touch-device.is-fullscreen .bottom-bar {
+      right: auto;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: max(8px, env(safe-area-inset-bottom));
+    }
+    .shell.is-touch-device:fullscreen .utility-menu-items,
+    .shell.is-touch-device.is-fullscreen .utility-menu-items {
+      left: 50%;
+      right: auto;
+      transform: translateX(-50%);
+    }
+    .welcome-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 48;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: radial-gradient(circle at 50% 35%, rgba(16, 44, 52, 0.72) 0%, rgba(9, 19, 24, 0.92) 100%);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .welcome-modal.hidden { display: none; }
+    .welcome-card {
       width: 100%;
-      background: #FFFFFF;
-      border: 1px solid #DFE9E7;
-      border-radius: 14px;
-      padding: 10px 14px;
-      font-size: 13px;
-      line-height: 1.45;
-      color: #263D45;
+      max-width: 520px;
+      max-height: calc(100dvh - 32px);
+      overflow-y: auto;
+      border-radius: 24px;
+      padding: 22px 24px;
+      background: ${escapeHtml(uiTokens.panelBg)};
+      color: ${escapeHtml(uiTokens.panelText)};
+      border: 2px solid ${escapeHtml(uiTokens.accentColor)};
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      text-align: left;
     }
-    .guide-drawer.hidden { display: none; }
-    .shell.is-fullscreen .guide-drawer,
-    .shell:fullscreen .guide-drawer,
-    .shell:-webkit-full-screen .guide-drawer {
-      background: #16222E;
-      border-color: #33485E;
-      color: #E2E8F0;
-    }
-    .topbar {
-      width: 100%;
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      background: #FFFFFF; border: 1px solid #DFE9E7; border-radius: 16px;
-      padding: 8px 14px;
-    }
-    .title-wrap { display: flex; flex-direction: column; min-width: 0; }
-    .game-title { font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .author { font-size: 12px; color: #667D82; }
-    .controls-row { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
     button {
       font: inherit; cursor: pointer; border: none; border-radius: 12px;
-      min-height: 40px; padding: 8px 14px; font-weight: 700;
+      min-height: 38px; padding: 7px 13px; font-weight: 700;
       transition: transform 0.12s ease, opacity 0.12s ease;
     }
     button:active { transform: scale(0.97); }
-    .btn-ghost { background: #F4F8F7; color: #263D45; border: 1px solid #DFE9E7; }
+    .btn-ghost { background: #FFFFFF; color: #263D45; border: 1px solid #DFE9E7; font-size: 12.5px; }
     .stage {
       position: relative;
       width: 100%;
-      max-width: min(100%, calc((100dvh - 150px) * 16 / 9));
+      max-width: min(100%, calc((100dvh - 70px) * 16 / 9));
       aspect-ratio: 16 / 9;
       background: #1B2C32; border-radius: 20px; overflow: hidden;
       border: 2px solid #DFE9E7; box-shadow: 0 18px 40px rgba(38,61,69,0.12);
@@ -722,14 +857,15 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       position: relative;
       z-index: 2;
       flex-shrink: 0;
-      width: min(100vw, calc((100dvh - 46px) * 16 / 9));
-      height: min(calc(100dvh - 46px), calc(100vw * 9 / 16));
+      width: min(100vw, calc(100dvh * 16 / 9));
+      height: min(100dvh, calc(100vw * 9 / 16));
       max-width: none;
       max-height: none;
       background: transparent;
       border-radius: 0;
       border: none;
       box-shadow: none;
+      overflow: visible;
     }
     .shell.is-touch-device.is-fullscreen .touch-bar,
     .shell.is-touch-device:fullscreen .touch-bar {
@@ -741,10 +877,8 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     }
     @media (max-height: 540px) and (orientation: landscape) {
       .shell { padding: 4px 6px; gap: 4px; }
-      .topbar { padding: 4px 10px; border-radius: 12px; }
-      .author { display: none; }
-      .stage { max-width: min(100%, calc((100dvh - 60px) * 16 / 9)); border-radius: 12px; }
-      .shell:not(.is-touch-device) .stage { max-width: min(100%, calc((100dvh - 102px) * 16 / 9)); }
+      .stage { max-width: min(100%, calc((100dvh - 48px) * 16 / 9)); border-radius: 12px; }
+      .bottom-bar { max-width: min(98vw, calc((100dvh - 48px) * 16 / 9)); }
       .touch-bar { gap: 8px; }
       .shell:not(.is-touch-device) .jump-btn,
       .shell:not(.is-touch-device) .attack-btn { min-height: 40px; font-size: 14px; }
@@ -752,11 +886,11 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
     /* Strict 16:9 contain stage: background zooms independently on #bgCanvas and NEVER scales gameplay/UI/text */
     .shell.is-touch-device.is-fullscreen.bg-fit-soft-margin .stage,
     .shell.is-touch-device:fullscreen.bg-fit-soft-margin .stage {
-      width: min(calc(100vw - ${displayCfg.edgeMarginPct * 2}vw), calc((100dvh - 46px - ${displayCfg.edgeMarginPct * 2}dvh) * 16 / 9));
-      height: min(calc(100dvh - 46px - ${displayCfg.edgeMarginPct * 2}dvh), calc((100vw - ${displayCfg.edgeMarginPct * 2}vw) * 9 / 16));
+      width: min(calc(100vw - ${displayCfg.edgeMarginPct * 2}vw), calc((100dvh - ${displayCfg.edgeMarginPct * 2}dvh) * 16 / 9));
+      height: min(calc(100dvh - ${displayCfg.edgeMarginPct * 2}dvh), calc((100vw - ${displayCfg.edgeMarginPct * 2}vw) * 9 / 16));
       background: transparent;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 0;
+      border: none;
     }
     #stateOverlay .rgs-overlay-card {
       max-width: var(--rgs-card-maxw, 490px);
@@ -805,22 +939,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
 </head>
 <body>
   <div id="gameShell" class="shell is-menu-mode bg-fit-${displayCfg.backgroundFit} start-fit-${displayCfg.startScreenFit} touch-move-${displayCfg.touchMoveSide} touch-scale-${displayCfg.touchButtonScale} touch-opacity-${displayCfg.touchButtonOpacity}${displayCfg.touchControlsEnabled ? '' : ' touch-controls-disabled'}">
-    <div class="topbar">
-      <div class="title-wrap">
-        <div class="game-title">${safeTitle}</div>
-        <div class="author">Автор: ${safeAuthor} · Создано в RENDERIA GAME STUDIO</div>
-      </div>
-      <div class="controls-row">
-        <button id="guideToggleBtn" class="btn-ghost" type="button">Как играть</button>
-        <button id="muteBtn" class="btn-ghost" type="button">Звук: Вкл.</button>
-        <button id="pauseBtn" class="btn-ghost" type="button">Пауза</button>
-        <button id="fullscreenBtn" class="btn-ghost" type="button">На весь экран</button>
-      </div>
-    </div>
-    <div id="guideDrawer" class="guide-drawer hidden">
-      <strong>Подсказка по управлению:</strong> на компьютере — стрелки <strong>← / →</strong> или <strong>A / D</strong> (движение), <strong>Пробел / ↑</strong> (прыжок)${hasHeroAttack ? ', <strong>J / X / F</strong> (атака)' : ''}, <strong>P</strong> (пауза). На телефоне или планшете поверни экран горизонтально и используй большие кнопки внизу.
-    </div>
-
+    <div id="fullscreenModalScrim" class="fs-modal-scrim" aria-hidden="true"></div>
     <img id="ambientBg" class="ambient-bg" alt="" aria-hidden="true" />
     <div id="storyIntroExtBgLayer" class="story-intro-ext-bg" aria-hidden="true">
       <img id="storyIntroExtBgAmbient" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.3);filter:blur(32px);opacity:0.65;display:none;pointer-events:none;" />
@@ -930,23 +1049,57 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         <button id="leftBtn" class="dir-btn" type="button" aria-label="Влево">←</button>
         <button id="rightBtn" class="dir-btn" type="button" aria-label="Вправо">→</button>
       </div>
-      <span id="controlsHint" style="font-size:12px; color:#667D82;">${
-        hasPlatformerLevel
-          ? `Клавиатура: ←/→ или A/D — движение · Пробел/↑ — прыжок${hasHeroAttack ? ' · J/X/F — атака' : ''} · Пауза: P`
-          : 'Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P'
-      }</span>
       <div class="touch-actions">
         <button id="attackBtn" class="attack-btn" type="button" style="display:${hasHeroAttack ? 'inline-flex' : 'none'}; align-items:center; justify-content:center;">АТАКА</button>
         <button id="jumpBtn" class="jump-btn" type="button">▲ ПРЫЖОК</button>
       </div>
     </div>
+    <div id="bottomUtilityBar" class="bottom-bar">
+      <span id="controlsHint" style="font-size:11.5px; color:#5B737B; line-height:1.3;">${
+        hasPlatformerLevel
+          ? `Клавиатура: ←/→ или A/D — движение · Пробел/↑ — прыжок${hasHeroAttack ? ' · J/X/F — атака' : ''} · Пауза: P`
+          : 'Клавиатура: Пробел / Стрелка вверх / Тап по экрану · Пауза: P'
+      }</span>
+      <div class="utility-dock">
+        <div id="utilityMenuItems" class="utility-menu-items">
+          <button id="guideToggleBtn" class="btn-ghost" type="button">Как играть</button>
+          <button id="muteBtn" class="btn-ghost" type="button">Звук: Вкл.</button>
+          <button id="pauseBtn" class="btn-ghost" type="button">Пауза</button>
+        </div>
+        <button id="fsMenuToggleBtn" class="btn-ghost fs-menu-toggle" type="button" aria-label="Настройки игры">⚙ Меню</button>
+        <button id="fullscreenBtn" class="btn-ghost" type="button">На весь экран</button>
+      </div>
+    </div>
+
+    <div id="welcomeIntroModal" class="welcome-modal" role="dialog" aria-modal="true">
+      <div class="welcome-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid ${escapeHtml(uiTokens.secondaryBorder)};padding-bottom:12px;">
+          <div>
+            <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:${escapeHtml(uiTokens.accentColor)};">RENDERIA GAME STUDIO</div>
+            <h2 style="margin:4px 0 0 0;font-size:22px;line-height:1.2;font-weight:800;">${safeTitle}</h2>
+            <div style="margin-top:4px;font-size:13px;opacity:0.86;font-weight:600;">Автор игры: <strong>${safeAuthor}</strong></div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.45;">
+          <div style="font-weight:800;color:${escapeHtml(uiTokens.accentColor)};">Как играть:</div>
+          <div style="border-radius:14px;padding:10px 12px;background:rgba(15,23,42,0.22);border:1px solid ${escapeHtml(uiTokens.secondaryBorder)};">
+            <div><strong>На компьютере:</strong> стрелки <strong>← / →</strong> или <strong>A / D</strong> — движение, <strong>Пробел / ↑</strong> — прыжок${hasHeroAttack ? ', <strong>J / X / F</strong> — атака' : ''}, <strong>P</strong> — пауза.</div>
+            <div style="margin-top:6px;"><strong>На телефоне или планшете:</strong> поверни экран боком (горизонтально) и нажимай большие сенсорные кнопки внизу.</div>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:4px;">
+          <button id="welcomeUnderstandBtn" type="button" style="min-height:44px;padding:10px 24px;border-radius:14px;background:${escapeHtml(uiTokens.accentColor)};color:${escapeHtml(uiTokens.accentText)};font-size:15px;font-weight:800;">Понял</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="rotateHint" class="rotate-overlay hidden">
-    <div style="font-size:36px;">↻</div>
+    <div style="font-size:40px;">↻</div>
     <h2 style="margin:0; font-size:20px;">Поверни телефон боком, чтобы играть удобнее!</h2>
-    <p style="margin:0; font-size:14px; opacity:0.86; max-width:300px;">В широком горизонтальном формате лучше видны платформы, враги и удобнее нажимать сенсорные кнопки.</p>
-    <button id="dismissRotateBtn" class="btn-ghost" type="button">Попробовать играть всё равно</button>
+    <p style="margin:0; font-size:14px; opacity:0.88; max-width:340px;">Эта горизонтальная игра рассчитана на экран телефона или планшета в альбомном режиме — так видны все платформы и удобнее нажимать кнопки.</p>
+    <button id="rotateFullscreenBtn" type="button" style="min-height:44px;padding:10px 20px;border-radius:14px;background:${escapeHtml(uiTokens.accentColor)};color:${escapeHtml(uiTokens.accentText)};font-size:14px;font-weight:800;">Перевернуть и открыть на весь экран</button>
+    <button id="dismissRotateBtn" class="btn-ghost" type="button" style="background:rgba(255,255,255,0.14);color:#FFFFFF;border-color:rgba(255,255,255,0.28);">Попробовать играть всё равно</button>
   </div>
 
   <script>
@@ -1030,9 +1183,12 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var ovActions = document.getElementById('ovActions');
       var muteBtn = document.getElementById('muteBtn');
       var guideToggleBtn = document.getElementById('guideToggleBtn');
-      var guideDrawer = document.getElementById('guideDrawer');
       var pauseBtn = document.getElementById('pauseBtn');
       var fullscreenBtn = document.getElementById('fullscreenBtn');
+      var bottomUtilityBar = document.getElementById('bottomUtilityBar');
+      var fsMenuToggleBtn = document.getElementById('fsMenuToggleBtn');
+      var welcomeIntroModal = document.getElementById('welcomeIntroModal');
+      var welcomeUnderstandBtn = document.getElementById('welcomeUnderstandBtn');
       var jumpBtn = document.getElementById('jumpBtn');
       var attackBtn = document.getElementById('attackBtn');
       var leftBtn = document.getElementById('leftBtn');
@@ -1040,14 +1196,49 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       var dpadWrap = document.getElementById('dpadWrap');
       var controlsHint = document.getElementById('controlsHint');
       var rotateHint = document.getElementById('rotateHint');
+      var rotateFullscreenBtn = document.getElementById('rotateFullscreenBtn');
       var dismissRotateBtn = document.getElementById('dismissRotateBtn');
       var rotateDismissed = false;
-      if (guideToggleBtn && guideDrawer) {
-        guideToggleBtn.addEventListener('click', function() {
-          guideDrawer.classList.toggle('hidden');
-          syncStageScale();
+      function isTouchDeviceDetected() {
+        var coarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        return Boolean(('ontouchstart' in window) || (navigator && navigator.maxTouchPoints > 0) || coarse);
+      }
+      function tryLockLandscapeOrientation() {
+        try {
+          if (screen.orientation && typeof screen.orientation.lock === 'function') {
+            var p = screen.orientation.lock('landscape');
+            if (p && typeof p.catch === 'function') p.catch(function(){});
+          }
+        } catch (err) {}
+      }
+      function tryUnlockOrientation() {
+        try {
+          if (screen.orientation && typeof screen.orientation.unlock === 'function') {
+            screen.orientation.unlock();
+          }
+        } catch (err) {}
+      }
+      function openWelcomeModal() {
+        if (!welcomeIntroModal) return;
+        welcomeIntroModal.classList.remove('hidden');
+        if (bottomUtilityBar) bottomUtilityBar.classList.remove('is-expanded');
+      }
+      if (guideToggleBtn) {
+        guideToggleBtn.addEventListener('click', openWelcomeModal);
+      }
+      if (fsMenuToggleBtn && bottomUtilityBar) {
+        fsMenuToggleBtn.addEventListener('click', function(e) {
+          e.stopPropagation();
+          bottomUtilityBar.classList.toggle('is-expanded');
         });
       }
+      document.addEventListener('click', function(e) {
+        if (bottomUtilityBar && bottomUtilityBar.classList.contains('is-expanded')) {
+          if (!bottomUtilityBar.contains(e.target)) {
+            bottomUtilityBar.classList.remove('is-expanded');
+          }
+        }
+      });
 
       var ambientBgEl = document.getElementById('ambientBg');
       function setAmbientBgByRef(ref) {
@@ -1157,6 +1348,13 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         var fallbackFs = Boolean(gameShell && gameShell.classList.contains('is-fullscreen'));
         return nativeFs || fallbackFs;
       }
+      function syncModalScrim() {
+        var scrim = document.getElementById('fullscreenModalScrim');
+        if (!scrim) return;
+        var ovOpen = Boolean(overlay && overlay.style.display && overlay.style.display !== 'none');
+        var show = isExportFullscreenActive() && (briefingOpen || levelSelectOpen || ovOpen);
+        scrim.style.display = show ? 'block' : 'none';
+      }
       function syncBgCanvasParent() {
         if (!bgCanvas || !gameShell || !stage) return;
         var fs = isExportFullscreenActive();
@@ -1169,6 +1367,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
             stage.insertBefore(bgCanvas, canvas || stage.firstChild);
           }
         }
+        syncModalScrim();
       }
       function applyIntroBgStyle(dev) {
         var bgFit = (RESOLVED_BGFIT_BY_DEVICE && RESOLVED_BGFIT_BY_DEVICE[dev]) || DISPLAY_CFG.backgroundFit || 'cover-bleed';
@@ -1290,9 +1489,8 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         if (w > 0) {
           stage.style.setProperty('--stage-scale', String(stageScale));
         }
-        var isTouch = Boolean(gameShell && gameShell.classList.contains('is-touch-device'));
         var visW = window.innerWidth || w;
-        var visH = isTouch ? Math.max(200, (window.innerHeight || h) - 46) : (window.innerHeight || h);
+        var visH = window.innerHeight || h;
         var cropX = stageScale > 0 && w > visW + 2 ? Math.max(0, Math.min(200, Math.round((w - visW) / 2 / stageScale))) : 0;
         var cropY = stageScale > 0 && h > visH + 2 ? Math.max(0, Math.min(180, Math.round((h - visH) / 2 / stageScale))) : 0;
         lastCropXLogical = cropX;
@@ -1314,9 +1512,9 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       window.addEventListener('resize', syncStageScale);
 
       function syncOrientationHint() {
-        var portraitPhone = window.innerWidth < 768 && window.innerHeight > window.innerWidth;
-        if (!portraitPhone) rotateDismissed = false;
-        if (portraitPhone && !rotateDismissed) rotateHint.classList.remove('hidden');
+        var portraitMobileOrTablet = (isTouchDeviceDetected() && window.innerHeight > window.innerWidth) || (window.innerWidth < 768 && window.innerHeight > window.innerWidth);
+        if (!portraitMobileOrTablet) rotateDismissed = false;
+        if (portraitMobileOrTablet && !rotateDismissed) rotateHint.classList.remove('hidden');
         else rotateHint.classList.add('hidden');
       }
       syncOrientationHint();
@@ -1826,6 +2024,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           } else {
             overlay.style.display = 'none';
           }
+          syncModalScrim();
         }
       });
 
@@ -1840,6 +2039,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
       function closeLevelSelectModal() {
         levelSelectOpen = false;
         if (levelSelectModal) levelSelectModal.style.display = 'none';
+        syncModalScrim();
       }
 
       function openLevelSelectModal(fromMenu) {
@@ -1889,6 +2089,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           levelSelectList.appendChild(card);
         });
         levelSelectModal.style.display = 'block';
+        syncModalScrim();
         syncStageScale();
       }
 
@@ -1911,6 +2112,7 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         stopIntroVoice();
         if (storyIntroModal) storyIntroModal.style.display = 'none';
         if (missionBriefingModal) missionBriefingModal.style.display = 'none';
+        syncModalScrim();
         var startIdx = selectedStartLevelIdx || 0;
         var lvlObj = GAME_CONFIG.levels && GAME_CONFIG.levels[startIdx];
         setAmbientBgByRef((lvlObj && lvlObj.backgroundRef) || (GAME_CONFIG.startScreen && GAME_CONFIG.startScreen.backgroundRef) || INTRO_BG_REF);
@@ -2020,17 +2222,14 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
           missionBriefingList.appendChild(row);
         });
         missionBriefingModal.style.display = 'block';
+        syncModalScrim();
         syncStageScale();
       }
 
       menuPlayBtn.addEventListener('click', function() {
         selectedStartLevelIdx = 0;
         closeLevelSelectModal();
-        try {
-          if (screen.orientation && typeof screen.orientation.lock === 'function') {
-            screen.orientation.lock('landscape').catch(function(){});
-          }
-        } catch(e) {}
+        tryLockLandscapeOrientation();
         var intro = GAME_CONFIG.introStory;
         var hasIntro = Boolean(intro && intro.enabled && (String(intro.text || '').trim() || String(intro.title || '').trim()));
         if (hasIntro && storyIntroModal) {
@@ -2247,9 +2446,61 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
         if (fullscreenBtn) {
           fullscreenBtn.textContent = isFs ? 'Выйти из полного экрана' : 'На весь экран';
         }
+        if (bottomUtilityBar && !isFs) {
+          bottomUtilityBar.classList.remove('is-expanded');
+        }
         syncBgCanvasParent();
         syncTouchDeviceUi();
         syncStageScale();
+        syncOrientationHint();
+      }
+      function requestFullscreenAndLandscape() {
+        var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+        if (fsEl) {
+          tryLockLandscapeOrientation();
+          syncFullscreenUi();
+          return;
+        }
+        var target = gameShell || document.documentElement;
+        if (target && target.requestFullscreen) {
+          target.requestFullscreen().then(function() {
+            tryLockLandscapeOrientation();
+            syncFullscreenUi();
+          }).catch(function() {
+            if (gameShell) gameShell.classList.add('is-fullscreen');
+            tryLockLandscapeOrientation();
+            syncFullscreenUi();
+          });
+        } else if (target && target.webkitRequestFullscreen) {
+          try {
+            target.webkitRequestFullscreen();
+          } catch (err) {
+            if (gameShell) gameShell.classList.add('is-fullscreen');
+          }
+          tryLockLandscapeOrientation();
+          syncFullscreenUi();
+        } else if (gameShell) {
+          gameShell.classList.add('is-fullscreen');
+          tryLockLandscapeOrientation();
+          syncFullscreenUi();
+        }
+      }
+      if (welcomeUnderstandBtn && welcomeIntroModal) {
+        welcomeUnderstandBtn.addEventListener('click', function() {
+          welcomeIntroModal.classList.add('hidden');
+          unlockGameAudioFromGesture();
+          if (isTouchDeviceDetected()) {
+            requestFullscreenAndLandscape();
+          }
+        });
+      }
+      if (rotateFullscreenBtn) {
+        rotateFullscreenBtn.addEventListener('click', function() {
+          requestFullscreenAndLandscape();
+          setTimeout(function() {
+            syncOrientationHint();
+          }, 250);
+        });
       }
       if (fullscreenBtn) {
         fullscreenBtn.addEventListener('click', function() {
@@ -2261,26 +2512,17 @@ export async function buildStandaloneGameHtml(project: Project): Promise<HtmlExp
               document.webkitExitFullscreen();
             }
             if (gameShell) gameShell.classList.remove('is-fullscreen');
+            tryUnlockOrientation();
             syncFullscreenUi();
             return;
           }
           if (gameShell && gameShell.classList.contains('is-fullscreen')) {
             gameShell.classList.remove('is-fullscreen');
+            tryUnlockOrientation();
             syncFullscreenUi();
             return;
           }
-          var target = gameShell || document.documentElement;
-          if (target && target.requestFullscreen) {
-            target.requestFullscreen().catch(function() {
-              if (gameShell) gameShell.classList.add('is-fullscreen');
-              syncFullscreenUi();
-            });
-          } else if (target && target.webkitRequestFullscreen) {
-            target.webkitRequestFullscreen();
-          } else if (gameShell) {
-            gameShell.classList.add('is-fullscreen');
-            syncFullscreenUi();
-          }
+          requestFullscreenAndLandscape();
         });
       }
       document.addEventListener('fullscreenchange', syncFullscreenUi);

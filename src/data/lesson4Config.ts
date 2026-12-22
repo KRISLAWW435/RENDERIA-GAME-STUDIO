@@ -1336,12 +1336,29 @@ export const LESSON4_DESIGNER_WRITTEN_FIELDS: Lesson4DesignerWrittenFieldDef[] =
   },
 ];
 
+export const LESSON4_DESIGNER_DIFFICULTY_OPTIONS = [
+  { num: 1, emoji: '😎', label: '1 — Совсем легко', note: 'Всё получилось быстро и без трудностей!' },
+  { num: 2, emoji: '🙂', label: '2 — Довольно просто', note: 'Почти всё было понятно с первого раза.' },
+  { num: 3, emoji: '🤔', label: '3 — В меру сложно', note: 'Хороший баланс: пришлось подумать, но всё получилось.' },
+  { num: 4, emoji: '😅', label: '4 — Пришлось постараться', note: 'Были непростые места, но ты отлично справился!' },
+  { num: 5, emoji: '🏆', label: '5 — Очень сложно, но я победил!', note: 'Настоящее испытание геймдизайнера — и ты прошёл его до конца!' },
+] as const;
+
+export const LESSON4_DESIGNER_CHILD_EMOTIONS = [
+  { id: 'proud', emoji: '🤩', label: 'Горжусь собой!', note: 'Ты собрал собственную игру с нуля — этим точно можно гордиться!' },
+  { id: 'happy', emoji: '😄', label: 'Очень понравилось!', note: 'Отличное настроение — создавать игры действительно весело!' },
+  { id: 'pro', emoji: '😎', label: 'Чувствую себя профи!', note: 'Ты прошёл путь от идеи до готовой игры как настоящий разработчик!' },
+  { id: 'fun', emoji: '🥳', label: 'Было супер-весело!', note: 'Пусть эта радость остаётся с тобой и в следующих проектах!' },
+  { id: 'hero', emoji: '💪', label: 'Было непросто, но я смог!', note: 'Умение доводить дело до конца — главная суперсила автора!' },
+] as const;
+
 export interface Lesson4DesignerSummary {
   miniQ1Correct: boolean;
   miniQ2Correct: boolean;
   writtenCompleted: number;
   writtenTotal: number;
   difficultyRated: boolean;
+  emotionPicked: boolean;
   allComplete: boolean;
 }
 
@@ -1376,12 +1393,14 @@ export function evaluateLesson4DesignerAnswers(l4: Lesson4ProgressState): Lesson
   ).length;
   const writtenTotal = LESSON4_DESIGNER_WRITTEN_FIELDS.length;
   const difficultyRated = Boolean(ans?.selfDifficultyRating && ans.selfDifficultyRating >= 1);
+  const emotionPicked = Boolean(ans?.childEmotion);
   return {
     miniQ1Correct,
     miniQ2Correct,
     writtenCompleted,
     writtenTotal,
     difficultyRated,
+    emotionPicked,
     allComplete: miniQ1Correct && miniQ2Correct && writtenCompleted === writtenTotal,
   };
 }
@@ -2020,7 +2039,18 @@ export function buildLesson4StudentReportText(project: Project): string {
       lines.push(`   - ${f.title}`);
       lines.push(`     ${formatDesignerFieldAnswer(designer, f)}`);
     }
-    lines.push(`   - Самооценка сложности создания: ${designer.selfDifficultyRating ? `${designer.selfDifficultyRating} / 5` : '—'}`);
+    const diffOpt = LESSON4_DESIGNER_DIFFICULTY_OPTIONS.find(
+      (d) => d.num === designer.selfDifficultyRating,
+    );
+    const emoOpt = LESSON4_DESIGNER_CHILD_EMOTIONS.find(
+      (e) => e.id === designer.childEmotion,
+    );
+    lines.push(
+      `   - Сложность создания игры: ${diffOpt ? `${diffOpt.emoji} ${diffOpt.label}` : designer.selfDifficultyRating ? `${designer.selfDifficultyRating} / 5` : '—'}`,
+    );
+    lines.push(
+      `   - Эмоция ребёнка после создания игры: ${emoOpt ? `${emoOpt.emoji} ${emoOpt.label}` : designer.childEmotion || '—'}`,
+    );
   }
 
   lines.push('', '4. Тест друга (приватно — только для отчёта учителя)');
@@ -2122,7 +2152,26 @@ export function buildLesson4StudentReportHtml(project: Project): string {
   <div class="card">
     <h2>2. Вопросы геймдизайнера</h2>
     ${designer ? designerHtml : '<p class="meta">Ответы ещё не заполнены.</p>'}
-    ${designer?.selfDifficultyRating ? `<p><b>Самооценка сложности:</b> ${designer.selfDifficultyRating} / 5</p>` : ''}
+    ${
+      designer?.selfDifficultyRating
+        ? (() => {
+            const diffOpt = LESSON4_DESIGNER_DIFFICULTY_OPTIONS.find(
+              (d) => d.num === designer.selfDifficultyRating,
+            );
+            return `<p><b>Сложность создания игры:</b> ${escapeHtml(diffOpt ? `${diffOpt.emoji} ${diffOpt.label}` : `${designer.selfDifficultyRating} / 5`)}</p>`;
+          })()
+        : ''
+    }
+    ${
+      designer?.childEmotion
+        ? (() => {
+            const emoOpt = LESSON4_DESIGNER_CHILD_EMOTIONS.find(
+              (e) => e.id === designer.childEmotion,
+            );
+            return `<p><b>Эмоция после создания игры:</b> ${escapeHtml(emoOpt ? `${emoOpt.emoji} ${emoOpt.label}` : designer.childEmotion)}</p>`;
+          })()
+        : ''
+    }
     ${legacyImprove ? `<p><b>Комментарий:</b> ${escapeHtml(legacyImprove)}</p>` : ''}
   </div>
   <div class="card">
